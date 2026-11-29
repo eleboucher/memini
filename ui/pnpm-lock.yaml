@@ -15,8 +15,8 @@ importers:
         specifier: ^3.0.1
         version: 3.0.1
       force-graph:
-        specifier: ^1.52.0
-        version: 1.52.0(preact-render-to-string@6.7.0)
+        specifier: ^1.52.1
+        version: 1.52.1(preact-render-to-string@6.7.0)
       preact:
         specifier: ^11.2.0
         version: 11.2.0(preact-render-to-string@6.7.0)
@@ -553,8 +553,8 @@ packages:
     resolution: {integrity: sha512-/kXzuDnnBqyyWyhDMH7+PfP8J/oXiAavGzcRxASOMRHFuReDtofizLLJsf7nnDLAfEaMW4pVWaXrAjtnglpEkg==}
     engines: {node: '>=12'}
 
-  force-graph@1.52.0:
-    resolution: {integrity: sha512-0fpxrZzW6qwm9zM7wgh54d7GbxQfQSDV71I0apo+75PVYQPpPHGVPQFLsE9WAu+hOS4VdLd53g0Hua/bxDJKSg==}
+  force-graph@1.52.1:
+    resolution: {integrity: sha512-ZNgm28H74sus8QXbeLboxfAyD0isT9ygF7NKXEvX61Eivup23Pe7qsT2AvcQH6sHcm78C2njldMNwzcS652JgQ==}
     engines: {node: '>=12'}
 
   fsevents@2.3.3:
@@ -1421,7 +1421,7 @@ snapshots:
     transitivePeerDependencies:
       - preact-render-to-string
 
-  force-graph@1.52.0(preact-render-to-string@6.7.0):
+  force-graph@1.52.1(preact-render-to-string@6.7.0):
     dependencies:
       '@tweenjs/tween.js': 25.0.0
       accessor-fn: 1.5.3
