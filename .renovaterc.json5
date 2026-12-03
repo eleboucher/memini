@@ -1,7 +1,15 @@
 {
   $schema: "https://docs.renovatebot.com/renovate-schema.json",
-  extends: ["config:recommended", ":semanticCommits", ":automergeMinor", "schedule:weekly"],
+  extends: [
+    "config:recommended",
+    ":semanticCommits",
+    ":automergeMinor",
+    "schedule:weekly",
+    "customManagers:githubActionsVersions",
+  ],
   labels: ["dependencies"],
+  postUpdateOptions: ["gomodTidy"],
+  npm: { lockFileMaintenance: { enabled: true } },
   // The weekly schedule already rate-limits us; Renovate's default
   // prHourlyLimit of 2 on top of it starved the queue, so low-priority
   // groups (go modules) never reached the front. Let a run drain it.
@@ -19,6 +27,28 @@
       description: "Keep the Go toolchain pinned in mise and go.mod in sync",
       matchPackageNames: ["go", "golang"],
       groupName: "go toolchain",
+    },
+    {
+      description: "Bump the Pi host packages together",
+      matchPackageNames: ["@earendil-works/**"],
+      groupName: "pi host packages",
+    },
+    {
+      description: "Keep helm tooling in mise and CI workflows in sync",
+      matchPackageNames: [
+        "helm",
+        "helm/helm",
+        "helm-docs",
+        "norwoodj/helm-docs",
+        "aqua:dadav/helm-schema",
+        "dadav/helm-schema",
+      ],
+      groupName: "helm tooling",
+    },
+    {
+      description: "Keep golangci-lint in mise and CI workflows in sync",
+      matchPackageNames: ["golangci-lint", "golangci/golangci-lint"],
+      groupName: "golangci-lint",
     },
     {
       // Pinned: this is the newest ncruces release whose API still exposes

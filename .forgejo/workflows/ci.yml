@@ -220,7 +220,7 @@ jobs:
           go-version-file: go.mod
 
       - name: Run linter
-        uses: https://data.forgejo.org/golangci/golangci-lint-action@v9
+        uses: https://github.com/golangci/golangci-lint-action@v9
         with:
           version: v2.15.0
 
