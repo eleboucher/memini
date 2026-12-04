@@ -33,7 +33,6 @@ import type {
   ExtensionCommandContext,
   SessionEntry,
 } from "@earendil-works/pi-coding-agent";
-import { Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import { readFileSync } from "node:fs";
 import {
@@ -973,7 +972,7 @@ export function registerMeminiCommands(
 ): void {
   if (typeof (pi as any).registerEntryRenderer === "function") {
     pi.registerEntryRenderer<{ content: string }>("memini-status", (entry, _options, theme) =>
-      new Text(theme.fg("dim", String(entry.data?.content || "").slice(0, 12_000)), 0, 0));
+      new TextRows(theme.fg("dim", String(entry.data?.content || "").slice(0, 12_000))));
   }
   const show = (content: string) => {
     // Command diagnostics are durable TUI-only entries. They may include
@@ -1220,10 +1219,60 @@ export function memoryResultDetails(
   };
 }
 
-export function renderMemoryCall(args: any, theme: any, label = "memory"): Text {
+// oh-my-pi rejects upstream pi-tui imports, so renderers return this instead of Text.
+const ANSI_SGR = /\x1b\[[0-9;]*m/y;
+const WIDE_GRAPHEME = /\p{Extended_Pictographic}|[\u1100-\u115F\u2E80-\uA4CF\uAC00-\uD7A3\uF900-\uFAFF\uFE30-\uFE4F\uFF00-\uFF60\uFFE0-\uFFE6\u{20000}-\u{3FFFD}]/u;
+const graphemes = new Intl.Segmenter();
+
+function wrapAnsiLine(line: string, width: number): string[] {
+  const out: string[] = [];
+  let current = "";
+  let used = 0;
+  let style = "";
+  let i = 0;
+  while (i < line.length) {
+    ANSI_SGR.lastIndex = i;
+    const sgr = ANSI_SGR.exec(line);
+    if (sgr) {
+      current += sgr[0];
+      style = sgr[0] === "\x1b[0m" || sgr[0] === "\x1b[m" ? "" : style + sgr[0];
+      i += sgr[0].length;
+      continue;
+    }
+    const next = line.indexOf("\x1b", i + 1);
+    const chunk = line.slice(i, next === -1 ? line.length : next);
+    for (const { segment } of graphemes.segment(chunk)) {
+      const w = WIDE_GRAPHEME.test(segment) ? 2 : 1;
+      if (used + w > width && used > 0) {
+        out.push(style ? `${current}\x1b[0m` : current);
+        current = style;
+        used = 0;
+      }
+      current += segment;
+      used += w;
+    }
+    i += chunk.length;
+  }
+  out.push(current);
+  return out;
+}
+
+export class TextRows {
+  constructor(private readonly text: string) {}
+
+  render(width: number): string[] {
+    if (!this.text.trim()) return [];
+    const w = Math.max(1, width);
+    return this.text.replace(/\t/g, "   ").split("\n").flatMap((line) => wrapAnsiLine(line, w));
+  }
+
+  invalidate(): void {}
+}
+
+export function renderMemoryCall(args: any, theme: any, label = "memory"): TextRows {
   const hint = oneLine(args?.query || args?.content || args?.id || args?.scope || "", 96);
   const text = theme.fg("toolTitle", theme.bold(label)) + (hint ? ` ${theme.fg("dim", hint)}` : "");
-  return new Text(text, 0, 0);
+  return new TextRows(text);
 }
 
 export function renderMemoryResult(
@@ -1231,8 +1280,8 @@ export function renderMemoryResult(
   { expanded, isPartial }: any,
   theme: any,
   fallbackKind?: MemoryRenderDetails["kind"],
-): Text {
-  if (isPartial) return new Text(theme.fg("warning", "Memini is working…"), 0, 0);
+): TextRows {
+  if (isPartial) return new TextRows(theme.fg("warning", "Memini is working…"));
 
   const serialized = Array.isArray(result?.content)
     ? result.content.find((part: any) => part?.type === "text" && typeof part.text === "string")?.text
@@ -1242,7 +1291,7 @@ export function renderMemoryResult(
   // result has no MemoryRenderDetails and must be rendered before compatibility
   // recovery tries to interpret its plain-text error as model-facing JSON.
   if (result?.isError) {
-    return new Text(theme.fg("error", `Memini error: ${oneLine(serialized || "tool execution failed")}`), 0, 0);
+    return new TextRows(theme.fg("error", `Memini error: ${oneLine(serialized || "tool execution failed")}`));
   }
 
   // Tool results written by pi-memini <=0.5.x used details: {}. Pi keeps those
@@ -1263,8 +1312,8 @@ export function renderMemoryResult(
       }
     }
   }
-  if (!details?.kind) return new Text(theme.fg("warning", "Memini result cannot be displayed compactly"), 0, 0);
-  if (details.error) return new Text(theme.fg("error", `Memini error: ${oneLine(details.error)}`), 0, 0);
+  if (!details?.kind) return new TextRows(theme.fg("warning", "Memini result cannot be displayed compactly"));
+  if (details.error) return new TextRows(theme.fg("error", `Memini error: ${oneLine(details.error)}`));
 
   let summary = "Memini result";
   switch (details.kind) {
@@ -1284,7 +1333,7 @@ export function renderMemoryResult(
   }
   if (details.degraded) summary += details.degraded === "keyword_only" ? " (keyword-only)" : ` (${oneLine(details.degraded)})`;
   let text = theme.fg(details.degraded ? "warning" : "success", `✓ ${summary}`);
-  if (!expanded) return new Text(text, 0, 0);
+  if (!expanded) return new TextRows(text);
 
   const lines: string[] = [];
   const add = (line: string, color = "dim") => {
@@ -1330,7 +1379,7 @@ export function renderMemoryResult(
   const remaining = Math.max(0, (details.items?.length || 0) - renderedItemCount);
   if (remaining && lines.length < MAX_RENDER_ITEMS + 2) add(`… ${remaining} more`);
   if (lines.length) text += `\n${lines.join("\n")}`;
-  return new Text(text, 0, 0);
+  return new TextRows(text);
 }
 
 export function isExplicitExcludeIdsRejection(result: RequestResult): boolean {

@@ -59,7 +59,7 @@ test("the packed Pi package installs and loads without monorepo files", async ()
     assert.deepEqual(manifest.pi?.extensions, ["./dist/index.js"]);
     assert.deepEqual(manifest.dependencies ?? {}, {}, "Pi-provided modules must stay peers, not runtime copies");
     assert.equal(manifest.peerDependencies?.["@earendil-works/pi-coding-agent"], "*");
-    assert.equal(manifest.peerDependencies?.["@earendil-works/pi-tui"], "*");
+    assert.equal(manifest.peerDependencies?.["@earendil-works/pi-tui"], undefined);
     assert.equal(manifest.peerDependencies?.typebox, "*");
 
     const bundle = await readFile(join(installedDir, "dist", "index.js"), "utf8");
@@ -71,13 +71,6 @@ test("the packed Pi package installs and loads without monorepo files", async ()
     await writePeerStub(consumerDir, "typebox", `
 const make = (kind, args) => ({ kind, args });
 export const Type = new Proxy({}, { get: (_target, kind) => (...args) => make(String(kind), args) });
-`);
-    await writePeerStub(consumerDir, "@earendil-works/pi-tui", `
-export class Text {
-  constructor(text = "") { this.text = text; }
-  render() { return [this.text]; }
-  invalidate() {}
-}
 `);
     const extension = await import(pathToFileURL(join(installedDir, "dist", "index.js")).href);
     const tools = [];

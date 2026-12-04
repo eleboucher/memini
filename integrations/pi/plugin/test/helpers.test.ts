@@ -29,6 +29,7 @@ import {
   memoryResultDetails,
   renderMemoryResult,
   isExplicitExcludeIdsRejection,
+  TextRows,
 } from "../src/index.ts";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { execSync } from "node:child_process";
@@ -2588,4 +2589,13 @@ test("multiple low-level endings and overflow retries capture only the final set
   } finally {
     globalThis.fetch = realFetch;
   }
+});
+
+test("TextRows wraps to width", () => {
+  const visible = (line: string) => line.replace(/\x1b\[[0-9;]*m/g, "");
+  assert.deepEqual(new TextRows("abcdef\ngh").render(4), ["abcd", "ef", "gh"]);
+  assert.deepEqual(new TextRows("  ").render(10), []);
+  const styled = new TextRows("\x1b[2mabcdef\x1b[0m").render(3);
+  assert.deepEqual(styled, ["\x1b[2mabc\x1b[0m", "\x1b[2mdef\x1b[0m"]);
+  assert.deepEqual(new TextRows("日本語").render(4).map(visible), ["日本", "語"]);
 });

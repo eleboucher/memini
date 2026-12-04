@@ -57,3 +57,15 @@ test("dist bundle inlines workspace packages (no bare @memini/* import)", (t) =>
     "dist/index.js still imports an @memini/* package; the build must bundle it",
   );
 });
+
+test("dist bundle does not import upstream pi-tui", (t) => {
+  if (!existsSync(distUrl)) {
+    t.skip("dist/index.js not built");
+    return;
+  }
+  const code = readFileSync(distUrl, "utf8");
+  assert.ok(
+    !/["']@(?:earendil-works|mariozechner)\/pi-tui/.test(code),
+    "oh-my-pi rejects upstream pi-tui imports",
+  );
+});
