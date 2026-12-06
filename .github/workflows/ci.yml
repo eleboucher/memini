@@ -215,11 +215,11 @@ jobs:
     runs-on: ubuntu-latest
     env:
       # renovate: datasource=github-releases depName=helm/helm
-      HELM_VERSION: "4.2.0"
+      HELM_VERSION: "4.3.3"
       # renovate: datasource=github-releases depName=norwoodj/helm-docs
-      HELM_DOCS_VERSION: "1.14.2"
+      HELM_DOCS_VERSION: "1.15.1"
       # renovate: datasource=github-releases depName=dadav/helm-schema
-      HELM_SCHEMA_VERSION: "0.23.4"
+      HELM_SCHEMA_VERSION: "0.24.0"
     steps:
       - name: Checkout
         uses: actions/checkout@v7

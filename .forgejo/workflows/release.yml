@@ -449,7 +449,7 @@ jobs:
     env:
       VERSION: ${{ github.ref_name }}
       # renovate: datasource=github-releases depName=helm/helm
-      HELM_VERSION: "4.2.0"
+      HELM_VERSION: "4.3.3"
       # renovate: datasource=github-releases depName=sigstore/cosign
       COSIGN_VERSION: "3.0.5"
       # renovate: datasource=github-releases depName=google/go-containerregistry
