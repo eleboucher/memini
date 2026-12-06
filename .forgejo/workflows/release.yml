@@ -453,7 +453,7 @@ jobs:
       # renovate: datasource=github-releases depName=sigstore/cosign
       COSIGN_VERSION: "3.0.5"
       # renovate: datasource=github-releases depName=google/go-containerregistry
-      CRANE_VERSION: "0.21.6"
+      CRANE_VERSION: "0.22.1"
     steps:
       - uses: https://data.forgejo.org/actions/checkout@v7
       - name: Install helm
