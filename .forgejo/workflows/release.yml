@@ -297,7 +297,7 @@ jobs:
       digest: ${{ steps.build.outputs.digest }}
     env:
       # renovate: datasource=github-releases depName=sigstore/cosign
-      COSIGN_VERSION: "3.0.5"
+      COSIGN_VERSION: "3.1.6"
     steps:
       - uses: https://data.forgejo.org/actions/checkout@v7
       - uses: https://data.forgejo.org/docker/setup-buildx-action@v4
@@ -451,7 +451,7 @@ jobs:
       # renovate: datasource=github-releases depName=helm/helm
       HELM_VERSION: "4.3.3"
       # renovate: datasource=github-releases depName=sigstore/cosign
-      COSIGN_VERSION: "3.0.5"
+      COSIGN_VERSION: "3.1.6"
       # renovate: datasource=github-releases depName=google/go-containerregistry
       CRANE_VERSION: "0.22.1"
     steps:
