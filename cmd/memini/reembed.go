@@ -89,7 +89,17 @@ func runReembed(cmd *cobra.Command, _ []string) error {
 		log.Warn("embedding dims changed; rebuilding the vector index — every stored vector is dropped "+
 			"and every memory re-embedded", "from", plan.Stored, "to", plan.Configured)
 		if err := beginDimsMigration(cmd.Context(), cfg, plan.Configured); err != nil {
-			return err
+			// A concurrent migration may have completed between the probe and
+			// here. Re-plan once: a converged store (width at the target, no
+			// marker) needs no rebuild, and the run continues as an ordinary
+			// re-embed; any other state keeps the error.
+			if plan2, err2 := planEmbedDims(cmd.Context(), cfg); err2 == nil && !plan2.Migrate && !plan2.Resume {
+				fmt.Fprintln(out, "embedding-dims migration already converged (concurrent run); "+ //nolint:errcheck
+					"continuing as an ordinary re-embed")
+				plan = plan2
+			} else {
+				return err
+			}
 		}
 	}
 

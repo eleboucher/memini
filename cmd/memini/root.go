@@ -253,7 +253,17 @@ func buildServiceStack(
 			"(MEMINI_REEMBED_ON_DIMS_CHANGE is set) — every stored vector is dropped and every memory re-embedded",
 			"from", dims.Stored, "to", dims.Configured)
 		if err := beginDimsMigration(ctx, cfg, dims.Configured); err != nil {
-			return nil, nil, nil, nil, nil, err
+			// A concurrent migration (another replica or a reembed run) may
+			// have completed between the probe and here. Re-plan once: a
+			// store that converged (width at the target, no marker — the
+			// marker only clears after a full re-embed) needs no rebuild or
+			// re-embed from this process; any other state keeps the error.
+			if plan2, err2 := planEmbedDims(ctx, cfg); err2 == nil && !plan2.Migrate && !plan2.Resume {
+				log.Info("embedding-dims migration already converged (concurrent run); proceeding")
+				dims = plan2
+			} else {
+				return nil, nil, nil, nil, nil, err
+			}
 		}
 	}
 
