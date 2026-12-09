@@ -103,7 +103,7 @@ jobs:
       - name: Install ClawHub CLI
         env:
           # renovate: datasource=npm depName=clawhub
-          CLAWHUB_VERSION: "0.21.0"
+          CLAWHUB_VERSION: "0.28.0"
         run: npm install -g "clawhub@${CLAWHUB_VERSION}"
 
       # Publishes the OpenClaw memory-slot plugin as a local-folder code-plugin.
