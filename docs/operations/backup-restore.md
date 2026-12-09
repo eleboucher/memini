@@ -76,7 +76,7 @@ Flags, sources, the `--remote` mode for servers you cannot stop, and the single-
 
 ## Restore invariants
 
-A physical restore is only half done when the files are in place. The server checks two things about the store it opens, and one of them cannot be fixed in place.
+A physical restore is only half done when the files are in place. The server checks two things about the store it opens, and both have in-place repairs.
 
 **The store records its embedding model.** Booting against a restored store whose recorded model differs from `MEMINI_EMBED_MODEL` **refuses to start**: vectors from different models are not comparable, and a silent swap would degrade recall with no error. The boot message names the three ways out:
 
@@ -84,4 +84,4 @@ A physical restore is only half done when the files are in place. The server che
 2. Run `memini reembed` to rewrite every vector under the new model.
 3. Set `MEMINI_REEMBED_ON_MODEL_CHANGE=true` to re-embed automatically at startup.
 
-**Dimensionality can never be migrated in place.** The store's schema is fixed at the `MEMINI_EMBED_DIMS` it was created with; `memini reembed` deliberately keeps that width. Restoring a 384-dim store into a deployment configured for a 1536-dim model is not a reembed job — it needs a fresh store: `memini export` from the backup, then `memini import` into a new store built at the new width. See [import-export.md](import-export.md#memini-reembed) for the full model-change runbook.
+**Dimensionality is a migration, not a rename.** The store's vectors are fixed at the `MEMINI_EMBED_DIMS` they were built with, and the store refuses to open on a mismatch. Restoring a 384-dim store into a deployment configured for a 1536-dim model runs the dims migration — `memini reembed --dims-changed --yes`, or `MEMINI_REEMBED_ON_DIMS_CHANGE=true` at startup — which rebuilds the vector index at the new width, drops every old-width vector, and re-embeds every memory. See [import-export.md](import-export.md#memini-reembed) for the full runbook.

@@ -31,10 +31,14 @@ Three causes, in the order they are worth checking.
 [`MEMINI_EMBED_DIMS`](../reference/configuration.md#memini_embed_dims) must match
 the model your embeddings endpoint actually serves. The default (`1536`) suits
 `text-embedding-3-small`. Point at a 768- or 1024-dimension model without changing
-it and memini does not error: it writes meaningless vectors and recall degrades
-with no signal anywhere. This is the most common setup failure in memini, full
-stop. It cannot be repaired by re-embedding either, because dimensionality is
-baked into the store's shape; a wrong value means export, fresh store, import.
+it and memini fails loudly: a store whose vectors were built at another width
+refuses to open, and vectors the endpoint serves at the wrong width are
+rejected on write and search. This is the most common setup failure in memini,
+full stop. A wrong width cannot be repaired by re-embedding at the old width
+either: the vector index is baked into the store's shape. Changing
+`MEMINI_EMBED_DIMS` is a migration — `memini reembed --dims-changed` (or
+`MEMINI_REEMBED_ON_DIMS_CHANGE=true` at startup) rebuilds the index and
+re-embeds every memory, dropping the old-width vectors.
 
 **The embeddings endpoint is down or slow.** Recall does not fail when the query
 embed fails. It falls back to keyword-only search and stamps a `degraded` field
@@ -392,7 +396,9 @@ export MEMINI_EMBED_QUERY_PREFIX=$'Instruct: Given a user query, retrieve releva
 **Or your embedding model is simply weak.** The vector leg is doing most of the
 work on paraphrase, and a small model is bad at it. Move to a better one, then run
 `memini reembed` to migrate the store. Bear in mind that changing the model is
-allowed; changing the _dimensionality_ still is not.
+a reembed; changing the _dimensionality_ is a migration —
+`memini reembed --dims-changed` (or `MEMINI_REEMBED_ON_DIMS_CHANGE=true` at
+startup) rebuilds the vector index at the new width and re-embeds every memory.
 
 ---
 
