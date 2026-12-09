@@ -237,6 +237,26 @@ func newServer(
 func buildServiceStack(
 	ctx context.Context, cfg *config.Config, log *slog.Logger, reg *prometheus.Registry,
 ) (*service.Service, store.Store, *server.DepTracker, func(), func(), error) {
+	// A configured embedding width that differs from the store's requires the
+	// vector index to be rebuilt before the store can open at all (Open guards
+	// the width). Plan first — never mutate without the opt-in — then run the
+	// schema phase; the data phase (re-embed) runs once the embedder exists.
+	dims, err := planEmbedDims(ctx, cfg)
+	if err != nil {
+		return nil, nil, nil, nil, nil, err
+	}
+	if err := guardEmbedDims(dims, cfg, cfg.ReembedOnDimsChange); err != nil {
+		return nil, nil, nil, nil, nil, err
+	}
+	if dims.Migrate {
+		log.Warn("embedding dims changed; rebuilding the vector index at startup "+
+			"(MEMINI_REEMBED_ON_DIMS_CHANGE is set) — every stored vector is dropped and every memory re-embedded",
+			"from", dims.Stored, "to", dims.Configured)
+		if err := beginDimsMigration(ctx, cfg, dims.Configured); err != nil {
+			return nil, nil, nil, nil, nil, err
+		}
+	}
+
 	// openStore (not buildStore): the embed-model reconciliation below needs the
 	// embedder to re-embed on a model change, which the buildStore guard can't do.
 	st, err := openStore(ctx, cfg)
@@ -265,6 +285,18 @@ func buildServiceStack(
 	// reconcile/backfill/dedup jobs below, and the boot probe) feeds the
 	// dependency tracker that verbose healthz reads.
 	embedder = recordingEmbedder{Embedder: embedder, deps: deps}
+
+	// The dims migration's data phase: every memory gets a vector at the new
+	// width, the model is recorded, and the marker clears. Runs before the
+	// model reconciliation so a width change with a model change underneath is
+	// covered by this one unconditional pass (reconcileEmbedModel then finds
+	// the recorded model already matching and no-ops).
+	if dims.Migrate || dims.Resume {
+		if err := finishDimsMigration(ctx, st, embedder, cfg, dims, log); err != nil {
+			_ = st.Close()
+			return nil, nil, nil, nil, nil, err
+		}
+	}
 
 	if err := reconcileEmbedModel(ctx, st, embedder, cfg, log); err != nil {
 		_ = st.Close()
@@ -550,6 +582,184 @@ func openStore(ctx context.Context, cfg *config.Config) (store.Store, error) {
 	default:
 		return nil, fmt.Errorf("unknown backend %q", cfg.Backend)
 	}
+}
+
+// dimsPlan is the outcome of matching the configured embedding width against
+// the width the store's vectors were built with, and what the caller must do
+// around opening the store. A width change is a migration, not a rename:
+// every stored vector is dropped and recomputed, because vectors at the old
+// width live in an incomparable space.
+type dimsPlan struct {
+	// Stored is the width the store's vectors were built with; 0 means a
+	// fresh store with nothing recorded yet.
+	Stored int
+	// Configured is cfg.EmbedDims, the target width.
+	Configured int
+	// Migrate means the vector index must be rebuilt (the store's width
+	// differs from the configured one). openStore rejects the store until the
+	// rebuild has run.
+	Migrate bool
+	// Resume means an interrupted migration's re-embed still has to complete:
+	// the schema already carries the target width, but the marker says the
+	// vectors were never all rewritten.
+	Resume bool
+	// Marker is the in-progress migration's recorded value ("" when none).
+	Marker string
+}
+
+// planEmbedDims matches the configured embedding width against the store's
+// recorded width and reports what must happen before and after opening the
+// store. It never mutates the store; the mutation is beginDimsMigration, and
+// only guardEmbedDims has cleared it.
+func planEmbedDims(ctx context.Context, cfg *config.Config) (dimsPlan, error) {
+	plan := dimsPlan{Configured: cfg.EmbedDims}
+	stored, err := probeEmbedDims(ctx, cfg)
+	if err != nil {
+		return plan, err
+	}
+	plan.Stored = stored
+	marker, err := probeDimsMarker(ctx, cfg)
+	if err != nil {
+		return plan, err
+	}
+	plan.Marker = marker
+	switch {
+	case stored == 0 && marker == "":
+		// Fresh store: openStore adopts the configured width.
+	case marker != "":
+		plan.Resume = true
+		// A marker whose recorded width disagrees with the configuration
+		// (external interference, or a config change mid-migration): rebuild
+		// again so the store converges on the configured width.
+		if stored != 0 && stored != cfg.EmbedDims {
+			plan.Migrate = true
+		}
+	case stored != cfg.EmbedDims:
+		plan.Migrate = true
+	}
+	return plan, nil
+}
+
+// guardEmbedDims enforces the opt-in for a dimensionality migration: without
+// authorization a needed migration (or resume) is a hard error naming both
+// widths and both escape hatches. With authorization it also demands a working
+// embeddings endpoint up front — failing after the schema rebuild would leave
+// the store vectorless with nothing left to rebuild it from.
+func guardEmbedDims(plan dimsPlan, cfg *config.Config, authorized bool) error {
+	if !plan.Migrate && !plan.Resume {
+		return nil
+	}
+	if !authorized {
+		if plan.Resume && !plan.Migrate {
+			return fmt.Errorf("an embedding-dims migration is in progress (%s) but the opt-in is not set; "+
+				"the store's vectors are incomplete until it finishes. Set MEMINI_REEMBED_ON_DIMS_CHANGE=true "+
+				"to resume it at startup, or run `memini reembed --dims-changed --yes`", plan.Marker)
+		}
+		return embedDimsMismatchErr(plan.Stored, plan.Configured)
+	}
+	if cfg.EmbedBaseURL == "" {
+		if plan.Migrate {
+			return fmt.Errorf("the embedding width must change from %d to %d, which rebuilds the vector index "+
+				"and re-embeds every memory, but no embeddings endpoint is configured; "+
+				"set MEMINI_EMBED_BASE_URL before migrating", plan.Stored, plan.Configured)
+		}
+		return fmt.Errorf("an embedding-dims migration is in progress (%s) and must re-embed every memory, "+
+			"but no embeddings endpoint is configured; set MEMINI_EMBED_BASE_URL", plan.Marker)
+	}
+	return nil
+}
+
+// embedDimsMismatchErr describes a stored-vs-configured embedding width
+// conflict and the ways out, matching embedModelMismatchErr's shape.
+func embedDimsMismatchErr(stored, configured int) error {
+	return fmt.Errorf("store was created with %d embedding dims but is configured for %d; "+
+		"vectors of different widths are not comparable, so the vector index must be rebuilt and every "+
+		"memory re-embedded. Set MEMINI_EMBED_DIMS=%d to match the existing data, run "+
+		"`memini reembed --dims-changed` to migrate, or set MEMINI_REEMBED_ON_DIMS_CHANGE=true to do it "+
+		"automatically at startup (both drop the stored vectors)", stored, configured, stored)
+}
+
+// probeEmbedDims reports the width the configured store's vectors were built
+// with (0 for a fresh store), per backend.
+func probeEmbedDims(ctx context.Context, cfg *config.Config) (int, error) {
+	switch cfg.Backend {
+	case config.BackendSQLite:
+		return sqlitevec.StoredDims(ctx, cfg.SQLitePath)
+	case config.BackendPostgres:
+		return postgres.StoredDims(ctx, cfg.PostgresDSN)
+	default:
+		return 0, fmt.Errorf("unknown backend %q", cfg.Backend)
+	}
+}
+
+// probeDimsMarker reads the in-progress dims-migration marker, per backend.
+func probeDimsMarker(ctx context.Context, cfg *config.Config) (string, error) {
+	switch cfg.Backend {
+	case config.BackendSQLite:
+		return sqlitevec.DimsMigration(ctx, cfg.SQLitePath)
+	case config.BackendPostgres:
+		return postgres.DimsMigration(ctx, cfg.PostgresDSN)
+	default:
+		return "", fmt.Errorf("unknown backend %q", cfg.Backend)
+	}
+}
+
+// beginDimsMigration runs the schema phase of the dimensionality migration:
+// the vector index is rebuilt at dims and the migration marker recorded,
+// atomically. The data phase (re-embed + record model + clear marker) belongs
+// to finishDimsMigration, which runs once an embedder exists.
+func beginDimsMigration(ctx context.Context, cfg *config.Config, dims int) error {
+	switch cfg.Backend {
+	case config.BackendSQLite:
+		return sqlitevec.RetargetDims(ctx, cfg.SQLitePath, dims)
+	case config.BackendPostgres:
+		return postgres.RetargetDims(ctx, cfg.PostgresDSN, dims)
+	default:
+		return fmt.Errorf("unknown backend %q", cfg.Backend)
+	}
+}
+
+// clearDimsMarker removes the migration marker after the migration's re-embed
+// has completed for every memory.
+func clearDimsMarker(ctx context.Context, cfg *config.Config) error {
+	switch cfg.Backend {
+	case config.BackendSQLite:
+		return sqlitevec.ClearDimsMigration(ctx, cfg.SQLitePath)
+	case config.BackendPostgres:
+		return postgres.ClearDimsMigration(ctx, cfg.PostgresDSN)
+	default:
+		return fmt.Errorf("unknown backend %q", cfg.Backend)
+	}
+}
+
+// finishDimsMigration completes the dimensionality migration's data phase:
+// re-embed every memory at the new width, record the embedding model, and
+// clear the marker. On any failure the marker stays — the next startup (or a
+// re-run of `memini reembed --dims-changed`) sees it and resumes, rather than
+// serving a half-migrated store.
+func finishDimsMigration(
+	ctx context.Context, st store.Store, embedder embed.Embedder,
+	cfg *config.Config, plan dimsPlan, log *slog.Logger,
+) error {
+	rep, err := maintenance.Reembed(ctx, st, embedder, nil, 0, nil)
+	if err != nil {
+		return fmt.Errorf("dims migration re-embed: %w (the migration is recorded; re-run or restart "+
+			"with MEMINI_REEMBED_ON_DIMS_CHANGE=true to resume it)", err)
+	}
+	ems, ok := st.(store.EmbedModelStore)
+	if !ok {
+		return fmt.Errorf("dims migration re-embedded %d memories but the store does not record its embedding model", rep.Reembedded)
+	}
+	if err := ems.SetEmbedModel(ctx, cfg.EmbedModel); err != nil {
+		return fmt.Errorf("re-embedded %d memories but recording the model failed: %w", rep.Reembedded, err)
+	}
+	if err := clearDimsMarker(ctx, cfg); err != nil {
+		return fmt.Errorf("re-embedded %d memories but clearing the migration marker failed: %w", rep.Reembedded, err)
+	}
+	log.Info("embedding-dims migration complete",
+		"from", plan.Stored, "to", plan.Configured,
+		"memories", rep.Reembedded, "namespaces", rep.Namespaces, "model", cfg.EmbedModel)
+	return nil
 }
 
 // guardEmbedModel records the configured embedding model on a fresh store and,
