@@ -279,6 +279,12 @@ func migrate(ctx context.Context, conn *pgx.Conn, dims int) error {
 			return fmt.Errorf("postgres: migrate: %w\nstatement: %s", err, q)
 		}
 	}
+	// After every CREATE/ALTER has run: reject a pre-existing table whose
+	// vector columns were created at another width before anything can write
+	// opaque pgvector dimension errors (see verifyVecDims).
+	if err := verifyVecDims(ctx, conn, dims); err != nil {
+		return err
+	}
 	return nil
 }
 

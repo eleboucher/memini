@@ -304,7 +304,9 @@ func (s *Store) verifyChunkVecDims(ctx context.Context) error {
 	}
 	if got != s.dims {
 		return fmt.Errorf("sqlitevec: chunk vectors were created with %d dims but the store is configured for %d; "+
-			"set MEMINI_EMBED_DIMS=%d to match, or migrate to a new database", got, s.dims, got)
+			"set MEMINI_EMBED_DIMS=%d to match the existing data, run `memini reembed --dims-changed` "+
+			"to rebuild the vector index at the new width and re-embed every memory, or set "+
+			"MEMINI_REEMBED_ON_DIMS_CHANGE=true to do that automatically at startup", got, s.dims, got)
 	}
 	return nil
 }
