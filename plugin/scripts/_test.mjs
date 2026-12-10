@@ -4574,6 +4574,60 @@ test("extractLastTurn: returns the final user→assistant turn, skips noise", as
   assert.equal(t.assistantId, "a2");
 });
 
+test("extractLastTurn: a turn started by another agent session or the harness is not captured", async () => {
+  const { extractLastTurn } = await import("./_shared.mjs");
+  const human = (content) => JSON.stringify({ type: "user", origin: { kind: "human" }, message: { content } });
+  const reply = (id, text) => JSON.stringify({ type: "assistant", message: { id, content: [{ type: "text", text }] } });
+  const none = { userText: "", assistantText: "", assistantId: "" };
+  const openers = {
+    // As Claude Code records them: a peer message is a meta entry.
+    peer: JSON.stringify({
+      type: "user",
+      isMeta: true,
+      origin: { kind: "peer", from: "local_x" },
+      message: { content: 'Another Claude session sent a message:\n<cross-session-message from="local_x">status?</cross-session-message>' },
+    }),
+    task: JSON.stringify({
+      type: "user",
+      origin: { kind: "task-notification" },
+      message: { content: "<task-notification>\n<task-id>t1</task-id>\n</task-notification>" },
+    }),
+    // No origin field: recognised by the opening text.
+    ci: JSON.stringify({ type: "user", message: { content: "<ci-monitor-event>checks passed</ci-monitor-event>" } }),
+    system: JSON.stringify({ type: "user", message: { content: "[SYSTEM NOTIFICATION] build finished" } }),
+    blocks: JSON.stringify({ type: "user", message: { content: [{ type: "text", text: "<cross-session-message>x</cross-session-message>" }] } }),
+  };
+  for (const [name, opener] of Object.entries(openers)) {
+    const t = extractLastTurn([human("real question"), reply("a1", "real answer"), opener, reply("a2", "answer to it")].join("\n"));
+    assert.deepEqual(t, none, name);
+  }
+  // The user typing again starts a capturable turn.
+  const t = extractLastTurn([openers.peer, reply("a1", "to the peer"), human("next question"), reply("a2", "next answer")].join("\n"));
+  assert.deepEqual(t, { userText: "next question", assistantText: "next answer", assistantId: "a2" });
+  // Text that only mentions the tag is the user's own.
+  const own = extractLastTurn([human("why is <cross-session-message> skipped?"), reply("a1", "because")].join("\n"));
+  assert.equal(own.userText, "why is <cross-session-message> skipped?");
+});
+
+test("extractLastTurn: a peer message arriving mid-turn keeps the user's turn", async () => {
+  const { extractLastTurn } = await import("./_shared.mjs");
+  const human = (content) => JSON.stringify({ type: "user", origin: { kind: "human" }, message: { content } });
+  const peer = JSON.stringify({ type: "user", isMeta: true, origin: { kind: "peer" }, message: { content: "Another Claude session sent a message:\n<cross-session-message>fyi</cross-session-message>" } });
+  const reply = (id, text) => JSON.stringify({ type: "assistant", message: { id, content: [{ type: "text", text }] } });
+  const tool = JSON.stringify({ type: "assistant", message: { id: "t", content: [{ type: "tool_use", id: "u1", name: "Bash", input: {} }] } });
+  const end = JSON.stringify({ type: "system", subtype: "stop_hook_summary" });
+  // The user's turn: a peer message lands while the agent works; the reply is still the user's.
+  const mid = extractLastTurn([human("q0"), reply("a0", "r0"), end, human("q1"), tool, peer, reply("a1", "r1")].join("\n"));
+  assert.deepEqual(mid, { userText: "q1", assistantText: "r1", assistantId: "a1" });
+  // A peer message that opens the turn still drops it.
+  const opened = extractLastTurn([human("q0"), reply("a0", "r0"), end, peer, reply("a1", "to the peer")].join("\n"));
+  assert.deepEqual(opened, { userText: "", assistantText: "", assistantId: "" });
+  // A compaction summary is not the user's text.
+  const summary = JSON.stringify({ type: "user", isCompactSummary: true, message: { content: "This session is being continued from a previous conversation..." } });
+  const compacted = extractLastTurn([peer, reply("a0", "to the peer"), end, summary, reply("a1", "after compaction")].join("\n"));
+  assert.equal(compacted.userText, "");
+});
+
 test("stop.mjs: captures the last turn as episodic by default, dedupes, opts out", async () => {
   const cache = freshCache();
   const tp = join(cache, "turn.jsonl");
