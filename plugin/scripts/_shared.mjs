@@ -1465,12 +1465,36 @@ export function isRealUserMessage(content) {
   return !/^\s*(<(local-command|command-|memini-|system-reminder|task-notification)|\[SYSTEM NOTIFICATION)/.test(content);
 }
 
+// Text a transcript entry opens with when the harness or another agent session
+// wrote it in the user's place: a peer session's message (Claude Code wraps it
+// in <cross-session-message> after a one-line preface), a background-task
+// event, or a CI event from the desktop app.
+const NON_USER_OPENER =
+  /^\s*(<(cross-session-message|task-notification|ci-monitor-event)|\[SYSTEM NOTIFICATION|Another Claude session sent a message:)/;
+
+/**
+ * Report whether a transcript entry starts a turn the user did not type.
+ * Claude Code marks who wrote a user entry in `origin.kind` ("human", "peer",
+ * "task-notification"); entries without that field are recognised by their
+ * opening text. The agent's reply to such an entry answers the peer or the
+ * harness, so the turn extractor drops that turn instead of pairing the reply
+ * with the user's last real message.
+ */
+export function startsNonUserTurn(entry) {
+  if (entry?.type !== "user") return false;
+  const kind = entry.origin?.kind;
+  if (typeof kind === "string") return kind !== "human";
+  return NON_USER_OPENER.test(userMessageText(entry.message?.content));
+}
+
 /**
  * Extract the latest complete user→assistant turn from a Claude Code transcript
  * (JSONL string). Returns { userText, assistantText, assistantId } — the last
  * real user message (strings or text blocks; tool_result arrays and slash/local
  * command noise are skipped) and the final assistant prose, plus the assistant
- * message id for dedup. Fields are "" when absent. Never throws.
+ * message id for dedup. A turn started by another agent session or the harness
+ * (startsNonUserTurn) yields nothing until the user types again. Fields are ""
+ * when absent. Never throws.
  *
  * Mirrors the opencode plugin's extractLastTurn so Claude gets the same
  * episodic per-turn capture.
@@ -1479,16 +1503,44 @@ export function extractLastTurn(transcript) {
   let userText = "";
   let assistantText = "";
   let assistantId = "";
+  // False from a non-user opener until the user types again.
+  let userTurn = true;
+  // A Stop hook's summary entry ends each turn. A peer message or task event
+  // that arrives while a turn is running doesn't start a turn; one that opens
+  // a turn does. Without summaries, every such entry is treated as an opener.
+  let atTurnStart = true;
+  let sawTurnEnd = false;
   if (typeof transcript !== "string" || !transcript) return { userText, assistantText, assistantId };
   for (const line of transcript.split("\n")) {
     if (!line.trim()) continue;
     const r = parseJSON(line);
-    if (!r || r.isSidechain || r.isMeta) continue;
+    if (!r || r.isSidechain) continue;
+    if (r.type === "system" && r.subtype === "stop_hook_summary") {
+      atTurnStart = true;
+      sawTurnEnd = true;
+      continue;
+    }
+    // Checked before the isMeta skip: Claude Code records a peer session's
+    // message as a meta entry, but the agent's reply to it is ordinary prose.
+    if (startsNonUserTurn(r)) {
+      if (atTurnStart || !sawTurnEnd) {
+        userText = "";
+        assistantText = "";
+        assistantId = "";
+        userTurn = false;
+      }
+      atTurnStart = false;
+      continue;
+    }
+    // A compaction summary is written in the user's place too; it is not a turn.
+    if (r.isMeta || r.isCompactSummary) continue;
     if (r.type === "user") {
       const c = r.message?.content;
       if (!isRealUserMessage(c)) continue;
       userText = userMessageText(c).trim();
-    } else if (r.type === "assistant") {
+      userTurn = true;
+      atTurnStart = false;
+    } else if (r.type === "assistant" && userTurn) {
       const c = r.message?.content;
       let text = "";
       if (typeof c === "string") {
