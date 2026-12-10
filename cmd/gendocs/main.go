@@ -81,8 +81,10 @@ var groups = []group{
 		Title: "Embeddings",
 		Intro: "An OpenAI-compatible `/embeddings` endpoint, which you deploy. This is the one thing memini needs from " +
 			"you: without it, recall falls back to keyword-only search.\n\n`MEMINI_EMBED_DIMS` must match the model " +
-			"you point at. A mismatch is the single most common setup failure, and it corrupts the store rather than " +
-			"erroring cleanly.",
+			"you point at. A mismatch is the single most common setup failure: the store records the width its " +
+			"vectors were built with and refuses to open on a mismatch. Changing the width is a migration that " +
+			"rebuilds the vector index and re-embeds every memory (`memini reembed --dims-changed`, or " +
+			"`MEMINI_REEMBED_ON_DIMS_CHANGE` at startup).",
 		Vars: []string{
 			"MEMINI_EMBED_BASE_URL",
 			"MEMINI_EMBED_API_KEY",
@@ -102,6 +104,7 @@ var groups = []group{
 			"MEMINI_CHUNK_MAX_PER_MEMORY",
 			"MEMINI_CHUNK_SCORE_WEIGHT",
 			"MEMINI_REEMBED_ON_MODEL_CHANGE",
+			"MEMINI_REEMBED_ON_DIMS_CHANGE",
 		},
 	},
 	{

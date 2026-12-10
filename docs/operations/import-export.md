@@ -101,7 +101,8 @@ your undo handle, see [`memini forget`](#memini-forget).
 
 Writes memini's portable JSON. It round-trips: `memini export` then
 `memini import` into a fresh store is the supported backup and migration path
-(and the only way to change embedding dimensionality, see below).
+(and one way to move a store to a different embedding width — the in-place
+dimensionality migration is documented below).
 
 ```sh
 memini export --all-namespaces -o backup.json
@@ -170,11 +171,32 @@ resolve it). The store's recorded model is updated **only after every vector has
 been rewritten**, so an interrupted run leaves the guard pointing at the old
 model and you can simply re-run.
 
-### Dimensionality cannot be migrated in place
+### Dimensionality changes are a migration
 
-`reembed` keeps the store's width: the store is fixed at whatever
-`MEMINI_EMBED_DIMS` it was created with. Changing dimensions (say 1536 to 1024)
-needs a fresh store:
+`reembed` keeps the store's width unless you tell it the width changed. Changing
+dimensions (say 1536 to 1024) is a migration, not a rename: pass
+`--dims-changed` (or set `MEMINI_REEMBED_ON_DIMS_CHANGE=true`) and the command
+rebuilds the vector index at the new width — dropping every stored vector,
+which are not comparable across widths — then re-embeds every memory:
+
+```sh
+MEMINI_EMBED_DIMS=1024 memini reembed --dims-changed        # dry-run report
+MEMINI_EMBED_DIMS=1024 memini reembed --dims-changed --yes  # apply
+```
+
+The migration is resumable: the schema rebuild records an in-progress marker,
+so an interrupted run is finished by the next `--yes` run (or by a server start
+with `MEMINI_REEMBED_ON_DIMS_CHANGE=true`) instead of leaving the store
+half-migrated. A migration covers every namespace — `--namespace` cannot limit
+it, because the vector index is store-wide.
+
+After the migration, recall over document vectors works immediately; chunk
+vectors for long memories (`MEMINI_CHUNK_EMBED`) are rebuilt by the server's
+chunk-backfill worker on `MEMINI_BACKFILL_INTERVAL` rather than during the
+migration.
+
+The export/import path remains for moving a store between machines or
+backends:
 
 ```sh
 memini export --all-namespaces -o all.json

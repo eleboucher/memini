@@ -51,13 +51,9 @@ func Open(ctx context.Context, path string, dims int) (*Store, error) {
 	if dims <= 0 {
 		return nil, fmt.Errorf("sqlitevec: dims must be positive, got %d", dims)
 	}
-	// _txlock=immediate makes BeginTx take the write lock up front. The store's
-	// transactions are all writers; a deferred tx that upgraded to a write under
-	// concurrency would get SQLITE_BUSY immediately (busy_timeout does not apply
-	// to lock upgrades in WAL mode) and fail instead of waiting.
-	dsn := fmt.Sprintf("file:%s?_txlock=immediate"+
-		"&_pragma=busy_timeout(10000)&_pragma=journal_mode(wal)&_pragma=foreign_keys(on)", path)
-	db, err := sql.Open("sqlite3", dsn)
+	// openDSN (dims_migrate.go) carries the _txlock=immediate and pragma setup
+	// every writer of this database shares.
+	db, err := sql.Open("sqlite3", openDSN(path))
 	if err != nil {
 		return nil, fmt.Errorf("sqlitevec: open: %w", err)
 	}
@@ -381,7 +377,9 @@ func (s *Store) verifyVecDims(ctx context.Context) error {
 	}
 	if got != s.dims {
 		return fmt.Errorf("sqlitevec: store was created with %d embedding dims but is configured for %d; "+
-			"set MEMINI_EMBED_DIMS=%d to match the existing data, or migrate to a new database", got, s.dims, got)
+			"set MEMINI_EMBED_DIMS=%d to match the existing data, run `memini reembed --dims-changed` "+
+			"to rebuild the vector index at the new width and re-embed every memory, or set "+
+			"MEMINI_REEMBED_ON_DIMS_CHANGE=true to do that automatically at startup", got, s.dims, got)
 	}
 	// Chunk vectors are the same space and must be the same width; a mismatch
 	// there would return garbage from chunk recall just as silently.

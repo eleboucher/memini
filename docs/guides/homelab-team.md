@@ -26,11 +26,14 @@ export MEMINI_METRICS_ADDR=:9090
 
 memini refuses to start with `MEMINI_BACKEND=postgres` and no DSN, so that pair
 is hard to get half-right. The dimensionality is not: `MEMINI_EMBED_DIMS` must
-equal what the model at `MEMINI_EMBED_BASE_URL` actually serves, and a mismatch
-corrupts the store instead of erroring (see
+equal what the model at `MEMINI_EMBED_BASE_URL` actually serves. A mismatch
+fails loudly rather than corrupting the store — memini refuses to open a store
+whose vectors were built at another width, and vectors the endpoint serves at a
+different width are rejected on write and search (see
 [`MEMINI_EMBED_DIMS`](../reference/configuration.md#memini_embed_dims)). It is
-worth double-checking before the first write, because a fix afterwards means a
-fresh store.
+worth double-checking before the first write, because a fix afterwards is a
+dims migration that drops and re-embeds every stored vector
+(`memini reembed --dims-changed`).
 
 [`compose.yaml`](../../compose.yaml) in the repo root brings the whole stack up
 locally: `vchord-postgres`, a CPU `text-embeddings-inference` server, and memini

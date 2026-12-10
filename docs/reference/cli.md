@@ -294,7 +294,7 @@ memini namespace split [flags]
 
 ## `memini reembed`
 
-Recompute and rewrite the vector for every stored memory using the model named by MEMINI_EMBED_MODEL, so the store can switch embedding models without being rebuilt from an export. Dimensionality cannot change here (the store is fixed at its original width); to change dims, create a new store and re-import. On success the store's recorded embedding model is updated so the startup guard accepts the new model.
+Recompute and rewrite the vector for every stored memory using the model named by MEMINI_EMBED_MODEL, so the store can switch embedding models without being rebuilt from an export. A change of embedding dimensionality (MEMINI_EMBED_DIMS) is a migration, not a rename: pass --dims-changed (or set MEMINI_REEMBED_ON_DIMS_CHANGE=true) and the command rebuilds the vector index at the new width — dropping every stored vector, which are not comparable across widths — then re-embeds every memory. On success the store's recorded embedding model is updated so the startup guard accepts the new model.
 
 ```
 memini reembed [flags]
@@ -303,6 +303,7 @@ memini reembed [flags]
 | Flag | Default | Does |
 | --- | --- | --- |
 | `--batch` | `0` | memories embedded per request (0 = default) |
+| `--dims-changed` |  | the configured MEMINI_EMBED_DIMS differs from the store's width: rebuild the vector index at the new width (dropping every stored vector) and re-embed every memory; MEMINI_REEMBED_ON_DIMS_CHANGE=true has the same effect |
 | `--namespace` |  | limit to a single namespace (default: every namespace) |
 | `--yes` |  | apply the re-embedding (default is a dry-run report) |
 

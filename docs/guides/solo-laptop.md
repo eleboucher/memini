@@ -28,12 +28,13 @@ Three things about that block deserve more than a glance.
 
 **`MEMINI_EMBED_DIMS` must match the model, exactly.** The default (`1536`) suits
 `text-embedding-3-small`. If you point at a 768- or 1024-dimension model and
-leave the default in place, memini does not fail: it writes vectors that mean
-nothing into a store shaped for a different model, and recall silently gets
-worse. There is no error to catch, and unlike the model name, dimensionality
-cannot be migrated in place afterwards (see
-[`MEMINI_EMBED_DIMS`](../reference/configuration.md#memini_embed_dims)). Check the
-model card, set the number, and only then start writing memories.
+leave the default in place, memini fails loudly instead of writing vectors that
+mean nothing: a store whose vectors were built at another width refuses to
+open, and vectors the endpoint serves at the wrong width are rejected on write.
+The hazard that remains is a store already written at a width you have since
+changed — fixing that is a migration that drops and re-embeds every stored
+vector (see [`MEMINI_EMBED_DIMS`](../reference/configuration.md#memini_embed_dims)).
+Check the model card, set the number, and only then start writing memories.
 
 **`MEMINI_SQLITE_PATH` defaults to `memini.db` relative to the working
 directory.** For a long-lived laptop install that is a trap: launch memini from a
@@ -172,6 +173,8 @@ Or set
 to have the server do it at startup. That call blocks boot and hits the
 embeddings endpoint once per memory, which is why it is opt-in.
 
-Dimensionality is the exception: `memini reembed` cannot change it. A different
-`MEMINI_EMBED_DIMS` needs a fresh store (`memini export`, then `memini import`).
-Which is the second reason to get it right the first time.
+Dimensionality is heavier: a different `MEMINI_EMBED_DIMS` is a migration, not
+a rename. `memini reembed --dims-changed` rebuilds the vector index at the new
+width — dropping every stored vector, which are not comparable across widths —
+and re-embeds every memory; `MEMINI_REEMBED_ON_DIMS_CHANGE=true` does it at
+startup. Which is the second reason to get it right the first time.

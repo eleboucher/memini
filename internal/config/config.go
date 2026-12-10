@@ -155,9 +155,14 @@ type Config struct {
 	// EmbedDims is the dimensionality of the embedding model, and it must match
 	// the model EmbedBaseURL actually serves. This is the most common setup
 	// mistake: the default suits text-embedding-3-small, so pointing at a 768 or
-	// 1024 dimension model without changing this corrupts the store rather than
-	// failing cleanly. Unlike the model name, dimensionality cannot be migrated
-	// in place; changing it needs a fresh store (export, then import).
+	// 1024 dimension model without changing this fails loudly rather than
+	// corrupting anything — the store records the width its vectors were built
+	// with and refuses to open on a mismatch, and vectors the endpoint serves at
+	// a width other than configured are rejected on every write and search
+	// ("embedding has %d dims, store expects %d"). Changing the width is a
+	// migration, not a rename — every stored vector is dropped and recomputed.
+	// Use the `memini reembed --dims-changed` command to run it explicitly, or
+	// ReembedOnDimsChange to do it automatically at startup.
 	EmbedDims int `env:"MEMINI_EMBED_DIMS" envDefault:"1536"`
 	// EmbedQueryPrefix is prepended to recall queries before embedding, for
 	// instruction-tuned asymmetric embedders (e.g. Qwen3-Embedding, bge).
@@ -264,8 +269,20 @@ type Config struct {
 	// produced with, instead of refusing to start. Off by default: re-embedding
 	// hits the embeddings endpoint once per memory and blocks startup, so it
 	// must be opted into (the `memini reembed` command is the explicit
-	// alternative). Dimensionality still cannot change this way.
+	// alternative). Dimensionality changes are a separate, heavier migration;
+	// see ReembedOnDimsChange.
 	ReembedOnModelChange bool `env:"MEMINI_REEMBED_ON_MODEL_CHANGE" envDefault:"false"`
+	// ReembedOnDimsChange makes the server run the full dimensionality migration
+	// at startup when MEMINI_EMBED_DIMS differs from the width the stored
+	// vectors were built with, instead of refusing to start: the vector index
+	// is rebuilt at the new width (every stored vector is dropped — old-width
+	// vectors are not comparable), every memory is re-embedded through the
+	// embeddings endpoint, and the recorded embedding model is updated. An
+	// interrupted run resumes at the next startup. Off by default, like
+	// ReembedOnModelChange: the migration blocks startup and costs one
+	// embeddings call per memory, so it must be opted into (the explicit
+	// alternative is `memini reembed --dims-changed`).
+	ReembedOnDimsChange bool `env:"MEMINI_REEMBED_ON_DIMS_CHANGE" envDefault:"false"`
 
 	// WriteDedupScore is the fused vector similarity (0..1) at or above which a
 	// fresh write is treated as a near-duplicate of its nearest same-tier memory,

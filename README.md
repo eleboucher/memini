@@ -55,7 +55,7 @@ mise run run
 curl -s localhost:8080/healthz
 ```
 
-`MEMINI_EMBED_DIMS` has to match the model you point at. That is the most common setup mistake, and it corrupts the store rather than failing cleanly.
+`MEMINI_EMBED_DIMS` has to match the model you point at. That is the most common setup mistake, but it fails loudly rather than corrupting the store: memini refuses to open a store whose vectors were built at another width, and vectors the endpoint serves at the wrong width are rejected on write and search.
 
 For the full walk-through, including wiring it into an agent, see [Solo laptop](docs/guides/solo-laptop.md). For Docker, Compose and Kubernetes, see [Deployment](docs/operations/deployment.md).
 

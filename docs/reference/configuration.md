@@ -57,6 +57,7 @@ server deployment. Treat the rest as tuning you reach for when you have a reason
 | [`MEMINI_CHUNK_MAX_PER_MEMORY`](#memini_chunk_max_per_memory) | `64` | [Embeddings](#embeddings) |
 | [`MEMINI_CHUNK_SCORE_WEIGHT`](#memini_chunk_score_weight) | `1.0` | [Embeddings](#embeddings) |
 | [`MEMINI_REEMBED_ON_MODEL_CHANGE`](#memini_reembed_on_model_change) | `false` | [Embeddings](#embeddings) |
+| [`MEMINI_REEMBED_ON_DIMS_CHANGE`](#memini_reembed_on_dims_change) | `false` | [Embeddings](#embeddings) |
 | [`MEMINI_LLM_BASE_URL`](#memini_llm_base_url) | none | [LLM (optional)](#llm-optional) |
 | [`MEMINI_LLM_API_KEY`](#memini_llm_api_key) | none | [LLM (optional)](#llm-optional) |
 | [`MEMINI_LLM_MODEL`](#memini_llm_model) | `gpt-4o-mini` | [LLM (optional)](#llm-optional) |
@@ -211,7 +212,7 @@ string, default none. Set by `Config.PostgresDSN`.
 
 An OpenAI-compatible `/embeddings` endpoint, which you deploy. This is the one thing memini needs from you: without it, recall falls back to keyword-only search.
 
-`MEMINI_EMBED_DIMS` must match the model you point at. A mismatch is the single most common setup failure, and it corrupts the store rather than erroring cleanly.
+`MEMINI_EMBED_DIMS` must match the model you point at. A mismatch is the single most common setup failure: the store records the width its vectors were built with and refuses to open on a mismatch. Changing the width is a migration that rebuilds the vector index and re-embeds every memory (`memini reembed --dims-changed`, or `MEMINI_REEMBED_ON_DIMS_CHANGE` at startup).
 
 ### `MEMINI_EMBED_BASE_URL`
 
@@ -241,7 +242,7 @@ string, default none. Set by `Config.EmbedModelAliases`.
 
 int, default `1536`. Set by `Config.EmbedDims`.
 
-`MEMINI_EMBED_DIMS` is the dimensionality of the embedding model, and it must match the model `MEMINI_EMBED_BASE_URL` actually serves. This is the most common setup mistake: the default suits text-embedding-3-small, so pointing at a 768 or 1024 dimension model without changing this corrupts the store rather than failing cleanly. Unlike the model name, dimensionality cannot be migrated in place; changing it needs a fresh store (export, then import).
+`MEMINI_EMBED_DIMS` is the dimensionality of the embedding model, and it must match the model `MEMINI_EMBED_BASE_URL` actually serves. This is the most common setup mistake: the default suits text-embedding-3-small, so pointing at a 768 or 1024 dimension model without changing this fails loudly rather than corrupting anything — the store records the width its vectors were built with and refuses to open on a mismatch, and vectors the endpoint serves at a width other than configured are rejected on every write and search ("embedding has %d dims, store expects %d"). Changing the width is a migration, not a rename — every stored vector is dropped and recomputed. Use the `memini reembed --dims-changed` command to run it explicitly, or `MEMINI_REEMBED_ON_DIMS_CHANGE` to do it automatically at startup.
 
 ### `MEMINI_EMBED_QUERY_PREFIX`
 
@@ -331,7 +332,13 @@ It exists because max-pooling has a length bias: a maximum over more samples is 
 
 bool, default `false`. Set by `Config.ReembedOnModelChange`.
 
-`MEMINI_REEMBED_ON_MODEL_CHANGE` makes the server re-embed every stored memory at startup when MEMINI_EMBED_MODEL differs from the model the vectors were produced with, instead of refusing to start. Off by default: re-embedding hits the embeddings endpoint once per memory and blocks startup, so it must be opted into (the `memini reembed` command is the explicit alternative). Dimensionality still cannot change this way.
+`MEMINI_REEMBED_ON_MODEL_CHANGE` makes the server re-embed every stored memory at startup when MEMINI_EMBED_MODEL differs from the model the vectors were produced with, instead of refusing to start. Off by default: re-embedding hits the embeddings endpoint once per memory and blocks startup, so it must be opted into (the `memini reembed` command is the explicit alternative). Dimensionality changes are a separate, heavier migration; see `MEMINI_REEMBED_ON_DIMS_CHANGE`.
+
+### `MEMINI_REEMBED_ON_DIMS_CHANGE`
+
+bool, default `false`. Set by `Config.ReembedOnDimsChange`.
+
+`MEMINI_REEMBED_ON_DIMS_CHANGE` makes the server run the full dimensionality migration at startup when MEMINI_EMBED_DIMS differs from the width the stored vectors were built with, instead of refusing to start: the vector index is rebuilt at the new width (every stored vector is dropped — old-width vectors are not comparable), every memory is re-embedded through the embeddings endpoint, and the recorded embedding model is updated. An interrupted run resumes at the next startup. Off by default, like `MEMINI_REEMBED_ON_MODEL_CHANGE`: the migration blocks startup and costs one embeddings call per memory, so it must be opted into (the explicit alternative is `memini reembed --dims-changed`).
 
 ## LLM (optional)
 
