@@ -1,0 +1,86 @@
+---
+name: Container Image
+
+# Builds and pushes a multi-platform container image from the feature branch
+# so the embedding-dims auto-migration can be verified as a real, runnable
+# artifact — not just code that compiles. workflow_dispatch allows re-running
+# without a new commit.
+on:
+  push:
+    branches:
+      - feat/embed-dims-migration
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      # The Dockerfile cross-compiles for TARGETARCH on BUILDPLATFORM and the
+      # distroless bases exist for both, so build both platforms from the
+      # amd64 runner — no QEMU needed.
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # Bake honest build metadata into the binary via the Dockerfile's
+      # VERSION/REVISION/DATE build args. REVISION is the full commit sha;
+      # the smoke test below asserts it appears in `memini version` output.
+      - name: Compute image metadata
+        run: |
+          echo "IMAGE_DATE=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_ENV"
+          echo "IMAGE_SHORT_SHA=${GITHUB_SHA::7}" >> "$GITHUB_ENV"
+
+      # A friendly tag tracks the feature branch for verification; the sha
+      # tag pins the exact commit for reproducibility. No GHA layer cache
+      # (cache-from/cache-to=gha): the Dockerfile's own --mount=type=cache
+      # directives suffice, and external cache adds failure modes to the
+      # multi-platform build.
+      - name: Build and push image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          platforms: linux/amd64,linux/arm64
+          tags: |
+            ghcr.io/${{ github.repository_owner }}/memini:embed-dims-migration
+            ghcr.io/${{ github.repository_owner }}/memini:sha-${{ env.IMAGE_SHORT_SHA }}
+          build-args: |
+            VERSION=dev-embed-dims-migration
+            REVISION=${{ github.sha }}
+            DATE=${{ env.IMAGE_DATE }}
+
+      # Pull the just-pushed image and run it: proves the manifest resolves,
+      # the binary executes, and the baked commit sha matches this build's
+      # commit. version.String() prints "VERSION (COMMIT, DATE)", with
+      # COMMIT injected from REVISION.
+      - name: Smoke-test pushed image
+        run: |
+          set -euo pipefail
+          IMAGE="ghcr.io/${{ github.repository_owner }}/memini:embed-dims-migration"
+          docker pull "${IMAGE}"
+          OUTPUT="$(docker run --rm "${IMAGE}" version)"
+          echo "memini version: ${OUTPUT}"
+          case "${OUTPUT}" in
+            *"${{ github.sha }}"*) ;;
+            *)
+              echo "::error::version output '${OUTPUT}' does not contain ${{ github.sha }}"
+              exit 1
+              ;;
+          esac
