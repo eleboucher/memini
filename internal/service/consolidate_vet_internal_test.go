@@ -12,6 +12,7 @@ import (
 	"github.com/eleboucher/memini/internal/embed"
 	"github.com/eleboucher/memini/internal/embed/embedtest"
 	"github.com/eleboucher/memini/internal/llm"
+	"github.com/eleboucher/memini/internal/maintenance"
 	"github.com/eleboucher/memini/internal/memory"
 	"github.com/eleboucher/memini/internal/store"
 )
@@ -278,5 +279,72 @@ func TestConsolidateRefusesUpdateOfTruncatedTarget(t *testing.T) {
 	}
 	if got.Content != full {
 		t.Errorf("truncated target was overwritten with %d bytes", len(got.Content))
+	}
+}
+
+// The async consolidation call already asks the model for an importance
+// score. Keeping it means the importance-backfill job has nothing left to
+// rate on these rows.
+func TestConsolidateOneKeepsImportanceOnNewAndSupersede(t *testing.T) {
+	for _, action := range []llm.Action{llm.ActionNew, llm.ActionSupersede} {
+		t.Run(string(action), func(t *testing.T) {
+			fc := &recordingConsolidator{}
+			svc, st := newAsyncSvc(t, fc, 0.5, nil)
+			e := embedtest.New(testDims)
+			a := put(t, st, e, "a", "the sky is green")
+			b := put(t, st, e, "b", "the sky is blue")
+			b.Importance = memory.SeedImportance(b.Tier)
+			if err := st.Upsert(context.Background(), b); err != nil {
+				t.Fatalf("upsert: %v", err)
+			}
+			fc.dec = llm.Decision{Action: action, Importance: new(0.8)}
+			if action == llm.ActionSupersede {
+				fc.dec.Target = a.ID
+			}
+
+			svc.consolidateOne(context.Background(), consolidateJob{namespace: "ns", id: b.ID})
+
+			got, err := st.Get(context.Background(), "ns", b.ID)
+			if err != nil {
+				t.Fatalf("get b: %v", err)
+			}
+			if got.AssessedImportance == nil || *got.AssessedImportance != 0.8 {
+				t.Fatalf("assessed importance = %v, want 0.8", got.AssessedImportance)
+			}
+			if !got.UpdatedAt.Equal(b.UpdatedAt) {
+				t.Errorf("stamping an assessment bumped updated_at: %v -> %v", b.UpdatedAt, got.UpdatedAt)
+			}
+			owed, err := maintenance.AssessImportancePreview(context.Background(), st,
+				maintenance.AssessOptions{}, b.CreatedAt.Add(2*time.Hour))
+			if err != nil {
+				t.Fatalf("assess preview: %v", err)
+			}
+			if owed != 0 {
+				t.Errorf("the importance backfill would still rate %d rows", owed)
+			}
+		})
+	}
+}
+
+// A row whose importance the caller chose is not the model's to rate.
+func TestConsolidateOneLeavesCallerImportanceAlone(t *testing.T) {
+	fc := &recordingConsolidator{dec: llm.Decision{Action: llm.ActionNew, Importance: new(0.8)}}
+	svc, st := newAsyncSvc(t, fc, 0.5, nil)
+	e := embedtest.New(testDims)
+	put(t, st, e, "a", "the sky is green")
+	b := put(t, st, e, "b", "the sky is blue")
+	b.Importance = 0.33
+	if err := st.Upsert(context.Background(), b); err != nil {
+		t.Fatalf("upsert: %v", err)
+	}
+
+	svc.consolidateOne(context.Background(), consolidateJob{namespace: "ns", id: b.ID})
+
+	got, err := st.Get(context.Background(), "ns", b.ID)
+	if err != nil {
+		t.Fatalf("get b: %v", err)
+	}
+	if got.AssessedImportance != nil {
+		t.Errorf("assessment %v stamped over a caller-chosen importance", *got.AssessedImportance)
 	}
 }

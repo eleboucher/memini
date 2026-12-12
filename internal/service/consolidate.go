@@ -518,6 +518,22 @@ func (s *Service) consolidateOne(ctx context.Context, job consolidateJob) {
 				slog.WarnContext(ctx, "consolidate: link stored memory", "id", m.ID, "err", err)
 			}
 		}
+		s.keepAssessedImportance(ctx, m, dec)
+	}
+}
+
+// keepAssessedImportance persists the consolidator's importance rating onto the
+// already-stored memory m, so the importance-backfill job does not pay for a
+// second LLM call to rate the same row. It stamps only a row that job would
+// itself select: still unassessed and still at its tier seed (see assessable).
+// Best-effort: on failure the row stays unassessed and the job rates it later.
+func (s *Service) keepAssessedImportance(ctx context.Context, m *memory.Memory, dec llm.Decision) {
+	if dec.Importance == nil || m.AssessedImportance != nil || !assessable(m) {
+		return
+	}
+	v := clampAssessedImportance(*dec.Importance)
+	if err := s.store.SetAssessedImportance(ctx, m.Namespace, m.ID, v, s.now()); err != nil && !errors.Is(err, store.ErrNotFound) {
+		slog.WarnContext(ctx, "consolidate: stamp assessed importance", "id", m.ID, "err", err)
 	}
 }
 
@@ -590,5 +606,6 @@ func (s *Service) asyncSupersede(ctx context.Context, m *memory.Memory, dec llm.
 		s.metrics.ConsolidateResult("error")
 		return
 	}
+	s.keepAssessedImportance(ctx, m, dec)
 	s.metrics.ConsolidateResult("supersede")
 }

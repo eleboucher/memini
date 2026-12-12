@@ -20,6 +20,9 @@ const (
 	defaultAssessBatch     = 20
 	defaultAssessMaxPerRun = 200
 	defaultAssessMinAge    = time.Hour
+	// maxFailedAssessBatches is how many batches may fail in a row before a
+	// pass concludes the provider is down and defers the rest.
+	maxFailedAssessBatches = 3
 )
 
 // Assessed-importance clamp bounds, kept in step with service's
@@ -71,15 +74,18 @@ type assessCandidate struct {
 // oldest-first and capped at MaxPerRun, so a large backlog drains predictably
 // over successive passes.
 //
-// The pass is deliberately forgiving of a flaky LLM. If the very first batch
-// fails the whole pass is abandoned with a single warning — the provider is
-// most likely down, and hammering it with the remaining batches would only
-// multiply the noise. A later batch failing is logged and skipped, keeping the
-// scores already written. Either way the unassessed rows stay NULL and are
-// picked up again next pass, as does any row the model explicitly declined to
-// rate. Because "LLM is unavailable right now" is the expected state rather
-// than a fault, that abandoned pass reports (0, nil): the warning is the
-// report, and returning an error would make callers log it twice.
+// The pass is deliberately forgiving of a flaky LLM. A failed batch is logged
+// and skipped, keeping the scores already written and moving on to the next
+// batch: candidates are taken oldest-first, so a batch the model cannot answer
+// would otherwise sit at the front of every pass and keep every newer row
+// unassessed. Only maxFailedAssessBatches failures in a row end the pass early
+// — by then the provider is most likely down, and hammering it with the
+// remaining batches would only multiply the noise. Either way the unassessed
+// rows stay NULL and are picked up again next pass, as does any row the model
+// explicitly declined to rate. Because "LLM is unavailable right now" is the
+// expected state rather than a fault, a pass cut short reports a nil error:
+// the warning is the report, and returning an error would make callers log it
+// twice.
 func AssessImportanceBackfill(
 	ctx context.Context, st store.Store, a llm.ImportanceAssessor, opts AssessOptions, now time.Time,
 ) (int, error) {
@@ -105,7 +111,7 @@ func AssessImportanceBackfill(
 		return 0, err
 	}
 
-	total := 0
+	total, failed := 0, 0
 	for start := 0; start < len(cands); start += opts.Batch {
 		if err := ctx.Err(); err != nil {
 			return total, err
@@ -122,14 +128,16 @@ func AssessImportanceBackfill(
 			err = fmt.Errorf("assessor returned %d scores for %d memories", len(scores), len(batch))
 		}
 		if err != nil {
-			if start == 0 {
+			failed++
+			if failed >= maxFailedAssessBatches {
 				log.WarnContext(ctx, "importance assessment: LLM unavailable, deferring", "error", err)
-				return 0, nil
+				return total, nil
 			}
 			log.WarnContext(ctx, "importance assessment batch failed, skipping",
 				"error", err, "batch_size", len(batch))
 			continue
 		}
+		failed = 0
 		n, err := persistAssessments(ctx, st, batch, scores, now)
 		total += n
 		if err != nil {

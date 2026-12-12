@@ -228,11 +228,12 @@ func TestAssessBackfillBudget(t *testing.T) {
 	}
 }
 
-// TestAssessBackfillFirstBatchFailureAborts pins the "provider is down" path:
-// the pass gives up after the first failure rather than hammering the LLM with
-// every remaining batch, writes nothing, and reports no error — deferring until
-// the next tick is the expected outcome, not a fault.
-func TestAssessBackfillFirstBatchFailureAborts(t *testing.T) {
+// TestAssessBackfillFailedFirstBatchDoesNotStallLaterRows pins that one bad
+// batch is skipped, not fatal to the pass. Candidates are taken oldest-first,
+// so a batch the model cannot answer (a wrong-length reply, say) sits at the
+// front of every pass; abandoning the pass there would keep every newer row
+// unassessed for good.
+func TestAssessBackfillFailedFirstBatchDoesNotStallLaterRows(t *testing.T) {
 	st := openAssessStore(t)
 	now := time.Now().UTC()
 	seed := memory.SeedImportance(memory.TierSemantic)
@@ -241,7 +242,39 @@ func TestAssessBackfillFirstBatchFailureAborts(t *testing.T) {
 			tier: memory.TierSemantic, importance: seed, createdAt: now.Add(-time.Duration(100-i) * time.Hour)})
 	}
 
-	fake := &fakeAssessor{results: []assessResult{{err: errors.New("connection refused")}}}
+	fake := &fakeAssessor{results: []assessResult{
+		{err: errors.New("assessor returned 3 scores for 2 memories")},
+		{scores: []*float64{new(0.5), new(0.6)}},
+	}}
+	n, err := maintenance.AssessImportanceBackfill(t.Context(), st, fake,
+		quietOpts(maintenance.AssessOptions{Batch: 2}), now)
+	if err != nil {
+		t.Fatalf("backfill: %v", err)
+	}
+	if n != 2 {
+		t.Fatalf("assessed %d rows, want the 2 behind the failed batch", n)
+	}
+	wantUnassessed(t, st, "m0")
+	wantUnassessed(t, st, "m1")
+	wantAssessed(t, st, "m2", 0.5)
+	wantAssessed(t, st, "m3", 0.6)
+}
+
+// TestAssessBackfillStopsAfterRepeatedFailures pins the "provider is down"
+// path: after a few failed batches in a row the pass gives up rather than
+// hammering the LLM with every remaining batch, and reports no error —
+// deferring until the next tick is the expected outcome, not a fault.
+func TestAssessBackfillStopsAfterRepeatedFailures(t *testing.T) {
+	st := openAssessStore(t)
+	now := time.Now().UTC()
+	seed := memory.SeedImportance(memory.TierSemantic)
+	for i := range 10 {
+		putAssessRow(t, st, assessSeed{id: "m" + string(rune('0'+i)), namespace: assessTestNS,
+			tier: memory.TierSemantic, importance: seed, createdAt: now.Add(-time.Duration(100-i) * time.Hour)})
+	}
+
+	down := assessResult{err: errors.New("connection refused")}
+	fake := &fakeAssessor{results: []assessResult{down, down, down, down, down}}
 	n, err := maintenance.AssessImportanceBackfill(t.Context(), st, fake,
 		quietOpts(maintenance.AssessOptions{Batch: 2}), now)
 	if err != nil {
@@ -250,10 +283,10 @@ func TestAssessBackfillFirstBatchFailureAborts(t *testing.T) {
 	if n != 0 {
 		t.Fatalf("assessed %d rows, want 0", n)
 	}
-	if len(fake.calls) != 1 {
-		t.Errorf("assessor called %d times, want 1 (pass aborts after the first failure)", len(fake.calls))
+	if len(fake.calls) != 3 {
+		t.Errorf("assessor called %d times, want 3 (pass stops after three failures in a row)", len(fake.calls))
 	}
-	for i := range 4 {
+	for i := range 10 {
 		wantUnassessed(t, st, "m"+string(rune('0'+i)))
 	}
 }

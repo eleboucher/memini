@@ -292,6 +292,12 @@ When the distiller call failed (a timeout, a provider error, a reply cut off at 
 
 Each capture's text is cut to 8000 characters in the distill prompt, and a reply that hit the model's max-tokens limit is reported as `response truncated at the max-tokens limit` rather than as a JSON decode error. If you see that message, raise the LLM max-tokens setting.
 
+### Fewer importance-assessment calls, and one bad batch no longer blocks the rest
+
+Async consolidation already asked the model for an importance score but kept it only when it merged two memories. It now keeps the score for memories it stores as new or as a replacement too, so the importance-assessment job (`MEMINI_ASSESS_INTERVAL`) has fewer rows left to rate and makes fewer LLM calls. Rows whose importance the writer chose are still never rated.
+
+The assessment job itself used to abandon the whole pass when its first batch failed. Because it works oldest-first, a batch the model could not answer was retried first on every pass and nothing behind it was ever rated. A failed batch is now skipped and the pass continues; it stops early only after three failed batches in a row, which is taken to mean the provider is down. The interval and batch sizes are unchanged.
+
 ## The admin UI now requires signing in
 
 Before this release, when `MEMINI_API_KEY` was set the server **injected** that key into the UI shell (a `<meta name="memini-token">` tag) so the same-origin browser authenticated with no interaction. That injection is **removed**. The served shell is now credential-free (it never contains `MEMINI_API_KEY`), and the UI is a real login: you paste an API key once per browser, it is verified against `GET /v1/self`, and it persists in that browser's `localStorage`.
