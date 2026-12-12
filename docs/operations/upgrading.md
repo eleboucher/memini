@@ -383,7 +383,7 @@ Plugins take their injection floor from the handshake and send it back with each
 
 - A floor you set yourself, in the global client defaults (`MEMINI_CLIENT_DEFAULTS` or the admin UI), on an API key, or as `MEMINI_INJECT_RECALL_MIN_SCORE` / `MEMINI_INJECT_PRETOOL_MIN_SCORE` in a plugin's environment, still wins and is still on the legacy scale. A value like `0.5` there blocks nearly every injection in anchored mode. Remove it or lower it.
 - A plugin that cannot reach the handshake falls back to its own built-in `0.5`, so it injects nothing until the handshake succeeds.
-- The admin UI's settings page shows `0.5` as the built-in default for both floors in either mode; `GET /v1/self` shows the value in effect.
+- The admin UI's defaults editor and `GET /v1/settings/defaults` still show `0.5` as the built-in default for both floors in either mode. That is deliberate: the editor saves any value that differs from its built-in default as your choice, which would pin the mode's floor permanently. `GET /v1/self` and the handshake show the value in effect.
 
 The `0.05` default is derived from the scale, not measured.
 
@@ -391,7 +391,9 @@ On SQLite, anchored mode also drops English stopwords from the keyword query, wh
 
 ### Token-budget packing
 
-When a recall carries a token budget (`max_tokens`; the per-prompt and pre-tool hooks send a small one), the server fills results in rank order and stops at the first that does not fit, dropping it and everything after it. [`MEMINI_RECALL_BUDGET_PACKING=true`](../reference/configuration.md#memini_recall_budget_packing) changes that: a result that does not fit is sent in a shorter form when one fits (its summary or a cut of its content, else the passage that matched the query) with `content_truncated` set, and when no form fits it is skipped so that lower-ranked results that do fit are still returned. `content_hash` is still computed over the full content, so plugins' duplicate tracking is unaffected. When nothing fits at all the top result is still returned, in its shortest form.
+When a recall carries a token budget (`max_tokens`; the per-prompt and pre-tool hooks send a small one), the server fills results in rank order and stops at the first that does not fit, dropping it and everything after it. [`MEMINI_RECALL_BUDGET_PACKING=true`](../reference/configuration.md#memini_recall_budget_packing) changes that: a result that does not fit is sent in a shorter form when one fits (its summary or a cut of its content, else the passage that matched the query) with `content_truncated` set, and when no form fits it is skipped so that lower-ranked results that do fit are still returned. `content_hash` is still computed over the full content, so a client that tracks what it has injected by `content_hash` (the bundled Claude Code plugin does) is unaffected; one that hashes the text it received will see a shortened result as new. When nothing fits at all the top result is still returned, in its shortest form.
+
+The bundled hooks already ask for the concise form, so for them the only shorter form left is the matched passage, which exists only with `MEMINI_CHUNK_EMBED` on; without it packing means skip-and-continue.
 
 It is off by default and the briefing budget is not affected. Because this changes what every plugin user gets injected per prompt, measure it before turning it on widely; it has not been benchmarked.
 

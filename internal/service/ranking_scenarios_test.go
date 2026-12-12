@@ -289,3 +289,45 @@ func TestRankingAnchoredKeywordOnlyRecallServesAGoodMatch(t *testing.T) {
 		t.Fatalf("got %d results (%+v); want the one memory, scored within the keyword leg's 0.5 share", len(res), res)
 	}
 }
+
+// The two anchored gates on their own, without a rank floor so high that no
+// single-leg hit could pass it anyway. At 0.05, the injection floor the server
+// hands plugins in this mode, both relevant primary hits are served and the
+// marginal ancestor hit is not.
+func TestRankingAnchoredInjectionFloorSeparatesRelevantFromMarginal(t *testing.T) {
+	svc := rankingService(t, openTestStore(t), map[string]float64{
+		primaryBest: cosStrong, primarySecond: cosRelevant, ancestorMarginal: cosMarginal,
+	}, anchored)
+	rememberSemantic(t, svc, "acme/api", primaryBest)
+	rememberSemantic(t, svc, "acme/api", primarySecond)
+	rememberSemantic(t, svc, "acme", ancestorMarginal)
+	res, err := svc.Recall(context.Background(), service.RecallInput{
+		Namespace: "acme/api", Query: rankingQuery, Limit: 5, MinRankScore: 0.05,
+	})
+	if err != nil {
+		t.Fatalf("recall: %v", err)
+	}
+	_, best := scoreOf(t, res, primaryBest)
+	_, second := scoreOf(t, res, primarySecond)
+	_, marginal := scoreOf(t, res, ancestorMarginal)
+	if !best || !second || marginal {
+		t.Fatalf("served best=%v second=%v marginal=%v; want both relevant hits and not the marginal one", best, second, marginal)
+	}
+}
+
+// The keyword-only gate rejects the incidental match by itself: no rank floor.
+func TestRankingAnchoredKeywordGateNeedsNoRankFloor(t *testing.T) {
+	st := openTestStore(t)
+	rememberSemantic(t, rankingService(t, st, map[string]float64{ancestorMarginal: cosMarginal}), "acme/api", ancestorMarginal)
+	svc := service.New(st, errEmbedder{dims: dims}, service.WithSyncReinforce(), service.WithScoreFusion(0.5),
+		service.WithRecallEmbedTimeout(time.Second), anchored)
+	res, err := svc.Recall(context.Background(), service.RecallInput{
+		Namespace: "acme/api", Query: "which office handles zebra crossing permits in town", Limit: 5,
+	})
+	if err != nil {
+		t.Fatalf("recall: %v", err)
+	}
+	if len(res) != 0 {
+		t.Fatalf("served %d results; a memory sharing one of six query words should not pass the keyword-only gate", len(res))
+	}
+}

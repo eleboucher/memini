@@ -64,9 +64,11 @@ func TestHandshakePushesTheModeFloorAndAnOperatorFloorStillWins(t *testing.T) {
 		t.Fatalf("got recall %v, pretool %v, source %q; want 0.05, 0.05, default", recall, pretool, source)
 	}
 
+	// The defaults editor's endpoint keeps the plain built-in, so saving the
+	// editor cannot pin the mode's floor into the global layer.
 	rec := do(t, h, http.MethodGet, "/v1/settings/defaults", "", "", nil)
 	var defaults map[string]any
-	if err := json.Unmarshal(rec.Body.Bytes(), &defaults); err != nil || defaults["inject_recall_min_score"] != 0.05 {
+	if err := json.Unmarshal(rec.Body.Bytes(), &defaults); err != nil || defaults["inject_recall_min_score"] != 0.5 {
 		t.Fatalf("settings defaults: %v, %s", err, rec.Body)
 	}
 

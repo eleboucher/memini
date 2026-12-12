@@ -99,6 +99,12 @@ func (h *Server) globalDefaults(ctx context.Context) (s store.ClientSettings, en
 // plugins send whatever floor the handshake gives them back as min_rank_score,
 // so this is how a plugin release that predates the mode gets a floor on the
 // right scale. A floor set in the global defaults or on a key still wins.
+//
+// Only the handshake and /v1/self resolve through this. /v1/settings/defaults
+// keeps the plain built-ins on purpose: the admin UI treats any value there
+// that differs from its catalog default as an operator's choice and writes it
+// back on save, which would pin the mode's floor into the global layer where it
+// would outlive a change of mode.
 func (h *Server) builtinSettings() store.ClientSettings {
 	s := store.DefaultClientSettings()
 	if h.auth.InjectMinScore != nil {
