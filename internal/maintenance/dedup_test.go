@@ -1073,3 +1073,40 @@ func TestDedupMergeSkipsKeepInvalidatedMidPass(t *testing.T) {
 		t.Fatalf("z superseded_by = %v, want y", z.SupersededBy)
 	}
 }
+
+// A merge that rewrites the representative records its prior text as a
+// dedup_merge revision by the system; a dry run records nothing.
+func TestDedupMergeRecordsRevision(t *testing.T) {
+	ctx := context.Background()
+	for _, dry := range []bool{false, true} {
+		st, emb := openStoreAndFake(t)
+		putContent(t, st, emb, "a", "bob lives in paris near the eiffel tower", 0.8)
+		putContent(t, st, emb, "b", "bob lives in paris", 0.5)
+		putContent(t, st, emb, "c", "robert lives in paris", 0.3)
+		merger := &mockMerger{merged: "bob also known as robert lives in paris near the eiffel tower"}
+		if _, err := maintenance.Dedup(ctx, st, emb, maintenance.DedupOptions{
+			Similarity: 0.5, DryRun: dry, Now: nowFixed(t), Merger: merger,
+		}); err != nil {
+			t.Fatalf("dedup (dry=%v): %v", dry, err)
+		}
+		revs, err := st.ListRevisions(ctx, dedupTestNS, "a", 0)
+		if err != nil {
+			t.Fatalf("list revisions (dry=%v): %v", dry, err)
+		}
+		if dry {
+			if len(revs) != 0 {
+				t.Fatalf("dry run recorded %d revisions", len(revs))
+			}
+			continue
+		}
+		if len(revs) != 1 {
+			t.Fatalf("revisions = %d, want 1", len(revs))
+		}
+		r := revs[0]
+		if r.Content != "bob lives in paris near the eiffel tower" ||
+			r.Cause != store.RevisionDedupMerge || r.ActorKind != "system" || r.Actor != "" ||
+			!r.ChangedAt.Equal(nowFixed(t)) {
+			t.Fatalf("revision = %+v", r)
+		}
+	}
+}

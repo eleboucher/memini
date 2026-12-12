@@ -557,7 +557,7 @@ func (s *Service) Remember(ctx context.Context, in RememberInput) (*memory.Memor
 	// disconnect landing between here and the commit loses an accepted memory
 	// and reports a 500 for it. Everything after this point is already
 	// detached or best-effort, so this is the last place that could happen.
-	wctx, wcancel := store.DurableCtx(ctx)
+	wctx, wcancel := store.DurableCtx(s.withRevisionCause(ctx, store.RevisionWrite, ""))
 	err = s.store.Upsert(wctx, m)
 	wcancel()
 	if err != nil {
@@ -834,7 +834,7 @@ func (s *Service) dedupLLMMerge(
 		if dec.Summary != "" {
 			target.Summary = dec.Summary
 		}
-		if err := s.store.Upsert(ctx, target); err != nil {
+		if err := s.store.Upsert(s.withRevisionCause(ctx, store.RevisionConsolidate, "merged "+m.ID), target); err != nil {
 			return nil, ""
 		}
 		s.logConsolidatedUpdate(ctx, target, prior)

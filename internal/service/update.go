@@ -5,6 +5,7 @@ import (
 	"maps"
 
 	"github.com/eleboucher/memini/internal/memory"
+	"github.com/eleboucher/memini/internal/store"
 )
 
 // UpdateInput describes a partial edit to an existing memory. Every field is
@@ -65,6 +66,7 @@ type UpdateInput struct {
 // metadata-only edit costs no embedder call. Remember's dedup, consolidation and
 // corroborate/contradict routing are fresh-write-only and never fire here.
 func (s *Service) Update(ctx context.Context, in UpdateInput) (*memory.Memory, error) {
+	ctx = s.withRevisionCause(ctx, store.RevisionUpdate, "")
 	cur, err := s.getVerbatim(ctx, in.Namespace, in.ID)
 	if err != nil {
 		return nil, err

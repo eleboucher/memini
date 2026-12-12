@@ -432,7 +432,10 @@ func mergeCluster(
 	keep.Content = merged
 	keep.Embedding = vec
 	keep.UpdatedAt = opts.Now
-	if err := st.Upsert(ctx, keep); err != nil {
+	wctx := store.WithRevisionCause(ctx, store.RevisionCause{
+		Cause: store.RevisionDedupMerge, ActorKind: "system", At: opts.Now,
+	})
+	if err := st.Upsert(wctx, keep); err != nil {
 		log.WarnContext(ctx, "dedup: update representative with merged content failed", "err", err)
 	}
 }

@@ -101,10 +101,11 @@ func (s *Service) getVerbatim(ctx context.Context, namespace, id string) (*memor
 // exactly one match in the namespace returns that memory, zero returns the
 // original not-found error, and two or more return an *AmbiguousIDError
 // listing the collisions. The store scan is bounded at 2 rows — enough to
-// tell unique from ambiguous. Only Get and Validate resolve prefixes; other
-// mutations (update/forget/supersede) stay verbatim-full-id-only so a short
-// handle can never write to a memory the caller didn't name exactly. Validate
-// may: an ambiguous prefix errors before anything is written.
+// tell unique from ambiguous. Only Get, Validate and RevertTo resolve
+// prefixes; other mutations (update/forget/supersede) stay
+// verbatim-full-id-only so a short handle can never write to a memory the
+// caller didn't name exactly. Validate and RevertTo may: an ambiguous prefix
+// errors before anything is written.
 func (s *Service) getByIDPrefix(ctx context.Context, namespace, id string, notFound error) (*memory.Memory, error) {
 	if !idPrefixEligible(id) {
 		return nil, notFound

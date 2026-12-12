@@ -440,7 +440,7 @@ func (s *Service) applyUpdate(ctx context.Context, m *memory.Memory, dec llm.Dec
 		target.Confidence = &grown
 	}
 	stampAssessedImportance(target, dec)
-	if err := s.store.Upsert(ctx, target); err != nil {
+	if err := s.store.Upsert(s.withRevisionCause(ctx, store.RevisionConsolidate, "merged "+m.ID), target); err != nil {
 		return nil, false, err
 	}
 	s.logConsolidatedUpdate(ctx, target, prior)
@@ -627,7 +627,7 @@ func (s *Service) asyncUpdate(ctx context.Context, m *memory.Memory, dec llm.Dec
 		target.Confidence = &grown
 	}
 	stampAssessedImportance(target, dec)
-	if err := s.store.Upsert(ctx, target); err != nil {
+	if err := s.store.Upsert(s.withRevisionCause(ctx, store.RevisionConsolidate, "merged "+m.ID), target); err != nil {
 		slog.WarnContext(ctx, "consolidate: upsert target", "err", err)
 		s.metrics.ConsolidateResult("error")
 		return
