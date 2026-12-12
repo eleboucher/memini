@@ -336,11 +336,36 @@ export interface paths {
         };
         /**
          * The full version chain (supersession lineage) of a memory
-         * @description Returns every version linked to this memory by supersession, oldest first: the memories it superseded and the ones that superseded it, including tombstoned rows. Useful for auditing how a fact evolved.
+         * @description Returns every version linked to this memory by supersession, oldest first: the memories it superseded and the ones that superseded it, including tombstoned rows. Useful for auditing how a fact evolved. `revisions` lists the stored prior versions of the requested memory's own text, newest first; pass a revision's `seq` to POST /v1/memories/{id}/revert to restore it.
          */
         get: operations["getMemoryHistory"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/memories/{id}/revert": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Namespace for this request; falls back to the server default. */
+                "X-Memini-Namespace"?: components["parameters"]["Namespace"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Restore a memory from one of its revisions
+         * @description Restores the content, summary, tags, importance and citations stored in revision `revision` (a `seq` from GET /v1/memories/{id}/history). The current version is kept as a new revision, so a revert can itself be reverted. Authorship and the verdict are left as they are. The id may be a unique prefix of at least 8 hex chars, resolved as on GET /v1/memories/{id}: no match is a 404 and more than one match is a 409 listing the colliding full ids.
+         */
+        post: operations["revertMemory"];
         delete?: never;
         options?: never;
         head?: never;
@@ -903,6 +928,64 @@ export interface components {
         };
         ListResponse: {
             memories: components["schemas"]["Memory"][];
+        };
+        HistoryResponse: {
+            /** @description The supersession lineage, oldest first. */
+            memories: components["schemas"]["Memory"][];
+            /** @description The requested memory's stored prior versions, newest first. */
+            revisions: components["schemas"]["MemoryRevision"][];
+        };
+        /** @description A memory's text and provenance as they stood before one change, with who made the change and why. */
+        MemoryRevision: {
+            memory_id: string;
+            /**
+             * Format: int64
+             * @description 1-based per memory; the number POST /v1/memories/{id}/revert takes.
+             */
+            seq: number;
+            content: string;
+            summary: string;
+            tags: string[];
+            /** Format: double */
+            importance: number;
+            /** Format: double */
+            confidence?: number;
+            /**
+             * @description The stored value; empty for a row written before authorship was recorded.
+             * @enum {string}
+             */
+            authorship: "" | "agent" | "imported" | "captured";
+            citations: components["schemas"]["Citation"][];
+            /**
+             * @description The stored verdict; empty when none was recorded.
+             * @enum {string}
+             */
+            validation: "" | "confirmed" | "invalid";
+            /**
+             * Format: date-time
+             * @description The stored confirmation time when the revision was taken.
+             */
+            validated_at?: string;
+            /**
+             * Format: date-time
+             * @description When the change that replaced this version happened.
+             */
+            changed_at: string;
+            /** @description API key name that made the change; empty for the env key and background work. */
+            actor: string;
+            /** @description key, env, none, or system for background work. */
+            actor_kind: string;
+            /** @enum {string} */
+            cause: "write" | "update" | "consolidate" | "dedup_merge" | "revert";
+            /** @description Free text; may be empty. */
+            reason: string;
+        };
+        RevertRequest: {
+            /**
+             * Format: int64
+             * @description The `seq` of the revision to restore.
+             */
+            revision: number;
         };
         /**
          * @description The operation an activity event records. Reads: recall, get, briefing. Writes: remember, update, forget, supersede, validate, pin, unpin, settings. Client telemetry: inject (a POST /v1/activity/injected report).
@@ -2335,10 +2418,42 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ListResponse"];
+                    "application/json": components["schemas"]["HistoryResponse"];
                 };
             };
             404: components["responses"]["Error"];
+        };
+    };
+    revertMemory: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Namespace for this request; falls back to the server default. */
+                "X-Memini-Namespace"?: components["parameters"]["Namespace"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RevertRequest"];
+            };
+        };
+        responses: {
+            /** @description The memory after the revert, under its full id. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Memory"];
+                };
+            };
+            400: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
         };
     };
     supersedeMemory: {

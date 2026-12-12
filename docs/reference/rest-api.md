@@ -28,6 +28,7 @@ The core read and write surface. `POST /v1/search` is the REST equivalent of the
 | `PATCH /v1/memories/{id}` | Update a memory in place |
 | `GET /v1/memories/{id}/history` | The full version chain (supersession lineage) of a memory |
 | `POST /v1/memories/{id}/reassign` | Move a single memory to a different namespace |
+| `POST /v1/memories/{id}/revert` | Restore a memory from one of its revisions |
 | `POST /v1/memories/{id}/supersede` | Tombstone a memory, recording it was replaced by `by`. |
 | `POST /v1/memories/{id}/validate` | Confirm or invalidate a memory |
 | `POST /v1/search` | Recall memories via hybrid (vector + keyword) search |

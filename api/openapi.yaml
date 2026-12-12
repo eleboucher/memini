@@ -667,13 +667,51 @@ paths:
         Returns every version linked to this memory by supersession, oldest
         first: the memories it superseded and the ones that superseded it,
         including tombstoned rows. Useful for auditing how a fact evolved.
+        `revisions` lists the stored prior versions of the requested memory's
+        own text, newest first; pass a revision's `seq` to
+        POST /v1/memories/{id}/revert to restore it.
       responses:
         "200":
           description: OK
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/ListResponse" }
+              schema: { $ref: "#/components/schemas/HistoryResponse" }
         "404": { $ref: "#/components/responses/Error" }
+  /v1/memories/{id}/revert:
+    parameters:
+      - { $ref: "#/components/parameters/Namespace" }
+      - name: id
+        in: path
+        required: true
+        schema: { type: string }
+    post:
+      operationId: revertMemory
+      tags: [memory]
+      summary: Restore a memory from one of its revisions
+      description: >
+        Restores the content, summary, tags, importance and citations stored
+        in revision `revision` (a `seq` from GET /v1/memories/{id}/history).
+        The current version is kept as a new revision, so a revert can itself
+        be reverted. Authorship and the verdict are left as they are. The id
+        may be a unique prefix of at least 8 hex chars, resolved as on
+        GET /v1/memories/{id}: no match is a 404 and more than one match is a
+        409 listing the colliding full ids.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RevertRequest" }
+      responses:
+        "200":
+          description: The memory after the revert, under its full id.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Memory" }
+        "400": { $ref: "#/components/responses/Error" }
+        # No such id, prefix or revision.
+        "404": { $ref: "#/components/responses/Error" }
+        # Ambiguous id prefix — the error message lists the colliding full ids.
+        "409": { $ref: "#/components/responses/Error" }
   /v1/memories/{id}/supersede:
     parameters:
       - { $ref: "#/components/parameters/Namespace" }
@@ -1718,6 +1756,93 @@ components:
         memories:
           type: array
           items: { $ref: "#/components/schemas/Memory" }
+    HistoryResponse:
+      type: object
+      required: [memories, revisions]
+      properties:
+        memories:
+          type: array
+          description: The supersession lineage, oldest first.
+          items: { $ref: "#/components/schemas/Memory" }
+        revisions:
+          type: array
+          description: The requested memory's stored prior versions, newest first.
+          items: { $ref: "#/components/schemas/MemoryRevision" }
+    MemoryRevision:
+      type: object
+      description: >
+        A memory's text and provenance as they stood before one change, with
+        who made the change and why.
+      required:
+        [
+          memory_id,
+          seq,
+          content,
+          summary,
+          tags,
+          importance,
+          authorship,
+          citations,
+          validation,
+          changed_at,
+          actor,
+          actor_kind,
+          cause,
+          reason,
+        ]
+      properties:
+        memory_id: { type: string }
+        seq:
+          type: integer
+          format: int64
+          description: 1-based per memory; the number POST /v1/memories/{id}/revert takes.
+        content: { type: string }
+        summary: { type: string }
+        tags:
+          type: array
+          items: { type: string }
+        importance: { type: number, format: double }
+        confidence: { type: number, format: double }
+        authorship:
+          type: string
+          enum: ["", agent, imported, captured]
+          description: The stored value; empty for a row written before authorship was recorded.
+        citations:
+          type: array
+          items: { $ref: "#/components/schemas/Citation" }
+        validation:
+          type: string
+          enum: ["", confirmed, invalid]
+          description: The stored verdict; empty when none was recorded.
+        validated_at:
+          type: string
+          format: date-time
+          description: The stored confirmation time when the revision was taken.
+        changed_at:
+          type: string
+          format: date-time
+          description: When the change that replaced this version happened.
+        actor:
+          type: string
+          description: API key name that made the change; empty for the env key and background work.
+        actor_kind:
+          type: string
+          description: key, env, none, or system for background work.
+        cause:
+          type: string
+          enum: [write, update, consolidate, dedup_merge, revert]
+        reason:
+          type: string
+          description: Free text; may be empty.
+    RevertRequest:
+      type: object
+      required: [revision]
+      properties:
+        revision:
+          type: integer
+          format: int64
+          minimum: 1
+          description: The `seq` of the revision to restore.
     EventKind:
       type: string
       description: >

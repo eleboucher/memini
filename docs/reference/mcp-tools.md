@@ -26,6 +26,7 @@ See [integrations](../../integrations/) for ready-to-paste client configuration.
 | [`memory_history`](#memory_history) | Trace a memory's history | always |
 | [`memory_update`](#memory_update) | Update a memory | always |
 | [`memory_validate`](#memory_validate) | Confirm or invalidate a memory | always |
+| [`memory_revert`](#memory_revert) | Revert a memory to a revision | always |
 | [`memory_forget`](#memory_forget) | Forget a memory | always |
 
 `memory_answer` is registered only when `MEMINI_LLM_BASE_URL` is set. Without an LLM the
@@ -170,7 +171,7 @@ Fetch one memory with full metadata, tags, and timestamps by ID (ids come from m
 
 *read-only*
 
-Trace the bi-temporal supersession lineage of a memory by ID: the fact itself plus every fact it superseded and every fact that superseded it, oldest-first, including tombstoned rows. Use to answer "what was believed before, and what replaced it" — each result's valid_from/valid_to bound when it was true and superseded_by links the fact that replaced it.
+Trace the bi-temporal supersession lineage of a memory by ID: the fact itself plus every fact it superseded and every fact that superseded it, oldest-first, including tombstoned rows. Use to answer "what was believed before, and what replaced it" — each result's valid_from/valid_to bound when it was true and superseded_by links the fact that replaced it. revisions lists the stored prior versions of this memory's own text, newest first, with who changed it and why; pass a revision's seq to memory_revert to restore it.
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
@@ -209,6 +210,18 @@ Record a verdict on an existing memory after checking it against the code or the
 | `evidence` | string |  | what you checked, in one or two sentences (max 1000 chars) |
 | `namespace` | string |  | namespace; defaults to the server namespace |
 | `reason` | string |  | required when verdict is invalid: refuted = it was never true, outdated = it was true and has changed. One of `refuted`, `outdated`. |
+
+## `memory_revert`
+
+*additive*
+
+Restore a memory's content, summary, tags, importance and citations from one of its stored revisions (see memory_history for the revision numbers). The current version is kept as a new revision, so a revert can itself be reverted. Authorship and the verdict are left as they are: an invalid memory stays invalid, and a confirmation date shows again only when the restored text is the text that was confirmed.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | string | yes | the memory ID, or a unique prefix of at least 8 hex chars such as the id inside an [m:…] handle |
+| `revision` | integer | yes | the seq of the revision to restore, from memory_history's revisions |
+| `namespace` | string |  | namespace; defaults to the server namespace |
 
 ## `memory_forget`
 

@@ -23,6 +23,7 @@ var mcpWriteToolCalls = []mcpsdk.CallToolParams{
 	{Name: "memory_remember", Arguments: map[string]any{"content": "a write attempt", "tier": "semantic"}},
 	{Name: "memory_update", Arguments: map[string]any{"id": "some-id", "content": "an update attempt"}},
 	{Name: "memory_validate", Arguments: map[string]any{"id": "some-id", "verdict": "confirmed"}},
+	{Name: "memory_revert", Arguments: map[string]any{"id": "some-id", "revision": 1}},
 	{Name: "memory_forget", Arguments: map[string]any{"id": "some-id"}},
 }
 

@@ -1594,7 +1594,7 @@ test("native tool schemas consume the complete generated MCP contract with expli
     }
 
     // MCP tools Pi does not implement. Each must be absent from Pi; implementing one means deleting it here.
-    const notImplemented = new Set(["memory_validate"]);
+    const notImplemented = new Set(["memory_validate", "memory_revert"]);
     const intentional = {
       memory_answer: { omit: new Set(["reasoning_level"]), add: new Set<string>() },
       // citations: MCP-only for now; Pi's write tools do not take them.

@@ -231,3 +231,27 @@ func compactList(b *strings.Builder, out listResult, namespace, omittedWhat stri
 		fmt.Fprintf(b, "\n%s\n", body(it.Content))
 	}
 }
+
+// compactRevisions renders memory_history's stored revisions of id, newest
+// first, after the lineage. The server's fields (seq, time, cause, actor) come
+// first; the reason and tags a writer supplied come last.
+func compactRevisions(b *strings.Builder, id string, revs []revisionItem) {
+	fmt.Fprintf(b, "%d revisions of %s (pass seq to memory_revert)\n", len(revs), oneLine(id))
+	for _, r := range revs {
+		fmt.Fprintf(b, "- seq=%d changed=%s", r.Seq, date(r.ChangedAt))
+		kv(b, "cause", r.Cause)
+		kv(b, "actor_kind", r.ActorKind)
+		kv(b, "actor", r.Actor)
+		writeVerdict(b, r.Validation, r.ValidatedAt)
+		if r.Authorship != string(memory.AuthorshipAgent) {
+			kv(b, "authorship", r.Authorship)
+		}
+		kv(b, "reason", r.Reason)
+		kv(b, "tags", strings.Join(r.Tags, ","))
+		if r.Summary != "" && r.Summary != r.Content {
+			fmt.Fprintf(b, "\n  summary: %s", oneLine(r.Summary))
+		}
+		writeCitations(b, r.Citations)
+		fmt.Fprintf(b, "\n%s\n", body(r.Content))
+	}
+}

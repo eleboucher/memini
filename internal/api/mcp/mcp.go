@@ -360,7 +360,9 @@ func NewServer(svc *service.Service, defaultNS, home, author, authorKind string,
 			"itself plus every fact it superseded and every fact that superseded it, oldest-first, " +
 			"including tombstoned rows. Use to answer \"what was believed before, and what replaced " +
 			"it\" — each result's valid_from/valid_to bound when it was true and superseded_by links " +
-			"the fact that replaced it.",
+			"the fact that replaced it. revisions lists the stored prior versions of this memory's own " +
+			"text, newest first, with who changed it and why; pass a revision's seq to memory_revert " +
+			"to restore it.",
 		Annotations: readOnly,
 	}, h.history)
 	mcpsdk.AddTool(s, &mcpsdk.Tool{
@@ -387,6 +389,16 @@ func NewServer(svc *service.Service, defaultNS, home, author, authorKind string,
 		InputSchema: validateSchema,
 		Annotations: additive,
 	}, h.validate)
+	mcpsdk.AddTool(s, &mcpsdk.Tool{
+		Name:  "memory_revert",
+		Title: "Revert a memory to a revision",
+		Description: "Restore a memory's content, summary, tags, importance and citations from one of " +
+			"its stored revisions (see memory_history for the revision numbers). The current version " +
+			"is kept as a new revision, so a revert can itself be reverted. Authorship and the verdict " +
+			"are left as they are: an invalid memory stays invalid, and a confirmation date shows " +
+			"again only when the restored text is the text that was confirmed.",
+		Annotations: additive,
+	}, h.revert)
 	mcpsdk.AddTool(s, &mcpsdk.Tool{
 		Name:  "memory_forget",
 		Title: "Forget a memory",
@@ -1404,16 +1416,71 @@ func (t *tools) get(ctx context.Context, _ *mcpsdk.CallToolRequest, in idArgs) (
 	return nil, toMemoryItem(m), nil
 }
 
-func (t *tools) history(ctx context.Context, _ *mcpsdk.CallToolRequest, in idArgs) (*mcpsdk.CallToolResult, listResult, error) {
+// historyResult is memory_history's output: the supersession lineage plus the
+// requested memory's own stored revisions (always an array, newest first).
+type historyResult struct {
+	Memories []memoryItem `json:"memories"`
+	// Omitted and Note report the older versions left out under the server's
+	// history cap, as listResult does; absent when nothing was dropped.
+	Omitted   int            `json:"omitted,omitempty"`
+	Note      string         `json:"note,omitempty"`
+	Revisions []revisionItem `json:"revisions"`
+}
+
+// revisionItem is one stored prior version of a memory, under the same field
+// names as REST's MemoryRevision. Seq is what memory_revert takes.
+type revisionItem struct {
+	MemoryID   string            `json:"memory_id"`
+	Seq        int64             `json:"seq"`
+	Content    string            `json:"content"`
+	Summary    string            `json:"summary"`
+	Tags       []string          `json:"tags"`
+	Importance float64           `json:"importance"`
+	Confidence *float64          `json:"confidence,omitempty"`
+	Authorship string            `json:"authorship"`
+	Citations  []memory.Citation `json:"citations"`
+	Validation string            `json:"validation"`
+	// ValidatedAt is the stored confirmation time as the revision kept it
+	// (RFC 3339), omitted when none was stored.
+	ValidatedAt string `json:"validated_at,omitempty"`
+	ChangedAt   string `json:"changed_at"`
+	Actor       string `json:"actor"`
+	ActorKind   string `json:"actor_kind"`
+	Cause       string `json:"cause"`
+	Reason      string `json:"reason"`
+}
+
+func toRevisionItem(r store.Revision) revisionItem {
+	tags, cites := r.Tags, r.Citations
+	if tags == nil {
+		tags = []string{}
+	}
+	if cites == nil {
+		cites = []memory.Citation{}
+	}
+	return revisionItem{
+		MemoryID: r.MemoryID, Seq: r.Seq, Content: r.Content, Summary: r.Summary,
+		Tags: tags, Importance: r.Importance, Confidence: r.Confidence,
+		Authorship: string(r.Authorship), Citations: cites, Validation: string(r.Validation),
+		ValidatedAt: formatOptionalTime(r.ValidatedAt), ChangedAt: r.ChangedAt.Format(time.RFC3339),
+		Actor: r.Actor, ActorKind: r.ActorKind, Cause: r.Cause, Reason: r.Reason,
+	}
+}
+
+func (t *tools) history(ctx context.Context, _ *mcpsdk.CallToolRequest, in idArgs) (*mcpsdk.CallToolResult, historyResult, error) {
 	ns, err := t.ns(in.Namespace)
 	if err != nil {
-		return nil, listResult{}, err
+		return nil, historyResult{}, err
 	}
 	mems, err := t.svc.History(ctx, ns, in.ID)
 	if err != nil {
-		return nil, listResult{}, notFoundErr(in.ID, ns, err)
+		return nil, historyResult{}, notFoundErr(in.ID, ns, err)
 	}
-	var out listResult
+	revs, err := t.svc.Revisions(ctx, ns, in.ID)
+	if err != nil {
+		return nil, historyResult{}, notFoundErr(in.ID, ns, err)
+	}
+	var out historyResult
 	if n := len(mems); t.historyMax > 0 && n > t.historyMax {
 		// Oldest-first, so the tail is the current fact and what led to it.
 		mems = mems[n-t.historyMax:]
@@ -1424,9 +1491,42 @@ func (t *tools) history(ctx context.Context, _ *mcpsdk.CallToolRequest, in idArg
 	for i, m := range mems {
 		out.Memories[i] = toMemoryItem(m)
 	}
+	out.Revisions = make([]revisionItem, len(revs))
+	for i, r := range revs {
+		out.Revisions[i] = toRevisionItem(r)
+	}
 	return t.compact(func(b *strings.Builder) {
-		compactList(b, out, ns, "older versions left out by the server cap")
+		compactList(b, listResult{Memories: out.Memories, Omitted: out.Omitted, Note: out.Note},
+			ns, "older versions left out by the server cap")
+		compactRevisions(b, in.ID, out.Revisions)
 	}), out, nil
+}
+
+type revertArgs struct {
+	ID        string `json:"id" jsonschema:"the memory ID, or a unique prefix of at least 8 hex chars such as the id inside an [m:…] handle"`
+	Revision  int64  `json:"revision" jsonschema:"the seq of the revision to restore, from memory_history's revisions"`
+	Namespace string `json:"namespace,omitempty" jsonschema:"namespace; defaults to the server namespace"`
+}
+
+// revert restores a stored revision through service.RevertTo, which REST's
+// POST /v1/memories/{id}/revert shares. The id is passed as given: the service
+// resolves a unique prefix itself.
+func (t *tools) revert(ctx context.Context, _ *mcpsdk.CallToolRequest, in revertArgs) (*mcpsdk.CallToolResult, memoryItem, error) {
+	ns, err := t.ns(in.Namespace)
+	if err != nil {
+		return nil, memoryItem{}, err
+	}
+	m, err := t.svc.RevertTo(ctx, service.RevertInput{
+		Namespace: ns, ID: in.ID, Revision: in.Revision, Home: t.defaultHome, Author: t.defaultAuthor,
+	})
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, memoryItem{}, fmt.Errorf("no memory %q with revision %d in namespace %q — ids come from "+
+			"memory_recall or memory_list results, revision numbers from memory_history: %w", in.ID, in.Revision, ns, err)
+	}
+	if err != nil {
+		return nil, memoryItem{}, err
+	}
+	return nil, toMemoryItem(m), nil
 }
 
 type updateArgs struct {

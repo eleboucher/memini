@@ -96,19 +96,19 @@ func (e ApiKeySource) Valid() bool {
 
 // Defines values for Authorship.
 const (
-	Agent    Authorship = "agent"
-	Captured Authorship = "captured"
-	Imported Authorship = "imported"
+	AuthorshipAgent    Authorship = "agent"
+	AuthorshipCaptured Authorship = "captured"
+	AuthorshipImported Authorship = "imported"
 )
 
 // Valid indicates whether the value is a known member of the Authorship enum.
 func (e Authorship) Valid() bool {
 	switch e {
-	case Agent:
+	case AuthorshipAgent:
 		return true
-	case Captured:
+	case AuthorshipCaptured:
 		return true
-	case Imported:
+	case AuthorshipImported:
 		return true
 	default:
 		return false
@@ -306,22 +306,22 @@ func (e Level) Valid() bool {
 
 // Defines values for MemoryEmbedState.
 const (
-	Empty   MemoryEmbedState = ""
-	Enrich  MemoryEmbedState = "enrich"
-	Failed  MemoryEmbedState = "failed"
-	Pending MemoryEmbedState = "pending"
+	MemoryEmbedStateEmpty   MemoryEmbedState = ""
+	MemoryEmbedStateEnrich  MemoryEmbedState = "enrich"
+	MemoryEmbedStateFailed  MemoryEmbedState = "failed"
+	MemoryEmbedStatePending MemoryEmbedState = "pending"
 )
 
 // Valid indicates whether the value is a known member of the MemoryEmbedState enum.
 func (e MemoryEmbedState) Valid() bool {
 	switch e {
-	case Empty:
+	case MemoryEmbedStateEmpty:
 		return true
-	case Enrich:
+	case MemoryEmbedStateEnrich:
 		return true
-	case Failed:
+	case MemoryEmbedStateFailed:
 		return true
-	case Pending:
+	case MemoryEmbedStatePending:
 		return true
 	default:
 		return false
@@ -340,6 +340,78 @@ func (e MemoryValidation) Valid() bool {
 	case MemoryValidationConfirmed:
 		return true
 	case MemoryValidationInvalid:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for MemoryRevisionAuthorship.
+const (
+	MemoryRevisionAuthorshipAgent    MemoryRevisionAuthorship = "agent"
+	MemoryRevisionAuthorshipCaptured MemoryRevisionAuthorship = "captured"
+	MemoryRevisionAuthorshipEmpty    MemoryRevisionAuthorship = ""
+	MemoryRevisionAuthorshipImported MemoryRevisionAuthorship = "imported"
+)
+
+// Valid indicates whether the value is a known member of the MemoryRevisionAuthorship enum.
+func (e MemoryRevisionAuthorship) Valid() bool {
+	switch e {
+	case MemoryRevisionAuthorshipAgent:
+		return true
+	case MemoryRevisionAuthorshipCaptured:
+		return true
+	case MemoryRevisionAuthorshipEmpty:
+		return true
+	case MemoryRevisionAuthorshipImported:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for MemoryRevisionCause.
+const (
+	MemoryRevisionCauseConsolidate MemoryRevisionCause = "consolidate"
+	MemoryRevisionCauseDedupMerge  MemoryRevisionCause = "dedup_merge"
+	MemoryRevisionCauseRevert      MemoryRevisionCause = "revert"
+	MemoryRevisionCauseUpdate      MemoryRevisionCause = "update"
+	MemoryRevisionCauseWrite       MemoryRevisionCause = "write"
+)
+
+// Valid indicates whether the value is a known member of the MemoryRevisionCause enum.
+func (e MemoryRevisionCause) Valid() bool {
+	switch e {
+	case MemoryRevisionCauseConsolidate:
+		return true
+	case MemoryRevisionCauseDedupMerge:
+		return true
+	case MemoryRevisionCauseRevert:
+		return true
+	case MemoryRevisionCauseUpdate:
+		return true
+	case MemoryRevisionCauseWrite:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for MemoryRevisionValidation.
+const (
+	MemoryRevisionValidationConfirmed MemoryRevisionValidation = "confirmed"
+	MemoryRevisionValidationEmpty     MemoryRevisionValidation = ""
+	MemoryRevisionValidationInvalid   MemoryRevisionValidation = "invalid"
+)
+
+// Valid indicates whether the value is a known member of the MemoryRevisionValidation enum.
+func (e MemoryRevisionValidation) Valid() bool {
+	switch e {
+	case MemoryRevisionValidationConfirmed:
+		return true
+	case MemoryRevisionValidationEmpty:
+		return true
+	case MemoryRevisionValidationInvalid:
 		return true
 	default:
 		return false
@@ -1253,6 +1325,15 @@ type HandshakeResponseNamespaceSource string
 // HandshakeResponseSettingsSources defines model for HandshakeResponse.SettingsSources.
 type HandshakeResponseSettingsSources string
 
+// HistoryResponse defines model for HistoryResponse.
+type HistoryResponse struct {
+	// Memories The supersession lineage, oldest first.
+	Memories []Memory `json:"memories"`
+
+	// Revisions The requested memory's stored prior versions, newest first.
+	Revisions []MemoryRevision `json:"revisions"`
+}
+
 // InjectedReport One injection-telemetry beacon (POST /v1/activity/injected): what a hook actually injected into model context and what its local gates suppressed, reported after the serve. Memory ids are taken on faith — an unknown id is recorded as-is, never rejected.
 type InjectedReport struct {
 	// InjectedChars Characters actually injected.
@@ -1377,6 +1458,50 @@ type MemoryEmbedState string
 
 // MemoryValidation The latest verdict recorded with POST /v1/memories/{id}/validate. Omitted when the memory has never been validated.
 type MemoryValidation string
+
+// MemoryRevision A memory's text and provenance as they stood before one change, with who made the change and why.
+type MemoryRevision struct {
+	// Actor API key name that made the change; empty for the env key and background work.
+	Actor string `json:"actor"`
+
+	// ActorKind key, env, none, or system for background work.
+	ActorKind string `json:"actor_kind"`
+
+	// Authorship The stored value; empty for a row written before authorship was recorded.
+	Authorship MemoryRevisionAuthorship `json:"authorship"`
+	Cause      MemoryRevisionCause      `json:"cause"`
+
+	// ChangedAt When the change that replaced this version happened.
+	ChangedAt  time.Time  `json:"changed_at"`
+	Citations  []Citation `json:"citations"`
+	Confidence *float64   `json:"confidence,omitempty"`
+	Content    string     `json:"content"`
+	Importance float64    `json:"importance"`
+	MemoryId   string     `json:"memory_id"`
+
+	// Reason Free text; may be empty.
+	Reason string `json:"reason"`
+
+	// Seq 1-based per memory; the number POST /v1/memories/{id}/revert takes.
+	Seq     int64    `json:"seq"`
+	Summary string   `json:"summary"`
+	Tags    []string `json:"tags"`
+
+	// ValidatedAt The stored confirmation time when the revision was taken.
+	ValidatedAt *time.Time `json:"validated_at,omitempty"`
+
+	// Validation The stored verdict; empty when none was recorded.
+	Validation MemoryRevisionValidation `json:"validation"`
+}
+
+// MemoryRevisionAuthorship The stored value; empty for a row written before authorship was recorded.
+type MemoryRevisionAuthorship string
+
+// MemoryRevisionCause defines model for MemoryRevision.Cause.
+type MemoryRevisionCause string
+
+// MemoryRevisionValidation The stored verdict; empty when none was recorded.
+type MemoryRevisionValidation string
 
 // MergeHint Optional. Returned on POST /v1/memories when the write's nearest same-tier candidate scored at/above MEMINI_WRITE_DEDUP_SCORE and MEMINI_WRITE_DEDUP_ACTION is "hint". The caller can decide whether to merge into the near-duplicate via memory_update.
 type MergeHint struct {
@@ -1526,6 +1651,12 @@ type RenamespaceReport struct {
 
 	// Targets Memories moved into each destination namespace.
 	Targets *map[string]int `json:"targets,omitempty"`
+}
+
+// RevertRequest defines model for RevertRequest.
+type RevertRequest struct {
+	// Revision The `seq` of the revision to restore.
+	Revision int64 `json:"revision"`
 }
 
 // ScoredMemory defines model for ScoredMemory.
@@ -2064,6 +2195,12 @@ type ReassignMemoryParams struct {
 	XMeminiNamespace *Namespace `json:"X-Memini-Namespace,omitempty"`
 }
 
+// RevertMemoryParams defines parameters for RevertMemory.
+type RevertMemoryParams struct {
+	// XMeminiNamespace Namespace for this request; falls back to the server default.
+	XMeminiNamespace *Namespace `json:"X-Memini-Namespace,omitempty"`
+}
+
 // SupersedeMemoryParams defines parameters for SupersedeMemory.
 type SupersedeMemoryParams struct {
 	// XMeminiNamespace Namespace for this request; falls back to the server default.
@@ -2208,6 +2345,9 @@ type UpdateMemoryJSONRequestBody = UpdateMemoryRequest
 // ReassignMemoryJSONRequestBody defines body for ReassignMemory for application/json ContentType.
 type ReassignMemoryJSONRequestBody ReassignMemoryJSONBody
 
+// RevertMemoryJSONRequestBody defines body for RevertMemory for application/json ContentType.
+type RevertMemoryJSONRequestBody = RevertRequest
+
 // SupersedeMemoryJSONRequestBody defines body for SupersedeMemory for application/json ContentType.
 type SupersedeMemoryJSONRequestBody = SupersedeRequest
 
@@ -2303,6 +2443,9 @@ type ServerInterface interface {
 	// ReassignMemory Move a single memory to a different namespace
 	// (POST /v1/memories/{id}/reassign)
 	ReassignMemory(w http.ResponseWriter, r *http.Request, id string, params ReassignMemoryParams)
+	// RevertMemory Restore a memory from one of its revisions
+	// (POST /v1/memories/{id}/revert)
+	RevertMemory(w http.ResponseWriter, r *http.Request, id string, params RevertMemoryParams)
 	// SupersedeMemory Tombstone a memory, recording it was replaced by `by`.
 	// (POST /v1/memories/{id}/supersede)
 	SupersedeMemory(w http.ResponseWriter, r *http.Request, id string, params SupersedeMemoryParams)
@@ -2489,6 +2632,12 @@ func (_ Unimplemented) GetMemoryHistory(w http.ResponseWriter, r *http.Request, 
 // ReassignMemory Move a single memory to a different namespace
 // (POST /v1/memories/{id}/reassign)
 func (_ Unimplemented) ReassignMemory(w http.ResponseWriter, r *http.Request, id string, params ReassignMemoryParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// RevertMemory Restore a memory from one of its revisions
+// (POST /v1/memories/{id}/revert)
+func (_ Unimplemented) RevertMemory(w http.ResponseWriter, r *http.Request, id string, params RevertMemoryParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -3749,6 +3898,56 @@ func (siw *ServerInterfaceWrapper) ReassignMemory(w http.ResponseWriter, r *http
 	handler.ServeHTTP(w, r)
 }
 
+// RevertMemory operation middleware
+func (siw *ServerInterfaceWrapper) RevertMemory(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params RevertMemoryParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "X-Memini-Namespace" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Memini-Namespace")]; found {
+		var XMeminiNamespace Namespace
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Memini-Namespace", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Memini-Namespace", valueList[0], &XMeminiNamespace, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Memini-Namespace", Err: err})
+			return
+		}
+
+		params.XMeminiNamespace = &XMeminiNamespace
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RevertMemory(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // SupersedeMemory operation middleware
 func (siw *ServerInterfaceWrapper) SupersedeMemory(w http.ResponseWriter, r *http.Request) {
 
@@ -4563,6 +4762,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Get(options.BaseURL+"/v1/memories/{id}/history", wrapper.GetMemoryHistory)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/v1/memories/{id}/revert", wrapper.RevertMemory)
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/v1/memories/{id}/supersede", wrapper.SupersedeMemory)

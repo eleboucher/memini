@@ -79,6 +79,7 @@ from .handshake_response_pin import HandshakeResponsePin
 from .handshake_response_server import HandshakeResponseServer
 from .handshake_response_settings_sources import HandshakeResponseSettingsSources
 from .handshake_response_settings_sources_additional_property import HandshakeResponseSettingsSourcesAdditionalProperty
+from .history_response import HistoryResponse
 from .injected_report import InjectedReport
 from .injected_report_surface import InjectedReportSurface
 from .injected_suppressed import InjectedSuppressed
@@ -98,6 +99,10 @@ from .list_response import ListResponse
 from .memory import Memory
 from .memory_embed_state import MemoryEmbedState
 from .memory_metadata import MemoryMetadata
+from .memory_revision import MemoryRevision
+from .memory_revision_authorship import MemoryRevisionAuthorship
+from .memory_revision_cause import MemoryRevisionCause
+from .memory_revision_validation import MemoryRevisionValidation
 from .memory_validation import MemoryValidation
 from .merge_hint import MergeHint
 from .metrics_response_401 import MetricsResponse401
@@ -140,6 +145,10 @@ from .renamespace_report import RenamespaceReport
 from .renamespace_report_targets import RenamespaceReportTargets
 from .report_injected_response_400 import ReportInjectedResponse400
 from .report_injected_response_401 import ReportInjectedResponse401
+from .revert_memory_response_400 import RevertMemoryResponse400
+from .revert_memory_response_404 import RevertMemoryResponse404
+from .revert_memory_response_409 import RevertMemoryResponse409
+from .revert_request import RevertRequest
 from .rotate_api_key_response_403 import RotateApiKeyResponse403
 from .rotate_api_key_response_404 import RotateApiKeyResponse404
 from .rotate_api_key_response_409 import RotateApiKeyResponse409
@@ -269,6 +278,7 @@ __all__ = (
     "HandshakeResponseServer",
     "HandshakeResponseSettingsSources",
     "HandshakeResponseSettingsSourcesAdditionalProperty",
+    "HistoryResponse",
     "InjectedReport",
     "InjectedReportSurface",
     "InjectedSuppressed",
@@ -288,6 +298,10 @@ __all__ = (
     "Memory",
     "MemoryEmbedState",
     "MemoryMetadata",
+    "MemoryRevision",
+    "MemoryRevisionAuthorship",
+    "MemoryRevisionCause",
+    "MemoryRevisionValidation",
     "MemoryValidation",
     "MergeHint",
     "MetricsResponse401",
@@ -330,6 +344,10 @@ __all__ = (
     "RenamespaceReportTargets",
     "ReportInjectedResponse400",
     "ReportInjectedResponse401",
+    "RevertMemoryResponse400",
+    "RevertMemoryResponse404",
+    "RevertMemoryResponse409",
+    "RevertRequest",
     "RotateApiKeyResponse403",
     "RotateApiKeyResponse404",
     "RotateApiKeyResponse409",

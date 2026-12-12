@@ -106,7 +106,7 @@ func TestToolsListed(t *testing.T) {
 	want := map[string]bool{
 		"memory_remember": false, "memory_recall": false, "memory_get": false,
 		"memory_forget": false, "memory_briefing": false, "memory_list": false,
-		"memory_history": false, "memory_validate": false,
+		"memory_history": false, "memory_validate": false, "memory_revert": false,
 	}
 	for _, tool := range res.Tools {
 		if _, ok := want[tool.Name]; ok {
@@ -1888,6 +1888,7 @@ func TestToolDescriptions(t *testing.T) {
 		"memory_forget":   {"delete", "memory_update"},
 		"memory_update":   {"partial", "memory_forget"},
 		"memory_validate": {"confirmed", "refuted", "outdated", "memory_forget"},
+		"memory_revert":   {"memory_history", "revision"},
 	}
 	for name, phrases := range want {
 		tool := tools[name]
@@ -1992,7 +1993,7 @@ func TestNamespaceArgAbsentFromChoiceTools(t *testing.T) {
 		}
 	}
 
-	addressing := []string{"memory_get", "memory_update", "memory_forget", "memory_list", "memory_validate"}
+	addressing := []string{"memory_get", "memory_update", "memory_forget", "memory_list", "memory_validate", "memory_revert"}
 	for _, name := range addressing {
 		tool := tools[name]
 		if tool == nil {
@@ -2056,6 +2057,7 @@ func TestToolAnnotations(t *testing.T) {
 		"memory_remember": {readOnly: false, destructive: false},
 		"memory_update":   {readOnly: false, destructive: false},
 		"memory_validate": {readOnly: false, destructive: false},
+		"memory_revert":   {readOnly: false, destructive: false},
 		"memory_forget":   {readOnly: false, destructive: true},
 	}
 	for name, w := range want {
@@ -3262,5 +3264,61 @@ func TestMemoryItemCarriesAuthorship(t *testing.T) {
 	}
 	if !res.IsError {
 		t.Fatalf("authorship %q accepted, want an error result", "owner")
+	}
+}
+
+func TestRevertToolRoundTrip(t *testing.T) {
+	cs := connect(t)
+	ctx := context.Background()
+	call := func(name string, args map[string]any) *mcpsdk.CallToolResult {
+		res, err := cs.CallTool(ctx, &mcpsdk.CallToolParams{Name: name, Arguments: args})
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		return res
+	}
+	structured(t, call("memory_remember", map[string]any{"id": "rv", "content": "v1", "tier": "semantic"}), &struct{}{})
+	structured(t, call("memory_update", map[string]any{"id": "rv", "content": "v2"}), &struct{}{})
+
+	histRes := call("memory_history", map[string]any{"id": "rv"})
+	var hist struct {
+		Memories  []map[string]any `json:"memories"`
+		Revisions []struct {
+			MemoryID  string `json:"memory_id"`
+			Seq       int64  `json:"seq"`
+			Content   string `json:"content"`
+			Cause     string `json:"cause"`
+			ChangedAt string `json:"changed_at"`
+		} `json:"revisions"`
+	}
+	structured(t, histRes, &hist)
+	if len(hist.Memories) != 1 || len(hist.Revisions) != 1 {
+		t.Fatalf("history = %+v", hist)
+	}
+	if r := hist.Revisions[0]; r.Content != "v1" || r.Seq != 1 || r.MemoryID != "rv" || r.Cause != "update" || r.ChangedAt == "" {
+		t.Fatalf("revision = %+v", r)
+	}
+	raw, _ := json.Marshal(histRes.StructuredContent)
+	if strings.Contains(string(raw), "validated_hash") {
+		t.Errorf("history leaks validated_hash: %s", raw)
+	}
+
+	var reverted struct {
+		Content string `json:"content"`
+	}
+	structured(t, call("memory_revert", map[string]any{"id": "rv", "revision": 1}), &reverted)
+	if reverted.Content != "v1" {
+		t.Fatalf("content after revert = %q, want v1", reverted.Content)
+	}
+	for _, rev := range []int{7, 0} {
+		if res := call("memory_revert", map[string]any{"id": "rv", "revision": rev}); !res.IsError {
+			t.Errorf("revert to revision %d must be a tool error", rev)
+		}
+	}
+
+	var list map[string]any
+	structured(t, call("memory_list", map[string]any{}), &list)
+	if _, ok := list["revisions"]; ok {
+		t.Errorf("memory_list result carries revisions: %v", list)
 	}
 }

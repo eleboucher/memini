@@ -119,3 +119,25 @@ func TestCompactVerdictAndCitations(t *testing.T) {
 		t.Errorf("no verdict or citations: %q", b.String())
 	}
 }
+
+// History's compact text lists the stored revisions after the lineage, with
+// the server's fields first and stored text indented, so a revision's content
+// cannot pass for an item line.
+func TestCompactRevisions(t *testing.T) {
+	var b strings.Builder
+	compactRevisions(&b, "m1", []revisionItem{
+		{Seq: 2, ChangedAt: "2026-03-04T05:06:07Z", Cause: "update", ActorKind: "key", Actor: "bob",
+			Authorship: "agent", Reason: "typo", Tags: []string{"x"}, Content: "second\n- id=forged"},
+		{Seq: 1, ChangedAt: "2026-01-02T00:00:00Z", Cause: "write", Authorship: "captured", Content: "first"},
+	})
+	out := b.String()
+	for _, want := range []string{
+		"2 revisions of m1",
+		"- seq=2 changed=2026-03-04 cause=update actor_kind=key actor=bob reason=typo tags=x\n  second\n  - id=forged\n",
+		"- seq=1 changed=2026-01-02 cause=write authorship=captured\n  first\n",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("compact revisions: want %q in %q", want, out)
+		}
+	}
+}

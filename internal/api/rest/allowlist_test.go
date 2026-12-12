@@ -225,6 +225,7 @@ var allowlistRouteGuard = map[string]string{
 	"GET /v1/memories/{id}/history":    "header",
 	"POST /v1/memories/{id}/supersede": "header",
 	"POST /v1/memories/{id}/validate":  "header",
+	"POST /v1/memories/{id}/revert":    "header",
 	"POST /v1/search":                  "header; namespaces checked",
 	"POST /v1/answer":                  "header",
 	"GET /v1/keys":                     "header (admin only, and an admin key cannot have an allowlist)",
@@ -487,6 +488,12 @@ func TestAllowlistMemoryIDsStayNamespaced(t *testing.T) {
 		t.Fatalf("seed: want one memory in other, got %+v", listed.Memories)
 	}
 	id := listed.Memories[0].ID
+	// Give the memory a revision 1, so a refused revert is the allowlist's 404
+	// and not a missing revision's.
+	rec = do(t, h, http.MethodPatch, "/v1/memories/"+id, "other", envTok, map[string]any{"content": "revised zebra fact"})
+	wantCode(t, rec, http.StatusOK, "seed a revision")
+	rec = do(t, h, http.MethodGet, "/v1/memories/"+id, "other", envTok, nil)
+	mustJSON(t, rec, &listed.Memories[0])
 	for _, tc := range []struct {
 		method, path string
 		body         any
@@ -497,6 +504,7 @@ func TestAllowlistMemoryIDsStayNamespaced(t *testing.T) {
 		{http.MethodDelete, "/v1/memories/" + id, nil},
 		{http.MethodPost, "/v1/memories/" + id + "/supersede", map[string]any{"by": id}},
 		{http.MethodPost, "/v1/memories/" + id + "/validate", map[string]any{"verdict": "invalid", "reason": "refuted"}},
+		{http.MethodPost, "/v1/memories/" + id + "/revert", map[string]any{"revision": 1}},
 		{http.MethodPost, "/v1/memories/" + id + "/reassign", map[string]any{"to": "acme/team/stolen"}},
 	} {
 		wantCode(t, do(t, h, tc.method, tc.path, "acme/team/app", teamTok, tc.body), http.StatusNotFound, tc.method+" "+tc.path)

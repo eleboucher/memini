@@ -343,9 +343,9 @@ func unescapeID(bound string) (string, bool) {
 // GetMemory implements GET /v1/memories/{id}. The id may be a unique prefix
 // of at least 8 hex chars (service.Get resolves it; exact match wins); an
 // ambiguous prefix surfaces as a 409 whose error body lists the colliding
-// full ids via statusFor's ErrConflict mapping. ValidateMemory resolves
-// prefixes the same way; the other mutations (PATCH/DELETE/supersede) never
-// do.
+// full ids via statusFor's ErrConflict mapping. ValidateMemory and
+// RevertMemory resolve prefixes the same way; the other mutations
+// (PATCH/DELETE/supersede) never do.
 func (h *Server) GetMemory(w http.ResponseWriter, r *http.Request, boundID string, _ GetMemoryParams) {
 	id, ok := unescapeID(boundID)
 	if !ok {
@@ -432,11 +432,63 @@ func (h *Server) GetMemoryHistory(w http.ResponseWriter, r *http.Request, boundI
 		writeError(w, r, http.StatusInternalServerError, err)
 		return
 	}
-	out := ListResponse{Memories: make([]Memory, len(mems))}
+	revs, err := h.svc.Revisions(r.Context(), namespaceFromContext(r.Context()), id)
+	if errors.Is(err, store.ErrNotFound) {
+		httputil.Error(w, http.StatusNotFound, "memory not found")
+		return
+	}
+	if err != nil {
+		writeError(w, r, http.StatusInternalServerError, err)
+		return
+	}
+	out := HistoryResponse{Memories: make([]Memory, len(mems)), Revisions: make([]MemoryRevision, len(revs))}
 	for i, m := range mems {
 		out.Memories[i] = apiMemory(m)
 	}
+	for i, rv := range revs {
+		out.Revisions[i] = apiRevision(rv)
+	}
 	httputil.JSON(w, http.StatusOK, out)
+}
+
+// RevertMemory implements POST /v1/memories/{id}/revert. The id is passed as
+// given: service.RevertTo resolves a unique prefix itself, so an unknown id,
+// prefix or revision is a 404 and an ambiguous prefix a 409 via statusFor.
+func (h *Server) RevertMemory(w http.ResponseWriter, r *http.Request, boundID string, _ RevertMemoryParams) {
+	id, ok := unescapeID(boundID)
+	if !ok {
+		httputil.Error(w, http.StatusNotFound, "memory not found")
+		return
+	}
+	var req RevertRequest
+	if !decode(w, r, &req) {
+		return
+	}
+	// The generated server does not enforce minimum, and a missing field
+	// decodes to 0.
+	if req.Revision < 1 {
+		httputil.Error(w, http.StatusBadRequest, "revision must be at least 1")
+		return
+	}
+	in := service.RevertInput{
+		Namespace: namespaceFromContext(r.Context()),
+		Home:      homeFromContext(r.Context()),
+		ID:        id,
+		Revision:  req.Revision,
+	}
+	if p, ok := principalFromContext(r.Context()); ok {
+		in.Author = p.Name
+	}
+	m, err := h.svc.RevertTo(r.Context(), in)
+	if errors.Is(err, store.ErrNotFound) {
+		httputil.Error(w, http.StatusNotFound, "memory or revision not found")
+		return
+	}
+	if err != nil {
+		writeError(w, r, statusFor(err), err)
+		return
+	}
+	httputil.JSON(w, http.StatusOK, apiMemory(m))
 }
 
 // ForgetMemory implements DELETE /v1/memories/{id}.
@@ -1505,6 +1557,23 @@ func apiMemory(m *memory.Memory) Memory {
 	}
 	out.ValidatedAt = m.ShownValidatedAt()
 	return out
+}
+
+// apiRevision maps a stored revision to the wire shape. Tags and citations
+// are always arrays; validated_at is the stored column as the revision kept it.
+func apiRevision(rv store.Revision) MemoryRevision {
+	tags := rv.Tags
+	if tags == nil {
+		tags = []string{}
+	}
+	return MemoryRevision{
+		MemoryId: rv.MemoryID, Seq: rv.Seq, Content: rv.Content, Summary: rv.Summary,
+		Tags: tags, Importance: rv.Importance, Confidence: rv.Confidence,
+		Authorship: MemoryRevisionAuthorship(rv.Authorship), Citations: apiCitations(rv.Citations),
+		Validation: MemoryRevisionValidation(rv.Validation), ValidatedAt: rv.ValidatedAt,
+		ChangedAt: rv.ChangedAt, Actor: rv.Actor, ActorKind: rv.ActorKind,
+		Cause: MemoryRevisionCause(rv.Cause), Reason: rv.Reason,
+	}
 }
 
 // apiCitations maps stored citations to the wire shape; a zero line or an
