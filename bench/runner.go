@@ -31,28 +31,100 @@ type Result struct {
 	TokensInjectedMean float64            `json:"tokens_injected_mean"`
 	TokenEfficiency    float64            `json:"token_efficiency"`
 	PerCategory        map[string]float64 `json:"per_category,omitempty"`
+	// PerCategoryMRR is MRR at this K per question category (denominator: the
+	// category's question count). SynthesisCoverage is, over synthesis
+	// questions with a non-empty GoldAll (SynthesisQuestions of them), the mean
+	// fraction of GoldAll present in the top K.
+	PerCategoryMRR     map[string]float64 `json:"per_category_mrr,omitempty"`
+	SynthesisCoverage  float64            `json:"synthesis_coverage,omitempty"`
+	SynthesisQuestions int                `json:"synthesis_questions,omitempty"`
 }
 
-// Run ingests the dataset into a system once, then scores recall_any@K and MRR
-// for every K in ks from a single retrieval pass (retrieving max(ks) per
-// question). Returns one Result per K.
+// Run is RunRanks without the per-question ranks.
 func Run(ctx context.Context, sys System, ds *Dataset, ks []int) ([]Result, error) {
+	rs, _, err := RunRanks(ctx, sys, ds, ks)
+	return rs, err
+}
+
+// tally accumulates per-K sums over one retrieval pass.
+type tally struct {
+	hit, hitAll, injTok, rrSum, covSum map[int]float64
+	catHit, catRR                      map[int]map[string]float64
+	catTotal                           map[string]float64
+	synthQuestions                     int
+}
+
+func newTally(ks []int) *tally {
+	t := &tally{
+		hit: map[int]float64{}, hitAll: map[int]float64{}, injTok: map[int]float64{}, rrSum: map[int]float64{}, covSum: map[int]float64{},
+		catHit: map[int]map[string]float64{}, catRR: map[int]map[string]float64{},
+		catTotal: map[string]float64{},
+	}
+	for _, k := range ks {
+		t.catHit[k] = map[string]float64{}
+		t.catRR[k] = map[string]float64{}
+	}
+	return t
+}
+
+// add scores one question's retrieval at every K.
+func (t *tally) add(q Question, got []RecallHit, rank int, ks []int) {
+	t.catTotal[q.Category]++
+	synth := q.Category == "synthesis" && len(q.GoldAll) > 0
+	if synth {
+		t.synthQuestions++
+	}
+	for _, k := range ks {
+		top := got[:min(k, len(got))]
+		if rank >= 0 && rank < k {
+			t.hit[k]++
+			t.catHit[k][q.Category]++
+			rr := 1.0 / float64(rank+1)
+			t.rrSum[k] += rr
+			t.catRR[k][q.Category] += rr
+		}
+		if allGoldIn(top, q) {
+			t.hitAll[k]++
+		}
+		if synth {
+			t.covSum[k] += goldCoverage(top, q.GoldAll)
+		}
+		for _, h := range top {
+			t.injTok[k] += float64(estimateTokens(h.Content))
+		}
+	}
+}
+
+// goldCoverage is the fraction of gold ids present in hits.
+func goldCoverage(hits []RecallHit, gold []string) float64 {
+	var c int
+	for _, g := range gold {
+		for _, h := range hits {
+			if slices.Contains(h.IDs, g) {
+				c++
+				break
+			}
+		}
+	}
+	return float64(c) / float64(len(gold))
+}
+
+// RunRanks ingests the dataset into a system once, then scores recall_any@K,
+// recall_all@K, MRR (a reciprocal rank counts at K only when the first gold hit is within
+// the top K), per-category recall and MRR, and synthesis coverage for every K
+// in ks from a single retrieval pass (retrieving max(ks) per question).
+// Returns one Result per K and, per question, the 0-based rank of the first
+// gold hit within max(ks) (-1 when absent).
+func RunRanks(ctx context.Context, sys System, ds *Dataset, ks []int) ([]Result, []int, error) {
 	start := time.Now()
 	if err := sys.Ingest(ctx, ds.Items); err != nil {
-		return nil, fmt.Errorf("bench: ingest %s: %w", sys.Name(), err)
+		return nil, nil, fmt.Errorf("bench: ingest %s: %w", sys.Name(), err)
 	}
 	ingestMs := float64(time.Since(start).Microseconds()) / 1000
 
 	maxK := slices.Max(ks)
-	hit := map[int]float64{}
-	hitAll := map[int]float64{}
-	injTok := map[int]float64{}
-	catHit := map[int]map[string]float64{}
-	for _, k := range ks {
-		catHit[k] = map[string]float64{}
-	}
-	catTotal := map[string]float64{}
-	var rrSum float64
+	tl := newTally(ks)
+	ranks := make([]int, 0, len(ds.Questions))
 	latencies := make([]float64, 0, len(ds.Questions))
 	var corpusTokens float64
 	for _, it := range ds.Items {
@@ -63,28 +135,12 @@ func Run(ctx context.Context, sys System, ds *Dataset, ks []int) ([]Result, erro
 		t0 := time.Now()
 		got, err := sys.Recall(ctx, q.Group, q.Query, maxK)
 		if err != nil {
-			return nil, fmt.Errorf("bench: recall %s: %w", sys.Name(), err)
+			return nil, nil, fmt.Errorf("bench: recall %s: %w", sys.Name(), err)
 		}
 		latencies = append(latencies, float64(time.Since(t0).Microseconds())/1000)
-
-		catTotal[q.Category]++
 		rank := firstGoldRankHits(got, q.Gold)
-		if rank >= 0 {
-			rrSum += 1.0 / float64(rank+1)
-		}
-		for _, k := range ks {
-			if rank >= 0 && rank < k {
-				hit[k]++
-				catHit[k][q.Category]++
-			}
-			top := got[:min(k, len(got))]
-			if allGoldIn(top, q) {
-				hitAll[k]++
-			}
-			for _, h := range top {
-				injTok[k] += float64(estimateTokens(h.Content))
-			}
-		}
+		ranks = append(ranks, rank)
+		tl.add(q, got, rank, ks)
 	}
 
 	n := float64(len(ds.Questions))
@@ -92,27 +148,34 @@ func Run(ctx context.Context, sys System, ds *Dataset, ks []int) ([]Result, erro
 	results := make([]Result, 0, len(ks))
 	for _, k := range ks {
 		perCat := map[string]float64{}
-		for cat, tot := range catTotal {
+		perCatMRR := map[string]float64{}
+		for cat, tot := range tl.catTotal {
 			if cat != "" && tot > 0 {
-				perCat[cat] = catHit[k][cat] / tot
+				perCat[cat] = tl.catHit[k][cat] / tot
+				perCatMRR[cat] = tl.catRR[k][cat] / tot
 			}
 		}
 		if len(perCat) == 0 {
-			perCat = nil
+			perCat, perCatMRR = nil, nil
 		}
-		injMean := injTok[k] / n
+		injMean := tl.injTok[k] / n
 		var tokEff float64
 		if corpusTokens > 0 {
 			tokEff = injMean / corpusTokens
 		}
+		var cov float64
+		if tl.synthQuestions > 0 {
+			cov = tl.covSum[k] / float64(tl.synthQuestions)
+		}
 		results = append(results, Result{
 			System: sys.Name(), Dataset: ds.Name, K: k, Questions: len(ds.Questions),
-			RecallAtK: hit[k] / n, RecallAllAtK: hitAll[k] / n, MRR: rrSum / n,
+			RecallAtK: tl.hit[k] / n, RecallAllAtK: tl.hitAll[k] / n, MRR: tl.rrSum[k] / n,
 			P50Millis: p50, P95Millis: p95, IngestMs: ingestMs,
 			TokensInjectedMean: injMean, TokenEfficiency: tokEff, PerCategory: perCat,
+			PerCategoryMRR: perCatMRR, SynthesisCoverage: cov, SynthesisQuestions: tl.synthQuestions,
 		})
 	}
-	return results, nil
+	return results, ranks, nil
 }
 
 // firstGoldRank returns the 0-based rank of the first retrieved id that is in

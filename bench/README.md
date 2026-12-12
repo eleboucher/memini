@@ -571,7 +571,8 @@ MEMINI_SWEEP_EMBEDDERS="http://127.0.0.1:8001/v1|text-embedding-qwen3-embedding-
   top K (`recall_all_at_k` in the result JSON). It equals Recall@K when every
   question has one gold memory, and is the number to read on multi-evidence
   questions.
-- **MRR** — mean reciprocal rank of the first gold hit.
+- **MRR** — mean reciprocal rank of the first gold hit within the top K (a hit
+  ranked below K scores 0, so MRR differs per K).
 - **p50/p95** — recall latency; **ingest** — total ingest time.
 - **inj tok / tok-eff** — mean estimated tokens of the top-K contents (what
   recall would inject), and that figure over the corpus's total tokens
