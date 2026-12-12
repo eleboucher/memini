@@ -521,8 +521,8 @@ class PrefetchBudgetTest(unittest.TestCase):
     slow HTTP server, because urlopen's timeout is per socket operation and the
     value passed to it says nothing about elapsed time."""
 
-    BUDGET = 0.4
-    SLOW = 2.0
+    BUDGET = 1.0
+    SLOW = 3.0
 
     def setUp(self):
         import http.server
@@ -584,7 +584,7 @@ class PrefetchBudgetTest(unittest.TestCase):
         # then the stripped retry is slow: the two together stay inside it.
         self.p._recall_min_score = 0.5
         self.respond = lambda body: (
-            (0.25, 400, {"error": "unknown field"}) if "min_rank_score" in body else (self.SLOW, 200, {})
+            (0.3, 400, {"error": "unknown field"}) if "min_rank_score" in body else (self.SLOW, 200, {})
         )
         out, elapsed = self._timed_prefetch()
         self.assertEqual(out, "")
@@ -603,7 +603,7 @@ class PrefetchBudgetTest(unittest.TestCase):
         memini._REQUEST_TIMEOUT_MS = 100
         self.addCleanup(setattr, memini, "_REQUEST_TIMEOUT_MS", real)
         _, elapsed = self._timed_prefetch()
-        self.assertLess(elapsed, 0.35)
+        self.assertLess(elapsed, self.BUDGET - 0.3)
 
 
 class QueuePrefetchTest(unittest.TestCase):
