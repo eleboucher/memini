@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -34,6 +35,9 @@ type Store struct {
 	// vchordLists and vchordProbes are the VectorChord partitioning settings
 	// (see vchord.go); both empty leaves the index and its queries as they are.
 	vchordLists, vchordProbes []int
+	// revisionCap is the per-memory revision cap Upsert enforces (<= 0: none).
+	// Atomic because SetRevisionCap may run while writes are in flight.
+	revisionCap atomic.Int64
 }
 
 // defaultKeywordRank is the keyword ranking a store uses unless
@@ -155,6 +159,7 @@ func Open(ctx context.Context, dsn string, dims int, opts ...Option) (*Store, er
 		return nil, fmt.Errorf("postgres: pool: %w", err)
 	}
 	s.pool = pool
+	s.revisionCap.Store(store.DefaultRevisionMaxPerMemory)
 	return s, nil
 }
 
@@ -414,6 +419,32 @@ func migrate(ctx context.Context, conn *pgx.Conn, dims int, vecIndexWith string)
 			updated_at timestamptz NOT NULL
 		)`,
 		`CREATE INDEX IF NOT EXISTS idx_pins_ns ON pins(namespace)`,
+		// memory_revisions holds a memory's prior versions (see
+		// store.RevisionStore). No namespace column: reads join memories, so a
+		// Reassign carries them along and the foreign key drops them with a
+		// hard delete. UNIQUE (memory_id, seq) also serves the cascade's child
+		// lookup.
+		`CREATE TABLE IF NOT EXISTS memory_revisions (
+			id               bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+			memory_id        text NOT NULL REFERENCES memories(id) ON DELETE CASCADE,
+			seq              bigint NOT NULL,
+			content          text NOT NULL,
+			summary          text NOT NULL DEFAULT '',
+			tags             text[] NOT NULL DEFAULT '{}',
+			importance       double precision NOT NULL DEFAULT 0,
+			confidence       double precision,
+			authorship       text NOT NULL DEFAULT '',
+			citations        text NOT NULL DEFAULT '[]',
+			validation_state text NOT NULL DEFAULT '',
+			validated_at     timestamptz,
+			changed_at       timestamptz NOT NULL,
+			actor            text NOT NULL DEFAULT '',
+			actor_kind       text NOT NULL DEFAULT '',
+			cause            text NOT NULL DEFAULT '',
+			reason           text NOT NULL DEFAULT '',
+			UNIQUE (memory_id, seq)
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_memory_revisions_changed ON memory_revisions(changed_at)`,
 	}
 	for _, q := range stmts {
 		if _, err := conn.Exec(ctx, q); err != nil {
@@ -464,10 +495,11 @@ func (s *Store) Upsert(ctx context.Context, m *memory.Memory) error {
 
 	// Lock the existing row (if any) and verify namespace ownership.
 	fp := memory.Fingerprint(m.Content)
-	var existingNS, existingFP string
+	var existingNS, existingFP, existingContent, existingSummary string
 	var op string
-	err = tx.QueryRow(ctx, `SELECT namespace, fingerprint FROM memories WHERE id=$1 FOR UPDATE`, m.ID).
-		Scan(&existingNS, &existingFP)
+	err = tx.QueryRow(ctx,
+		`SELECT namespace, fingerprint, content, summary FROM memories WHERE id=$1 FOR UPDATE`, m.ID).
+		Scan(&existingNS, &existingFP, &existingContent, &existingSummary)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		op = "insert"
@@ -477,6 +509,14 @@ func (s *Store) Upsert(ctx context.Context, m *memory.Memory) error {
 		op = "update"
 		if existingNS != m.Namespace {
 			return fmt.Errorf("postgres: id %q exists in namespace %q: %w", m.ID, existingNS, store.ErrConflict)
+		}
+		// A text change keeps the prior version, read before the upsert below
+		// rewrites it. Byte comparison, not the fingerprint: the fingerprint is
+		// over normalised content and would miss a whitespace or case edit.
+		if existingContent != m.Content || existingSummary != m.Summary {
+			if err := s.captureRevision(ctx, tx, m.ID); err != nil {
+				return err
+			}
 		}
 	}
 

@@ -630,6 +630,83 @@ type RepairStore interface {
 	RepairStateOf(ctx context.Context, namespace, id string) (RepairState, int, string, error)
 }
 
+// Revision causes: why a memory's text changed. RevisionWrite is what a
+// revision records when the writing context carries no cause.
+const (
+	RevisionWrite       = "write"
+	RevisionUpdate      = "update"
+	RevisionConsolidate = "consolidate"
+	RevisionDedupMerge  = "dedup_merge"
+	RevisionRevert      = "revert"
+
+	// DefaultRevisionMaxPerMemory is the per-memory revision cap a store
+	// enforces in the write until told otherwise.
+	DefaultRevisionMaxPerMemory = 20
+)
+
+// RevisionCause attributes a text change. It travels on the context into
+// Upsert (WithRevisionCause), because Upsert's signature is shared by every
+// write path and only a few of them know why they are writing.
+type RevisionCause struct {
+	Cause     string    // one of the Revision* causes; empty reads as RevisionWrite
+	Actor     string    // API key name, "" for the env key and background work
+	ActorKind string    // "key", "env", "none", or "system" for background work
+	Reason    string    // free text, may be empty
+	At        time.Time // change instant; zero means the store's clock
+}
+
+type revisionCauseKey struct{}
+
+// WithRevisionCause returns ctx carrying c for the next Upsert that changes a
+// memory's text. The value survives context.WithoutCancel, so DurableCtx keeps it.
+func WithRevisionCause(ctx context.Context, c RevisionCause) context.Context {
+	return context.WithValue(ctx, revisionCauseKey{}, c)
+}
+
+// RevisionCauseFrom returns the cause ctx carries, and false when none was set.
+func RevisionCauseFrom(ctx context.Context) (RevisionCause, bool) {
+	c, ok := ctx.Value(revisionCauseKey{}).(RevisionCause)
+	return c, ok
+}
+
+// Revision is a memory's text and provenance as they stood before one change,
+// with who made the change and why.
+type Revision struct {
+	MemoryID    string
+	Seq         int64 // 1-based, per memory, ascending with time
+	Content     string
+	Summary     string
+	Tags        []string
+	Importance  float64
+	Confidence  *float64
+	Authorship  memory.Authorship
+	Citations   []memory.Citation
+	Validation  memory.ValidationState
+	ValidatedAt *time.Time
+	ChangedAt   time.Time
+
+	Actor, ActorKind, Cause, Reason string
+}
+
+// RevisionStore reads and prunes memory revisions. Capture is not here: every
+// Upsert that changes a memory's content or summary records the prior version
+// in its own transaction. Revisions carry no namespace; they are scoped by
+// joining their memory, so they follow it through Reassign and go with it on a
+// hard delete. It is an optional capability interface, like RepairStore.
+type RevisionStore interface {
+	// ListRevisions returns a memory's revisions newest first (seq
+	// descending). limit <= 0 means all. Empty, not an error, when the memory
+	// has none or is not in namespace.
+	ListRevisions(ctx context.Context, namespace, id string, limit int) ([]Revision, error)
+	// GetRevision returns one revision, or ErrNotFound when the memory is not
+	// in namespace or has no such seq.
+	GetRevision(ctx context.Context, namespace, id string, seq int64) (*Revision, error)
+	// PruneRevisions deletes revisions with changed_at before olderThan (zero:
+	// no age bound) and, per memory, all but the maxPerMemory highest seqs
+	// (<= 0: no cap). Returns the rows deleted.
+	PruneRevisions(ctx context.Context, olderThan time.Time, maxPerMemory int) (int64, error)
+}
+
 // NamespaceLink is a directed cross-namespace read link: recall scoped to Src
 // additionally reads durable memories from Dst. Tiers restricts which tiers
 // cross the boundary; nil means the service layer applies its durable-tier

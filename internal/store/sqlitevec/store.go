@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -48,6 +49,9 @@ type Store struct {
 	// vecMetadata is whether the vector index has the tier and liveness
 	// columns (see vecmeta.go).
 	vecMetadata bool
+	// revisionCap is the per-memory revision cap Upsert enforces (<= 0: none).
+	// Atomic because SetRevisionCap may run while writes are in flight.
+	revisionCap atomic.Int64
 }
 
 // Option configures a Store at Open.
@@ -92,6 +96,7 @@ func Open(ctx context.Context, path string, dims int, opts ...Option) (*Store, e
 	for _, opt := range opts {
 		opt(s)
 	}
+	s.revisionCap.Store(store.DefaultRevisionMaxPerMemory)
 	if err := s.migrate(ctx); err != nil {
 		_ = db.Close()
 		return nil, err
@@ -296,6 +301,33 @@ func (s *Store) migrate(ctx context.Context) error {
 			archived_at INTEGER NOT NULL,
 			PRIMARY KEY (model, dims, namespace, memory_id)
 		)`,
+		// memory_revisions holds a memory's prior versions (see
+		// store.RevisionStore). No namespace column: reads join memories, so a
+		// Reassign carries them along and the foreign key drops them with a
+		// hard delete (foreign_keys is on for every connection, see Open).
+		// UNIQUE(memory_id, seq) also serves the cascade's child lookup.
+		// Timestamps are unix millis, as in memories.
+		`CREATE TABLE IF NOT EXISTS memory_revisions (
+			id               INTEGER PRIMARY KEY,
+			memory_id        TEXT NOT NULL REFERENCES memories(id) ON DELETE CASCADE,
+			seq              INTEGER NOT NULL,
+			content          TEXT NOT NULL,
+			summary          TEXT NOT NULL DEFAULT '',
+			tags             TEXT NOT NULL DEFAULT '[]',
+			importance       REAL NOT NULL DEFAULT 0,
+			confidence       REAL,
+			authorship       TEXT NOT NULL DEFAULT '',
+			citations        TEXT NOT NULL DEFAULT '[]',
+			validation_state TEXT NOT NULL DEFAULT '',
+			validated_at     INTEGER,
+			changed_at       INTEGER NOT NULL,
+			actor            TEXT NOT NULL DEFAULT '',
+			actor_kind       TEXT NOT NULL DEFAULT '',
+			cause            TEXT NOT NULL DEFAULT '',
+			reason           TEXT NOT NULL DEFAULT '',
+			UNIQUE(memory_id, seq)
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_memory_revisions_changed ON memory_revisions(changed_at)`,
 	}
 	for _, q := range stmts {
 		if _, err := s.db.ExecContext(ctx, q); err != nil {
@@ -515,6 +547,28 @@ func (s *Store) addColumnIfMissing(ctx context.Context, table, column, decl stri
 	return nil
 }
 
+// encodeUpsertJSON encodes the JSON-valued columns Upsert writes: metadata,
+// tags, linked memory ids and citations.
+func encodeUpsertJSON(m *memory.Memory) (meta, tags, linked []byte, citations string, err error) {
+	if meta, err = json.Marshal(store.OrEmptyMap(m.Metadata)); err != nil {
+		return nil, nil, nil, "", fmt.Errorf("sqlitevec: marshal metadata: %w", err)
+	}
+	if tags, err = json.Marshal(store.OrEmptySlice(m.Tags)); err != nil {
+		return nil, nil, nil, "", fmt.Errorf("sqlitevec: marshal tags: %w", err)
+	}
+	linkedIDs := m.LinkedMemoryIDs
+	if linkedIDs == nil {
+		linkedIDs = []string{}
+	}
+	if linked, err = json.Marshal(linkedIDs); err != nil {
+		return nil, nil, nil, "", fmt.Errorf("sqlitevec: marshal linked memory ids: %w", err)
+	}
+	if citations, err = encodeCitations(m.Citations); err != nil {
+		return nil, nil, nil, "", fmt.Errorf("sqlitevec: %w", err)
+	}
+	return meta, tags, linked, citations, nil
+}
+
 // Upsert inserts or replaces a memory and its vector/keyword index entries.
 // When m.Embedding is empty the row is stored with no vec_memories entry
 // (keyword index still written) — the write path used when embedding
@@ -523,25 +577,9 @@ func (s *Store) Upsert(ctx context.Context, m *memory.Memory) error {
 	if len(m.Embedding) != 0 && len(m.Embedding) != s.dims {
 		return fmt.Errorf("sqlitevec: embedding has %d dims, store expects %d", len(m.Embedding), s.dims)
 	}
-	metaJSON, err := json.Marshal(store.OrEmptyMap(m.Metadata))
+	metaJSON, tagsJSON, linkedJSON, citationsJSON, err := encodeUpsertJSON(m)
 	if err != nil {
-		return fmt.Errorf("sqlitevec: marshal metadata: %w", err)
-	}
-	tagsJSON, err := json.Marshal(store.OrEmptySlice(m.Tags))
-	if err != nil {
-		return fmt.Errorf("sqlitevec: marshal tags: %w", err)
-	}
-	linkedIDs := m.LinkedMemoryIDs
-	if linkedIDs == nil {
-		linkedIDs = []string{}
-	}
-	linkedJSON, err := json.Marshal(linkedIDs)
-	if err != nil {
-		return fmt.Errorf("sqlitevec: marshal linked memory ids: %w", err)
-	}
-	citationsJSON, err := encodeCitations(m.Citations)
-	if err != nil {
-		return fmt.Errorf("sqlitevec: %w", err)
+		return err
 	}
 	var vec []byte
 	if len(m.Embedding) != 0 {
@@ -560,10 +598,11 @@ func (s *Store) Upsert(ctx context.Context, m *memory.Memory) error {
 	defer func() { _ = tx.Rollback() }()
 
 	var rowID int64
-	var existingNS, existingFP string
+	var existingNS, existingFP, existingContent, existingSummary string
 	var op string
-	err = tx.QueryRowContext(ctx, `SELECT rowid, namespace, fingerprint FROM memories WHERE id = ?`, m.ID).
-		Scan(&rowID, &existingNS, &existingFP)
+	err = tx.QueryRowContext(ctx,
+		`SELECT rowid, namespace, fingerprint, content, summary FROM memories WHERE id = ?`, m.ID).
+		Scan(&rowID, &existingNS, &existingFP, &existingContent, &existingSummary)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		op = "insert"
@@ -592,6 +631,11 @@ func (s *Store) Upsert(ctx context.Context, m *memory.Memory) error {
 		op = "update"
 		if existingNS != m.Namespace {
 			return fmt.Errorf("sqlitevec: id %q exists in namespace %q: %w", m.ID, existingNS, store.ErrConflict)
+		}
+		// A text change keeps the prior version, read before the UPDATE below
+		// rewrites it.
+		if err := s.captureTextChange(ctx, tx, m, existingContent, existingSummary); err != nil {
+			return err
 		}
 		// created_at is intentionally absent: it is immutable after insert. So
 		// are the validation columns: only a validation verdict may change them,
