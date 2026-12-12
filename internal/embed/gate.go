@@ -2,6 +2,7 @@ package embed
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"time"
 
@@ -12,6 +13,15 @@ import (
 // recall queries. Without a bound a steady stream of recalls would starve
 // repair and backfill until their own budgets ran out.
 const backgroundYieldMax = 2 * time.Second
+
+// backgroundPauseMax bounds one rate-limit pause, whatever the endpoint
+// advertised: past it background work asks again rather than trusting a wait
+// of hours.
+const backgroundPauseMax = 5 * time.Minute
+
+// backgroundPauseRetries is how many times one background call waits out a
+// pause and tries again before giving the rate-limit error to its caller.
+const backgroundPauseRetries = 3
 
 // CallMetrics receives one event per call that reaches the backend (cache hits
 // never do), labelled by caller class. Methods must be safe for concurrent use.
@@ -43,6 +53,14 @@ type GateConfig struct {
 // request already sent cannot be taken back, so a recall can still wait behind
 // the background requests in flight when it arrives; the cap keeps that to
 // BackgroundMax requests instead of every job's backlog.
+//
+// It also holds the rate-limit pause. When any call comes back with a
+// RateLimitError that advertises a wait, background calls stop until that time
+// (at most backgroundPauseMax): one whose deadline falls inside the pause gets
+// a RateLimitError at once, without a request, and one that can afford the
+// wait sleeps here, holding no concurrency slot, then tries again. Recall
+// queries and writes are never paused: a 429 answers them at once, and the
+// limit that stopped a large batch may not apply to a single short text.
 type Gate struct {
 	inner      Embedder
 	metrics    CallMetrics
@@ -52,6 +70,8 @@ type Gate struct {
 	queries int
 	// idle is closed while no recall query is in flight.
 	idle chan struct{}
+	// pausedUntil is when background calls may resume after a rate limit.
+	pausedUntil time.Time
 }
 
 // NewGate wraps inner.
@@ -82,17 +102,81 @@ func (g *Gate) embed(ctx context.Context, class Class, texts []string) ([][]floa
 		g.queryStarted()
 		defer g.queryDone()
 	case ClassBackground:
-		if g.background != nil {
-			if err := g.background.Acquire(ctx, 1); err != nil {
-				return nil, err
-			}
-			defer g.background.Release(1)
-		}
-		if err := g.yieldToQueries(ctx); err != nil {
+		return g.embedBackground(ctx, texts)
+	}
+	vecs, err := g.inner.Embed(ctx, texts)
+	g.notePause(err)
+	return vecs, err
+}
+
+func (g *Gate) embedBackground(ctx context.Context, texts []string) ([][]float32, error) {
+	for attempt := 0; ; attempt++ {
+		if err := g.waitPause(ctx); err != nil {
 			return nil, err
 		}
+		vecs, err := g.backgroundOnce(ctx, texts)
+		if !g.notePause(err) || attempt >= backgroundPauseRetries {
+			return vecs, err
+		}
+	}
+}
+
+func (g *Gate) backgroundOnce(ctx context.Context, texts []string) ([][]float32, error) {
+	if g.background != nil {
+		if err := g.background.Acquire(ctx, 1); err != nil {
+			return nil, err
+		}
+		defer g.background.Release(1)
+	}
+	if err := g.yieldToQueries(ctx); err != nil {
+		return nil, err
 	}
 	return g.inner.Embed(ctx, texts)
+}
+
+// notePause starts or extends the background pause when err is a rate limit
+// that advertises a wait, and reports whether it did.
+func (g *Gate) notePause(err error) bool {
+	var limited *RateLimitError
+	if !errors.As(err, &limited) || limited.RetryAfter <= 0 {
+		return false
+	}
+	until := time.Now().Add(min(limited.RetryAfter, backgroundPauseMax))
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if until.After(g.pausedUntil) {
+		g.pausedUntil = until
+	}
+	return true
+}
+
+// PausedFor returns how much longer background calls are paused, 0 when they
+// are not.
+func (g *Gate) PausedFor() time.Duration {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return max(time.Until(g.pausedUntil), 0)
+}
+
+// waitPause blocks a background call until the pause ends. A call whose
+// deadline comes first is refused at once: waiting would only turn the rate
+// limit into a timeout.
+func (g *Gate) waitPause(ctx context.Context) error {
+	left := g.PausedFor()
+	if left <= 0 {
+		return nil
+	}
+	if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) < left {
+		return &RateLimitError{RetryAfter: left}
+	}
+	t := time.NewTimer(left)
+	defer t.Stop()
+	select {
+	case <-t.C:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 func (g *Gate) queryStarted() {

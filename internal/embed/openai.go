@@ -14,7 +14,8 @@ import (
 	"github.com/eleboucher/memini/internal/httputil"
 )
 
-// maxRetries bounds SDK retries on rate-limit (429) and 5xx responses.
+// maxRetries bounds SDK retries on 5xx responses and connection errors, and on
+// rate-limit (429) responses where failFastOnRateLimit leaves them to the SDK.
 const maxRetries = 6
 
 // queryMaxRetries is the retry bound for a recall query (EmbedQueryOne). A
@@ -67,6 +68,7 @@ func NewOpenAI(cfg OpenAIConfig) (*OpenAIClient, error) {
 		option.WithAPIKey(apiKeyOr(cfg.APIKey)),
 		option.WithMaxRetries(maxRetries),
 		option.WithHTTPClient(httpClient),
+		option.WithMiddleware(failFastOnRateLimit),
 	}
 	return &OpenAIClient{client: openai.NewClient(opts...), model: cfg.Model, dims: cfg.Dims}, nil
 }
@@ -105,7 +107,7 @@ func (c *OpenAIClient) Embed(ctx context.Context, texts []string) ([][]float32, 
 	}, opts...)
 	if err != nil {
 		m.Error("openai")
-		return nil, fmt.Errorf("embed: %w", err)
+		return nil, fmt.Errorf("embed: %w", asRateLimit(err))
 	}
 	if len(resp.Data) != len(texts) {
 		m.Error("openai")

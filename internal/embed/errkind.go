@@ -28,11 +28,14 @@ const (
 // made or broke (connect), or anything else (other).
 func ErrorKind(err error) string {
 	var mismatch *DimensionMismatchError
+	var limited *RateLimitError
 	var apiErr *openai.Error
 	var netErr net.Error
 	switch {
 	case errors.As(err, &mismatch):
 		return KindDims
+	case errors.As(err, &limited):
+		return KindRateLimit
 	case errors.As(err, &apiErr):
 		if apiErr.StatusCode == http.StatusTooManyRequests {
 			return KindRateLimit

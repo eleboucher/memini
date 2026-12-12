@@ -2339,6 +2339,12 @@ func (s *Service) embedRecallQuery(ctx context.Context, query string) ([]float32
 	case ctx.Err() != nil:
 		// The caller went away or ran out of time; not the embedder's doing.
 		s.recallEmbedBreaker.abandon()
+	case isRateLimited(err):
+		// Neither a failure nor a success. The breaker exists to stop a dead
+		// embedder charging every recall its full timeout; a rate-limit answer
+		// comes back at once, so skipping the call saves nothing, and an open
+		// breaker would keep recalls keyword-only after the limit lifted.
+		s.recallEmbedBreaker.abandon()
 	default:
 		s.recallEmbedBreaker.failure(s.now())
 	}

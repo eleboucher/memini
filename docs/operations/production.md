@@ -175,6 +175,18 @@ Reading the `kind` label when a report of "embed timeouts after a while" comes i
 - `http_status`: the endpoint answers with an error; `last_error` in verbose health has the status.
 - `dims`: `MEMINI_EMBED_DIMS` does not match the model. Nothing else will fix it.
 
+## Embedder settings by type
+
+The defaults are meant to be safe for both a local model and a hosted API. What is worth changing depends on which you run.
+
+| Embedder                                                                                                | What limits it                                                             | Settings to look at                                                                                                                                                                                                                                                                                                                       |
+| ------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Local model serving one request at a time (Ollama, llama.cpp, a single TEI or Infinity instance on CPU) | Requests queue inside the model server; a cold model takes seconds to load | Keep `MEMINI_EMBED_BACKGROUND_CONCURRENCY=1`. Set `MEMINI_EMBED_MAX_CONCURRENCY` to 1 or 2 so recall bursts queue in memini rather than in the server. Lower `MEMINI_EMBED_MAX_BATCH` if one background batch takes longer than `MEMINI_RECALL_EMBED_TIMEOUT`. Raise `MEMINI_BACKGROUND_EMBED_TIMEOUT` if repairs time out on a slow CPU. |
+| Local model with real parallelism (TEI or vLLM on a GPU with batching)                                  | GPU memory and batch size                                                  | Defaults. Raise `MEMINI_EMBED_BACKGROUND_CONCURRENCY` to 2-4 to drain a backlog faster.                                                                                                                                                                                                                                                   |
+| Hosted API (OpenAI, OpenRouter and similar)                                                             | Requests and tokens per minute, network latency                            | Leave `MEMINI_EMBED_MAX_CONCURRENCY` at 0. Raise `MEMINI_EMBED_BACKGROUND_CONCURRENCY` only if the quota allows; watch `kind="rate_limit"`. If p95 recall embed latency is near 2 s from a distant region, raise `MEMINI_RECALL_EMBED_TIMEOUT` rather than accept keyword-only recalls.                                                   |
+
+On a rate limit (HTTP 429, or a 5xx with `Retry-After`) memini fails the waiting recall or write at once, pauses background embedding for the advertised time (5 minutes at most per pause), and resumes on its own. Repairs wait out the pause without being parked.
+
 ## Related
 
 - [backup-restore.md](backup-restore.md) — before it matters.

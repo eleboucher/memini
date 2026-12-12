@@ -192,6 +192,9 @@ func (s *Service) runRepairBatch(
 	if err != nil {
 		return 0, err
 	}
+	// limited carries a rate limit across the rest of this batch: the rows
+	// behind the one that met it rest for the same time without a call each.
+	var limited error
 	for i, row := range rows {
 		if ctx.Err() != nil {
 			// Shutdown: release the rest of the batch so a restart picks them
@@ -203,8 +206,17 @@ func (s *Service) runRepairBatch(
 			s.parkRepair(context.WithoutCancel(ctx), rs, row, *mismatch)
 			continue
 		}
-		if err := s.runOneRepair(ctx, rs, row); isDimensionMismatch(err) {
+		if limited != nil && s.owesVector(ctx, row) {
+			wait := rateLimitWait(limited, row.Attempts)
+			s.deferRepair(context.WithoutCancel(ctx), rs, row, limited, wait)
+			continue
+		}
+		err := s.runOneRepair(ctx, rs, row)
+		switch {
+		case isDimensionMismatch(err):
 			*mismatch = err
+		case isRateLimited(err):
+			limited = err
 		}
 	}
 	return len(rows), nil
@@ -264,6 +276,14 @@ func (s *Service) runOneRepair(ctx context.Context, rs store.RepairStore, row st
 		slog.ErrorContext(bg, "repair: the embedder returns vectors of another width than MEMINI_EMBED_DIMS; "+
 			"parking pending repairs without retry until the configuration is fixed",
 			"namespace", row.Namespace, "id", row.ID, "err", err)
+	case isRateLimited(err):
+		// Ahead of the attempt ceiling on purpose: the endpoint asked us to
+		// wait, which says nothing about this row, so it is never parked for
+		// it however many claims the limit outlasts.
+		wait := rateLimitWait(err, row.Attempts)
+		s.deferRepair(bg, rs, row, err, wait)
+		slog.InfoContext(bg, "repair: the embedder is rate limiting, trying again later",
+			"namespace", row.Namespace, "id", row.ID, "retry_in", wait, "err", err)
 	case row.Attempts >= repairMaxAttempts:
 		if perr := rs.ParkRepair(bg, row.Namespace, row.ID, err.Error(), s.now()); perr != nil {
 			slog.WarnContext(bg, "repair: parking a wedged row failed",
@@ -306,6 +326,32 @@ func (s *Service) owesVector(ctx context.Context, row store.RepairRow) bool {
 	}
 	vec, err := s.store.GetEmbedding(ctx, row.Namespace, row.ID)
 	return err == nil && len(vec) == 0
+}
+
+// rateLimitWait returns how long a rate-limited repair should rest: the wait
+// the endpoint advertised, or the usual backoff when it gave none, and never
+// more than repairBackoffCap.
+func rateLimitWait(err error, attempts int) time.Duration {
+	var limited *embed.RateLimitError
+	if !errors.As(err, &limited) || limited.RetryAfter <= 0 {
+		return repairBackoff(attempts)
+	}
+	return min(limited.RetryAfter, repairBackoffCap)
+}
+
+func isRateLimited(err error) bool {
+	var limited *embed.RateLimitError
+	return errors.As(err, &limited)
+}
+
+// deferRepair puts a claimed row back to run after wait, for a reason that is
+// not the row's doing.
+func (s *Service) deferRepair(ctx context.Context, rs store.RepairStore, row store.RepairRow, cause error, wait time.Duration) {
+	if ferr := rs.FailRepair(ctx, row.Namespace, row.ID, cause.Error(), s.now().Add(wait)); ferr != nil {
+		slog.WarnContext(ctx, "repair: putting a rate-limited row back failed",
+			"namespace", row.Namespace, "id", row.ID, "err", ferr)
+	}
+	s.metrics.RepairResult(string(row.State), "retry")
 }
 
 func isDimensionMismatch(err error) bool {

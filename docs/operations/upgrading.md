@@ -336,6 +336,16 @@ Default behaviour change, no setting. The three outbound clients now share one c
 
 This targets requests that hang because they were written to a connection the far side or a NAT, proxy or load balancer had already dropped: llama-server and uvicorn-based servers close idle sockets after about 5 seconds. There is deliberately no timeout on how long an established connection may take to answer, so a slow or cold model is not cut off; `MEMINI_RECALL_EMBED_TIMEOUT`, `MEMINI_WRITE_EMBED_TIMEOUT`, `MEMINI_BACKGROUND_EMBED_TIMEOUT` and `MEMINI_LLM_TIMEOUT` still decide that. What you may notice: with traffic sparser than one request every 4 seconds, each request opens a new connection, which adds a TLS handshake against a hosted API.
 
+### A rate-limited embedder fails the waiting caller at once and pauses background work
+
+Default behaviour change. When the embeddings endpoint answers 429 (or a 5xx with `Retry-After`):
+
+- A recall query or a write that is waiting on its embed budget is no longer retried. The recall goes keyword-only and the write is stored and repaired later, straight away. Before, the client slept for `Retry-After` (up to two minutes) or backed off inside the budget, so the caller usually waited the full 2 or 5 seconds and then reported a timeout.
+- Background embedding (repair, backfill, dedup, promotion, import, reembed) stops for the advertised `Retry-After`, at most 5 minutes at a time, then tries again. A repair that meets the limit is put back for that long and is never parked because of it. With no `Retry-After` header, background calls keep the previous retry with backoff.
+- Rate-limit answers do not count toward the recall circuit breaker. They come back at once, so skipping the embedder would save nothing, and an open breaker would keep recalls keyword-only for 20 seconds after the limit lifted. Recall queries and writes are still sent during a background pause: the limit that stopped a large batch may not apply to one short text.
+
+Calls with no deadline (`MEMINI_RECALL_EMBED_TIMEOUT=0`, `MEMINI_WRITE_EMBED_TIMEOUT=0`) keep the previous retry behaviour. These failures show up as `memini_embed_call_errors_total{kind="rate_limit"}`; settings per embedder type are in [production.md](production.md#embedder-settings-by-type).
+
 ## The admin UI now requires signing in
 
 Before this release, when `MEMINI_API_KEY` was set the server **injected** that key into the UI shell (a `<meta name="memini-token">` tag) so the same-origin browser authenticated with no interaction. That injection is **removed**. The served shell is now credential-free (it never contains `MEMINI_API_KEY`), and the UI is a real login: you paste an API key once per browser, it is verified against `GET /v1/self`, and it persists in that browser's `localStorage`.
