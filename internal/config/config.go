@@ -1704,14 +1704,6 @@ func positiveInts(name, raw string) ([]int, error) {
 	return out, nil
 }
 
-// validateAssess checks the importance-backfill knobs. Split out of validate to
-// keep it under the cyclomatic budget, matching validateChunking, validateRepair
-// and validateRecallScores.
-//
-// A zero interval is the documented "off" switch and a zero cap or min-age falls
-// back to the job's own defaults, so only negatives are misconfigurations. The
-// batch size is the exception: it divides the work, and a zero would mean
-// "assess nothing, forever" rather than anything an operator could want.
 // validateRevisions checks the revision retention bounds. 0 is the documented
 // "no bound" for both, so only a negative value is a misconfiguration.
 func (c *Config) validateRevisions() error {
@@ -1724,6 +1716,14 @@ func (c *Config) validateRevisions() error {
 	return nil
 }
 
+// validateAssess checks the importance-backfill knobs. Split out of validate to
+// keep it under the cyclomatic budget, matching validateChunking, validateRepair
+// and validateRecallScores.
+//
+// A zero interval is the documented "off" switch and a zero cap or min-age falls
+// back to the job's own defaults, so only negatives are misconfigurations. The
+// batch size is the exception: it divides the work, and a zero would mean
+// "assess nothing, forever" rather than anything an operator could want.
 func (c *Config) validateAssess() error {
 	if c.AssessInterval < 0 {
 		return fmt.Errorf("MEMINI_ASSESS_INTERVAL must be >= 0, got %v", c.AssessInterval)
