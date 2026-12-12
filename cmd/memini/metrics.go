@@ -90,7 +90,7 @@ func newConsolidateMetrics(reg prometheus.Registerer) *consolidateMetrics {
 	m := &consolidateMetrics{
 		results: factory.NewCounterVec(prometheus.CounterOpts{
 			Name: "memini_consolidate_results_total",
-			Help: "Consolidation pipeline outcomes by result (gated, new, update, supersede, noop, error, dropped).",
+			Help: "Consolidation pipeline outcomes by result (gated, new, update, supersede, noop, error, skipped_truncated, dropped).",
 		}, []string{labelResult}),
 		queueDepth: factory.NewGauge(prometheus.GaugeOpts{
 			Name: "memini_consolidate_queue_depth",

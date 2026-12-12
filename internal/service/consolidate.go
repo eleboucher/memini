@@ -247,15 +247,18 @@ func (s *Service) askConsolidator(ctx context.Context, m *memory.Memory, cands [
 	if err == nil {
 		dec, err = vetDecision(dec, in.New, in.Candidates)
 	}
-	if err == nil && dec.Action == llm.ActionUpdate && cut[dec.Target] {
-		// The merged text was written from a partial view of the target;
-		// applying it would drop the part the model never saw.
-		err = fmt.Errorf("consolidator merged into target %q, which was truncated in the prompt", dec.Target)
-	}
 	if err != nil {
 		// LLM is best-effort; a transient failure must not lose the write.
 		slog.WarnContext(ctx, "consolidation failed, storing raw", "err", err)
 		s.metrics.ConsolidateResult("error")
+		return llm.Decision{}, false
+	}
+	if dec.Action == llm.ActionUpdate && cut[dec.Target] {
+		// The merged text was written from a partial view of the target;
+		// applying it would drop the part the model never saw.
+		slog.DebugContext(ctx, "consolidation update skipped, target was truncated in the prompt, storing raw",
+			"target", dec.Target)
+		s.metrics.ConsolidateResult("skipped_truncated")
 		return llm.Decision{}, false
 	}
 	return dec, true

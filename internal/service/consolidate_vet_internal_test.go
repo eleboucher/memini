@@ -274,7 +274,8 @@ func TestConsolidatePromptIsBounded(t *testing.T) {
 // the target the model never saw, so such an update is refused.
 func TestConsolidateRefusesUpdateOfTruncatedTarget(t *testing.T) {
 	fc := &recordingConsolidator{}
-	svc, st := newAsyncSvc(t, fc, 0, nil)
+	mx := newCountingMetrics()
+	svc, st := newAsyncSvc(t, fc, 0, mx)
 	e := embedtest.New(testDims)
 	full := "the sky is green" + strings.Repeat(" and the sky is very wide", 400)
 	a := put(t, st, e, "a", full)
@@ -289,6 +290,9 @@ func TestConsolidateRefusesUpdateOfTruncatedTarget(t *testing.T) {
 	}
 	if got.Content != full {
 		t.Errorf("truncated target was overwritten with %d bytes", len(got.Content))
+	}
+	if mx.results["skipped_truncated"] != 1 || mx.results["error"] != 0 {
+		t.Errorf("results = %v, want one skipped_truncated and no error", mx.results)
 	}
 }
 

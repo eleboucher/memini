@@ -99,7 +99,8 @@ func RecallPoolSize(k int) int { return max(k*recallPoolFactor, recallPoolFloor)
 // for concurrent use; a nil Metrics is replaced by a no-op.
 type Metrics interface {
 	// ConsolidateResult records one consolidation outcome: one of
-	// "gated", "new", "update", "supersede", "noop", "error", "dropped".
+	// "gated", "new", "update", "supersede", "noop", "error",
+	// "skipped_truncated", "dropped".
 	ConsolidateResult(result string)
 	// ConsolidateQueueDepth reports the current async queue depth.
 	ConsolidateQueueDepth(depth int)
