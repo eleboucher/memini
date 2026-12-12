@@ -18,12 +18,12 @@ func (c cannedPlugin) RecallPlugin(_ context.Context, _, q string, _ bench.Plugi
 	return c[q], nil
 }
 
-// gateStore opens a fresh sqlite-vec store for one test. The document prefix
+// gateStore opens a fresh 256-dimension sqlite-vec store for one test. The document prefix
 // is cleared so an operator's environment cannot shift the offline numbers.
-func gateStore(t *testing.T, dims int) store.Store {
+func gateStore(t *testing.T) store.Store {
 	t.Helper()
 	t.Setenv("MEMINI_EMBED_DOC_PREFIX", "")
-	st, err := sqlitevec.Open(context.Background(), filepath.Join(t.TempDir(), "gate.db"), dims)
+	st, err := sqlitevec.Open(context.Background(), filepath.Join(t.TempDir(), "gate.db"), 256)
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
@@ -83,7 +83,7 @@ func TestRunPluginCountsHarm(t *testing.T) {
 func TestRankFloorKeepsResultsOffline(t *testing.T) {
 	ctx := context.Background()
 	ds, meta := gateV1(t)
-	hybrid := bench.MeminiSystemsOpts(gateStore(t, 256), bench.OfflineEmbedder(256), bench.SystemOpts{
+	hybrid := bench.MeminiSystemsOpts(gateStore(t), bench.OfflineEmbedder(256), bench.SystemOpts{
 		Concurrency: 1, FusionAlpha: 0.5, Mode: bench.IngestUpsert, Dated: true, RecallNow: bench.LatestNow(ds),
 	})[0]
 	if err := hybrid.Ingest(ctx, ds.Items); err != nil {

@@ -23,7 +23,7 @@ func gateWriteRun(t *testing.T) ([]int, []bench.PluginOutcome, *bench.PluginResu
 	t.Helper()
 	ctx := context.Background()
 	ds, meta := gateV1(t)
-	st := gateStore(t, 256)
+	st := gateStore(t)
 	hybrid := bench.MeminiSystemsOpts(st, bench.OfflineEmbedder(256), bench.SystemOpts{
 		FusionAlpha: 0.5, Mode: bench.IngestWrite, Dated: true, RecallNow: bench.LatestNow(ds), Deterministic: true,
 	})[0]

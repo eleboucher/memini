@@ -44,7 +44,7 @@ func TestLongContentPinsTodaysCaps(t *testing.T) {
 	ctx := context.Background()
 	ds, _ := bench.LongContent()
 	cat := func(mode bench.IngestMode) (map[string]map[int]map[string]float64, map[string]int) {
-		systems := bench.MeminiSystemsOpts(gateStore(t, 256), bench.OfflineEmbedder(256), bench.SystemOpts{
+		systems := bench.MeminiSystemsOpts(gateStore(t), bench.OfflineEmbedder(256), bench.SystemOpts{
 			FusionAlpha: 0.5, Mode: mode, Dated: true, RecallNow: bench.LatestNow(ds), Deterministic: true,
 		})
 		out := map[string]map[int]map[string]float64{}

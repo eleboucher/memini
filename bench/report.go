@@ -157,7 +157,7 @@ var (
 
 // ToleranceFor picks the tolerance matching the baseline's embedder.
 func ToleranceFor(base *Report) Tolerance {
-	if base.Config.Embedder == "fake" {
+	if base.Config.Embedder == EmbedderFake {
 		return GateTolerance
 	}
 	return RealTolerance

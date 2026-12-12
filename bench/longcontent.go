@@ -62,11 +62,11 @@ func LongContent() (*Dataset, *CodingAgentMeta) {
 			content := longContentFiller(i, band.prefix) + answer + " "
 			content += longContentFiller(i+1, band.total-len(content))
 			ds.Items = append(ds.Items, Item{
-				ID: id, Content: strings.TrimSpace(content), Group: "longcontent",
+				ID: id, Content: strings.TrimSpace(content), Group: suiteLongContent,
 				Time: base.Add(time.Duration(i) * time.Hour), Session: "lc-" + band.name, Source: "synthetic",
 			})
 			ds.Questions = append(ds.Questions, Question{
-				Query: "what is the " + name + " rollout token", Gold: []string{id}, Group: "longcontent",
+				Query: "what is the " + name + " rollout token", Gold: []string{id}, Group: suiteLongContent,
 				Category: band.name, Answer: answer, Now: base.Add(31 * 24 * time.Hour),
 			})
 			i++
