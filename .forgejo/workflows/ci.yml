@@ -11,6 +11,15 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+env:
+  # .mise/config.toml pins the tools and defines the tasks; every gate below
+  # is `mise run <task>`, the same command a contributor runs locally.
+  # renovate: datasource=github-releases depName=jdx/mise
+  MISE_VERSION: "2026.12.7"
+  # Each job installs only the tools it needs; without this `mise run` would
+  # install the whole dev toolchain (kind, kubectl, ...) on first use.
+  MISE_AUTO_INSTALL: "false"
+
 jobs:
   test:
     runs-on: docker
@@ -29,41 +38,52 @@ jobs:
       - name: Checkout
         uses: https://data.forgejo.org/actions/checkout@v7
 
+      # Kept for its module and build cache. The Go that runs the tasks is the
+      # one mise installs from .mise/config.toml.
       - name: Setup Go
         uses: https://data.forgejo.org/actions/setup-go@v7
         with:
           go-version-file: go.mod
 
-      - name: Check go.mod tidiness
+      - name: Setup mise
         run: |
-          go mod tidy
-          git diff --exit-code go.mod go.sum
+          set -euo pipefail
+          BIN="mise-v${MISE_VERSION}-linux-x64"
+          BASE="https://github.com/jdx/mise/releases/download/v${MISE_VERSION}"
+          curl -fsSL -o "${BIN}" "${BASE}/${BIN}"
+          curl -fsSL "${BASE}/SHASUMS256.txt" | grep "[[:space:]]\./${BIN}\$" | sha256sum -c -
+          install -m 0755 "${BIN}" /usr/local/bin/mise
+          rm -f "${BIN}"
+          mise install go
+
+      - name: Check go.mod tidiness
+        run: mise run tidy-check
 
       # The REST server is generated from api/openapi.yaml (oapi-codegen);
       # fail if the committed code drifted from the spec.
       - name: Check generated REST code is current
-        run: |
-          go generate ./internal/api/rest
-          git diff --exit-code internal/api/rest/api.gen.go
+        run: mise run rest-check
 
       # The configuration reference is generated from the env tags and doc
       # comments on config.Config; fail if the committed page drifted from the
       # code. This is what stops a new setting from shipping undocumented.
       - name: Check generated docs are current
-        run: |
-          go generate ./internal/config
-          go run -tags gendocs ./cmd/memini gen-docs --out docs/reference/cli.md
-          git diff --exit-code docs/reference/
+        run: mise run docs-check
+
+      # The tables in bench/README.md are rendered from the committed result
+      # files; fail if they were edited by hand or left stale.
+      - name: Check bench tables are current
+        run: mise run bench-tables-check
 
       - name: Run tests
-        run: CGO_ENABLED=1 go test -race -count=1 -timeout 300s ./...
+        run: mise run test-race
 
       # The shared store conformance suite against a real Postgres+VectorChord;
       # without this the postgres backend never runs in CI.
       - name: Run Postgres conformance tests
         env:
           MEMINI_TEST_POSTGRES_DSN: postgres://postgres:memini@postgres:5432/memini?sslmode=disable
-        run: CGO_ENABLED=1 go test -race -count=1 -timeout 300s -tags integration ./internal/store/postgres/
+        run: mise run test-postgres
 
       # End-to-end tests that boot the full server stack (store + embedder +
       # workers + REST/MCP) and drive it over HTTP. The DSN also exercises the
@@ -71,13 +91,13 @@ jobs:
       - name: Run end-to-end integration tests
         env:
           MEMINI_TEST_POSTGRES_DSN: postgres://postgres:memini@postgres:5432/memini?sslmode=disable
-        run: CGO_ENABLED=1 go test -race -count=1 -timeout 300s -tags integration ./cmd/memini/
+        run: mise run test-e2e
 
       # The bench eval harnesses live behind the `bench` tag so they stay out of
       # the default `go test ./...` (they need a live embedder and take minutes).
       # Compile them here and let them skip without an embedder, so they can't rot.
       - name: Compile-check bench harnesses
-        run: CGO_ENABLED=1 go test -race -count=1 -timeout 120s -run=^$ -tags bench ./bench/
+        run: mise run bench-compile
 
   plugins:
     runs-on: docker
@@ -90,70 +110,61 @@ jobs:
       - name: Checkout
         uses: https://data.forgejo.org/actions/checkout@v7
 
-      - name: Setup Node
-        uses: https://data.forgejo.org/actions/setup-node@v7
-        with:
-          node-version: "24"
-
-      - name: Setup pnpm
-        run: npm install -g pnpm@11
+      - name: Setup mise
+        run: |
+          set -euo pipefail
+          BIN="mise-v${MISE_VERSION}-linux-x64"
+          BASE="https://github.com/jdx/mise/releases/download/v${MISE_VERSION}"
+          curl -fsSL -o "${BIN}" "${BASE}/${BIN}"
+          curl -fsSL "${BASE}/SHASUMS256.txt" | grep "[[:space:]]\./${BIN}\$" | sha256sum -c -
+          install -m 0755 "${BIN}" /usr/local/bin/mise
+          rm -f "${BIN}"
+          mise install node pnpm
 
       - name: Setup Python
         uses: https://data.forgejo.org/actions/setup-python@v7
         with:
           python-version: "3.15"
 
-      # All steps cd with relative paths from the checkout root (the default
-      # step cwd). The `working-directory:` key is not used: this runner
-      # resolves it against /tmp rather than the workspace. The `&&` chains make
-      # a failed cd abort the step instead of node --test passing on 0 tests.
-
       # Install workspace deps (OpenClaw, Pi). Frozen mode makes package.json /
       # pnpm-lock.yaml drift a hard failure instead of rewriting the lock in CI.
       - name: Install workspace dependencies
-        run: pnpm install --frozen-lockfile
+        run: mise exec -- pnpm install --frozen-lockfile
 
       # Shared client core: namespace override, settings introspection, and the
       # project-dir recovery the MCP headersHelper depends on.
       - name: Test shared client core
-        run: pnpm --filter @memini/client test
+        run: mise run test-client
 
       # plugin/scripts/_client.gen.mjs is generated from packages/memini-client
       # and committed, because the plugin ships as raw files with no
       # install-time build step. Fail the build if it drifts from its source —
       # same gate as docs-check.
       - name: Check generated plugin client bundle is current
-        run: |
-          pnpm --filter @memini/client run bundle
-          git diff --exit-code plugin/scripts/_client.gen.mjs
+        run: mise run client-check
 
       # The UI's settings catalog and API schema are generated from
       # api/openapi.yaml (gen-catalog.mjs + openapi-typescript); fail if the
       # committed files drifted from the spec — the same gate as the REST, docs,
       # and plugin-bundle checks, and what makes the "help text can't drift from
       # the contract" guarantee real. Also type-check the UI, which nothing else
-      # in CI does. The UI is a standalone pnpm project (its own lockfile, not a
-      # workspace member), so --ignore-workspace. cd (not working-directory:) per
-      # this runner's quirks; git pathspecs are ui-relative because cwd persists.
+      # in CI does.
       - name: Check generated UI files are current and UI type-checks
-        run: |
-          cd ui
-          pnpm install --ignore-workspace --frozen-lockfile
-          pnpm run gen-api
-          git diff --exit-code src/settings-catalog.gen.ts src/api-schema.gen.ts
-          pnpm run typecheck
+        run: mise run gen-api-check
 
-      # Claude Code / Codex hook scripts (pure node, no deps).
-      - name: Test Claude Code + Codex plugin scripts
-        run: node --test plugin/scripts/_test.mjs plugin/scripts/_codex_test.mjs
+      # Claude Code, Codex and Cursor hook scripts and host wiring (pure node,
+      # no deps).
+      - name: Test Claude Code, Codex and Cursor plugin scripts
+        run: mise run test-plugin
 
-      # Cursor host wiring: envelopes, payload mapping, manifests (pure node).
-      - name: Test Cursor plugin scripts
-        run: node --test plugin/scripts/_cursor_test.mjs
+      # Manifest, hooks and skills of the Claude Code plugin; --strict fails on
+      # warnings the runtime tolerates. Needs no credentials.
+      - name: Validate Claude Code plugin
+        run: mise run plugin-validate
 
       # opencode plugin (standalone JS, no deps — ships from npm).
       - name: Test opencode plugin
-        run: cd integrations/opencode/plugin && node --test
+        run: mise run test-opencode
 
       # The v2 package is assembled by prepack from ../plugin, so `node --test`
       # above never exercises the tree that actually gets published. Stage it
@@ -161,52 +172,31 @@ jobs:
       # missing "type": "module" makes node reparse the ESM entry as CommonJS)
       # or an entrypoint the loader could not resolve.
       - name: Check opencode v2 package stages and loads
-        run: |
-          cd integrations/opencode/plugin-v2
-          node ./prepare-package.mjs
-          node --input-type=module -e '
-            import { readFileSync } from "node:fs";
-            const pkg = JSON.parse(readFileSync("./package.json", "utf8"));
-            const entry = pkg.exports["./server"];
-            if (entry !== pkg.main) throw new Error("./server and main must agree");
-            // dist/package.json shadows the root manifest for everything under
-            // dist/, so it has to restate the module type; node only warns.
-            const staged = JSON.parse(readFileSync("./dist/package.json", "utf8"));
-            if (staged.type !== "module") throw new Error("staged dist/package.json must set type: module");
-            const mod = await import(entry);
-            const plugin = mod.default;
-            if (plugin?.id !== "memini" || typeof plugin.setup !== "function") {
-              throw new Error("v2 package entrypoint is not a { id, setup } plugin");
-            }
-          '
+        run: mise run test-opencode-v2
 
       # OpenClaw plugin. The build (esbuild) bundles @memini/client into dist/
       # so the published clawpack is self-contained; typebox stays an external
       # npm dependency. `test` runs the bundle guard (issue #34) too.
       - name: Test OpenClaw plugin
-        run: |
-          pnpm --filter @eleboucher/memini run build
-          pnpm --filter @eleboucher/memini run test
+        run: mise run test-openclaw
 
       # Pi extension. Its standard test path type-checks against the pinned Pi
       # API, builds the bundle, runs focused tests, then packs, installs, and
       # imports the publication artifact. @memini/client is inlined; Pi's core
       # modules remain peers supplied by the host.
       - name: Test Pi plugin
-        run: pnpm --filter @eleboucher/pi-memini run test
+        run: mise run test-pi
 
       # Hermes memory provider (stdlib unittest, uses the inline-ABC fallback).
       - name: Test Hermes plugin
-        run: cd integrations/hermes/plugin && python3 -m unittest -v
+        run: mise run test-hermes
 
       # Open WebUI filter + tools. The suite self-skips (exit 0, 19 skips)
       # when pydantic/aiohttp are missing, so a bare unittest run can go green
-      # while testing nothing — install the deps and import-check them first
-      # so a broken install fails the step instead of skipping the suite.
+      # while testing nothing — the task installs the deps and import-checks
+      # them first so a broken install fails the step instead of skipping.
       - name: Test Open WebUI plugin
-        run: |
-          python3 -m pip install pydantic aiohttp
-          cd integrations/openwebui && python3 -c "import pydantic, aiohttp" && python3 -m unittest -v
+        run: mise run test-webui
 
   lint:
     runs-on: docker
@@ -214,25 +204,29 @@ jobs:
       - name: Checkout
         uses: https://data.forgejo.org/actions/checkout@v7
 
+      # Kept for its module and build cache. The Go that runs the tasks is the
+      # one mise installs from .mise/config.toml.
       - name: Setup Go
         uses: https://data.forgejo.org/actions/setup-go@v7
         with:
           go-version-file: go.mod
 
+      - name: Setup mise
+        run: |
+          set -euo pipefail
+          BIN="mise-v${MISE_VERSION}-linux-x64"
+          BASE="https://github.com/jdx/mise/releases/download/v${MISE_VERSION}"
+          curl -fsSL -o "${BIN}" "${BASE}/${BIN}"
+          curl -fsSL "${BASE}/SHASUMS256.txt" | grep "[[:space:]]\./${BIN}\$" | sha256sum -c -
+          install -m 0755 "${BIN}" /usr/local/bin/mise
+          rm -f "${BIN}"
+          mise install go golangci-lint
+
       - name: Run linter
-        uses: https://github.com/golangci/golangci-lint-action@v9
-        with:
-          version: v2.15.0
+        run: mise run lint
 
   helm:
     runs-on: docker
-    env:
-      # renovate: datasource=github-releases depName=helm/helm
-      HELM_VERSION: "4.3.3"
-      # renovate: datasource=github-releases depName=norwoodj/helm-docs
-      HELM_DOCS_VERSION: "1.15.1"
-      # renovate: datasource=github-releases depName=dadav/helm-schema
-      HELM_SCHEMA_VERSION: "0.24.0"
     steps:
       - name: Checkout
         uses: https://data.forgejo.org/actions/checkout@v7
@@ -242,65 +236,29 @@ jobs:
         with:
           go-version-file: go.mod
 
-      - name: Install helm
+      - name: Setup mise
         run: |
           set -euo pipefail
-          TARBALL="helm-v${HELM_VERSION}-linux-amd64.tar.gz"
-          BASE="https://get.helm.sh"
-          curl -fsSL -o "${TARBALL}" "${BASE}/${TARBALL}"
-          curl -fsSL "${BASE}/${TARBALL}.sha256sum" | sha256sum -c -
-          tar -xzf "${TARBALL}" linux-amd64/helm
-          install -m 0755 linux-amd64/helm /usr/local/bin/helm
-          rm -rf "${TARBALL}" linux-amd64
-
-      - name: Install helm-docs and helm-schema
-        run: |
-          set -euo pipefail
-          install_release() {
-            local archive="$1" url="$2" checksums="$3" bin="$4"
-            curl -fsSL -o "${archive}" "${url}/${archive}"
-            curl -fsSL "${url}/${checksums}" | grep "[[:space:]]${archive}\$" | sha256sum -c -
-            tar -xzf "${archive}" "${bin}"
-            install -m 0755 "${bin}" /usr/local/bin/
-            rm -f "${archive}" "${bin}"
-          }
-          install_release "helm-docs_${HELM_DOCS_VERSION}_Linux_x86_64.tar.gz" \
-            "https://github.com/norwoodj/helm-docs/releases/download/v${HELM_DOCS_VERSION}" \
-            checksums.txt helm-docs
-          install_release "helm-schema_${HELM_SCHEMA_VERSION}_Linux_x86_64.tar.gz" \
-            "https://github.com/dadav/helm-schema/releases/download/${HELM_SCHEMA_VERSION}" \
-            checksums.txt helm-schema
+          BIN="mise-v${MISE_VERSION}-linux-x64"
+          BASE="https://github.com/jdx/mise/releases/download/v${MISE_VERSION}"
+          curl -fsSL -o "${BIN}" "${BASE}/${BIN}"
+          curl -fsSL "${BASE}/SHASUMS256.txt" | grep "[[:space:]]\./${BIN}\$" | sha256sum -c -
+          install -m 0755 "${BIN}" /usr/local/bin/mise
+          rm -f "${BIN}"
+          mise install helm helm-docs aqua:dadav/helm-schema
 
       # Chart dependencies are vendored as charts/<chart>/charts/*.tgz
       # (sha256 verified against the upstream index) because the GitHub
       # Pages helm repo times out intermittently on the runners, and
       # `helm dependency build` always re-downloads even when the archive
       # is already present. Instead verify offline that Chart.lock is in
-      # sync with Chart.yaml — `helm dependency list` exits 0 even on
-      # drift, hence the awk. The Lint step below fails if a vendored
+      # sync with Chart.yaml. The Lint step below fails if a vendored
       # archive is missing.
       - name: Verify vendored chart dependencies
-        run: |
-          set -euo pipefail
-          for chart in charts/*/; do
-            [ -f "${chart}Chart.lock" ] || continue
-            helm dependency list "$chart" | awk 'NR>1 && NF && $NF!="ok" { bad=1 } END { exit bad+0 }' || {
-              echo "::error::Chart.lock is out of sync with Chart.yaml in ${chart} — re-vendor the dependency"
-              helm dependency list "$chart"
-              exit 1
-            }
-          done
+        run: mise run helm-deps-check
 
       - name: Lint charts
-        run: |
-          set -euo pipefail
-          for chart in charts/*/; do
-            helm lint "$chart"
-          done
+        run: mise run helm-lint
 
       - name: Check chart docs are current
-        run: |
-          set -euo pipefail
-          helm-docs --chart-search-root=charts --log-level=warn
-          helm-schema --chart-search-root charts --skip-auto-generation required,additionalProperties --append-newline
-          git diff --exit-code charts/*/README.md charts/*/values.schema.json
+        run: mise run helm-docs-check

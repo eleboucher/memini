@@ -2,7 +2,7 @@
 
 ## Quick start
 
-[mise](https://mise.jdx.dev/) is the single source of truth for tool versions and dev tasks (`.mise/config.toml`). CI runs the same tasks, so local green means CI green.
+[mise](https://mise.jdx.dev/) is the single source of truth for tool versions and dev tasks (`.mise/config.toml`). Both CI workflows (`.forgejo/workflows/ci.yml`, `.github/workflows/ci.yml`) install the tools from that file and run every gate as `mise run <task>`, so a task that is green locally is the command CI runs. Python is the one exception: the Hermes and Open WebUI suites use whatever `python3` is on your PATH, and CI sets up 3.15.
 
 ```sh
 mise install     # toolchain + git hooks (lefthook, via the postinstall hook)
@@ -59,7 +59,7 @@ Each `*-check` task regenerates and then `git diff --exit-code`s the output, so 
 
 ## Tests
 
-`mise run test` runs the unit suite (SQLite-backed, no external services). `mise run test-hooks` and `mise run test-client` cover the Node plugin scripts and the shared TypeScript client.
+`mise run test` runs the unit suite (SQLite-backed, no external services). `mise run test-plugin` and `mise run test-client` cover the Node plugin scripts (Claude Code, Codex, Cursor) and the shared TypeScript client; `mise run plugin-validate` runs `claude plugin validate --strict` on `plugin/`.
 
 ### Build tags
 
@@ -75,8 +75,9 @@ The Postgres-backed tests are enabled by `MEMINI_TEST_POSTGRES_DSN`; without it 
 
 ```sh
 docker compose up -d db
-MEMINI_TEST_POSTGRES_DSN="postgres://postgres:memini@localhost:5432/memini?sslmode=disable" \
-  go test -tags integration ./internal/store/postgres/ ./cmd/memini/
+export MEMINI_TEST_POSTGRES_DSN="postgres://postgres:memini@localhost:5432/memini?sslmode=disable"
+mise run test-postgres
+mise run test-e2e
 ```
 
 CI runs exactly this (against `ghcr.io/tensorchord/vchord-postgres`) so the Postgres backend cannot rot untested; the SQLite paths of the e2e suite run with the tag even without the DSN.
