@@ -282,6 +282,8 @@ This applies to new writes. Text that was already stored with `[REDACTED]` in pl
 
 A consolidation decision is now checked before it is applied. An `update` or `supersede` that names a memory the model was not offered as a candidate is discarded, as is a merged text far longer than the two memories it merges; linked IDs outside the offered set are dropped. A discarded decision stores the new memory unmerged and counts under the existing `error` consolidation result, with a warning in the log.
 
+The prompt itself is bounded too: at most 10 candidates are offered (the two search legs used to add up to as many as 20), drawn alternately from the vector and keyword legs, and each candidate's text is cut to 2000 characters. A candidate that was cut can still be superseded or linked, but an `update` into it is discarded, because the merge would have been written without seeing the whole memory.
+
 A consolidation `update` rewrites the target memory in place. It now also writes an `update` event to the activity log (when `MEMINI_ACTIVITY_LOG` is on, the default) whose detail carries `consolidated: true` and `prior_content`, the text that was replaced, so the earlier wording stays recoverable for as long as the event is retained. These merges did not appear in the activity feed before.
 
 ## The admin UI now requires signing in

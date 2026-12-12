@@ -21,10 +21,12 @@ const testDims = 64
 type recordingConsolidator struct {
 	called int
 	dec    llm.Decision
+	last   llm.Input
 }
 
 func (r *recordingConsolidator) Consolidate(_ context.Context, in llm.Input) (llm.Decision, error) {
 	r.called++
+	r.last = in
 	return r.dec, nil
 }
 

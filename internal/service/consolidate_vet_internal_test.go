@@ -2,10 +2,12 @@ package service
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/eleboucher/memini/internal/embed"
 	"github.com/eleboucher/memini/internal/embed/embedtest"
@@ -185,5 +187,96 @@ func TestDedupLLMMergeRejectsNonCandidateTarget(t *testing.T) {
 	}
 	if got.Content != "a note that was never offered" {
 		t.Errorf("non-candidate was overwritten: %q", got.Content)
+	}
+}
+
+func scoredIDs(prefix string, n int) []store.Scored {
+	out := make([]store.Scored, n)
+	for i := range out {
+		out[i] = store.Scored{Memory: &memory.Memory{ID: fmt.Sprintf("%s%d", prefix, i)}}
+	}
+	return out
+}
+
+// The cap must not starve the keyword leg: it exists to catch value-swap
+// contradictions the vector leg ranks low, so a full vector leg still leaves
+// room for keyword-only hits. The top vector hit stays first for the gate.
+func TestFuseCandidatesCapsAndKeepsBothLegs(t *testing.T) {
+	vec := scoredIDs("v", 11)
+	kw := append([]store.Scored{vec[1]}, scoredIDs("k", 10)...)
+
+	out := fuseCandidates(vec, kw, "v0", consolidateCandidates)
+
+	if len(out) != consolidateCandidates {
+		t.Fatalf("got %d candidates, want %d", len(out), consolidateCandidates)
+	}
+	if out[0].Memory.ID != "v1" {
+		t.Errorf("first candidate = %s, want the top vector hit v1", out[0].Memory.ID)
+	}
+	seen := map[string]int{}
+	kwOnly := 0
+	for _, c := range out {
+		seen[c.Memory.ID]++
+		if strings.HasPrefix(c.Memory.ID, "k") {
+			kwOnly++
+		}
+	}
+	if seen["v0"] != 0 {
+		t.Error("the excluded memory was offered")
+	}
+	for id, n := range seen {
+		if n > 1 {
+			t.Errorf("candidate %s offered %d times", id, n)
+		}
+	}
+	if kwOnly == 0 {
+		t.Error("no keyword-only candidate survived the cap")
+	}
+}
+
+func TestConsolidatePromptIsBounded(t *testing.T) {
+	fc := &recordingConsolidator{dec: llm.Decision{Action: llm.ActionNew}}
+	svc, st := newAsyncSvc(t, fc, 0, nil)
+	e := embedtest.New(testDims)
+	long := strings.Repeat(" and the sky is very wide", 400)
+	for i := range 25 {
+		put(t, st, e, fmt.Sprintf("m%d", i), fmt.Sprintf("the sky is shade %d%s", i, long))
+	}
+	put(t, st, e, "new", "the sky is blue")
+
+	svc.consolidateOne(context.Background(), consolidateJob{namespace: "ns", id: "new"})
+
+	if fc.called != 1 {
+		t.Fatalf("consolidator called %d times, want 1", fc.called)
+	}
+	if n := len(fc.last.Candidates); n == 0 || n > consolidateCandidates {
+		t.Fatalf("offered %d candidates, want 1..%d", n, consolidateCandidates)
+	}
+	for _, c := range fc.last.Candidates {
+		if n := utf8.RuneCountInString(c.Content); n > consolidateCandidateRunes {
+			t.Errorf("candidate %s sent with %d runes, over the %d cap", c.ID, n, consolidateCandidateRunes)
+		}
+	}
+}
+
+// A merge written from a truncated view of the target would drop the part of
+// the target the model never saw, so such an update is refused.
+func TestConsolidateRefusesUpdateOfTruncatedTarget(t *testing.T) {
+	fc := &recordingConsolidator{}
+	svc, st := newAsyncSvc(t, fc, 0, nil)
+	e := embedtest.New(testDims)
+	full := "the sky is green" + strings.Repeat(" and the sky is very wide", 400)
+	a := put(t, st, e, "a", full)
+	b := put(t, st, e, "b", "the sky is green today")
+	fc.dec = llm.Decision{Action: llm.ActionUpdate, Target: a.ID, Content: "the sky is green"}
+
+	svc.consolidateOne(context.Background(), consolidateJob{namespace: "ns", id: b.ID})
+
+	got, err := st.Get(context.Background(), "ns", a.ID)
+	if err != nil {
+		t.Fatalf("get a: %v", err)
+	}
+	if got.Content != full {
+		t.Errorf("truncated target was overwritten with %d bytes", len(got.Content))
 	}
 }

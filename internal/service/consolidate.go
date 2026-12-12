@@ -19,6 +19,12 @@ import (
 // actual match when it ranks below the nearest by vector similarity alone.
 const consolidateCandidates = 10
 
+// consolidateCandidateRunes bounds each candidate's text in the consolidation
+// prompt, so one very long memory cannot crowd out the rest or blow the
+// model's context. A candidate cut to fit can still be superseded or linked,
+// but not merged into: see askConsolidator.
+const consolidateCandidateRunes = 2000
+
 // Bounds on what a consolidator decision may write, in runes.
 const (
 	// A merge of two restatements has no reason to be much longer than both
@@ -189,28 +195,30 @@ func (s *Service) candidates(ctx context.Context, m *memory.Memory, excludeID st
 		kwCands = nil
 	}
 
-	// Fuse: dedup by memory ID, keeping the higher score. Vector results
-	// come first (higher confidence for semantic match), keyword results fill
-	// in any gaps the vector leg missed.
-	seen := make(map[string]struct{}, len(vecCands)+len(kwCands))
-	out := make([]store.Scored, 0, len(vecCands)+len(kwCands))
-	for _, c := range vecCands {
-		if c.Memory.ID == excludeID {
-			continue
+	return fuseCandidates(vecCands, kwCands, excludeID, consolidateCandidates), nil
+}
+
+// fuseCandidates merges the two legs into at most limit candidates, dropping
+// excludeID and duplicates. It alternates between the legs, vector first, so
+// the top vector hit stays at index 0 (gated reads its score) and a full
+// vector leg cannot push every keyword-only hit past the cap. The legs' scores
+// are on different scales, so they are not compared.
+func fuseCandidates(vec, kw []store.Scored, excludeID string, limit int) []store.Scored {
+	seen := map[string]struct{}{excludeID: {}}
+	out := make([]store.Scored, 0, limit)
+	for i := 0; i < max(len(vec), len(kw)) && len(out) < limit; i++ {
+		for _, leg := range [][]store.Scored{vec, kw} {
+			if i >= len(leg) || len(out) >= limit {
+				continue
+			}
+			if _, dup := seen[leg[i].Memory.ID]; dup {
+				continue
+			}
+			seen[leg[i].Memory.ID] = struct{}{}
+			out = append(out, leg[i])
 		}
-		seen[c.Memory.ID] = struct{}{}
-		out = append(out, c)
 	}
-	for _, c := range kwCands {
-		if c.Memory.ID == excludeID {
-			continue
-		}
-		if _, ok := seen[c.Memory.ID]; ok {
-			continue // already in vector results
-		}
-		out = append(out, c)
-	}
-	return out, nil
+	return out
 }
 
 // gated reports whether the candidate set is too dissimilar to be worth an LLM
@@ -223,12 +231,20 @@ func (s *Service) gated(cands []store.Scored) bool {
 // transient LLM error yields ok=false so the caller can fall back gracefully.
 func (s *Service) askConsolidator(ctx context.Context, m *memory.Memory, cands []store.Scored) (llm.Decision, bool) {
 	in := llm.Input{New: m.Content, Tier: string(m.Tier)}
+	cut := map[string]bool{}
 	for _, c := range cands {
-		in.Candidates = append(in.Candidates, llm.Candidate{ID: c.Memory.ID, Content: c.Memory.Content})
+		content := clipRunes(c.Memory.Content, consolidateCandidateRunes)
+		cut[c.Memory.ID] = len(content) < len(c.Memory.Content)
+		in.Candidates = append(in.Candidates, llm.Candidate{ID: c.Memory.ID, Content: content})
 	}
 	dec, err := s.consolidator.Consolidate(ctx, in)
 	if err == nil {
 		dec, err = vetDecision(dec, in.New, in.Candidates)
+	}
+	if err == nil && dec.Action == llm.ActionUpdate && cut[dec.Target] {
+		// The merged text was written from a partial view of the target;
+		// applying it would drop the part the model never saw.
+		err = fmt.Errorf("consolidator merged into target %q, which was truncated in the prompt", dec.Target)
 	}
 	if err != nil {
 		// LLM is best-effort; a transient failure must not lose the write.
