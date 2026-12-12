@@ -395,6 +395,7 @@ func buildServiceStack(
 		service.WithClassifyMaxChars(cfg.ClassifyMaxChars),
 		service.WithPromoteWholeMaxChars(cfg.PromoteWholeMaxChars),
 		service.WithEventLog(cfg.ActivityLog),
+		service.WithHandoffSameKeyOnly(cfg.HandoffSameKeyOnly),
 		// Write-time fact building self-selects: distill (LLM) no-ops without a
 		// consolidator; extract (heuristic) only fires when no LLM is configured.
 		service.WithDistillOnWrite(cfg.DistillOnWrite),

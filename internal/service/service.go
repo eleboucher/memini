@@ -381,6 +381,9 @@ type Service struct {
 	// classifyMaxChars bounds a write that picked no tier (runes); above it the
 	// content falls back to the working tier. See config.ClassifyMaxChars.
 	classifyMaxChars int
+	// handoffSameKeyOnly restricts handoff reads to their author. See
+	// WithHandoffSameKeyOnly.
+	handoffSameKeyOnly bool
 	// promoteWholeMaxChars bounds LLM-less whole-content promotion (runes); a
 	// longer marker-less source is never promoted. See config.PromoteWholeMaxChars.
 	promoteWholeMaxChars int
@@ -2607,7 +2610,7 @@ func (s *Service) Recall(ctx context.Context, in RecallInput) ([]store.Scored, e
 	// neither count as used nor appear as served — the event instead records the
 	// drop count (budget_omitted), keeping the omission visible. The Omitted
 	// out-param is written inside applyRecallBudget.
-	results, budgetOmitted := s.applyRecallBudget(in, results)
+	results, budgetOmitted := s.applyRecallBudget(in, s.visibleScored(ctx, results))
 	if !in.NoReinforce {
 		s.reinforceResults(ctx, results)
 	}
@@ -2890,7 +2893,7 @@ func (s *Service) tryQueryRewrite(ctx context.Context, in RecallInput) ([]store.
 		}
 	}
 	fused := search.Fuse(results, clampRecallLimit(in.Limit), search.DefaultRRFK)
-	served, budgetOmitted := s.applyRecallBudget(in, fused)
+	served, budgetOmitted := s.applyRecallBudget(in, s.visibleScored(ctx, fused))
 	if !in.NoReinforce {
 		s.reinforceResults(ctx, served)
 	}
@@ -3779,6 +3782,9 @@ func (s *Service) Get(ctx context.Context, namespace, id string) (*memory.Memory
 	if err != nil {
 		return nil, err
 	}
+	if !s.handoffVisible(ctx, m) {
+		return nil, store.ErrNotFound
+	}
 	s.logMemoryEvent(ctx, store.EventGet, namespace, m, nil)
 	return m, nil
 }
@@ -3791,6 +3797,9 @@ func (s *Service) getVerbatim(ctx context.Context, namespace, id string) (*memor
 	m, err := s.store.Get(ctx, namespace, id)
 	if err != nil {
 		return nil, err
+	}
+	if !s.handoffVisible(ctx, m) {
+		return nil, store.ErrNotFound
 	}
 	s.logMemoryEvent(ctx, store.EventGet, namespace, m, nil)
 	return m, nil
@@ -3832,6 +3841,9 @@ func (s *Service) History(ctx context.Context, namespace, id string) ([]*memory.
 	if err != nil {
 		return nil, err
 	}
+	if !s.handoffVisible(ctx, root) {
+		return nil, store.ErrNotFound
+	}
 	seen := map[string]*memory.Memory{root.ID: root}
 	queue := []*memory.Memory{root}
 	visit := func(mid string) error {
@@ -3872,7 +3884,9 @@ func (s *Service) History(ctx context.Context, namespace, id string) ([]*memory.
 	}
 	out := make([]*memory.Memory, 0, len(seen))
 	for _, m := range seen {
-		out = append(out, m)
+		if s.handoffVisible(ctx, m) {
+			out = append(out, m)
+		}
 	}
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].CreatedAt.Equal(out[j].CreatedAt) {

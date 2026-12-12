@@ -235,6 +235,55 @@ func (s *Service) liveHandoffs(ctx context.Context, namespace, slot string) ([]*
 	}, 0)
 }
 
+// WithHandoffSameKeyOnly makes every handoff read (the briefing pointer, get,
+// list, history, and recall with IncludeHandoffs) return only handoffs written
+// by the credential that is reading. Off by default.
+func WithHandoffSameKeyOnly(on bool) Option {
+	return func(s *Service) { s.handoffSameKeyOnly = on }
+}
+
+// handoffVisible reports whether the request may read m. Everything is visible
+// unless WithHandoffSameKeyOnly is on, m is a handoff and the request's actor
+// did not write it. A context with no actor (background work, not an API
+// request) sees everything.
+func (s *Service) handoffVisible(ctx context.Context, m *memory.Memory) bool {
+	if !s.handoffSameKeyOnly || !isHandoff(m.Tags) {
+		return true
+	}
+	a := actorFromContext(ctx)
+	return a.kind == "" || handoffAuthoredBy(m.Metadata, a)
+}
+
+// visibleMemories drops the handoffs the request may not read. It returns ms
+// itself when the restriction is off, and never modifies it.
+func (s *Service) visibleMemories(ctx context.Context, ms []*memory.Memory) []*memory.Memory {
+	if !s.handoffSameKeyOnly {
+		return ms
+	}
+	out := make([]*memory.Memory, 0, len(ms))
+	for _, m := range ms {
+		if s.handoffVisible(ctx, m) {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
+// visibleScored is visibleMemories for recall results. The copy matters:
+// Recall still ranks its activity event against the unfiltered list.
+func (s *Service) visibleScored(ctx context.Context, rs []store.Scored) []store.Scored {
+	if !s.handoffSameKeyOnly {
+		return rs
+	}
+	out := make([]store.Scored, 0, len(rs))
+	for _, r := range rs {
+		if s.handoffVisible(ctx, r.Memory) {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
 // HandoffPointer is the one-line index entry a briefing carries for a slot's
 // current handoff. It deliberately excludes Content: the whole point of the
 // pointer is that a 100-300 line prompt is fetched on demand (memory_get ID)
@@ -288,7 +337,7 @@ func (s *Service) handoffPointers(ctx context.Context, namespace string) []Hando
 		return nil
 	}
 	bySlot := make(map[string]*memory.Memory, len(mems))
-	for _, m := range mems {
+	for _, m := range s.visibleMemories(ctx, mems) {
 		slot := handoffSlot(m.Metadata)
 		// List returns newest-first, so the first sighting of a slot is its
 		// current handoff; later ones are stragglers a failed tombstone left

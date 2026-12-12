@@ -867,6 +867,19 @@ type Config struct {
 	// which table keys are shadowed this way.
 	APIKeysFile string `env:"MEMINI_API_KEYS_FILE"`
 
+	// HandoffSameKeyOnly makes every handoff read (the briefing pointer, get,
+	// list, history, and search with include_handoffs) return only handoffs
+	// written by the credential that is reading, on REST and MCP alike. A
+	// handoff written by a named key is then readable with that key alone; one
+	// written with the admin key by the admin key; one written with no
+	// credential by callers with none. A handoff stored before authors were
+	// recorded is hidden from every API caller until it is written again.
+	// Writes are not restricted: a key can still supersede or delete a handoff
+	// it cannot read. Off by default: every key reads every handoff, and the
+	// briefing pointer's author_is_caller tells an agent whether to confirm
+	// with the user before acting on one.
+	HandoffSameKeyOnly bool `env:"MEMINI_HANDOFF_SAME_KEY_ONLY" envDefault:"false"`
+
 	// ClientDefaultsRaw (MEMINI_CLIENT_DEFAULTS; optional; config-handshake
 	// redesign), when set, is a
 	// JSON-encoded ClientSettings object (e.g. `{"capture_turns":false}`) that

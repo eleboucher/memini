@@ -136,6 +136,7 @@ server deployment. Treat the rest as tuning you reach for when you have a reason
 | [`MEMINI_ASSESS_MIN_AGE`](#memini_assess_min_age) | `1h` | [Maintenance and decay](#maintenance-and-decay) |
 | [`MEMINI_API_KEY`](#memini_api_key) | none | [Authentication](#authentication) |
 | [`MEMINI_API_KEYS_FILE`](#memini_api_keys_file) | none | [Authentication](#authentication) |
+| [`MEMINI_HANDOFF_SAME_KEY_ONLY`](#memini_handoff_same_key_only) | `false` | [Authentication](#authentication) |
 | [`MEMINI_DEFAULT_NAMESPACE`](#memini_default_namespace) | `auto` | [Namespaces](#namespaces) |
 | [`MEMINI_NAMESPACE`](#memini_namespace) | none | [Namespaces](#namespaces) |
 | [`MEMINI_AGENT`](#memini_agent) | none | [Namespaces](#namespaces) |
@@ -899,6 +900,12 @@ keys:
 ```
 
 Boot validation is fail-loud: malformed YAML, a missing name, both or neither of hash/secret, a hash that isn't valid hex-encoded SHA-256, a duplicate name within the file, or an invalid home/default_namespace (httputil.ValidateNamespace, after httputil.NormalizeNamespace) all refuse the boot with a message naming this file and the offending entry. A file key that shares a name with an existing api_keys table row wins at auth time (internal/apiauth.Config.Authenticate: file checked before the table); the server logs a warning at boot listing which table keys are shadowed this way.
+
+### `MEMINI_HANDOFF_SAME_KEY_ONLY`
+
+bool, default `false`. Set by `Config.HandoffSameKeyOnly`.
+
+`MEMINI_HANDOFF_SAME_KEY_ONLY` makes every handoff read (the briefing pointer, get, list, history, and search with include_handoffs) return only handoffs written by the credential that is reading, on REST and MCP alike. A handoff written by a named key is then readable with that key alone; one written with the admin key by the admin key; one written with no credential by callers with none. A handoff stored before authors were recorded is hidden from every API caller until it is written again. Writes are not restricted: a key can still supersede or delete a handoff it cannot read. Off by default: every key reads every handoff, and the briefing pointer's author_is_caller tells an agent whether to confirm with the user before acting on one.
 
 ## Namespaces
 

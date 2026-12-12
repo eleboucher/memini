@@ -405,6 +405,21 @@ To support that, a handoff write now records its author in two metadata keys the
 
 What you may notice: handoffs stored before this release have no recorded author, so agents ask before resuming them. Writing the handoff again clears that. With one credential for writing and reading (the admin key, one named key, or none at all) new handoffs resume without a question, as before. The author table is in [handoffs.md](../handoffs.md#who-wrote-it).
 
+## New opt-in settings
+
+Each of these is off unless you set it. Leaving them unset keeps the behaviour you have today.
+
+### Handoffs readable only by the key that wrote them
+
+[`MEMINI_HANDOFF_SAME_KEY_ONLY=true`](../reference/configuration.md#memini_handoff_same_key_only) makes every handoff read return only handoffs written with the credential that is reading: the briefing pointer, `memory_get` / `GET /v1/memories/{id}`, `memory_list`, `memory_history`, and search with `include_handoffs`, on REST and MCP alike. A hidden handoff answers exactly like one that does not exist.
+
+Before turning it on:
+
+- Handoffs stored before this release have no recorded author and become invisible to every API caller, the admin UI included. Write them again first, or leave the setting off until they have been replaced.
+- The admin key reads only handoffs written with the admin key, and a session with no credential (stdio, or a server with no key configured) only those written with none. The full table is in [handoffs.md](../handoffs.md#who-wrote-it).
+- Writes are not restricted. A key that writes to a slot still supersedes the handoff another key left there, without being able to read it, and can delete it by id.
+- During a rolling upgrade a pod on the previous release neither records authors nor applies the restriction.
+
 ## The admin UI now requires signing in
 
 Before this release, when `MEMINI_API_KEY` was set the server **injected** that key into the UI shell (a `<meta name="memini-token">` tag) so the same-origin browser authenticated with no interaction. That injection is **removed**. The served shell is now credential-free (it never contains `MEMINI_API_KEY`), and the UI is a real login: you paste an API key once per browser, it is verified against `GET /v1/self`, and it persists in that browser's `localStorage`.

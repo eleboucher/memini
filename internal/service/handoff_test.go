@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -625,5 +626,120 @@ func TestNonHandoffIgnoresAuthorKeys(t *testing.T) {
 	}
 	if _, ok := m.Metadata[MetaHandoffAuthorKind]; ok {
 		t.Error("non-handoff write carries a handoff author kind")
+	}
+}
+
+// sameKeySvc builds a service with the same-key-only handoff restriction set.
+func sameKeySvc(t *testing.T, on bool) *Service {
+	t.Helper()
+	st, err := sqlitevec.Open(context.Background(), filepath.Join(t.TempDir(), "handoff.db"), readsetTestDims)
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	return New(st, embedtest.New(readsetTestDims), WithHandoffSameKeyOnly(on))
+}
+
+// handoffReads runs every handoff read path as ctx and reports which of them
+// returned the handoff.
+func handoffReads(t *testing.T, svc *Service, ctx context.Context, id string) map[string]bool {
+	t.Helper()
+	got := map[string]bool{}
+	b, err := svc.Briefing(ctx, "proj", BriefingOpts{})
+	if err != nil {
+		t.Fatalf("briefing: %v", err)
+	}
+	got["briefing"] = len(b.Handoffs) == 1 && b.Handoffs[0].ID == id
+	_, err = svc.Get(ctx, "proj", id)
+	got["get"] = err == nil
+	ms, err := svc.List(ctx, ListInput{Namespace: "proj", Tags: []string{maintenance.HandoffTag}})
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	got["list"] = len(ms) == 1
+	hist, err := svc.History(ctx, "proj", id)
+	got["history"] = err == nil && len(hist) == 1
+	res, err := svc.Recall(ctx, RecallInput{Namespace: "proj", Query: "read the plan", IncludeHandoffs: true})
+	if err != nil {
+		t.Fatalf("recall: %v", err)
+	}
+	got["recall"] = containsID(res, id)
+	return got
+}
+
+// TestHandoffSameKeyOnlyOffByDefault pins that without the setting every
+// credential reads every handoff, as before.
+func TestHandoffSameKeyOnlyOffByDefault(t *testing.T) {
+	svc := sameKeySvc(t, false)
+	m := handoffAs(t, svc, "alice", "key", nil)
+	for _, reader := range [][2]string{{"alice", "key"}, {"bob", "key"}, {"", "env"}, {"", "none"}, {"", ""}} {
+		ctx := WithActor(context.Background(), reader[0], reader[1])
+		for path, ok := range handoffReads(t, svc, ctx, m.ID) {
+			if !ok {
+				t.Errorf("reader %v: %s did not return the handoff", reader, path)
+			}
+		}
+	}
+}
+
+// TestHandoffSameKeyOnly pins the restriction on every read path: only the
+// writing credential, and background work with no request identity, read a
+// handoff; a missing handoff and a hidden one are indistinguishable.
+func TestHandoffSameKeyOnly(t *testing.T) {
+	for _, tc := range []struct {
+		name               string
+		writer, writerKind string
+		reader, readerKind string
+		want               bool
+	}{
+		{"same key", "alice", "key", "alice", "key", true},
+		{"other key", "alice", "key", "bob", "key", false},
+		{"key read by admin key", "alice", "key", "", "env", false},
+		{"admin key both sides", "", "env", "", "env", true},
+		{"no credential both sides", "", "none", "", "none", true},
+		{"admin key read with no credential", "", "env", "", "none", false},
+		{"no recorded author", "", "", "alice", "key", false},
+		{"background work", "alice", "key", "", "", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc := sameKeySvc(t, true)
+			m := handoffAs(t, svc, tc.writer, tc.writerKind, nil)
+			ctx := WithActor(context.Background(), tc.reader, tc.readerKind)
+			for path, ok := range handoffReads(t, svc, ctx, m.ID) {
+				if ok != tc.want {
+					t.Errorf("%s returned the handoff = %v, want %v", path, ok, tc.want)
+				}
+			}
+			if !tc.want {
+				if _, err := svc.Get(ctx, "proj", m.ID); !errors.Is(err, store.ErrNotFound) {
+					t.Errorf("get of a hidden handoff: err = %v, want ErrNotFound", err)
+				}
+				if _, err := svc.Update(ctx, UpdateInput{Namespace: "proj", ID: m.ID,
+					Metadata: map[string]any{"consumed_by": "x"}}); !errors.Is(err, store.ErrNotFound) {
+					t.Errorf("update of a hidden handoff: err = %v, want ErrNotFound", err)
+				}
+			}
+		})
+	}
+}
+
+// TestHandoffSameKeyOnlyLeavesOtherMemories pins that the restriction touches
+// handoffs alone.
+func TestHandoffSameKeyOnlyLeavesOtherMemories(t *testing.T) {
+	svc := sameKeySvc(t, true)
+	alice := WithActor(context.Background(), "alice", "key")
+	m, err := svc.Remember(alice, RememberInput{
+		Namespace: "proj", Content: "the deploy script lives in ops/deploy.sh", Tier: memory.TierSemantic,
+	})
+	if err != nil || m == nil {
+		t.Fatalf("remember: m=%v err=%v", m, err)
+	}
+	bob := WithActor(context.Background(), "bob", "key")
+	if _, err := svc.Get(bob, "proj", m.ID); err != nil {
+		t.Errorf("get: %v", err)
+	}
+	res, err := svc.Recall(bob, RecallInput{Namespace: "proj", Query: "deploy script"})
+	if err != nil || !containsID(res, m.ID) {
+		t.Errorf("recall: err=%v, found=%v", err, containsID(res, m.ID))
 	}
 }

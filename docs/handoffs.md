@@ -81,6 +81,8 @@ The author is whoever last wrote the content. Stamping a handoff consumed does n
 
 The MCP briefing carries these fields. The REST briefing (`/v1/briefing`), and therefore the pointer line the plugins render, does not yet; the keys are in the handoff's metadata either way.
 
+To go further than a confirmation, [`MEMINI_HANDOFF_SAME_KEY_ONLY`](reference/configuration.md#memini_handoff_same_key_only) hides a handoff from every credential but the one that wrote it, using the same table: a row that reads false is a handoff that reader cannot see.
+
 ## Why it stays out of recall
 
 Search does not return handoffs. Pass `include_handoffs: true` (REST `/v1/search`, or the `memory_recall` argument) to search across them.

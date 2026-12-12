@@ -54,6 +54,11 @@ type ListInput struct {
 // List returns memories in a namespace matching the filter, without embeddings.
 // It backs the UI memory browser and the client-derived relationship graph.
 func (s *Service) List(ctx context.Context, in ListInput) ([]*memory.Memory, error) {
+	ms, err := s.list(ctx, in)
+	return s.visibleMemories(ctx, ms), err
+}
+
+func (s *Service) list(ctx context.Context, in ListInput) ([]*memory.Memory, error) {
 	f := store.Filter{
 		Tiers:             in.Tiers,
 		Levels:            in.Levels,
