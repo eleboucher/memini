@@ -1168,6 +1168,9 @@ type RememberInput struct {
 	// metadata["author"], but only when the caller hasn't already set one —
 	// see its doc.
 	Author string
+	// handoffAuthor, set by Update when it leaves a handoff's content alone,
+	// is the author to keep instead of the request's actor. See stampHandoff.
+	handoffAuthor *actor
 }
 
 // scrubInput redacts live credentials from a write before it is persisted, so a
@@ -1419,7 +1422,7 @@ func (s *Service) Remember(ctx context.Context, in RememberInput) (*memory.Memor
 	reportEffectiveTier(in.EffectiveTier, tier)
 	in = s.stampClassifiedTier(in, tier)
 	in = stampAuthor(in)
-	in = stampHandoff(in)
+	in = stampHandoff(ctx, in)
 
 	// Scrub live credentials before anything persists them — content, the
 	// embedding, and the dedup fingerprint are all computed on the redacted

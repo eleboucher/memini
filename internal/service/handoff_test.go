@@ -472,3 +472,158 @@ func TestHandoffNotInChildRollup(t *testing.T) {
 		}
 	}
 }
+
+// handoffAs writes a handoff under the given request identity.
+func handoffAs(t *testing.T, svc *Service, name, kind string, meta map[string]any) *memory.Memory {
+	t.Helper()
+	m, err := svc.Remember(WithActor(context.Background(), name, kind), RememberInput{
+		Namespace: "proj", Content: longPrompt("resume"), Summary: "resume",
+		Tags: []string{maintenance.HandoffTag}, Metadata: meta,
+	})
+	if err != nil || m == nil {
+		t.Fatalf("remember handoff as %q/%q: m=%v err=%v", name, kind, m, err)
+	}
+	return m
+}
+
+// TestHandoffAuthorStamp pins that a handoff records the authenticated writer
+// in keys the caller cannot set, and that the briefing pointer says whether
+// the reader is that writer.
+func TestHandoffAuthorStamp(t *testing.T) {
+	svc, _ := newReadsetSvc(t)
+	m := handoffAs(t, svc, "alice", "key", map[string]any{
+		MetaHandoffAuthor: "mallory", MetaHandoffAuthorKind: "env", "author": "mallory",
+	})
+	if got := m.Metadata[MetaHandoffAuthor]; got != "alice" {
+		t.Errorf("%s = %v, want alice: a caller-supplied value must not win", MetaHandoffAuthor, got)
+	}
+	if got := m.Metadata[MetaHandoffAuthorKind]; got != "key" {
+		t.Errorf("%s = %v, want key", MetaHandoffAuthorKind, got)
+	}
+
+	for _, tc := range []struct {
+		name, kind string
+		want       bool
+	}{
+		{"alice", "key", true},
+		{"bob", "key", false},
+		{"", "env", false},
+		{"", "none", false},
+		{"", "", false},
+	} {
+		ctx := WithActor(context.Background(), tc.name, tc.kind)
+		b, err := svc.Briefing(ctx, "proj", BriefingOpts{})
+		if err != nil {
+			t.Fatalf("briefing: %v", err)
+		}
+		if len(b.Handoffs) != 1 {
+			t.Fatalf("handoffs = %d, want 1", len(b.Handoffs))
+		}
+		p := b.Handoffs[0]
+		if p.Author != "alice" || p.AuthorKind != "key" {
+			t.Errorf("pointer author = %q/%q, want alice/key", p.Author, p.AuthorKind)
+		}
+		if p.AuthorIsCaller != tc.want {
+			t.Errorf("reader %q/%q: AuthorIsCaller = %v, want %v", tc.name, tc.kind, p.AuthorIsCaller, tc.want)
+		}
+	}
+}
+
+// TestHandoffAuthorKinds covers the writers that have no key name: the admin
+// env key and an unauthenticated session match a reader of the same kind, and
+// a write with no request identity at all is unknown to everyone.
+func TestHandoffAuthorKinds(t *testing.T) {
+	for _, tc := range []struct {
+		writerKind, readerKind string
+		want                   bool
+	}{
+		{"env", "env", true},
+		{"none", "none", true},
+		{"env", "none", false},
+		{"", "", false},
+		{"", "none", false},
+	} {
+		svc, _ := newReadsetSvc(t)
+		m := handoffAs(t, svc, "", tc.writerKind, nil)
+		if _, ok := m.Metadata[MetaHandoffAuthor]; ok {
+			t.Errorf("writer kind %q: %s set without a key name", tc.writerKind, MetaHandoffAuthor)
+		}
+		b, err := svc.Briefing(WithActor(context.Background(), "", tc.readerKind), "proj", BriefingOpts{})
+		if err != nil || len(b.Handoffs) != 1 {
+			t.Fatalf("briefing: %v, handoffs=%d", err, len(b.Handoffs))
+		}
+		if got := b.Handoffs[0].AuthorIsCaller; got != tc.want {
+			t.Errorf("writer %q reader %q: AuthorIsCaller = %v, want %v", tc.writerKind, tc.readerKind, got, tc.want)
+		}
+	}
+}
+
+// TestHandoffAuthorOnUpdate pins who a handoff belongs to after an update: the
+// consume stamp (content untouched) leaves the author alone and cannot rewrite
+// it through the metadata patch, while a content rewrite re-attributes the
+// handoff to whoever rewrote it.
+func TestHandoffAuthorOnUpdate(t *testing.T) {
+	svc, _ := newReadsetSvc(t)
+	m := handoffAs(t, svc, "alice", "key", nil)
+	bob := WithActor(context.Background(), "bob", "key")
+
+	got, err := svc.Update(bob, UpdateInput{Namespace: "proj", ID: m.ID, Metadata: map[string]any{
+		"consumed_at": "2026-01-01T00:00:00Z", MetaHandoffAuthor: "bob", MetaHandoffAuthorKind: nil,
+	}})
+	if err != nil {
+		t.Fatalf("consume stamp: %v", err)
+	}
+	if got.Metadata[MetaHandoffAuthor] != "alice" || got.Metadata[MetaHandoffAuthorKind] != "key" {
+		t.Errorf("after consume stamp author = %v/%v, want alice/key",
+			got.Metadata[MetaHandoffAuthor], got.Metadata[MetaHandoffAuthorKind])
+	}
+
+	rewritten := longPrompt("do something else")
+	got, err = svc.Update(bob, UpdateInput{Namespace: "proj", ID: m.ID, Content: &rewritten})
+	if err != nil {
+		t.Fatalf("rewrite: %v", err)
+	}
+	if got.Metadata[MetaHandoffAuthor] != "bob" {
+		t.Errorf("after rewrite author = %v, want bob", got.Metadata[MetaHandoffAuthor])
+	}
+}
+
+// TestHandoffAuthorLegacyStaysUnknown pins that a handoff stored before
+// authors were recorded is never attributed to whoever stamps it consumed.
+func TestHandoffAuthorLegacyStaysUnknown(t *testing.T) {
+	svc, _ := newReadsetSvc(t)
+	m := rememberHandoff(t, svc, "proj", "", "legacy")
+	bob := WithActor(context.Background(), "bob", "key")
+	got, err := svc.Update(bob, UpdateInput{Namespace: "proj", ID: m.ID,
+		Metadata: map[string]any{"consumed_by": "bob"}})
+	if err != nil {
+		t.Fatalf("update: %v", err)
+	}
+	if _, ok := got.Metadata[MetaHandoffAuthor]; ok {
+		t.Errorf("legacy handoff gained author %v", got.Metadata[MetaHandoffAuthor])
+	}
+	b, err := svc.Briefing(bob, "proj", BriefingOpts{})
+	if err != nil || len(b.Handoffs) != 1 {
+		t.Fatalf("briefing: %v, handoffs=%d", err, len(b.Handoffs))
+	}
+	if b.Handoffs[0].AuthorIsCaller {
+		t.Error("legacy handoff reported as the caller's own")
+	}
+}
+
+// TestNonHandoffIgnoresAuthorKeys pins that an ordinary write is untouched.
+func TestNonHandoffIgnoresAuthorKeys(t *testing.T) {
+	svc, _ := newReadsetSvc(t)
+	m, err := svc.Remember(WithActor(context.Background(), "alice", "key"), RememberInput{
+		Namespace: "proj", Content: "the deploy script lives in ops/deploy.sh", Tier: memory.TierSemantic,
+	})
+	if err != nil || m == nil {
+		t.Fatalf("remember: m=%v err=%v", m, err)
+	}
+	if _, ok := m.Metadata[MetaHandoffAuthor]; ok {
+		t.Error("non-handoff write carries a handoff author")
+	}
+	if _, ok := m.Metadata[MetaHandoffAuthorKind]; ok {
+		t.Error("non-handoff write carries a handoff author kind")
+	}
+}

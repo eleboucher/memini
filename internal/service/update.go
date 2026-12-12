@@ -102,6 +102,9 @@ func (s *Service) Update(ctx context.Context, in UpdateInput) (*memory.Memory, e
 	if in.Confidence != nil {
 		upd.Confidence = in.Confidence
 	}
+	if isHandoff(cur.Tags) && upd.Content == cur.Content {
+		upd.handoffAuthor = new(handoffAuthor(cur.Metadata))
+	}
 
 	m, err := s.Remember(ctx, upd)
 	if err != nil {

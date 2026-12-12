@@ -58,6 +58,15 @@ const (
 	metaHandoffLines      = "handoff_lines"
 	metaHandoffConsumedAt = "consumed_at"
 	metaHandoffConsumedBy = "consumed_by"
+	// MetaHandoffAuthor and MetaHandoffAuthorKind record who wrote a handoff's
+	// content: the named API key (absent for a writer without one) and the
+	// actor kind ("key", "env" for the admin key, "none" for an unauthenticated
+	// session). The server sets both from the authenticated request and
+	// discards whatever the caller sent, unlike metadata["author"], which a
+	// caller may supply. Absent on handoffs stored before they existed, whose
+	// author is unknown.
+	MetaHandoffAuthor     = "handoff_author"
+	MetaHandoffAuthorKind = "handoff_author_kind"
 )
 
 const (
@@ -102,10 +111,16 @@ func handoffSlot(meta map[string]any) string {
 	return slot
 }
 
-// stampHandoff normalizes a handoff write: it records the memory_type and the
-// resolved slot so both are queryable, and is a no-op for every other write.
-// Mirrors stampClassifiedTier's "mutate in.Metadata in place" convention.
-func stampHandoff(in RememberInput) RememberInput {
+// stampHandoff normalizes a handoff write: it records the memory_type, the
+// resolved slot and the author so all three are queryable, and is a no-op for
+// every other write. Mirrors stampClassifiedTier's "mutate in.Metadata in
+// place" convention.
+//
+// The author is the request's actor, except on an update that leaves the
+// content alone (in.handoffAuthor, set by Update): stamping a handoff consumed
+// must not hand it to the consumer, while rewriting its content must not keep
+// the previous writer's name on text they did not write.
+func stampHandoff(ctx context.Context, in RememberInput) RememberInput {
 	if !isHandoff(in.Tags) {
 		return in
 	}
@@ -115,7 +130,32 @@ func stampHandoff(in RememberInput) RememberInput {
 	in.Metadata["memory_type"] = HandoffMemoryType
 	in.Metadata[MetaHandoffMarker] = handoffMarkerValue
 	in.Metadata[MetaHandoffSlot] = handoffSlot(in.Metadata)
+	author := actorFromContext(ctx)
+	if in.handoffAuthor != nil {
+		author = *in.handoffAuthor
+	}
+	setOrDelete(in.Metadata, MetaHandoffAuthor, author.name)
+	setOrDelete(in.Metadata, MetaHandoffAuthorKind, author.kind)
 	return in
+}
+
+func setOrDelete(meta map[string]any, key, value string) {
+	if value == "" {
+		delete(meta, key)
+		return
+	}
+	meta[key] = value
+}
+
+// handoffAuthor reads the writer a handoff's metadata records.
+func handoffAuthor(meta map[string]any) actor {
+	return actor{name: metaString(meta, MetaHandoffAuthor), kind: metaString(meta, MetaHandoffAuthorKind)}
+}
+
+// handoffAuthoredBy reports whether a wrote the handoff. A handoff with no
+// recorded author, and a caller with no request identity, never match.
+func handoffAuthoredBy(meta map[string]any, a actor) bool {
+	return a.kind != "" && handoffAuthor(meta) == a
 }
 
 // validateHandoffSlot rejects a malformed slot on a handoff write. A slot is
@@ -217,6 +257,15 @@ type HandoffPointer struct {
 	// a session that was interrupted mid-resume.
 	ConsumedAt string `json:"consumed_at,omitempty"`
 	ConsumedBy string `json:"consumed_by,omitempty"`
+	// Author is the named API key that wrote the prompt and AuthorKind its
+	// actor kind ("key", "env", "none"); both are empty for a handoff stored
+	// before authors were recorded. See MetaHandoffAuthor.
+	Author     string `json:"author,omitempty"`
+	AuthorKind string `json:"author_kind,omitempty"`
+	// AuthorIsCaller is true when the credential reading the briefing is the
+	// one that wrote the handoff. A reader cannot work this out from Author:
+	// an agent does not know the name of its own key.
+	AuthorIsCaller bool `json:"author_is_caller,omitempty"`
 }
 
 // handoffPointers returns one pointer per slot with a live handoff in the
@@ -248,9 +297,10 @@ func (s *Service) handoffPointers(ctx context.Context, namespace string) []Hando
 			bySlot[slot] = m
 		}
 	}
+	caller := actorFromContext(ctx)
 	out := make([]HandoffPointer, 0, len(bySlot))
 	for slot, m := range bySlot {
-		out = append(out, newHandoffPointer(slot, m))
+		out = append(out, newHandoffPointer(slot, m, caller))
 	}
 	slices.SortFunc(out, func(a, b HandoffPointer) int { return strings.Compare(a.Slot, b.Slot) })
 	if len(out) > maxHandoffPointers {
@@ -265,7 +315,8 @@ func (s *Service) handoffPointers(ctx context.Context, namespace string) []Hando
 }
 
 // newHandoffPointer projects a handoff memory onto its briefing pointer.
-func newHandoffPointer(slot string, m *memory.Memory) HandoffPointer {
+func newHandoffPointer(slot string, m *memory.Memory, caller actor) HandoffPointer {
+	author := handoffAuthor(m.Metadata)
 	p := HandoffPointer{
 		ID:         m.ID,
 		Slot:       slot,
@@ -275,6 +326,10 @@ func newHandoffPointer(slot string, m *memory.Memory) HandoffPointer {
 		Lines:      metaInt(m.Metadata, metaHandoffLines),
 		ConsumedAt: metaString(m.Metadata, metaHandoffConsumedAt),
 		ConsumedBy: metaString(m.Metadata, metaHandoffConsumedBy),
+		Author:     author.name,
+		AuthorKind: author.kind,
+
+		AuthorIsCaller: handoffAuthoredBy(m.Metadata, caller),
 	}
 	return p
 }
