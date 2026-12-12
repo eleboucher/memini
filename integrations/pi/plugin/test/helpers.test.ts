@@ -2651,6 +2651,29 @@ test("oh-my-pi: the session-end digest fits the host's 2s session_shutdown budge
   }
 });
 
+test("oh-my-pi: a hung handshake at shutdown does not outlast the 2s budget", async () => {
+  const realFetch = globalThis.fetch;
+  try {
+    const h = await lifecycleHarness();
+    h.branch.push({
+      type: "message",
+      id: "assistant-tools",
+      message: { role: "assistant", content: [{ type: "toolCall", name: "edit", arguments: { path: "src/a.ts" } }] },
+    });
+    // No event has run yet, so the first handshake of this session is the one
+    // the shutdown digest makes; it only ends when its own 2.5s timer aborts it.
+    globalThis.fetch = ((_url: any, init: any) => new Promise((_resolve, reject) => {
+      init?.signal?.addEventListener("abort", () => reject(init.signal.reason));
+    })) as any;
+    const started = Date.now();
+    await h.hooks.session_shutdown({ type: "session_shutdown" }, h.ctx);
+    const elapsed = Date.now() - started;
+    assert.ok(elapsed < 2000, `shutdown handler took ${elapsed}ms against a hung handshake`);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
 test("precompact and shutdown checkpoints are bounded, gated, and skip reload/empty/unknown sessions", async () => {
   const realFetch = globalThis.fetch;
   try {

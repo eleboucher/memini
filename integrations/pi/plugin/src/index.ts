@@ -1879,8 +1879,17 @@ export default function meminiExtension(pi: ExtensionAPI): void {
     if (event.reason === "reload") return;
     try {
       // Pi's session_shutdown always carries a reason; oh-my-pi's has none.
-      const budgetMs = (event as any).reason === undefined ? OMP_SHUTDOWN_BUDGET_MS : LIFECYCLE_TIMEOUT_MS;
-      await writeDigest(ctx.sessionManager.getBranch(), sessionIdOf(ctx), "session-end", event.reason, budgetMs);
+      if ((event as any).reason !== undefined) {
+        await writeDigest(ctx.sessionManager.getBranch(), sessionIdOf(ctx), "session-end", event.reason);
+        return;
+      }
+      // The handshake inside writeDigest has its own longer timeout, so the
+      // whole digest races the budget, not only its write.
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      await Promise.race([
+        writeDigest(ctx.sessionManager.getBranch(), sessionIdOf(ctx), "session-end", event.reason, OMP_SHUTDOWN_BUDGET_MS),
+        new Promise<void>((resolve) => { timer = setTimeout(resolve, OMP_SHUTDOWN_BUDGET_MS); }),
+      ]).finally(() => clearTimeout(timer));
     } catch (error) {
       warn(`session digest skipped: ${String(error)}`);
     }
