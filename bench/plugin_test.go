@@ -81,6 +81,7 @@ func TestRunPluginCountsHarm(t *testing.T) {
 // changes what is returned, so the gate measures the plugin request with the
 // floor.
 func TestRankFloorKeepsResultsOffline(t *testing.T) {
+	requireGate(t)
 	ctx := context.Background()
 	ds, meta := gateV1(t)
 	hybrid := bench.MeminiSystemsOpts(gateStore(t), bench.OfflineEmbedder(256), bench.SystemOpts{

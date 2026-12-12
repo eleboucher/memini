@@ -39,6 +39,7 @@ func TestLongContentFixtureShape(t *testing.T) {
 // Pins what the caps do today. Values measured with this exact
 // generator, 256 dimensions, fusion 0.5, Ks 1,3,5,10. A change to the caps is measured against them.
 func TestLongContentPinsTodaysCaps(t *testing.T) {
+	requireGate(t)
 	t.Setenv("MEMINI_EMBED_QUERY_PREFIX", "")
 	t.Setenv("MEMINI_EMBED_DOC_PREFIX", "")
 	ctx := context.Background()

@@ -61,6 +61,7 @@ func gateWriteRun(t *testing.T) ([]int, []bench.PluginOutcome, *bench.PluginResu
 }
 
 func TestDeterministicWriteIngest(t *testing.T) {
+	requireGate(t)
 	r1, p1, res1, t1, rows1 := gateWriteRun(t)
 	r2, p2, res2, t2, rows2 := gateWriteRun(t)
 	if !reflect.DeepEqual(r1, r2) || !reflect.DeepEqual(p1, p2) || *res1 != *res2 || !reflect.DeepEqual(t1, t2) {

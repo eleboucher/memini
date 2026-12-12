@@ -1,0 +1,3651 @@
+{
+  "version": 1,
+  "config": {
+    "suite": "codingagent",
+    "dataset": "codingagent_v1",
+    "dataset_hash": "fe004af4f612630e044c9f7ce1edae0fe374696305d238ba74d19a9540462317",
+    "ingest_mode": "write",
+    "dated": true,
+    "ks": [
+      1,
+      3,
+      5,
+      10
+    ],
+    "concurrency": 1,
+    "fusion_alpha": 0.5,
+    "embedder": "fake",
+    "embed_family": "bag-of-words",
+    "embed_dims": 256
+  },
+  "results": [
+    {
+      "system": "memini-hybrid",
+      "dataset": "codingagent_v1",
+      "k": 1,
+      "questions": 166,
+      "recall_at_k": 0.4397590361445783,
+      "mrr": 0.4397590361445783,
+      "p50_ms": 0,
+      "p95_ms": 0,
+      "ingest_ms": 0,
+      "tokens_injected_mean": 52.41566265060241,
+      "token_efficiency": 0.00528277188576924,
+      "per_category": {
+        "abstention": 0,
+        "convention": 0.6956521739130435,
+        "current-state": 0.6153846153846154,
+        "decision": 0.5,
+        "rationale": 0.5769230769230769,
+        "synthesis": 0.21875,
+        "temporal-update": 0.3125
+      },
+      "per_category_mrr": {
+        "abstention": 0,
+        "convention": 0.6956521739130435,
+        "current-state": 0.6153846153846154,
+        "decision": 0.5,
+        "rationale": 0.5769230769230769,
+        "synthesis": 0.21875,
+        "temporal-update": 0.3125
+      },
+      "synthesis_coverage": 0.23697916666666663,
+      "synthesis_questions": 32
+    },
+    {
+      "system": "memini-hybrid",
+      "dataset": "codingagent_v1",
+      "k": 3,
+      "questions": 166,
+      "recall_at_k": 0.6807228915662651,
+      "mrr": 0.5532128514056224,
+      "p50_ms": 0,
+      "p95_ms": 0,
+      "ingest_ms": 0,
+      "tokens_injected_mean": 160.84337349397592,
+      "token_efficiency": 0.016210781444665985,
+      "per_category": {
+        "abstention": 0,
+        "convention": 1,
+        "current-state": 0.7692307692307693,
+        "decision": 0.7142857142857143,
+        "rationale": 0.8846153846153846,
+        "synthesis": 0.53125,
+        "temporal-update": 0.625
+      },
+      "per_category_mrr": {
+        "abstention": 0,
+        "convention": 0.8405797101449275,
+        "current-state": 0.6923076923076923,
+        "decision": 0.6071428571428571,
+        "rationale": 0.7179487179487178,
+        "synthesis": 0.3645833333333333,
+        "temporal-update": 0.44791666666666663
+      },
+      "synthesis_coverage": 0.46875,
+      "synthesis_questions": 32
+    },
+    {
+      "system": "memini-hybrid",
+      "dataset": "codingagent_v1",
+      "k": 5,
+      "questions": 166,
+      "recall_at_k": 0.7409638554216867,
+      "mrr": 0.5673694779116466,
+      "p50_ms": 0,
+      "p95_ms": 0,
+      "ingest_ms": 0,
+      "tokens_injected_mean": 266.1807228915663,
+      "token_efficiency": 0.02682732542749106,
+      "per_category": {
+        "abstention": 0,
+        "convention": 1,
+        "current-state": 0.8076923076923077,
+        "decision": 0.75,
+        "rationale": 0.9615384615384616,
+        "synthesis": 0.65625,
+        "temporal-update": 0.75
+      },
+      "per_category_mrr": {
+        "abstention": 0,
+        "convention": 0.8405797101449275,
+        "current-state": 0.7019230769230769,
+        "decision": 0.6160714285714286,
+        "rationale": 0.7371794871794871,
+        "synthesis": 0.3927083333333333,
+        "temporal-update": 0.47604166666666664
+      },
+      "synthesis_coverage": 0.5989583333333335,
+      "synthesis_questions": 32
+    },
+    {
+      "system": "memini-hybrid",
+      "dataset": "codingagent_v1",
+      "k": 10,
+      "questions": 166,
+      "recall_at_k": 0.8373493975903614,
+      "mrr": 0.5811029833620195,
+      "p50_ms": 0,
+      "p95_ms": 0,
+      "ingest_ms": 0,
+      "tokens_injected_mean": 529.4698795180723,
+      "token_efficiency": 0.0533632210762016,
+      "per_category": {
+        "abstention": 0,
+        "convention": 1,
+        "current-state": 0.9615384615384616,
+        "decision": 0.9285714285714286,
+        "rationale": 1,
+        "synthesis": 0.8125,
+        "temporal-update": 0.8125
+      },
+      "per_category_mrr": {
+        "abstention": 0,
+        "convention": 0.8405797101449275,
+        "current-state": 0.7250457875457875,
+        "decision": 0.6429988662131519,
+        "rationale": 0.7419871794871794,
+        "synthesis": 0.4142237103174603,
+        "temporal-update": 0.48298611111111106
+      },
+      "synthesis_coverage": 0.7395833333333334,
+      "synthesis_questions": 32
+    },
+    {
+      "system": "memini-vector",
+      "dataset": "codingagent_v1",
+      "k": 1,
+      "questions": 166,
+      "recall_at_k": 0.24096385542168675,
+      "mrr": 0.24096385542168675,
+      "p50_ms": 0,
+      "p95_ms": 0,
+      "ingest_ms": 0,
+      "tokens_injected_mean": 49.1566265060241,
+      "token_efficiency": 0.004954306239268706,
+      "per_category": {
+        "abstention": 0,
+        "convention": 0.5652173913043478,
+        "current-state": 0.34615384615384615,
+        "decision": 0.17857142857142858,
+        "rationale": 0.23076923076923078,
+        "synthesis": 0.15625,
+        "temporal-update": 0.125
+      },
+      "per_category_mrr": {
+        "abstention": 0,
+        "convention": 0.5652173913043478,
+        "current-state": 0.34615384615384615,
+        "decision": 0.17857142857142858,
+        "rationale": 0.23076923076923078,
+        "synthesis": 0.15625,
+        "temporal-update": 0.125
+      },
+      "synthesis_coverage": 0.10416666666666667,
+      "synthesis_questions": 32
+    },
+    {
+      "system": "memini-vector",
+      "dataset": "codingagent_v1",
+      "k": 3,
+      "questions": 166,
+      "recall_at_k": 0.3795180722891566,
+      "mrr": 0.2991967871485944,
+      "p50_ms": 0,
+      "p95_ms": 0,
+      "ingest_ms": 0,
+      "tokens_injected_mean": 151.83734939759037,
+      "token_efficiency": 0.015303099112839183,
+      "per_category": {
+        "abstention": 0,
+        "convention": 0.7391304347826086,
+        "current-state": 0.5,
+        "decision": 0.32142857142857145,
+        "rationale": 0.5,
+        "synthesis": 0.25,
+        "temporal-update": 0.1875
+      },
+      "per_category_mrr": {
+        "abstention": 0,
+        "convention": 0.6376811594202898,
+        "current-state": 0.41025641025641024,
+        "decision": 0.23214285714285712,
+        "rationale": 0.34615384615384615,
+        "synthesis": 0.19791666666666669,
+        "temporal-update": 0.15625
+      },
+      "synthesis_coverage": 0.17708333333333334,
+      "synthesis_questions": 32
+    },
+    {
+      "system": "memini-vector",
+      "dataset": "codingagent_v1",
+      "k": 5,
+      "questions": 166,
+      "recall_at_k": 0.4578313253012048,
+      "mrr": 0.31576305220883544,
+      "p50_ms": 0,
+      "p95_ms": 0,
+      "ingest_ms": 0,
+      "tokens_injected_mean": 254.74096385542168,
+      "token_efficiency": 0.025674356365190654,
+      "per_category": {
+        "abstention": 0,
+        "convention": 0.782608695652174,
+        "current-state": 0.5769230769230769,
+        "decision": 0.39285714285714285,
+        "rationale": 0.6538461538461539,
+        "synthesis": 0.28125,
+        "temporal-update": 0.375
+      },
+      "per_category_mrr": {
+        "abstention": 0,
+        "convention": 0.6463768115942028,
+        "current-state": 0.42948717948717946,
+        "decision": 0.2464285714285714,
+        "rationale": 0.37692307692307697,
+        "synthesis": 0.2041666666666667,
+        "temporal-update": 0.196875
+      },
+      "synthesis_coverage": 0.22916666666666666,
+      "synthesis_questions": 32
+    },
+    {
+      "system": "memini-vector",
+      "dataset": "codingagent_v1",
+      "k": 10,
+      "questions": 166,
+      "recall_at_k": 0.5542168674698795,
+      "mrr": 0.32825109963664195,
+      "p50_ms": 0,
+      "p95_ms": 0,
+      "ingest_ms": 0,
+      "tokens_injected_mean": 517.0180722891566,
+      "token_efficiency": 0.05210825159132802,
+      "per_category": {
+        "abstention": 0,
+        "convention": 0.8260869565217391,
+        "current-state": 0.6538461538461539,
+        "decision": 0.5,
+        "rationale": 0.7692307692307693,
+        "synthesis": 0.4375,
+        "temporal-update": 0.5
+      },
+      "per_category_mrr": {
+        "abstention": 0,
+        "convention": 0.653623188405797,
+        "current-state": 0.4376068376068376,
+        "decision": 0.25932539682539685,
+        "rationale": 0.3927197802197802,
+        "synthesis": 0.22335069444444444,
+        "temporal-update": 0.2162202380952381
+      },
+      "synthesis_coverage": 0.328125,
+      "synthesis_questions": 32
+    },
+    {
+      "system": "memini-keyword",
+      "dataset": "codingagent_v1",
+      "k": 1,
+      "questions": 166,
+      "recall_at_k": 0.5301204819277109,
+      "mrr": 0.5301204819277109,
+      "p50_ms": 0,
+      "p95_ms": 0,
+      "ingest_ms": 0,
+      "tokens_injected_mean": 51.44578313253012,
+      "token_efficiency": 0.005185021480803277,
+      "per_category": {
+        "abstention": 0,
+        "convention": 0.8695652173913043,
+        "current-state": 0.7692307692307693,
+        "decision": 0.5714285714285714,
+        "rationale": 0.6153846153846154,
+        "synthesis": 0.3125,
+        "temporal-update": 0.375
+      },
+      "per_category_mrr": {
+        "abstention": 0,
+        "convention": 0.8695652173913043,
+        "current-state": 0.7692307692307693,
+        "decision": 0.5714285714285714,
+        "rationale": 0.6153846153846154,
+        "synthesis": 0.3125,
+        "temporal-update": 0.375
+      },
+      "synthesis_coverage": 0.2994791666666667,
+      "synthesis_questions": 32
+    },
+    {
+      "system": "memini-keyword",
+      "dataset": "codingagent_v1",
+      "k": 3,
+      "questions": 166,
+      "recall_at_k": 0.8253012048192772,
+      "mrr": 0.6646586345381524,
+      "p50_ms": 0,
+      "p95_ms": 0,
+      "ingest_ms": 0,
+      "tokens_injected_mean": 158.37951807228916,
+      "token_efficiency": 0.01596245898733009,
+      "per_category": {
+        "abstention": 0,
+        "convention": 1,
+        "current-state": 0.9615384615384616,
+        "decision": 0.8928571428571429,
+        "rationale": 0.9615384615384616,
+        "synthesis": 0.75,
+        "temporal-update": 0.9375
+      },
+      "per_category_mrr": {
+        "abstention": 0,
+        "convention": 0.9347826086956522,
+        "current-state": 0.858974358974359,
+        "decision": 0.7261904761904762,
+        "rationale": 0.7756410256410255,
+        "synthesis": 0.5,
+        "temporal-update": 0.625
+      },
+      "synthesis_coverage": 0.7083333333333334,
+      "synthesis_questions": 32
+    },
+    {
+      "system": "memini-keyword",
+      "dataset": "codingagent_v1",
+      "k": 5,
+      "questions": 166,
+      "recall_at_k": 0.891566265060241,
+      "mrr": 0.680020080321285,
+      "p50_ms": 0,
+      "p95_ms": 0,
+      "ingest_ms": 0,
+      "tokens_injected_mean": 263.6927710843373,
+      "token_efficiency": 0.02657657438866532,
+      "per_category": {
+        "abstention": 0,
+        "convention": 1,
+        "current-state": 1,
+        "decision": 1,
+        "rationale": 1,
+        "synthesis": 0.90625,
+        "temporal-update": 1
+      },
+      "per_category_mrr": {
+        "abstention": 0,
+        "convention": 0.9347826086956522,
+        "current-state": 0.8685897435897437,
+        "decision": 0.7494047619047618,
+        "rationale": 0.7852564102564101,
+        "synthesis": 0.5375000000000001,
+        "temporal-update": 0.6375000000000001
+      },
+      "synthesis_coverage": 0.8359375000000001,
+      "synthesis_questions": 32
+    },
+    {
+      "system": "memini-keyword",
+      "dataset": "codingagent_v1",
+      "k": 10,
+      "questions": 166,
+      "recall_at_k": 0.891566265060241,
+      "mrr": 0.680020080321285,
+      "p50_ms": 0,
+      "p95_ms": 0,
+      "ingest_ms": 0,
+      "tokens_injected_mean": 529.6084337349398,
+      "token_efficiency": 0.05337718541976817,
+      "per_category": {
+        "abstention": 0,
+        "convention": 1,
+        "current-state": 1,
+        "decision": 1,
+        "rationale": 1,
+        "synthesis": 0.90625,
+        "temporal-update": 1
+      },
+      "per_category_mrr": {
+        "abstention": 0,
+        "convention": 0.9347826086956522,
+        "current-state": 0.8685897435897437,
+        "decision": 0.7494047619047618,
+        "rationale": 0.7852564102564101,
+        "synthesis": 0.5375000000000001,
+        "temporal-update": 0.6375000000000001
+      },
+      "synthesis_coverage": 0.8802083333333333,
+      "synthesis_questions": 32
+    }
+  ],
+  "plugin": {
+    "request": {
+      "limit": 3,
+      "max_tokens": 250,
+      "min_rank_score": 0.5
+    },
+    "questions": 166,
+    "recall_at_limit": 0.6506024096385542,
+    "tokens_injected_mean": 106.15060240963855,
+    "hits_returned": 387,
+    "empty_answerable": 0,
+    "stale_questions": 33,
+    "abstention_questions": 15,
+    "abstention_returned": 15,
+    "abstention_hits": 44
+  },
+  "stored": {
+    "procedural": 2,
+    "semantic": 22,
+    "working": 182
+  },
+  "questions": [
+    {
+      "query": "What did we decide the contradicting-durable-write action should be — shrink confidence or something else?",
+      "category": "decision",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 5,
+        "memini-keyword": 1,
+        "memini-vector": -1
+      },
+      "plugin": {
+        "ids": [
+          "n-contra-shrink",
+          "ca-confidence-decay-continuous",
+          "ca-confidence-preserve-update"
+        ],
+        "tokens": 152,
+        "hit": false,
+        "stale": true
+      }
+    },
+    {
+      "query": "How did we decide to handle write-time dedup on a fresh write's nearest same-tier neighbour?",
+      "category": "decision",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 0,
+        "memini-keyword": 0,
+        "memini-vector": 0
+      },
+      "plugin": {
+        "ids": [
+          "n-dedup-bands"
+        ],
+        "tokens": 44,
+        "hit": true,
+        "stale": false
+      }
+    },
+    {
+      "query": "What did we decide about entity-aware recall for multi-hop retrieval?",
+      "category": "decision",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 0,
+        "memini-keyword": 1,
+        "memini-vector": -1
+      },
+      "plugin": {
+        "ids": [
+          "n-entity-stop",
+          "n-entity-why",
+          "n-entity-kept"
+        ],
+        "tokens": 151,
+        "hit": true,
+        "stale": false
+      }
+    },
+    {
+      "query": "What are the three supported backend configurations, in priority order?",
+      "category": "decision",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 0,
+        "memini-keyword": 0,
+        "memini-vector": 2
+      },
+      "plugin": {
+        "ids": [
+          "n-deploy-matrix",
+          "ca-hermes-provider-singleselect"
+        ],
+        "tokens": 76,
+        "hit": true,
+        "stale": false
+      }
+    },
+    {
+      "query": "How do distilled facts get routed to a tier?",
+      "category": "decision",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 0,
+        "memini-keyword": 0,
+        "memini-vector": 0
+      },
+      "plugin": {
+        "ids": [
+          "n-distill-route"
+        ],
+        "tokens": 38,
+        "hit": true,
+        "stale": false
+      }
+    },
+    {
+      "query": "What was decided about applying recency decay to durable-tier quality?",
+      "category": "decision",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 1,
+        "memini-keyword": 0,
+        "memini-vector": 8
+      },
+      "plugin": {
+        "ids": [
+          "n-rank-durable-decay-why",
+          "n-rank-durable-decay"
+        ],
+        "tokens": 96,
+        "hit": true,
+        "stale": false
+      }
+    },
+    {
+      "query": "What did we add for handling a fresh durable write that contradicts an existing fact?",
+      "category": "decision",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 0,
+        "memini-keyword": 0,
+        "memini-vector": 0
+      },
+      "plugin": {
+        "ids": [
+          "n-contra-validto",
+          "ca-confidence-preserve-update"
+        ],
+        "tokens": 99,
+        "hit": true,
+        "stale": false
+      }
+    },
+    {
+      "query": "What ingest mode did we add to the retrieval bench so write-path features participate?",
+      "category": "decision",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 0,
+        "memini-keyword": 0,
+        "memini-vector": -1
+      },
+      "plugin": {
+        "ids": [
+          "n-bench-writemode",
+          "n-rerank-doccap",
+          "cb-pilot-recommendation"
+        ],
+        "tokens": 126,
+        "hit": true,
+        "stale": false
+      }
+    },
+    {
+      "query": "What is the contradiction cooldown keyed on?",
+      "category": "convention",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 1,
+        "memini-keyword": 1,
+        "memini-vector": 5
+      },
+      "plugin": {
+        "ids": [
+          "n-cool-updatedat"
+        ],
+        "tokens": 26,
+        "hit": false,
+        "stale": true
+      }
+    },
+    {
+      "query": "What is the default episodic value-gate threshold, and is it on by default?",
+      "category": "convention",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 1,
+        "memini-keyword": 0,
+        "memini-vector": -1
+      },
+      "plugin": {
+        "ids": [
+          "n-episodic-gate",
+          "n-semgate-add",
+          "n-contra-wiring"
+        ],
+        "tokens": 138,
+        "hit": true,
+        "stale": false
+      }
+    },
+    {
+      "query": "Where does the reranker contract live in the codebase?",
+      "category": "convention",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 0,
+        "memini-keyword": 0,
+        "memini-vector": 2
+      },
+      "plugin": {
+        "ids": [
+          "n-rerank-owncontract",
+          "ca-rerank-topn-removed",
+          "cb-pilot-next-experiment"
+        ],
+        "tokens": 130,
+        "hit": true,
+        "stale": false
+      }
+    },
+    {
+      "query": "What are the default rerank weights in the recall composite?",
+      "category": "convention",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 0,
+        "memini-keyword": 0,
+        "memini-vector": 0
+      },
+      "plugin": {
+        "ids": [
+          "n-rank-weights"
+        ],
+        "tokens": 37,
+        "hit": true,
+        "stale": false
+      }
+    },
+    {
+      "query": "How are the eval harnesses kept from slowing down `go test ./...`?",
+      "category": "convention",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 0,
+        "memini-keyword": 0,
+        "memini-vector": 0
+      },
+      "plugin": {
+        "ids": [
+          "n-bench-tag"
+        ],
+        "tokens": 44,
+        "hit": true,
+        "stale": false
+      }
+    },
+    {
+      "query": "What band-order invariant does config validation enforce for write-time dedup?",
+      "category": "convention",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 1,
+        "memini-keyword": 0,
+        "memini-vector": -1
+      },
+      "plugin": {
+        "ids": [
+          "cb-dedup-collapse-why",
+          "n-dedup-bandorder",
+          "n-distill-onwrite"
+        ],
+        "tokens": 120,
+        "hit": true,
+        "stale": false
+      }
+    },
+    {
+      "query": "Is temporal targeting on by default in the shipped server?",
+      "category": "convention",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 0,
+        "memini-keyword": 0,
+        "memini-vector": 0
+      },
+      "plugin": {
+        "ids": [
+          "n-temporal-default"
+        ],
+        "tokens": 46,
+        "hit": true,
+        "stale": false
+      }
+    },
+    {
+      "query": "Why is the contradiction action valid_to invalidation rather than a confidence shrink?",
+      "category": "rationale",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 3,
+        "memini-keyword": 3,
+        "memini-vector": 6
+      },
+      "plugin": {
+        "ids": [
+          "n-contra-validto",
+          "n-contra-shrink",
+          "ca-consolidation-embed-first-why"
+        ],
+        "tokens": 135,
+        "hit": false,
+        "stale": true
+      }
+    },
+    {
+      "query": "Why was the rerank timeout raised from 3s to 10s?",
+      "category": "rationale",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 2,
+        "memini-keyword": 2,
+        "memini-vector": 2
+      },
+      "plugin": {
+        "ids": [
+          "n-rerank-timeout-10"
+        ],
+        "tokens": 38,
+        "hit": false,
+        "stale": false
+      }
+    },
+    {
+      "query": "Why can't a relevance-score floor make recall inject nothing when nothing is relevant, on MiniLM?",
+      "category": "rationale",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 0,
+        "memini-keyword": 0,
+        "memini-vector": 4
+      },
+      "plugin": {
+        "ids": [
+          "n-semgate-minilm",
+          "n-semgate-qwen3",
+          "n-tier-classify-clean"
+        ],
+        "tokens": 162,
+        "hit": true,
+        "stale": false
+      }
+    },
+    {
+      "query": "Why was entity-bridging dropped for multi-hop recall?",
+      "category": "rationale",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 0,
+        "memini-keyword": 0,
+        "memini-vector": 4
+      },
+      "plugin": {
+        "ids": [
+          "n-entity-why",
+          "n-entity-kept",
+          "n-rank-durable-decay-why"
+        ],
+        "tokens": 155,
+        "hit": true,
+        "stale": false
+      }
+    },
+    {
+      "query": "Why does an LLM-gated quality improvement not help memini's main target?",
+      "category": "rationale",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 0,
+        "memini-keyword": 0,
+        "memini-vector": 2
+      },
+      "plugin": {
+        "ids": [
+          "n-deploy-noop",
+          "n-rank-durable-decay"
+        ],
+        "tokens": 84,
+        "hit": true,
+        "stale": false
+      }
+    },
+    {
+      "query": "Why did corroboration permanently shield stale facts from contradiction?",
+      "category": "rationale",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 2,
+        "memini-keyword": 1,
+        "memini-vector": -1
+      },
+      "plugin": {
+        "ids": [
+          "n-cool-createdat",
+          "ce-corrob-noresolve",
+          "n-interact-shield"
+        ],
+        "tokens": 147,
+        "hit": true,
+        "stale": false
+      }
+    },
+    {
+      "query": "Why is MEMINI_WRITE_DEDUP_MIN_SCORE kept off by default?",
+      "category": "rationale",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 1,
+        "memini-keyword": 1,
+        "memini-vector": -1
+      },
+      "plugin": {
+        "ids": [
+          "n-writededup-off",
+          "ct-openclaw-skipsystem-off",
+          "cb-dedup-collapse"
+        ],
+        "tokens": 120,
+        "hit": true,
+        "stale": true
+      }
+    },
+    {
+      "query": "Why keep extract.Entities even though entity-aware recall was dropped?",
+      "category": "rationale",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 0,
+        "memini-keyword": 0,
+        "memini-vector": 0
+      },
+      "plugin": {
+        "ids": [
+          "n-entity-kept"
+        ],
+        "tokens": 44,
+        "hit": true,
+        "stale": false
+      }
+    },
+    {
+      "query": "What is the current default of MEMINI_RECALL_SEMANTIC_RESERVE?",
+      "category": "current-state",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": -1,
+        "memini-keyword": 3,
+        "memini-vector": -1
+      },
+      "plugin": {
+        "ids": [
+          "n-reserve-why",
+          "cb-gate-dontknow",
+          "n-temporal-default"
+        ],
+        "tokens": 156,
+        "hit": false,
+        "stale": false
+      }
+    },
+    {
+      "query": "What is the current default of MEMINI_DEMOTE_AFTER?",
+      "category": "current-state",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 5,
+        "memini-keyword": 0,
+        "memini-vector": -1
+      },
+      "plugin": {
+        "ids": [
+          "ct-doctor-demote-configured",
+          "n-distill-dates",
+          "cb-gate-dontknow"
+        ],
+        "tokens": 143,
+        "hit": false,
+        "stale": false
+      }
+    },
+    {
+      "query": "What is the current standardized integration recall_limit default?",
+      "category": "current-state",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 0,
+        "memini-keyword": 0,
+        "memini-vector": 0
+      },
+      "plugin": {
+        "ids": [
+          "n-recall-3"
+        ],
+        "tokens": 40,
+        "hit": true,
+        "stale": false
+      }
+    },
+    {
+      "query": "What is the current default write tier for a tier-omitted write?",
+      "category": "current-state",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 0,
+        "memini-keyword": 0,
+        "memini-vector": 3
+      },
+      "plugin": {
+        "ids": [
+          "n-tier-episodic",
+          "ct-hermes-tier-omit",
+          "ct-hermes-tier-semantic"
+        ],
+        "tokens": 142,
+        "hit": true,
+        "stale": true
+      }
+    },
+    {
+      "query": "What is the current default MEMINI_RERANK_TIMEOUT?",
+      "category": "current-state",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 6,
+        "memini-keyword": 1,
+        "memini-vector": -1
+      },
+      "plugin": {
+        "ids": [
+          "n-recall-limit-clamp",
+          "n-rerank-timeout-3",
+          "cd-br-locomo-rrf"
+        ],
+        "tokens": 104,
+        "hit": false,
+        "stale": true
+      }
+    },
+    {
+      "query": "Are distill-on-write and extract-on-write both on by default, and how do they interact?",
+      "category": "current-state",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 0,
+        "memini-keyword": 0,
+        "memini-vector": 2
+      },
+      "plugin": {
+        "ids": [
+          "n-extract-vs-distill",
+          "ct-openclaw-skipsystem-on"
+        ],
+        "tokens": 94,
+        "hit": true,
+        "stale": false
+      }
+    },
+    {
+      "query": "Which two default-on write-path features interacted badly around the contradiction cooldown, and what was the fix?",
+      "category": "synthesis",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 3,
+        "memini-keyword": 1,
+        "memini-vector": -1
+      },
+      "plugin": {
+        "ids": [
+          "n-cool-updatedat",
+          "n-interact-shield",
+          "n-interact-bench"
+        ],
+        "tokens": 109,
+        "hit": true,
+        "stale": true
+      }
+    },
+    {
+      "query": "The semantic reserve default was flipped to 2, then later a ranking change addressed the same crowding problem differently — what were both?",
+      "category": "synthesis",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 1,
+        "memini-keyword": 0,
+        "memini-vector": -1
+      },
+      "plugin": {
+        "ids": [
+          "ca-consolidation-embed-first-why",
+          "n-reserve-2",
+          "n-reserve-0"
+        ],
+        "tokens": 145,
+        "hit": true,
+        "stale": true
+      }
+    },
+    {
+      "query": "Why is the LongMemEval/LoCoMo bench unable to measure either the semantic reserve or the write-path contradiction features?",
+      "category": "synthesis",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 0,
+        "memini-keyword": 0,
+        "memini-vector": 8
+      },
+      "plugin": {
+        "ids": [
+          "n-reserve-bench",
+          "cb-pilot-headroom-gate",
+          "cb-gate-strengthen"
+        ],
+        "tokens": 161,
+        "hit": true,
+        "stale": false
+      }
+    },
+    {
+      "query": "How does the semantic-score gate decision depend on the embedder, across MiniLM, qwen3-embedding, and the reranker?",
+      "category": "synthesis",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": -1,
+        "memini-keyword": -1,
+        "memini-vector": -1
+      },
+      "plugin": {
+        "ids": [
+          "cb-pilot-next-experiment",
+          "cd-env-writededupaction",
+          "n-semgate-qwen3"
+        ],
+        "tokens": 159,
+        "hit": false,
+        "stale": false
+      }
+    },
+    {
+      "query": "What broke the session-echo guarantee on the server side and what convention did it establish for clients?",
+      "category": "synthesis",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 7,
+        "memini-keyword": 3,
+        "memini-vector": -1
+      },
+      "plugin": {
+        "ids": [
+          "cb-config-canonical",
+          "n-tier-clientdefault",
+          "n-echo-convention"
+        ],
+        "tokens": 138,
+        "hit": false,
+        "stale": false
+      }
+    },
+    {
+      "query": "Which recall-quality levers for the no-LLM main target were investigated and came back empty?",
+      "category": "synthesis",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": -1,
+        "memini-keyword": -1,
+        "memini-vector": -1
+      },
+      "plugin": {
+        "ids": [
+          "n-deploy-levers",
+          "n-deploy-noop"
+        ],
+        "tokens": 87,
+        "hit": false,
+        "stale": false
+      }
+    },
+    {
+      "query": "What is the current default of MEMINI_RECALL_SEMANTIC_RESERVE, and what was it originally?",
+      "category": "temporal-update",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": -1,
+        "memini-keyword": 4,
+        "memini-vector": -1
+      },
+      "plugin": {
+        "ids": [
+          "n-tier-clientdefault",
+          "n-semgate-add",
+          "n-reserve-0"
+        ],
+        "tokens": 129,
+        "hit": false,
+        "stale": true
+      }
+    },
+    {
+      "query": "What is the contradiction cooldown keyed on now, and what was it keyed on before?",
+      "category": "temporal-update",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 2,
+        "memini-keyword": 1,
+        "memini-vector": 5
+      },
+      "plugin": {
+        "ids": [
+          "n-cool-updatedat"
+        ],
+        "tokens": 26,
+        "hit": false,
+        "stale": true
+      }
+    },
+    {
+      "query": "What is the current MEMINI_DEMOTE_AFTER default, and what was it initially?",
+      "category": "temporal-update",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": -1,
+        "memini-keyword": 2,
+        "memini-vector": -1
+      },
+      "plugin": {
+        "ids": [
+          "ca-consolidation-tombstone-source",
+          "n-tier-clientdefault",
+          "n-demote-off"
+        ],
+        "tokens": 122,
+        "hit": false,
+        "stale": true
+      }
+    },
+    {
+      "query": "What is the current MEMINI_RERANK_TIMEOUT default, and what was it before it was raised?",
+      "category": "temporal-update",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 4,
+        "memini-keyword": 0,
+        "memini-vector": -1
+      },
+      "plugin": {
+        "ids": [
+          "ca-rerank-maxbatchchars",
+          "n-rerank-timeout-3",
+          "n-rerank-timeout-why"
+        ],
+        "tokens": 127,
+        "hit": false,
+        "stale": true
+      }
+    },
+    {
+      "query": "What is the standardized integration recall_limit now, and what was the prior split?",
+      "category": "temporal-update",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 0,
+        "memini-keyword": 0,
+        "memini-vector": 0
+      },
+      "plugin": {
+        "ids": [
+          "n-recall-3",
+          "n-recall-limit-clamp"
+        ],
+        "tokens": 70,
+        "hit": true,
+        "stale": false
+      }
+    },
+    {
+      "query": "What tier does a tier-omitted write land in now, and what did it land in originally?",
+      "category": "temporal-update",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": -1,
+        "memini-keyword": 2,
+        "memini-vector": -1
+      },
+      "plugin": {
+        "ids": [
+          "n-validto-recall",
+          "n-tier-working",
+          "ca-sqlitevec-txlock"
+        ],
+        "tokens": 120,
+        "hit": false,
+        "stale": true
+      }
+    },
+    {
+      "query": "What consensus or replication protocol does memini use to coordinate writes across multiple server replicas?",
+      "category": "abstention",
+      "answerable": false,
+      "ranks": {
+        "memini-hybrid": -1,
+        "memini-keyword": -1,
+        "memini-vector": -1
+      },
+      "plugin": {
+        "ids": [
+          "ca-rerank-maxbatchchars",
+          "ca-mcp-headershelper",
+          "ct-openclaw-nsagent-false"
+        ],
+        "tokens": 146,
+        "hit": false,
+        "stale": true
+      }
+    },
+    {
+      "query": "What is the default value of MEMINI_RECALL_SEMANTIC_RESERVE on the Postgres store versus the SQLite store?",
+      "category": "abstention",
+      "answerable": false,
+      "ranks": {
+        "memini-hybrid": -1,
+        "memini-keyword": -1,
+        "memini-vector": -1
+      },
+      "plugin": {
+        "ids": [
+          "cd-env-writededupaction",
+          "cb-tier-omit-classify",
+          "n-reserve-0"
+        ],
+        "tokens": 149,
+        "hit": false,
+        "stale": true
+      }
+    },
+    {
+      "query": "Which cloud KMS provider does memini use to encrypt embeddings at rest?",
+      "category": "abstention",
+      "answerable": false,
+      "ranks": {
+        "memini-hybrid": -1,
+        "memini-keyword": -1,
+        "memini-vector": -1
+      },
+      "plugin": {
+        "ids": [
+          "cd-hermespath",
+          "n-ci-cd",
+          "n-inline-extract"
+        ],
+        "tokens": 119,
+        "hit": false,
+        "stale": false
+      }
+    },
+    {
+      "query": "What is the default number of attention heads in memini's built-in embedding model?",
+      "category": "abstention",
+      "answerable": false,
+      "ranks": {
+        "memini-hybrid": -1,
+        "memini-keyword": -1,
+        "memini-vector": -1
+      },
+      "plugin": {
+        "ids": [
+          "ca-embed-model-guard",
+          "ca-embed-model-guard-why",
+          "cd-env-dedupsim"
+        ],
+        "tokens": 135,
+        "hit": false,
+        "stale": false
+      }
+    },
+    {
+      "query": "What did we add to the re-ranker to handle queries that name a relative time?",
+      "category": "decision",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 0,
+        "memini-keyword": 0,
+        "memini-vector": -1
+      },
+      "plugin": {
+        "ids": [
+          "ca-temporal-rerank",
+          "ca-sqlitevec-txlock",
+          "ca-dedup-daily-default"
+        ],
+        "tokens": 166,
+        "hit": true,
+        "stale": false
+      }
+    },
+    {
+      "query": "What did we decide about MEMINI_RECALL_MIN_SCORE's default when poison inflation became a concern?",
+      "category": "decision",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 0,
+        "memini-keyword": 0,
+        "memini-vector": -1
+      },
+      "plugin": {
+        "ids": [
+          "cd-tiers-bulkimport",
+          "cd-env-consolidate",
+          "ca-recallminscore-01"
+        ],
+        "tokens": 141,
+        "hit": true,
+        "stale": false
+      }
+    },
+    {
+      "query": "What did we decide to do with the MEMINI_RERANK_TOP_N config knob?",
+      "category": "decision",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 1,
+        "memini-keyword": 1,
+        "memini-vector": -1
+      },
+      "plugin": {
+        "ids": [
+          "ct-rerank-topn-20",
+          "ca-rerank-topn-removed",
+          "ca-dedup-daily-default"
+        ],
+        "tokens": 140,
+        "hit": true,
+        "stale": true
+      }
+    },
+    {
+      "query": "What did we decide happens to a durable memory's confidence when it's updated by ID without an explicit confidence value?",
+      "category": "decision",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 0,
+        "memini-keyword": 0,
+        "memini-vector": 0
+      },
+      "plugin": {
+        "ids": [
+          "ca-confidence-preserve-update"
+        ],
+        "tokens": 57,
+        "hit": true,
+        "stale": false
+      }
+    },
+    {
+      "query": "What did we decide to do with asyncUpdate's merged source memory instead of hard-deleting it?",
+      "category": "decision",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 0,
+        "memini-keyword": 0,
+        "memini-vector": 2
+      },
+      "plugin": {
+        "ids": [
+          "ca-consolidation-tombstone-source",
+          "ca-mcp-headershelper"
+        ],
+        "tokens": 114,
+        "hit": true,
+        "stale": false
+      }
+    },
+    {
+      "query": "Why is the re-ranker's temporal-targeting boost considered worth keeping on by default?",
+      "category": "rationale",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 0,
+        "memini-keyword": 0,
+        "memini-vector": -1
+      },
+      "plugin": {
+        "ids": [
+          "ca-temporal-rerank-gain",
+          "ca-temporal-rerank",
+          "cd-br-locomo-rrf"
+        ],
+        "tokens": 148,
+        "hit": true,
+        "stale": false
+      }
+    },
+    {
+      "query": "Why does memini refuse to start when the configured embedding model differs from the one recorded for the store?",
+      "category": "rationale",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 3,
+        "memini-keyword": 1,
+        "memini-vector": -1
+      },
+      "plugin": {
+        "ids": [
+          "ca-embed-model-guard"
+        ],
+        "tokens": 46,
+        "hit": false,
+        "stale": false
+      }
+    },
+    {
+      "query": "Why does sqlite-vec's Open fail loudly on a dims mismatch instead of just reusing the existing vec0 table?",
+      "category": "rationale",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 1,
+        "memini-keyword": 1,
+        "memini-vector": 4
+      },
+      "plugin": {
+        "ids": [
+          "ca-embeddims-guard",
+          "ca-embeddims-guard-why"
+        ],
+        "tokens": 106,
+        "hit": true,
+        "stale": false
+      }
+    },
+    {
+      "query": "Why was the consolidation merge reordered to embed content before reading/writing the target record?",
+      "category": "rationale",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 1,
+        "memini-keyword": 1,
+        "memini-vector": 1
+      },
+      "plugin": {
+        "ids": [
+          "ca-consolidation-embed-first"
+        ],
+        "tokens": 44,
+        "hit": false,
+        "stale": false
+      }
+    },
+    {
+      "query": "Why does tombstone GC measure the grace period from valid_to instead of updated_at?",
+      "category": "rationale",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 0,
+        "memini-keyword": 0,
+        "memini-vector": 1
+      },
+      "plugin": {
+        "ids": [
+          "ca-tombstone-validto-grace",
+          "ca-confidence-decay-continuous"
+        ],
+        "tokens": 120,
+        "hit": true,
+        "stale": false
+      }
+    },
+    {
+      "query": "How does memini's periodic store-wide dedup pass handle a namespace whose content trips the embedder?",
+      "category": "convention",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 0,
+        "memini-keyword": 0,
+        "memini-vector": 0
+      },
+      "plugin": {
+        "ids": [
+          "ca-dedup-bestforteffort"
+        ],
+        "tokens": 54,
+        "hit": true,
+        "stale": false
+      }
+    },
+    {
+      "query": "Why does MEMINI_TOMBSTONE_TTL stay off by default?",
+      "category": "convention",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 2,
+        "memini-keyword": 0,
+        "memini-vector": -1
+      },
+      "plugin": {
+        "ids": [
+          "n-mergehint-default",
+          "ca-tombstonettl-offdefault",
+          "ct-openclaw-skipsystem-off"
+        ],
+        "tokens": 125,
+        "hit": true,
+        "stale": true
+      }
+    },
+    {
+      "query": "How is the memini Hermes plugin activated in config.yaml?",
+      "category": "convention",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 0,
+        "memini-keyword": 0,
+        "memini-vector": 0
+      },
+      "plugin": {
+        "ids": [
+          "ca-hermes-provider-singleselect"
+        ],
+        "tokens": 40,
+        "hit": true,
+        "stale": false
+      }
+    },
+    {
+      "query": "How does the memini Helm chart keep the admin UI off the public route?",
+      "category": "convention",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 0,
+        "memini-keyword": 1,
+        "memini-vector": 2
+      },
+      "plugin": {
+        "ids": [
+          "ca-helm-bjws-migration",
+          "ca-helm-route-split"
+        ],
+        "tokens": 93,
+        "hit": true,
+        "stale": false
+      }
+    },
+    {
+      "query": "What does memini warn about at startup regarding auth and the listen address?",
+      "category": "convention",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 0,
+        "memini-keyword": 0,
+        "memini-vector": 0
+      },
+      "plugin": {
+        "ids": [
+          "ca-loopback-warn"
+        ],
+        "tokens": 62,
+        "hit": true,
+        "stale": false
+      }
+    },
+    {
+      "query": "What is the current default value of MEMINI_RECALL_MIN_SCORE?",
+      "category": "current-state",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 7,
+        "memini-keyword": 1,
+        "memini-vector": -1
+      },
+      "plugin": {
+        "ids": [
+          "cd-br-locomo-rrf",
+          "n-semgate-qwen3",
+          "n-semgate-add"
+        ],
+        "tokens": 158,
+        "hit": false,
+        "stale": false
+      }
+    },
+    {
+      "query": "Is MEMINI_RERANK_TOP_N still a config option in memini?",
+      "category": "current-state",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 0,
+        "memini-keyword": 0,
+        "memini-vector": -1
+      },
+      "plugin": {
+        "ids": [
+          "ca-rerank-topn-removed",
+          "ce-promote-interval",
+          "n-contra-store"
+        ],
+        "tokens": 137,
+        "hit": true,
+        "stale": false
+      }
+    },
+    {
+      "query": "Does `memini reembed` apply changes immediately or only report what it would do by default?",
+      "category": "current-state",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 0,
+        "memini-keyword": 0,
+        "memini-vector": 8
+      },
+      "plugin": {
+        "ids": [
+          "ca-reembed-cmd",
+          "n-validto-recall",
+          "ca-sqlitevec-txlock"
+        ],
+        "tokens": 144,
+        "hit": true,
+        "stale": false
+      }
+    },
+    {
+      "query": "Does `memini doctor --fix` apply changes immediately or only preview them by default?",
+      "category": "current-state",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 0,
+        "memini-keyword": 0,
+        "memini-vector": 0
+      },
+      "plugin": {
+        "ids": [
+          "ca-doctor-fix"
+        ],
+        "tokens": 52,
+        "hit": true,
+        "stale": false
+      }
+    },
+    {
+      "query": "What must happen before memini will start if the store's recorded embedding model doesn't match MEMINI_EMBED_MODEL?",
+      "category": "current-state",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 0,
+        "memini-keyword": 0,
+        "memini-vector": 0
+      },
+      "plugin": {
+        "ids": [
+          "ca-embed-model-guard"
+        ],
+        "tokens": 46,
+        "hit": true,
+        "stale": false
+      }
+    },
+    {
+      "query": "What did write-time dedup get collapsed into in the v0.5.0 config refactor?",
+      "category": "decision",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 5,
+        "memini-keyword": 3,
+        "memini-vector": -1
+      },
+      "plugin": {
+        "ids": [
+          "cb-env-shrink",
+          "cb-dedup-collapse-why",
+          "n-dedup-source"
+        ],
+        "tokens": 125,
+        "hit": false,
+        "stale": false
+      }
+    },
+    {
+      "query": "What happens at startup now if MEMINI_RERANK=llm is set but no LLM is configured?",
+      "category": "decision",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 1,
+        "memini-keyword": 0,
+        "memini-vector": 4
+      },
+      "plugin": {
+        "ids": [
+          "cb-extract-on-write-default",
+          "cb-rerank-failfast"
+        ],
+        "tokens": 88,
+        "hit": true,
+        "stale": false
+      }
+    },
+    {
+      "query": "What did we add to the agentic answer loop so it doesn't always run the full tool-search cycle?",
+      "category": "decision",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 3,
+        "memini-keyword": 1,
+        "memini-vector": 7
+      },
+      "plugin": {
+        "ids": [
+          "cb-pilot-next-experiment",
+          "cb-gate-rationale",
+          "ca-confidence-decay-continuous"
+        ],
+        "tokens": 165,
+        "hit": false,
+        "stale": false
+      }
+    },
+    {
+      "query": "What new answer ReasoningLevel strategy sits between minimal and the low/medium/high tool loop?",
+      "category": "decision",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": -1,
+        "memini-keyword": 1,
+        "memini-vector": -1
+      },
+      "plugin": {
+        "ids": [
+          "n-answer-loop",
+          "n-deploy-noop",
+          "cb-gate-strengthen"
+        ],
+        "tokens": 140,
+        "hit": false,
+        "stale": false
+      }
+    },
+    {
+      "query": "What is MEMINI_EXTRACT_ON_WRITE's default and when does it actually fire?",
+      "category": "decision",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 5,
+        "memini-keyword": 1,
+        "memini-vector": -1
+      },
+      "plugin": {
+        "ids": [
+          "n-extract-vs-distill",
+          "n-contra-wiring"
+        ],
+        "tokens": 107,
+        "hit": false,
+        "stale": false
+      }
+    },
+    {
+      "query": "How are environment variables removed or renamed by the v0.5.0 config collapse handled at startup?",
+      "category": "convention",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 0,
+        "memini-keyword": 0,
+        "memini-vector": 0
+      },
+      "plugin": {
+        "ids": [
+          "cb-env-deprecation"
+        ],
+        "tokens": 46,
+        "hit": true,
+        "stale": false
+      }
+    },
+    {
+      "query": "What is the difference between memory.LevelExplicit and memory.LevelDeduced?",
+      "category": "convention",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 1,
+        "memini-keyword": 0,
+        "memini-vector": -1
+      },
+      "plugin": {
+        "ids": [
+          "cb-level-types",
+          "n-recall-limit-clamp",
+          "n-rank-weights"
+        ],
+        "tokens": 113,
+        "hit": true,
+        "stale": false
+      }
+    },
+    {
+      "query": "What does an empty derivation Level value mean for a memory row?",
+      "category": "convention",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 0,
+        "memini-keyword": 0,
+        "memini-vector": 0
+      },
+      "plugin": {
+        "ids": [
+          "cb-level-legacy",
+          "cb-level-types",
+          "ca-confidence-preserve-update"
+        ],
+        "tokens": 140,
+        "hit": true,
+        "stale": false
+      }
+    },
+    {
+      "query": "Which env vars are canonical for pointing a memini integration at the server, and what happened to the old names?",
+      "category": "convention",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 0,
+        "memini-keyword": 0,
+        "memini-vector": 0
+      },
+      "plugin": {
+        "ids": [
+          "cb-config-canonical"
+        ],
+        "tokens": 52,
+        "hit": true,
+        "stale": false
+      }
+    },
+    {
+      "query": "Does MEMINI_DISTILL_DROP_NO_FACT delete an episodic capture when distillation extracts no fact from it?",
+      "category": "convention",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 0,
+        "memini-keyword": 0,
+        "memini-vector": 0
+      },
+      "plugin": {
+        "ids": [
+          "cb-distill-drop-nofact-off",
+          "n-distill-drop"
+        ],
+        "tokens": 74,
+        "hit": true,
+        "stale": false
+      }
+    },
+    {
+      "query": "Why was the early-exit gate added to memini's agentic answer loop?",
+      "category": "rationale",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 0,
+        "memini-keyword": 0,
+        "memini-vector": 0
+      },
+      "plugin": {
+        "ids": [
+          "cb-gate-rationale",
+          "cb-gate-strengthen"
+        ],
+        "tokens": 102,
+        "hit": true,
+        "stale": false
+      }
+    },
+    {
+      "query": "Why was the write-time dedup band-ordering validation removed in the v0.5.0 config collapse?",
+      "category": "rationale",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 0,
+        "memini-keyword": 0,
+        "memini-vector": 0
+      },
+      "plugin": {
+        "ids": [
+          "cb-dedup-collapse-why"
+        ],
+        "tokens": 52,
+        "hit": true,
+        "stale": false
+      }
+    },
+    {
+      "query": "Why does MEMINI_RERANK=llm now fail loud at startup instead of warning and disabling?",
+      "category": "rationale",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 7,
+        "memini-keyword": 2,
+        "memini-vector": -1
+      },
+      "plugin": {
+        "ids": [
+          "cb-rerank-failfast"
+        ],
+        "tokens": 38,
+        "hit": false,
+        "stale": false
+      }
+    },
+    {
+      "query": "Why was the distill-on-write arm inert (0 facts) on the coding-agent-memory pilot bench?",
+      "category": "rationale",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 1,
+        "memini-keyword": 0,
+        "memini-vector": 2
+      },
+      "plugin": {
+        "ids": [
+          "cd-cg-distillinert",
+          "cb-pilot-distill-inert"
+        ],
+        "tokens": 118,
+        "hit": true,
+        "stale": false
+      }
+    },
+    {
+      "query": "Why was a gate variant that skipped the insufficiency check on conflict-tagged context abandoned?",
+      "category": "rationale",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 0,
+        "memini-keyword": 0,
+        "memini-vector": 0
+      },
+      "plugin": {
+        "ids": [
+          "cb-gate-conflict-variant"
+        ],
+        "tokens": 53,
+        "hit": true,
+        "stale": false
+      }
+    },
+    {
+      "query": "Why did memini build its own coding-agent-memory pilot benchmark instead of relying on LongMemEval?",
+      "category": "rationale",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 1,
+        "memini-keyword": 1,
+        "memini-vector": 4
+      },
+      "plugin": {
+        "ids": [
+          "cd-cg-motivation",
+          "cb-pilot-motivation"
+        ],
+        "tokens": 100,
+        "hit": true,
+        "stale": false
+      }
+    },
+    {
+      "query": "What is memini's current operator environment-variable count after the v0.5.0 config collapse?",
+      "category": "current-state",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 0,
+        "memini-keyword": 0,
+        "memini-vector": 0
+      },
+      "plugin": {
+        "ids": [
+          "cb-env-shrink"
+        ],
+        "tokens": 49,
+        "hit": true,
+        "stale": false
+      }
+    },
+    {
+      "query": "What is the pre-registered hybrid-upsert recall@5 headroom band for the coding-agent-memory pilot bench?",
+      "category": "current-state",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 1,
+        "memini-keyword": 2,
+        "memini-vector": 1
+      },
+      "plugin": {
+        "ids": [
+          "cb-pilot-headroom-observed",
+          "cb-pilot-headroom-gate",
+          "cd-cg-headroomresult"
+        ],
+        "tokens": 137,
+        "hit": true,
+        "stale": false
+      }
+    },
+    {
+      "query": "What was the observed hybrid recall@5 on the coding-agent-memory pilot bench with upsert ingest?",
+      "category": "current-state",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 0,
+        "memini-keyword": 0,
+        "memini-vector": 0
+      },
+      "plugin": {
+        "ids": [
+          "cb-pilot-headroom-observed"
+        ],
+        "tokens": 41,
+        "hit": true,
+        "stale": false
+      }
+    },
+    {
+      "query": "What is the rationale-category accuracy on the coding-agent-memory pilot bench under single-shot vs. the agentic loop?",
+      "category": "current-state",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 0,
+        "memini-keyword": 0,
+        "memini-vector": 0
+      },
+      "plugin": {
+        "ids": [
+          "cb-pilot-rationale-regression"
+        ],
+        "tokens": 38,
+        "hit": true,
+        "stale": false
+      }
+    },
+    {
+      "query": "What is the recommended question-count target for scaling the coding-agent-memory pilot bench?",
+      "category": "current-state",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 5,
+        "memini-keyword": 0,
+        "memini-vector": -1
+      },
+      "plugin": {
+        "ids": [
+          "cb-pilot-next-experiment",
+          "cb-pilot-headroom-gate",
+          "cb-pilot-rationale-regression"
+        ],
+        "tokens": 150,
+        "hit": false,
+        "stale": false
+      }
+    },
+    {
+      "query": "What window does memini doctor --fix use for demotion now, and what was it originally?",
+      "category": "temporal-update",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 0,
+        "memini-keyword": 1,
+        "memini-vector": 3
+      },
+      "plugin": {
+        "ids": [
+          "ct-doctor-demote-configured",
+          "ct-doctor-demote-hardcoded"
+        ],
+        "tokens": 87,
+        "hit": true,
+        "stale": true
+      }
+    },
+    {
+      "query": "Does memini doctor --fix still use a hardcoded 60-day demotion window?",
+      "category": "current-state",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 1,
+        "memini-keyword": 1,
+        "memini-vector": 1
+      },
+      "plugin": {
+        "ids": [
+          "ct-doctor-demote-hardcoded",
+          "ct-doctor-demote-configured"
+        ],
+        "tokens": 87,
+        "hit": true,
+        "stale": true
+      }
+    },
+    {
+      "query": "What action values does the Hermes on_memory_write handler mirror now, and what was the bug before the fix?",
+      "category": "temporal-update",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 0,
+        "memini-keyword": 0,
+        "memini-vector": 6
+      },
+      "plugin": {
+        "ids": [
+          "ct-hermes-action-replace",
+          "n-tier-clientdefault"
+        ],
+        "tokens": 81,
+        "hit": true,
+        "stale": false
+      }
+    },
+    {
+      "query": "Is OpenClaw's skip_system_turns on or off by default now, and was that always the default?",
+      "category": "temporal-update",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 1,
+        "memini-keyword": 1,
+        "memini-vector": 4
+      },
+      "plugin": {
+        "ids": [
+          "ct-openclaw-skipsystem-off",
+          "ct-openclaw-skipsystem-on",
+          "n-temporal-default"
+        ],
+        "tokens": 122,
+        "hit": true,
+        "stale": true
+      }
+    },
+    {
+      "query": "What is OpenClaw's current default skip_system_turns setting?",
+      "category": "current-state",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 0,
+        "memini-keyword": 0,
+        "memini-vector": -1
+      },
+      "plugin": {
+        "ids": [
+          "ct-openclaw-systemkinds-trigger",
+          "ct-openclaw-skipsystem-on",
+          "ct-openclaw-skipsystem-off"
+        ],
+        "tokens": 117,
+        "hit": true,
+        "stale": true
+      }
+    },
+    {
+      "query": "What is OpenClaw's default system_kinds list now, and what was it before?",
+      "category": "temporal-update",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 1,
+        "memini-keyword": 1,
+        "memini-vector": 4
+      },
+      "plugin": {
+        "ids": [
+          "ct-openclaw-systemkinds-trigger",
+          "ct-openclaw-systemkinds-strings",
+          "ca-rerank-maxbatchchars"
+        ],
+        "tokens": 128,
+        "hit": true,
+        "stale": true
+      }
+    },
+    {
+      "query": "Does memini's HTTP server still set an absolute WriteTimeout of 60 seconds?",
+      "category": "temporal-update",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 1,
+        "memini-keyword": 1,
+        "memini-vector": 1
+      },
+      "plugin": {
+        "ids": [
+          "ct-server-writetimeout"
+        ],
+        "tokens": 33,
+        "hit": false,
+        "stale": true
+      }
+    },
+    {
+      "query": "Why was the server's absolute WriteTimeout removed?",
+      "category": "rationale",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 1,
+        "memini-keyword": 1,
+        "memini-vector": 7
+      },
+      "plugin": {
+        "ids": [
+          "n-tier-clientdefault",
+          "ct-server-idletimeout",
+          "n-semgate-add"
+        ],
+        "tokens": 147,
+        "hit": true,
+        "stale": false
+      }
+    },
+    {
+      "query": "Is MEMINI_RERANK_TOP_N still a configurable knob?",
+      "category": "temporal-update",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 0,
+        "memini-keyword": 0,
+        "memini-vector": -1
+      },
+      "plugin": {
+        "ids": [
+          "ct-rerank-topn-removed",
+          "ca-rerank-topn-removed",
+          "ce-promote-interval"
+        ],
+        "tokens": 142,
+        "hit": true,
+        "stale": false
+      }
+    },
+    {
+      "query": "What was the original default value of MEMINI_RERANK_TOP_N before it was removed?",
+      "category": "decision",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": -1,
+        "memini-keyword": 4,
+        "memini-vector": -1
+      },
+      "plugin": {
+        "ids": [
+          "n-rerank-timeout-3",
+          "ct-rerank-topn-removed",
+          "cb-dedup-collapse-why"
+        ],
+        "tokens": 121,
+        "hit": false,
+        "stale": true
+      }
+    },
+    {
+      "query": "What is the opencode plugin's default per-request timeout now, and what was it originally?",
+      "category": "temporal-update",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 0,
+        "memini-keyword": 0,
+        "memini-vector": 0
+      },
+      "plugin": {
+        "ids": [
+          "ct-opencode-timeout-30000"
+        ],
+        "tokens": 32,
+        "hit": true,
+        "stale": false
+      }
+    },
+    {
+      "query": "What is OpenClaw's current default for namespace_per_agent, and what was it when the feature was introduced?",
+      "category": "temporal-update",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 8,
+        "memini-keyword": 1,
+        "memini-vector": -1
+      },
+      "plugin": {
+        "ids": [
+          "n-tier-clientdefault",
+          "cb-dedup-collapse-why",
+          "ct-openclaw-nsagent-false"
+        ],
+        "tokens": 127,
+        "hit": false,
+        "stale": true
+      }
+    },
+    {
+      "query": "Why did OpenClaw flip its namespace_per_agent default to true?",
+      "category": "rationale",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 0,
+        "memini-keyword": 0,
+        "memini-vector": 6
+      },
+      "plugin": {
+        "ids": [
+          "ct-openclaw-nsagent-true",
+          "cb-pilot-recommendation",
+          "ct-openclaw-nsagent-false"
+        ],
+        "tokens": 136,
+        "hit": true,
+        "stale": true
+      }
+    },
+    {
+      "query": "Does the Hermes integration still force memories to the semantic tier by default?",
+      "category": "temporal-update",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 3,
+        "memini-keyword": 2,
+        "memini-vector": -1
+      },
+      "plugin": {
+        "ids": [
+          "cb-tier-omit-classify",
+          "ct-hermes-tier-semantic",
+          "n-tier-clientdefault"
+        ],
+        "tokens": 137,
+        "hit": false,
+        "stale": true
+      }
+    },
+    {
+      "query": "What tier did the Hermes memory_remember tool default to before the client-side tier default was dropped?",
+      "category": "decision",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 0,
+        "memini-keyword": 0,
+        "memini-vector": 1
+      },
+      "plugin": {
+        "ids": [
+          "ct-hermes-tier-semantic",
+          "n-tier-clientdefault",
+          "ct-hermes-tier-omit"
+        ],
+        "tokens": 137,
+        "hit": true,
+        "stale": false
+      }
+    },
+    {
+      "query": "Do memini's integrations still prefix captured turns with \"User:\"/\"Assistant:\" labels?",
+      "category": "temporal-update",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 2,
+        "memini-keyword": 0,
+        "memini-vector": -1
+      },
+      "plugin": {
+        "ids": [
+          "n-echo-guard",
+          "ct-hermes-turn-plain",
+          "ct-hermes-turn-scaffold"
+        ],
+        "tokens": 115,
+        "hit": true,
+        "stale": true
+      }
+    },
+    {
+      "query": "Which four memini integrations had their captured-turn content reformatted to drop User:/Assistant: scaffolding in the same commit?",
+      "category": "decision",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 0,
+        "memini-keyword": 0,
+        "memini-vector": 7
+      },
+      "plugin": {
+        "ids": [
+          "ct-hermes-turn-plain",
+          "ca-embed-model-guard"
+        ],
+        "tokens": 94,
+        "hit": true,
+        "stale": false
+      }
+    },
+    {
+      "query": "What was memini's initial HTTP server WriteTimeout before it was removed for MCP SSE compatibility?",
+      "category": "decision",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 1,
+        "memini-keyword": 1,
+        "memini-vector": 2
+      },
+      "plugin": {
+        "ids": [
+          "ct-server-idletimeout",
+          "ct-server-writetimeout"
+        ],
+        "tokens": 91,
+        "hit": true,
+        "stale": false
+      }
+    },
+    {
+      "query": "What Hermes action name was originally unmatched in on_memory_write, causing replace events to be dropped?",
+      "category": "decision",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 1,
+        "memini-keyword": 1,
+        "memini-vector": -1
+      },
+      "plugin": {
+        "ids": [
+          "ct-hermes-action-replace"
+        ],
+        "tokens": 44,
+        "hit": false,
+        "stale": false
+      }
+    },
+    {
+      "query": "How does memini distribute its Hermes memory-provider plugin to users?",
+      "category": "decision",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 0,
+        "memini-keyword": 0,
+        "memini-vector": 0
+      },
+      "plugin": {
+        "ids": [
+          "cd-hermes-repo",
+          "ca-hermes-provider-singleselect",
+          "cd-hermes-activate"
+        ],
+        "tokens": 122,
+        "hit": true,
+        "stale": false
+      }
+    },
+    {
+      "query": "What fix was implemented so memini's MCP headersHelper can find its script without $CLAUDE_PLUGIN_ROOT?",
+      "category": "decision",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 0,
+        "memini-keyword": 0,
+        "memini-vector": 4
+      },
+      "plugin": {
+        "ids": [
+          "cd-mcpfix",
+          "ca-mcp-headershelper",
+          "cd-mcpdiagnose"
+        ],
+        "tokens": 132,
+        "hit": true,
+        "stale": false
+      }
+    },
+    {
+      "query": "Which URL paths does memini's public-facing route (route.main) allow through the gateway?",
+      "category": "decision",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 1,
+        "memini-keyword": 0,
+        "memini-vector": -1
+      },
+      "plugin": {
+        "ids": [
+          "ca-helm-route-split",
+          "cd-gateway-route"
+        ],
+        "tokens": 101,
+        "hit": true,
+        "stale": false
+      }
+    },
+    {
+      "query": "What recall@5 band did the coding-agent-memory pilot pre-register as its headroom gate?",
+      "category": "decision",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 6,
+        "memini-keyword": 2,
+        "memini-vector": -1
+      },
+      "plugin": {
+        "ids": [
+          "cb-pilot-headroom-observed",
+          "cd-cg-headroomresult",
+          "cb-pilot-headroom-gate"
+        ],
+        "tokens": 137,
+        "hit": false,
+        "stale": false
+      }
+    },
+    {
+      "query": "What are memini's write-time dedup actions, and which one fires by default?",
+      "category": "decision",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 8,
+        "memini-keyword": 4,
+        "memini-vector": -1
+      },
+      "plugin": {
+        "ids": [
+          "cb-dedup-collapse",
+          "n-rank-weights",
+          "n-extract-vs-distill"
+        ],
+        "tokens": 131,
+        "hit": false,
+        "stale": false
+      }
+    },
+    {
+      "query": "How is a Hermes memory-provider plugin activated in config.yaml?",
+      "category": "convention",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 1,
+        "memini-keyword": 1,
+        "memini-vector": 4
+      },
+      "plugin": {
+        "ids": [
+          "ca-hermes-provider-singleselect",
+          "cd-hermes-activate",
+          "cd-hermes-repo"
+        ],
+        "tokens": 122,
+        "hit": true,
+        "stale": false
+      }
+    },
+    {
+      "query": "Where should a user-installed Hermes memory provider directory live?",
+      "category": "convention",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 0,
+        "memini-keyword": 0,
+        "memini-vector": 0
+      },
+      "plugin": {
+        "ids": [
+          "cd-hermespath"
+        ],
+        "tokens": 46,
+        "hit": true,
+        "stale": false
+      }
+    },
+    {
+      "query": "How do you diagnose a failing memini MCP headersHelper connection?",
+      "category": "convention",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 0,
+        "memini-keyword": 0,
+        "memini-vector": 0
+      },
+      "plugin": {
+        "ids": [
+          "cd-mcpdiagnose",
+          "cd-mcpfix"
+        ],
+        "tokens": 74,
+        "hit": true,
+        "stale": false
+      }
+    },
+    {
+      "query": "Does memini's Helm chart create its own Kubernetes secret for the API key?",
+      "category": "convention",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 0,
+        "memini-keyword": 0,
+        "memini-vector": 0
+      },
+      "plugin": {
+        "ids": [
+          "cd-chart-secret"
+        ],
+        "tokens": 34,
+        "hit": true,
+        "stale": false
+      }
+    },
+    {
+      "query": "Which commit types does memini's git-cliff config skip entirely from the changelog?",
+      "category": "convention",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 0,
+        "memini-keyword": 0,
+        "memini-vector": 1
+      },
+      "plugin": {
+        "ids": [
+          "cd-cliff-skip"
+        ],
+        "tokens": 30,
+        "hit": true,
+        "stale": false
+      }
+    },
+    {
+      "query": "In what order does memini's git-cliff changelog list commits within a release?",
+      "category": "convention",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 1,
+        "memini-keyword": 0,
+        "memini-vector": 1
+      },
+      "plugin": {
+        "ids": [
+          "cd-cliff-skip",
+          "cd-cliff-sort"
+        ],
+        "tokens": 64,
+        "hit": true,
+        "stale": false
+      }
+    },
+    {
+      "query": "Why was the coding-agent-memory pilot benchmark built rather than relying solely on LongMemEval?",
+      "category": "rationale",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 0,
+        "memini-keyword": 0,
+        "memini-vector": 1
+      },
+      "plugin": {
+        "ids": [
+          "cd-cg-motivation",
+          "cb-pilot-motivation",
+          "cb-pilot-rationale-regression"
+        ],
+        "tokens": 138,
+        "hit": true,
+        "stale": false
+      }
+    },
+    {
+      "query": "Why did the distill-on-write arm produce no discrimination signal on the coding-agent-memory pilot?",
+      "category": "rationale",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 0,
+        "memini-keyword": 0,
+        "memini-vector": 0
+      },
+      "plugin": {
+        "ids": [
+          "cd-cg-distillinert",
+          "cb-pilot-distill-inert",
+          "cb-pilot-motivation"
+        ],
+        "tokens": 168,
+        "hit": true,
+        "stale": false
+      }
+    },
+    {
+      "query": "Why does memini's hybrid recall fusion use rrfK=5 instead of the classic 60 when it falls back to RRF?",
+      "category": "rationale",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 0,
+        "memini-keyword": 0,
+        "memini-vector": 1
+      },
+      "plugin": {
+        "ids": [
+          "cd-br-rrfk",
+          "ca-mcp-headershelper"
+        ],
+        "tokens": 115,
+        "hit": true,
+        "stale": false
+      }
+    },
+    {
+      "query": "Why couldn't memini's Hermes plugin ship as a pip package or a subdir install?",
+      "category": "rationale",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 0,
+        "memini-keyword": 0,
+        "memini-vector": -1
+      },
+      "plugin": {
+        "ids": [
+          "cd-hermes-why",
+          "n-bench-writemode"
+        ],
+        "tokens": 93,
+        "hit": true,
+        "stale": false
+      }
+    },
+    {
+      "query": "Why does memini use two separate hostnames for its public and internal routes instead of one split-horizon hostname?",
+      "category": "rationale",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 0,
+        "memini-keyword": 0,
+        "memini-vector": 0
+      },
+      "plugin": {
+        "ids": [
+          "cd-gateway-why"
+        ],
+        "tokens": 52,
+        "hit": true,
+        "stale": false
+      }
+    },
+    {
+      "query": "How large is the coding-agent-memory pilot corpus, and how many namespaces does it use?",
+      "category": "current-state",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 3,
+        "memini-keyword": 1,
+        "memini-vector": -1
+      },
+      "plugin": {
+        "ids": [
+          "cb-pilot-next-experiment",
+          "cd-cg-corpus",
+          "n-recall-3"
+        ],
+        "tokens": 140,
+        "hit": true,
+        "stale": false
+      }
+    },
+    {
+      "query": "What recall@5 did the coding-agent-memory pilot measure for hybrid-upsert ingest?",
+      "category": "current-state",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 1,
+        "memini-keyword": 0,
+        "memini-vector": 3
+      },
+      "plugin": {
+        "ids": [
+          "cd-cg-headroomresult",
+          "cb-pilot-headroom-observed",
+          "cb-pilot-rationale-regression"
+        ],
+        "tokens": 117,
+        "hit": true,
+        "stale": false
+      }
+    },
+    {
+      "query": "On LoCoMo turn-level retrieval, which scores higher — memini's default score fusion or RRF?",
+      "category": "current-state",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 0,
+        "memini-keyword": 0,
+        "memini-vector": 0
+      },
+      "plugin": {
+        "ids": [
+          "cd-br-locomo-rrf"
+        ],
+        "tokens": 54,
+        "hit": true,
+        "stale": false
+      }
+    },
+    {
+      "query": "What is memini's default MEMINI_CONSOLIDATE_MIN_SCORE, and what does it control?",
+      "category": "current-state",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 1,
+        "memini-keyword": 0,
+        "memini-vector": -1
+      },
+      "plugin": {
+        "ids": [
+          "cd-env-consolidate",
+          "n-validto-recall",
+          "n-contra-store"
+        ],
+        "tokens": 124,
+        "hit": true,
+        "stale": false
+      }
+    },
+    {
+      "query": "What is memini's default MEMINI_DEDUP_SIMILARITY threshold?",
+      "category": "current-state",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 0,
+        "memini-keyword": 0,
+        "memini-vector": 2
+      },
+      "plugin": {
+        "ids": [
+          "cd-env-dedupsim"
+        ],
+        "tokens": 37,
+        "hit": true,
+        "stale": false
+      }
+    },
+    {
+      "query": "What is memini's default MEMINI_SHORT_TERM_CAP, and what happens once a namespace exceeds it?",
+      "category": "current-state",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 0,
+        "memini-keyword": 0,
+        "memini-vector": 9
+      },
+      "plugin": {
+        "ids": [
+          "cd-tiers-shortcap",
+          "cd-tiers-bulkimport"
+        ],
+        "tokens": 99,
+        "hit": true,
+        "stale": false
+      }
+    },
+    {
+      "query": "How does memini map a bulk-imported memory's native kind onto one of its tiers?",
+      "category": "current-state",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 0,
+        "memini-keyword": 0,
+        "memini-vector": 0
+      },
+      "plugin": {
+        "ids": [
+          "cd-tiers-bulkimport"
+        ],
+        "tokens": 57,
+        "hit": true,
+        "stale": false
+      }
+    },
+    {
+      "query": "What version of the bjw-s common library does memini's Helm chart currently depend on?",
+      "category": "current-state",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 0,
+        "memini-keyword": 0,
+        "memini-vector": 0
+      },
+      "plugin": {
+        "ids": [
+          "cd-chart-version"
+        ],
+        "tokens": 32,
+        "hit": true,
+        "stale": false
+      }
+    },
+    {
+      "query": "Which message queue (Kafka, RabbitMQ, ...) does memini use to process background writes?",
+      "category": "abstention",
+      "answerable": false,
+      "ranks": {
+        "memini-hybrid": -1,
+        "memini-keyword": -1,
+        "memini-vector": -1
+      },
+      "plugin": {
+        "ids": [
+          "ca-mcp-headershelper",
+          "n-recall-split",
+          "n-deploy-noop"
+        ],
+        "tokens": 140,
+        "hit": false,
+        "stale": true
+      }
+    },
+    {
+      "query": "What port does memini's gRPC API listen on by default?",
+      "category": "abstention",
+      "answerable": false,
+      "ranks": {
+        "memini-hybrid": -1,
+        "memini-keyword": -1,
+        "memini-vector": -1
+      },
+      "plugin": {
+        "ids": [
+          "ca-loopback-warn",
+          "ct-server-writetimeout"
+        ],
+        "tokens": 95,
+        "hit": false,
+        "stale": true
+      }
+    },
+    {
+      "query": "Which Redis eviction policy did we configure for memini's caching layer?",
+      "category": "abstention",
+      "answerable": false,
+      "ranks": {
+        "memini-hybrid": -1,
+        "memini-keyword": -1,
+        "memini-vector": -1
+      },
+      "plugin": {
+        "ids": [
+          "n-rank-durable-decay-why",
+          "n-defaults-policy",
+          "n-interact-shield"
+        ],
+        "tokens": 155,
+        "hit": false,
+        "stale": false
+      }
+    },
+    {
+      "query": "What S3 bucket layout does memini use for embedding snapshots?",
+      "category": "abstention",
+      "answerable": false,
+      "ranks": {
+        "memini-hybrid": -1,
+        "memini-keyword": -1,
+        "memini-vector": -1
+      },
+      "plugin": {
+        "ids": [
+          "n-deploy-noop",
+          "n-entity-kept",
+          "cb-pilot-headroom-observed"
+        ],
+        "tokens": 131,
+        "hit": false,
+        "stale": false
+      }
+    },
+    {
+      "query": "Which Kubernetes operator or CRD manages memini instances in the cluster?",
+      "category": "abstention",
+      "answerable": false,
+      "ranks": {
+        "memini-hybrid": -1,
+        "memini-keyword": -1,
+        "memini-vector": -1
+      },
+      "plugin": {
+        "ids": [
+          "cb-env-deprecation",
+          "ca-helm-route-split",
+          "cd-env-dedupsim"
+        ],
+        "tokens": 143,
+        "hit": false,
+        "stale": false
+      }
+    },
+    {
+      "query": "What WebSocket endpoint streams live memory updates to clients?",
+      "category": "abstention",
+      "answerable": false,
+      "ranks": {
+        "memini-hybrid": -1,
+        "memini-keyword": -1,
+        "memini-vector": -1
+      },
+      "plugin": {
+        "ids": [
+          "ca-reembed-cmd",
+          "ct-server-idletimeout",
+          "n-inline-extract"
+        ],
+        "tokens": 140,
+        "hit": false,
+        "stale": false
+      }
+    },
+    {
+      "query": "Which SQL migration tool (goose, golang-migrate, atlas) did we standardize on for schema migrations?",
+      "category": "abstention",
+      "answerable": false,
+      "ranks": {
+        "memini-hybrid": -1,
+        "memini-keyword": -1,
+        "memini-vector": -1
+      },
+      "plugin": {
+        "ids": [
+          "cb-env-deprecation",
+          "n-tier-salience",
+          "n-ci-forgejo"
+        ],
+        "tokens": 100,
+        "hit": false,
+        "stale": false
+      }
+    },
+    {
+      "query": "What vector quantization scheme does the sqlite-vec store use to compress embeddings?",
+      "category": "abstention",
+      "answerable": false,
+      "ranks": {
+        "memini-hybrid": -1,
+        "memini-keyword": -1,
+        "memini-vector": -1
+      },
+      "plugin": {
+        "ids": [
+          "ca-mcp-headershelper",
+          "n-deploy-noop",
+          "ca-sqlitevec-txlock"
+        ],
+        "tokens": 158,
+        "hit": false,
+        "stale": false
+      }
+    },
+    {
+      "query": "What MTEB leaderboard score did the memini recall stack achieve?",
+      "category": "abstention",
+      "answerable": false,
+      "ranks": {
+        "memini-hybrid": -1,
+        "memini-keyword": -1,
+        "memini-vector": -1
+      },
+      "plugin": {
+        "ids": [
+          "n-validto-recall",
+          "ca-embed-model-guard-why",
+          "ce-promote-minaccess"
+        ],
+        "tokens": 136,
+        "hit": false,
+        "stale": false
+      }
+    },
+    {
+      "query": "Which feature-flag service gates memini's staged feature rollouts?",
+      "category": "abstention",
+      "answerable": false,
+      "ranks": {
+        "memini-hybrid": -1,
+        "memini-keyword": -1,
+        "memini-vector": -1
+      },
+      "plugin": {
+        "ids": [
+          "cd-cg-motivation",
+          "n-deploy-noop",
+          "n-distill-dates"
+        ],
+        "tokens": 132,
+        "hit": false,
+        "stale": false
+      }
+    },
+    {
+      "query": "What is memini's documented GDPR data-retention period for stored memories?",
+      "category": "abstention",
+      "answerable": false,
+      "ranks": {
+        "memini-hybrid": -1,
+        "memini-keyword": -1,
+        "memini-vector": -1
+      },
+      "plugin": {
+        "ids": [
+          "cd-env-dedupsim",
+          "n-deploy-noop",
+          "ca-confidence-decay-continuous"
+        ],
+        "tokens": 145,
+        "hit": false,
+        "stale": false
+      }
+    },
+    {
+      "query": "Which recall-tuning knobs got baked into fixed constants during the v0.5.0 config collapse, and which of them were later re-exposed as environment variables?",
+      "category": "synthesis",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 1,
+        "memini-keyword": 0,
+        "memini-vector": 1
+      },
+      "plugin": {
+        "ids": [
+          "n-reserve-reexpose",
+          "cb-env-shrink"
+        ],
+        "tokens": 78,
+        "hit": true,
+        "stale": false
+      }
+    },
+    {
+      "query": "Per memini's defaults policy, why do MEMINI_WRITE_DEDUP_MIN_SCORE and MEMINI_TOMBSTONE_TTL both stay off by default?",
+      "category": "synthesis",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 6,
+        "memini-keyword": 2,
+        "memini-vector": -1
+      },
+      "plugin": {
+        "ids": [
+          "n-writededup-off",
+          "ca-reembed-cmd",
+          "n-mergehint-default"
+        ],
+        "tokens": 134,
+        "hit": false,
+        "stale": false
+      }
+    },
+    {
+      "query": "What score threshold triggers memini's contradiction detector, and how does it compare to the corroboration min-score and the write-dedup merge-hint default?",
+      "category": "synthesis",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": -1,
+        "memini-keyword": 2,
+        "memini-vector": -1
+      },
+      "plugin": {
+        "ids": [
+          "cd-env-writededupaction",
+          "n-reserve-quality",
+          "cb-dedup-collapse"
+        ],
+        "tokens": 122,
+        "hit": false,
+        "stale": false
+      }
+    },
+    {
+      "query": "Besides re-keying the contradiction cooldown to CreatedAt, what other code-level changes closed the rephrase-retry and race-condition gaps in the corroborate/contradict interaction?",
+      "category": "synthesis",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 0,
+        "memini-keyword": 0,
+        "memini-vector": 9
+      },
+      "plugin": {
+        "ids": [
+          "n-cool-createdat",
+          "n-interact-k3",
+          "cd-env-writededupaction"
+        ],
+        "tokens": 143,
+        "hit": true,
+        "stale": false
+      }
+    },
+    {
+      "query": "What quantitative result and theoretical reason led memini to stop entity-aware multi-hop recall, and what part of that work was still kept?",
+      "category": "synthesis",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 0,
+        "memini-keyword": 0,
+        "memini-vector": 0
+      },
+      "plugin": {
+        "ids": [
+          "n-entity-stop",
+          "n-contra-store"
+        ],
+        "tokens": 98,
+        "hit": true,
+        "stale": false
+      }
+    },
+    {
+      "query": "What controls how many candidates and how much text memini's reranker sees per request?",
+      "category": "synthesis",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 6,
+        "memini-keyword": 3,
+        "memini-vector": -1
+      },
+      "plugin": {
+        "ids": [
+          "ct-rerank-topn-20",
+          "ca-rerank-topn-removed",
+          "n-reserve-reexpose"
+        ],
+        "tokens": 115,
+        "hit": false,
+        "stale": true
+      }
+    },
+    {
+      "query": "How does memini's handling of a misconfigured MEMINI_RERANK=llm differ from how it handles a slow reranker backend?",
+      "category": "synthesis",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 5,
+        "memini-keyword": 4,
+        "memini-vector": -1
+      },
+      "plugin": {
+        "ids": [
+          "n-rerank-bound",
+          "n-reserve-reexpose",
+          "ca-rerank-topn-removed"
+        ],
+        "tokens": 111,
+        "hit": false,
+        "stale": false
+      }
+    },
+    {
+      "query": "Why was the coding-agent-memory pilot bench built, what headroom criteria did it have to pass to be trusted, and did the observed result pass?",
+      "category": "synthesis",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": -1,
+        "memini-keyword": 2,
+        "memini-vector": -1
+      },
+      "plugin": {
+        "ids": [
+          "cb-pilot-recommendation",
+          "cb-pilot-headroom-gate",
+          "cb-gate-rationale"
+        ],
+        "tokens": 159,
+        "hit": false,
+        "stale": false
+      }
+    },
+    {
+      "query": "What did the coding-agent-memory pilot recommend for scaling the bench, and which LLM experiment did it say to run against it first?",
+      "category": "synthesis",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 1,
+        "memini-keyword": 3,
+        "memini-vector": 7
+      },
+      "plugin": {
+        "ids": [
+          "cb-pilot-next-experiment"
+        ],
+        "tokens": 54,
+        "hit": false,
+        "stale": false
+      }
+    },
+    {
+      "query": "What accuracy regression on the pilot bench motivated the agentic answer loop's early-exit gate, and how does the gate work?",
+      "category": "synthesis",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 1,
+        "memini-keyword": 1,
+        "memini-vector": 1
+      },
+      "plugin": {
+        "ids": [
+          "cb-gate-rationale",
+          "cb-pilot-rationale-regression"
+        ],
+        "tokens": 87,
+        "hit": true,
+        "stale": false
+      }
+    },
+    {
+      "query": "What two refinements tightened when the answer loop's early-exit gate must declare the prefetched memories insufficient?",
+      "category": "synthesis",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 1,
+        "memini-keyword": 1,
+        "memini-vector": 2
+      },
+      "plugin": {
+        "ids": [
+          "cb-gate-mechanism",
+          "cb-gate-strengthen",
+          "cb-gate-rationale"
+        ],
+        "tokens": 159,
+        "hit": true,
+        "stale": false
+      }
+    },
+    {
+      "query": "How does the answer API's 'expand' reasoning level differ in mechanism and cost from the low/medium/high tool-loop levels?",
+      "category": "synthesis",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 2,
+        "memini-keyword": 0,
+        "memini-vector": -1
+      },
+      "plugin": {
+        "ids": [
+          "cb-gate-strengthen",
+          "n-answer-loop",
+          "cb-config-canonical"
+        ],
+        "tokens": 146,
+        "hit": true,
+        "stale": false
+      }
+    },
+    {
+      "query": "How does memini distinguish an explicitly-stated fact from an LLM-deduced one, and what happens to memories written before this distinction existed?",
+      "category": "synthesis",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": -1,
+        "memini-keyword": 3,
+        "memini-vector": -1
+      },
+      "plugin": {
+        "ids": [
+          "cb-dedup-collapse",
+          "n-deploy-noop",
+          "ce-promote-interval"
+        ],
+        "tokens": 127,
+        "hit": false,
+        "stale": false
+      }
+    },
+    {
+      "query": "Why can't memini's Hermes plugin ship via pip or a bundled subdirectory, and how is the standalone repo kept in sync with the main repo?",
+      "category": "synthesis",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 0,
+        "memini-keyword": 0,
+        "memini-vector": 0
+      },
+      "plugin": {
+        "ids": [
+          "cd-hermes-repo"
+        ],
+        "tokens": 40,
+        "hit": true,
+        "stale": false
+      }
+    },
+    {
+      "query": "How does a user activate memini as their Hermes memory provider, and where must a user-installed copy of the plugin live?",
+      "category": "synthesis",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 4,
+        "memini-keyword": 1,
+        "memini-vector": -1
+      },
+      "plugin": {
+        "ids": [
+          "cd-hermespath",
+          "n-recall-split",
+          "n-entity-kept"
+        ],
+        "tokens": 126,
+        "hit": false,
+        "stale": true
+      }
+    },
+    {
+      "query": "Why did memini's Claude Code MCP headersHelper fail to find its plugin root, what fix was shipped, and how do you diagnose a failing connection?",
+      "category": "synthesis",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 1,
+        "memini-keyword": 2,
+        "memini-vector": 0
+      },
+      "plugin": {
+        "ids": [
+          "ca-mcp-headershelper",
+          "cd-mcpfix",
+          "cd-mcpdiagnose"
+        ],
+        "tokens": 132,
+        "hit": true,
+        "stale": false
+      }
+    },
+    {
+      "query": "How does memini's Helm chart keep the API-key-bearing UI off the public route, and why does it use two separate hostnames instead of one split-horizon hostname?",
+      "category": "synthesis",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 0,
+        "memini-keyword": 1,
+        "memini-vector": 5
+      },
+      "plugin": {
+        "ids": [
+          "ca-helm-route-split",
+          "cd-gateway-why",
+          "ca-consolidation-tombstone-source"
+        ],
+        "tokens": 168,
+        "hit": true,
+        "stale": false
+      }
+    },
+    {
+      "query": "What library does memini's Helm chart depend on for its values API, and what must an operator still configure manually for the API key?",
+      "category": "synthesis",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 1,
+        "memini-keyword": 2,
+        "memini-vector": 0
+      },
+      "plugin": {
+        "ids": [
+          "cd-chart-secret",
+          "cd-chart-version",
+          "ca-helm-route-split"
+        ],
+        "tokens": 126,
+        "hit": true,
+        "stale": false
+      }
+    },
+    {
+      "query": "What two separate startup guards protect memini's vector store from silent embedding-configuration mismatches, and why is each one needed?",
+      "category": "synthesis",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": -1,
+        "memini-keyword": -1,
+        "memini-vector": -1
+      },
+      "plugin": {
+        "ids": [
+          "ca-embeddims-guard-why",
+          "n-source-ids",
+          "n-semgate-add"
+        ],
+        "tokens": 144,
+        "hit": false,
+        "stale": false
+      }
+    },
+    {
+      "query": "How did reordering memini's async consolidation avoid a lost-write race, and how does the sweeper safely reclaim the tombstoned source afterward?",
+      "category": "synthesis",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 3,
+        "memini-keyword": 2,
+        "memini-vector": 8
+      },
+      "plugin": {
+        "ids": [
+          "ca-consolidation-tombstone-source",
+          "cd-env-writededupaction",
+          "cd-tiers-shortcap"
+        ],
+        "tokens": 151,
+        "hit": false,
+        "stale": false
+      }
+    },
+    {
+      "query": "How does memini avoid abrupt confidence swings, both when a durable memory is updated by ID and after its confidence grace period ends?",
+      "category": "synthesis",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 1,
+        "memini-keyword": 1,
+        "memini-vector": 4
+      },
+      "plugin": {
+        "ids": [
+          "ca-confidence-decay-continuous",
+          "ca-confidence-preserve-update",
+          "n-contra-store"
+        ],
+        "tokens": 163,
+        "hit": true,
+        "stale": false
+      }
+    },
+    {
+      "query": "How do OpenClaw's per-agent namespace default and memini's subtree recall fan-out work together for a multi-agent gateway?",
+      "category": "synthesis",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 4,
+        "memini-keyword": 1,
+        "memini-vector": -1
+      },
+      "plugin": {
+        "ids": [
+          "n-namespace-move",
+          "ct-openclaw-nsagent-false",
+          "n-subtree"
+        ],
+        "tokens": 104,
+        "hit": false,
+        "stale": true
+      }
+    },
+    {
+      "query": "For episodic memories that write-time distillation didn't catch, what backstop promotes them to durable, and on what access threshold and cadence?",
+      "category": "synthesis",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 2,
+        "memini-keyword": 0,
+        "memini-vector": -1
+      },
+      "plugin": {
+        "ids": [
+          "ce-promote-interval",
+          "n-deploy-noop",
+          "ce-promote-minaccess"
+        ],
+        "tokens": 135,
+        "hit": true,
+        "stale": false
+      }
+    },
+    {
+      "query": "Why doesn't memini's corroboration mechanism resolve contradicting facts, and what rate limit does it apply when it does reinforce a genuinely-restated fact?",
+      "category": "synthesis",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 8,
+        "memini-keyword": 1,
+        "memini-vector": -1
+      },
+      "plugin": {
+        "ids": [
+          "ce-corrob-cooldown",
+          "n-contra-store",
+          "ca-mcp-headershelper"
+        ],
+        "tokens": 146,
+        "hit": false,
+        "stale": false
+      }
+    },
+    {
+      "query": "Before memini's Phase-5 contradiction detector shipped, how were conflicting durable facts resolved, and what replaced that approach?",
+      "category": "synthesis",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 0,
+        "memini-keyword": 0,
+        "memini-vector": -1
+      },
+      "plugin": {
+        "ids": [
+          "ce-corrob-noresolve",
+          "cd-gateway-why",
+          "n-interact-k3"
+        ],
+        "tokens": 144,
+        "hit": true,
+        "stale": false
+      }
+    },
+    {
+      "query": "Since write-time classification never assigns the working tier automatically, how does memini make sure a working-tier write still gets meaningful importance?",
+      "category": "synthesis",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 0,
+        "memini-keyword": 0,
+        "memini-vector": 0
+      },
+      "plugin": {
+        "ids": [
+          "ce-classify-workingexplicit",
+          "n-tier-classify-clean"
+        ],
+        "tokens": 87,
+        "hit": true,
+        "stale": false
+      }
+    }
+  ]
+}

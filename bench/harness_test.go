@@ -9,6 +9,7 @@ import (
 )
 
 func TestRunHarnessReport(t *testing.T) {
+	requireGate(t)
 	ctx := context.Background()
 	run := func(mode bench.IngestMode) *bench.Report {
 		ds, meta, err := bench.LoadHarnessSuite("longcontent", "")
