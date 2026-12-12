@@ -131,14 +131,16 @@ type SystemOpts struct {
 	// Answerer, when non-nil, enables LLM-backed recall features (query
 	// expansion). Must implement llm.Completer.
 	Answerer llm.Completer
-	// Deterministic makes two runs over one dataset store identical rows: the
-	// service draws IDs from a sequential generator ("bench-%08d", background
-	// work included), write-mode ingest settles background work and queued
-	// consolidation after every item, Concurrency is forced to 1 so upserts land
-	// in dataset order, and the vector and keyword systems judge expiry at the
-	// recall clock rather than the wall clock. Ranking itself is untouched:
-	// repeatability comes from fixed insertion order. The zero value keeps the
-	// historical behaviour.
+	// Deterministic makes write-mode runs over one dataset repeatable: two runs
+	// store the same rows (ID, content, tier) and return the same results. The
+	// service draws every ID, including those made by background work, from a
+	// sequential generator ("bench-%08d", one counter per system set);
+	// write-mode ingest settles background work and queued consolidation after
+	// every item; Concurrency is forced to 1 so upserts land in dataset order;
+	// and the vector and keyword systems judge expiry at the recall clock
+	// rather than the wall clock. Ranking itself is untouched: repeatability
+	// comes from fixed insertion order. The zero value keeps the historical
+	// behaviour, with random IDs.
 	Deterministic bool
 }
 
