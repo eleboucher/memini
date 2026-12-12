@@ -16,10 +16,14 @@ type Result struct {
 	K         int     `json:"k"`
 	Questions int     `json:"questions"`
 	RecallAtK float64 `json:"recall_at_k"`
-	MRR       float64 `json:"mrr"`
-	P50Millis float64 `json:"p50_ms"`
-	P95Millis float64 `json:"p95_ms"`
-	IngestMs  float64 `json:"ingest_ms"`
+	// RecallAllAtK is the strict companion to RecallAtK (any-hit): the fraction
+	// of questions whose whole gold set (GoldAll when set, else Gold) is inside
+	// the top K. Equal to RecallAtK on single-gold datasets.
+	RecallAllAtK float64 `json:"recall_all_at_k"`
+	MRR          float64 `json:"mrr"`
+	P50Millis    float64 `json:"p50_ms"`
+	P95Millis    float64 `json:"p95_ms"`
+	IngestMs     float64 `json:"ingest_ms"`
 	// TokensInjectedMean is the mean estimated token count of the top-K
 	// retrieved contents per question — what recall would inject into a
 	// consumer's context. TokenEfficiency divides it by the corpus's total
@@ -41,6 +45,7 @@ func Run(ctx context.Context, sys System, ds *Dataset, ks []int) ([]Result, erro
 
 	maxK := slices.Max(ks)
 	hit := map[int]float64{}
+	hitAll := map[int]float64{}
 	injTok := map[int]float64{}
 	catHit := map[int]map[string]float64{}
 	for _, k := range ks {
@@ -72,7 +77,11 @@ func Run(ctx context.Context, sys System, ds *Dataset, ks []int) ([]Result, erro
 				hit[k]++
 				catHit[k][q.Category]++
 			}
-			for _, h := range got[:min(k, len(got))] {
+			top := got[:min(k, len(got))]
+			if allGoldIn(top, q) {
+				hitAll[k]++
+			}
+			for _, h := range top {
 				injTok[k] += float64(estimateTokens(h.Content))
 			}
 		}
@@ -98,7 +107,7 @@ func Run(ctx context.Context, sys System, ds *Dataset, ks []int) ([]Result, erro
 		}
 		results = append(results, Result{
 			System: sys.Name(), Dataset: ds.Name, K: k, Questions: len(ds.Questions),
-			RecallAtK: hit[k] / n, MRR: rrSum / n,
+			RecallAtK: hit[k] / n, RecallAllAtK: hitAll[k] / n, MRR: rrSum / n,
 			P50Millis: p50, P95Millis: p95, IngestMs: ingestMs,
 			TokensInjectedMean: injMean, TokenEfficiency: tokEff, PerCategory: perCat,
 		})
@@ -131,6 +140,24 @@ func firstGoldRankHits(hits []RecallHit, gold []string) int {
 	return -1
 }
 
+// allGoldIn reports whether every gold id of q (GoldAll when set, else Gold) is
+// carried by some hit. A question with no gold is never a hit, as in any-hit.
+func allGoldIn(hits []RecallHit, q Question) bool {
+	gold := q.GoldAll
+	if len(gold) == 0 {
+		gold = q.Gold
+	}
+	if len(gold) == 0 {
+		return false
+	}
+	for _, id := range gold {
+		if !slices.ContainsFunc(hits, func(h RecallHit) bool { return slices.Contains(h.IDs, id) }) {
+			return false
+		}
+	}
+	return true
+}
+
 // estimateTokens approximates the token count of s (~4 bytes/token, the usual
 // English-text heuristic); exact tokenizer choice washes out of the
 // injected/corpus ratio.
@@ -155,11 +182,11 @@ func Markdown(results []Result) string {
 	if len(sorted) > 0 {
 		fmt.Fprintf(&b, "## %s — %d questions, recall_any@%d\n\n", sorted[0].Dataset, sorted[0].Questions, sorted[0].K)
 	}
-	b.WriteString("| System | Recall@K | MRR | inj tok | tok-eff | p50 (ms) | p95 (ms) | ingest (ms) |\n")
-	b.WriteString("|--------|---------:|----:|--------:|--------:|---------:|---------:|------------:|\n")
+	b.WriteString("| System | Recall@K | Recall-all@K | MRR | inj tok | tok-eff | p50 (ms) | p95 (ms) | ingest (ms) |\n")
+	b.WriteString("|--------|---------:|-------------:|----:|--------:|--------:|---------:|---------:|------------:|\n")
 	for _, r := range sorted {
-		fmt.Fprintf(&b, "| %s | %.1f%% | %.1f%% | %.0f | %.3f%% | %.2f | %.2f | %.1f |\n",
-			r.System, r.RecallAtK*100, r.MRR*100, r.TokensInjectedMean, r.TokenEfficiency*100,
+		fmt.Fprintf(&b, "| %s | %.1f%% | %.1f%% | %.1f%% | %.0f | %.3f%% | %.2f | %.2f | %.1f |\n",
+			r.System, r.RecallAtK*100, r.RecallAllAtK*100, r.MRR*100, r.TokensInjectedMean, r.TokenEfficiency*100,
 			r.P50Millis, r.P95Millis, r.IngestMs)
 	}
 	return b.String()

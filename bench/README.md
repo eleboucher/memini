@@ -399,7 +399,12 @@ go run ./cmd/qa -suite longmemeval -data bench/data/longmemeval_s.json \
 
 ## Metrics
 
-- **Recall@K** — fraction of questions whose gold memory appears in the top K.
+- **Recall@K** — any-hit: fraction of questions with at least one gold memory in
+  the top K.
+- **Recall-all@K** — strict: fraction of questions whose whole gold set is in the
+  top K (`recall_all_at_k` in the result JSON). It equals Recall@K when every
+  question has one gold memory, and is the number to read on multi-evidence
+  questions.
 - **MRR** — mean reciprocal rank of the first gold hit.
 - **p50/p95** — recall latency; **ingest** — total ingest time.
 
