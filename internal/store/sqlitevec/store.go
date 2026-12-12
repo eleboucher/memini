@@ -958,6 +958,73 @@ func (s *Store) List(ctx context.Context, namespace string, f store.Filter, limi
 	return out, rows.Err()
 }
 
+// queryMemories runs a SELECT of memoryColumns and scans every row.
+func (s *Store) queryMemories(ctx context.Context, q string, args ...any) ([]*memory.Memory, error) {
+	rows, err := s.db.QueryContext(ctx, q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+
+	var out []*memory.Memory
+	for rows.Next() {
+		m, err := scanMemory(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
+// ListPage returns up to limit memories matching f with an ID after afterID,
+// ordered by ID.
+func (s *Store) ListPage(ctx context.Context, namespace string, f store.Filter, afterID string, limit int) ([]*memory.Memory, error) {
+	if limit <= 0 {
+		return nil, nil
+	}
+	where, args := filterClause(f)
+	q := `SELECT ` + memoryColumns + ` FROM memories m WHERE m.namespace = ? AND m.id > ?` + where +
+		` ORDER BY m.id LIMIT ?`
+	callArgs := append([]any{namespace, afterID}, args...)
+	return s.queryMemories(ctx, q, append(callArgs, limit)...)
+}
+
+// Count returns how many memories in the namespace match f.
+func (s *Store) Count(ctx context.Context, namespace string, f store.Filter) (int, error) {
+	where, args := filterClause(f)
+	var n int
+	err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM memories m WHERE m.namespace = ?`+where,
+		append([]any{namespace}, args...)...).Scan(&n)
+	return n, err
+}
+
+// ListDemotable returns the demotion sweep's candidates; see store.Store.
+func (s *Store) ListDemotable(ctx context.Context, updatedBy, now time.Time, afterID string, limit int) ([]*memory.Memory, error) {
+	if limit <= 0 {
+		return nil, nil
+	}
+	where, args := filterClause(store.Filter{
+		Tiers: []memory.Tier{memory.TierSemantic, memory.TierProcedural}, Now: now,
+	})
+	q := `SELECT ` + memoryColumns + ` FROM memories m
+		WHERE m.id > ? AND m.access_count = 0 AND m.importance < ?
+		  AND m.confidence IS NOT NULL AND m.updated_at <= ?` + where + ` ORDER BY m.id LIMIT ?`
+	callArgs := append([]any{afterID, store.DemoteImportanceCeiling, ms(updatedBy)}, args...)
+	return s.queryMemories(ctx, q, append(callArgs, limit)...)
+}
+
+// ListTombstoned returns superseded memories tombstoned at or before
+// tombstonedBy; see store.Store.
+func (s *Store) ListTombstoned(ctx context.Context, tombstonedBy time.Time, afterID string, limit int) ([]*memory.Memory, error) {
+	if limit <= 0 {
+		return nil, nil
+	}
+	return s.queryMemories(ctx, `SELECT `+memoryColumns+` FROM memories
+		WHERE id > ? AND superseded_by IS NOT NULL AND COALESCE(valid_to, updated_at) <= ?
+		ORDER BY id LIMIT ?`, afterID, ms(tombstonedBy), limit)
+}
+
 // ListNamespaces returns the distinct namespaces holding memories.
 func (s *Store) ListNamespaces(ctx context.Context) ([]string, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT namespace FROM memories ORDER BY namespace`)

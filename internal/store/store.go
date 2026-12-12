@@ -121,6 +121,11 @@ type Sort struct {
 	Asc bool
 }
 
+// DemoteImportanceCeiling is the importance at or above which a durable memory
+// is never demoted. It sits above the 0.6 tier seed, so default-importance
+// memories are not immune.
+const DemoteImportanceCeiling = 0.75
+
 // Store is the persistence and retrieval contract for memories. Implementations
 // must be safe for concurrent use.
 type Store interface {
@@ -213,6 +218,35 @@ type Store interface {
 	// Results are ordered by f.Sort — newest-created first by default — with
 	// ties broken by id ascending, so a capped listing is deterministic.
 	List(ctx context.Context, namespace string, f Filter, limit int) ([]*memory.Memory, error)
+
+	// ListPage is List for callers that must walk a whole namespace without
+	// holding it in memory: it returns up to limit memories matching f whose ID
+	// sorts after afterID ("" starts from the beginning), ordered by ID
+	// ascending. f.Sort is ignored. Passing the last returned ID as the next
+	// afterID visits every matching row exactly once, including while rows are
+	// deleted or moved out between pages.
+	ListPage(ctx context.Context, namespace string, f Filter, afterID string, limit int) ([]*memory.Memory, error)
+
+	// Count returns how many memories in the namespace match f — the length of
+	// List(ctx, namespace, f, 0) without loading the rows.
+	Count(ctx context.Context, namespace string, f Filter) (int, error)
+
+	// ListDemotable returns, across every namespace, up to limit live durable
+	// (semantic or procedural) memories that have never been recalled, whose
+	// importance is below DemoteImportanceCeiling, that carry a tracked
+	// confidence, and that were last updated at or before updatedBy — the
+	// candidates of the retro-tiering demotion sweep. Liveness is evaluated at
+	// now. Rows are ordered by ID ascending and start after afterID, as in
+	// ListPage. The caller still applies the checks that cannot be expressed
+	// portably in SQL (decayed confidence, exempt tags).
+	ListDemotable(ctx context.Context, updatedBy, now time.Time, afterID string, limit int) ([]*memory.Memory, error)
+
+	// ListTombstoned returns, across every namespace, up to limit superseded
+	// memories that were tombstoned at or before tombstonedBy, for the
+	// tombstone garbage collector. The tombstone instant is valid_to, falling
+	// back to updated_at for legacy rows without one. Rows are ordered by ID
+	// ascending and start after afterID, as in ListPage.
+	ListTombstoned(ctx context.Context, tombstonedBy time.Time, afterID string, limit int) ([]*memory.Memory, error)
 
 	// ListNamespaces returns the distinct namespaces that hold memories.
 	ListNamespaces(ctx context.Context) ([]string, error)

@@ -45,6 +45,9 @@ func Run(t *testing.T, st store.Store, dims int) {
 	t.Run("Reassign", func(t *testing.T) { testReassign(t, st, dims) })
 	t.Run("Retier", func(t *testing.T) { testRetier(t, st, dims) })
 	t.Run("DeleteNamespace", func(t *testing.T) { testDeleteNamespace(t, st, dims) })
+	t.Run("ListPageAndCount", func(t *testing.T) { testListPageAndCount(t, st, dims) })
+	t.Run("ListDemotable", func(t *testing.T) { testListDemotable(t, st, dims) })
+	t.Run("ListTombstoned", func(t *testing.T) { testListTombstoned(t, st, dims) })
 	t.Run("ListNamespaces", func(t *testing.T) { testListNamespaces(t, st, dims) })
 	t.Run("TemporalAsOf", func(t *testing.T) { testTemporalAsOf(t, st, dims) })
 	t.Run("SetConfidence", func(t *testing.T) { testSetConfidence(t, st, dims) })
@@ -1352,6 +1355,206 @@ func testDeleteNamespace(t *testing.T, st store.Store, dims int) {
 	}
 	if n != 0 {
 		t.Errorf("DeleteNamespace on an empty namespace returned %d, want 0", n)
+	}
+}
+
+// testListPageAndCount pins the keyset walk maintenance jobs use instead of
+// loading a namespace whole: pages are ID-ordered, honour the filter, visit
+// every matching row exactly once even while rows are deleted mid-walk, and
+// Count agrees with List.
+func testListPageAndCount(t *testing.T, st store.Store, dims int) {
+	ctx := context.Background()
+	ns, other := t.Name(), t.Name()+"-other"
+	for i := range 7 {
+		m := mem(ns, fmt.Sprintf("m%d", i), "live row", vec(dims, 1))
+		if i%2 == 1 {
+			m.Tier = memory.TierEpisodic
+		}
+		mustUpsert(t, st, m)
+	}
+	mustUpsert(t, st, mem(ns, "dead", "tombstoned row", vec(dims, 1)))
+	if err := st.SetSuperseded(ctx, ns, id(ns, "dead"), id(ns, "m0")); err != nil {
+		t.Fatalf("supersede: %v", err)
+	}
+	mustUpsert(t, st, mem(other, "elsewhere", "another namespace", vec(dims, 1)))
+
+	walk := func(f store.Filter, onPage func([]*memory.Memory)) []string {
+		t.Helper()
+		var ids []string
+		after := ""
+		for {
+			page, err := st.ListPage(ctx, ns, f, after, 3)
+			if err != nil {
+				t.Fatalf("list page: %v", err)
+			}
+			if len(page) > 3 {
+				t.Fatalf("page of %d rows exceeds the limit of 3", len(page))
+			}
+			if len(page) == 0 {
+				return ids
+			}
+			ids = append(ids, memIDs(page)...)
+			after = page[len(page)-1].ID
+			if onPage != nil {
+				onPage(page)
+			}
+		}
+	}
+	sortedIDs := func(f store.Filter) []string {
+		got := memIDs(mustList(t, st, ns, f))
+		slices.Sort(got)
+		return got
+	}
+	mustCount := func(f store.Filter) int {
+		t.Helper()
+		n, err := st.Count(ctx, ns, f)
+		if err != nil {
+			t.Fatalf("count: %v", err)
+		}
+		return n
+	}
+
+	all := store.Filter{IncludeSuperseded: true, IncludeExpired: true}
+	episodic := store.Filter{Tiers: []memory.Tier{memory.TierEpisodic}}
+	for name, f := range map[string]store.Filter{"live": {}, "all": all, "episodic": episodic} {
+		got, want := walk(f, nil), sortedIDs(f)
+		if !slices.Equal(got, want) {
+			t.Errorf("%s: paged walk = %v, want the ID-ordered listing %v", name, got, want)
+		}
+		if n := mustCount(f); n != len(want) {
+			t.Errorf("%s: count = %d, want %d", name, n, len(want))
+		}
+	}
+	if n := mustCount(store.Filter{}); n != 7 {
+		t.Errorf("live count = %d, want 7 (tombstone and other namespace excluded)", n)
+	}
+	if page, err := st.ListPage(ctx, ns, all, "", 0); err != nil || len(page) != 0 {
+		t.Errorf("limit 0 = %v, %v; want no rows", memIDs(page), err)
+	}
+
+	// Deleting each page as it is visited must not skip or repeat rows.
+	want := sortedIDs(all)
+	got := walk(all, func(page []*memory.Memory) {
+		for _, m := range page {
+			if err := st.Delete(ctx, ns, m.ID); err != nil {
+				t.Fatalf("delete %s: %v", m.ID, err)
+			}
+		}
+	})
+	if !slices.Equal(got, want) {
+		t.Errorf("walk with deletes = %v, want %v", got, want)
+	}
+	if n := mustCount(all); n != 0 {
+		t.Errorf("count after deleting every page = %d, want 0", n)
+	}
+}
+
+// pageAll drains a cross-namespace keyset listing and returns the IDs that
+// belong to ns, in the order returned. The backing store is shared across
+// subtests, so other namespaces' rows are expected and skipped.
+func pageAll(t *testing.T, ns string, list func(afterID string, limit int) ([]*memory.Memory, error)) []string {
+	t.Helper()
+	var ids []string
+	seen := map[string]bool{}
+	after := ""
+	for {
+		page, err := list(after, 2)
+		if err != nil {
+			t.Fatalf("list: %v", err)
+		}
+		if len(page) == 0 {
+			return ids
+		}
+		for _, m := range page {
+			if seen[m.ID] {
+				t.Fatalf("row %s returned twice", m.ID)
+			}
+			seen[m.ID] = true
+			if m.Namespace == ns {
+				ids = append(ids, m.ID)
+			}
+		}
+		after = page[len(page)-1].ID
+	}
+}
+
+// testListDemotable pins the demotion sweep's candidate query: only live
+// durable memories that were never recalled, sit below the importance ceiling,
+// carry a tracked confidence and were last updated by the cutoff are returned.
+func testListDemotable(t *testing.T, st store.Store, dims int) {
+	ctx := context.Background()
+	ns := t.Name()
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	old := now.Add(-30 * 24 * time.Hour)
+	cutoff := now.Add(-7 * 24 * time.Hour)
+	conf := 0.2
+
+	put := func(short string, mutate func(*memory.Memory)) {
+		m := mem(ns, short, "durable fact "+short, vec(dims, 1))
+		m.CreatedAt, m.UpdatedAt, m.LastAccessedAt = old, old, old
+		m.Confidence = &conf
+		if mutate != nil {
+			mutate(m)
+		}
+		mustUpsert(t, st, m)
+	}
+	put("semantic", nil)
+	put("procedural", func(m *memory.Memory) { m.Tier = memory.TierProcedural })
+	put("at-cutoff", func(m *memory.Memory) { m.UpdatedAt = cutoff })
+	put("episodic", func(m *memory.Memory) { m.Tier = memory.TierEpisodic })
+	put("recalled", func(m *memory.Memory) { m.AccessCount = 1 })
+	put("important", func(m *memory.Memory) { m.Importance = store.DemoteImportanceCeiling })
+	put("untracked", func(m *memory.Memory) { m.Confidence = nil })
+	put("recent", func(m *memory.Memory) { m.UpdatedAt = now })
+	put("expired", func(m *memory.Memory) { exp := now.Add(-time.Hour); m.ExpiresAt = &exp })
+	put("superseded", nil)
+	if err := st.SetSuperseded(ctx, ns, id(ns, "superseded"), id(ns, "semantic")); err != nil {
+		t.Fatalf("supersede: %v", err)
+	}
+
+	got := pageAll(t, ns, func(after string, limit int) ([]*memory.Memory, error) {
+		return st.ListDemotable(ctx, cutoff, now, after, limit)
+	})
+	want := []string{id(ns, "at-cutoff"), id(ns, "procedural"), id(ns, "semantic")}
+	if !slices.Equal(got, want) {
+		t.Fatalf("demotable = %v, want %v", got, want)
+	}
+}
+
+// testListTombstoned pins the tombstone GC's query: superseded rows aged from
+// valid_to (falling back to updated_at for a legacy row without one), and
+// never a live row however old.
+func testListTombstoned(t *testing.T, st store.Store, dims int) {
+	ctx := context.Background()
+	ns := t.Name()
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	old := now.Add(-30 * 24 * time.Hour)
+	cutoff := now.Add(-7 * 24 * time.Hour)
+	head := id(ns, "head")
+
+	put := func(short string, mutate func(*memory.Memory)) {
+		m := mem(ns, short, "row "+short, vec(dims, 1))
+		m.CreatedAt, m.UpdatedAt, m.LastAccessedAt = old, old, old
+		if mutate != nil {
+			mutate(m)
+		}
+		mustUpsert(t, st, m)
+	}
+	put("head", nil)
+	// Tombstoned long ago: valid_to decides, even though it is the only old field.
+	put("old-tombstone", func(m *memory.Memory) { m.SupersededBy = &head; m.ValidTo = &old; m.UpdatedAt = now })
+	// Old content, but tombstoned just now: too recent to collect.
+	put("fresh-tombstone", func(m *memory.Memory) { m.SupersededBy = &head; m.ValidTo = &now })
+	// Legacy tombstone with no valid_to: aged from updated_at.
+	put("legacy-tombstone", func(m *memory.Memory) { m.SupersededBy = &head })
+	put("at-cutoff", func(m *memory.Memory) { m.SupersededBy = &head; m.ValidTo = &cutoff })
+
+	got := pageAll(t, ns, func(after string, limit int) ([]*memory.Memory, error) {
+		return st.ListTombstoned(ctx, cutoff, after, limit)
+	})
+	want := []string{id(ns, "at-cutoff"), id(ns, "legacy-tombstone"), id(ns, "old-tombstone")}
+	if !slices.Equal(got, want) {
+		t.Fatalf("tombstoned = %v, want %v", got, want)
 	}
 }
 
