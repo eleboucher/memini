@@ -3,13 +3,14 @@
 A retrieval benchmark: ingest a dataset of memories, then for each question
 measure how well a system retrieves the gold supporting memories.
 
-The Go eval harnesses in this directory (`*_test.go`) live behind the `bench`
-build tag, so they stay out of the default `go test ./...` (they need a live
-embedder and take minutes). Run them with `-tags bench`, as shown below; a plain
-`go test ./bench/` reports "no test files" by design. `cmd/bench` builds only
-with the tag too, which keeps its bench-only ranking modes (rank fusion with
-`-fusion` < 0, the separable recency/importance weights of `-rerank`) out of the
-server binary.
+The Go eval harnesses in this directory (`*_test.go` files with a `bench` build
+tag) stay out of the default `go test ./...`: they need a live embedder and take
+minutes. Run them with `-tags bench`, as shown below. The regression gate, the
+report and the fixture tests are untagged and run in a plain `go test ./bench/`
+(see [Regression gate and baselines](#regression-gate-and-baselines)).
+`cmd/bench` builds only with the tag, which keeps its bench-only ranking modes
+(rank fusion with `-fusion` < 0, the separable recency/importance weights of
+`-rerank`) out of the server binary.
 
 ```sh
 mise run bench                 # offline sample, local embedder
@@ -563,6 +564,97 @@ MEMINI_SWEEP_EMBEDDERS="http://127.0.0.1:8001/v1|text-embedding-qwen3-embedding-
 | lifecycle on         | pending  | pending   | pending     | pending |
 | lifecycle off        | pending  | pending   | pending     | pending |
 
+## Regression gate and baselines
+
+Two suites run with no network and no model, and are pinned by committed
+baselines:
+
+- `codingagent`: 166 questions over coding-agent memories, dated, with the
+  recall clock set to the latest question date. Every item is under 400
+  characters, so this suite never reaches a length cap.
+- `longcontent`: 16 generated items whose answers sit past the 400-character
+  classify limit, the 1200-character chunk size and the 8000-character embed
+  cap. Only this suite exercises a cap.
+
+What a report records:
+
+- Recall and MRR at 1, 3, 5 and 10 for the three systems (hybrid, vector,
+  keyword), plus per-category recall and MRR and synthesis coverage.
+- The plugin request: limit 3, 250 tokens, minimum rank score 0.5, with tokens
+  counted by the server's own estimator. From it: recall at the limit, mean
+  tokens injected, and the harm counts. `stale_questions` counts questions
+  whose returned hits include a superseded item the question does not ask
+  about. `abstention_returned` counts no-answer questions that got any result,
+  and `abstention_hits` the total hits those questions got. `empty_answerable`
+  counts answerable questions that got nothing back.
+- Stored rows per tier.
+
+The 0.5 minimum rank score is kept. Measured on the offline suite, plugin
+request recall at the limit is 111/166 with the floor against 115/166 without;
+mean tokens injected 113.95 against 135.77; stale questions 40 against 44; and
+answerable questions left empty is 0 either way. The floor costs four hits and
+saves tokens and stale results without emptying anything. The abstention count
+is saturated offline: all 15 no-answer questions get 3 hits, floor or not, so
+`abstention_hits` is the number that can still move.
+
+Two ingest modes (`-ingest`):
+
+- `upsert` stores each item directly. It measures ranking only.
+- `write` goes through the write path with no LLM: heuristic classification,
+  write-time dedup, corroboration and contradiction handling. It does not
+  exercise consolidation or distillation, and the harness does not fake them.
+
+The rule, enforced by `go test ./bench/` through `mise run bench-gate`: any drop
+in recall fails; MRR may drop by 0.005; tokens injected may rise by 10%; harm
+counts may not rise. A failure names the questions that regressed.
+
+The limit to keep in mind: the offline embedder is a bag of words and cannot see
+paraphrase, so the gate catches ranking, fusion, budget and staleness
+regressions, not embedding-quality effects. The plugin numbers are measured on
+the freshly ingested store, before the rank passes, because a rank pass
+reinforces what it returns.
+
+```sh
+mise run bench-gate        # offline gate against bench/baselines
+mise run bench-baseline    # regenerate the offline baselines
+go run -tags bench ./cmd/bench -suite codingagent -embedder fake -gate bench/baselines
+go run -tags bench ./cmd/bench -compare a.json,b.json
+```
+
+An intended change commits the regenerated baseline together with the change,
+and puts the diff output (`-compare`) in the commit body. Baselines carry no
+timing and no commit, so regenerating without a behavior change produces no
+diff.
+
+Baseline files are named `<suite>-fake-<ingest>.json` for the offline embedder
+and `<suite>-real-<family>-<dims>-<ingest>.json` for a served model.
+
+### Real-embedder baselines
+
+A real embedder is never run in CI. To record one, point the harness at your
+endpoint and name the public model family:
+
+```sh
+export MEMINI_EMBED_BASE_URL=<your endpoint>   MEMINI_EMBED_MODEL=<your model name>   MEMINI_EMBED_DIMS=<dims>
+go run -tags bench ./cmd/bench -suite codingagent -ingest upsert -embed-family <public-family> -update-baseline
+go run -tags bench ./cmd/bench -suite codingagent -ingest write  -embed-family <public-family> -update-baseline
+# later, to compare a branch against it (never in CI):
+go run -tags bench ./cmd/bench -suite codingagent -ingest upsert -embed-family <public-family> \
+  -gate bench/baselines/codingagent-real-<family>-<dims>-upsert.json
+```
+
+The file records the public model family and the dimensions only; the endpoint
+and the local model name are stripped on write. Read the `config` block before
+committing: `embed_base_url` and `embed_model` must be absent, and
+`query_prefix` and `doc_prefix` must hold nothing private. The comparison uses a
+looser tolerance (recall and MRR may drop 0.02, harm counts may rise by 2,
+tokens 10%) because a served model is not bit-reproducible.
+
+Committed example: `codingagent-real-qwen3-embedding-4096-upsert.json` and its
+`-write` sibling, recorded on Qwen3-Embedding at 4096 dimensions with the
+instruction query prefix. Hybrid recall@1/3/5/10 on direct-store ingest is
+60.8 / 86.1 / 88.6 / 90.4%, MRR@10 0.735.
+
 ## Metrics
 
 - **Recall@K** — any-hit: fraction of questions with at least one gold memory in
@@ -582,6 +674,9 @@ Output is a Markdown table (stdout) plus JSON under `bench/results/`
 (`<dataset>.json`: the run's config snapshot and one result per system and K).
 Result JSON from real-embedder runs is meant to be committed; resume
 checkpoints (`*.jsonl`) and offline-sample output stay ignored.
+The `codingagent` and `longcontent` suites write a versioned report instead,
+named like their baseline (see [Regression gate and baselines](#regression-gate-and-baselines));
+their fake-embedder output is ignored as well.
 
 ## What it compares today
 
