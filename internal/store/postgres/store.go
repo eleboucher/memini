@@ -497,12 +497,24 @@ func (s *Store) Upsert(ctx context.Context, m *memory.Memory) error {
 			$24,$25,$26,$27,$28)
 		ON CONFLICT (id) DO UPDATE SET
 			tier=EXCLUDED.tier, content=EXCLUDED.content,
-			summary=EXCLUDED.summary, metadata=EXCLUDED.metadata, tags=EXCLUDED.tags,
+			summary=EXCLUDED.summary,
+			-- While the stored row is invalid, valid_to, confidence and the two
+			-- invalidated_ metadata keys belong to ApplyVerdict: the stored
+			-- values are kept so a stale snapshot cannot reopen the row or lose
+			-- the confidence a confirmation restores.
+			metadata=CASE WHEN memories.validation_state = 'invalid'
+				THEN EXCLUDED.metadata || jsonb_build_object(
+					'invalidated_reason', memories.metadata->'invalidated_reason',
+					'invalidated_prev_confidence', memories.metadata->'invalidated_prev_confidence')
+				ELSE EXCLUDED.metadata END,
+			tags=EXCLUDED.tags,
 			importance=EXCLUDED.importance, updated_at=EXCLUDED.updated_at,
 			last_accessed_at=EXCLUDED.last_accessed_at, access_count=EXCLUDED.access_count,
 			expires_at=EXCLUDED.expires_at, superseded_by=EXCLUDED.superseded_by,
-			valid_from=EXCLUDED.valid_from, valid_to=EXCLUDED.valid_to,
-			confidence=EXCLUDED.confidence, assessed_importance=EXCLUDED.assessed_importance,
+			valid_from=EXCLUDED.valid_from,
+			valid_to=CASE WHEN memories.validation_state = 'invalid' THEN memories.valid_to ELSE EXCLUDED.valid_to END,
+			confidence=CASE WHEN memories.validation_state = 'invalid' THEN memories.confidence ELSE EXCLUDED.confidence END,
+			assessed_importance=EXCLUDED.assessed_importance,
 			fingerprint=EXCLUDED.fingerprint,
 			level=EXCLUDED.level, linked_memory_ids=EXCLUDED.linked_memory_ids,
 			-- The validation columns are deliberately absent: only a validation
@@ -752,10 +764,13 @@ func (s *Store) SetSuperseded(ctx context.Context, namespace, id, supersededBy s
 	return nil
 }
 
-// Restore clears superseded_by/valid_to so a tombstoned memory is live again.
+// Restore clears superseded_by/valid_to so a tombstoned memory is live again;
+// an invalid row keeps its valid_to (see store.Store.Restore).
 func (s *Store) Restore(ctx context.Context, namespace, id string) error {
 	tag, err := s.pool.Exec(ctx,
-		`UPDATE memories SET superseded_by=NULL, valid_to=NULL WHERE id=$1 AND namespace=$2`,
+		`UPDATE memories SET superseded_by=NULL,
+			valid_to=CASE WHEN validation_state = 'invalid' THEN valid_to ELSE NULL END
+		 WHERE id=$1 AND namespace=$2`,
 		id, namespace)
 	if err != nil {
 		return err

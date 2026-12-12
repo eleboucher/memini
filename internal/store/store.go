@@ -154,6 +154,13 @@ type Store interface {
 	// other embedding length must equal the store's configured dims, or
 	// Upsert errors. VectorSearch never returns a vectorless row. Returns
 	// ErrConflict when the given ID already exists under a different namespace.
+	//
+	// While the stored row's validation state is invalid, an update keeps the
+	// stored valid_to, confidence and metadata keys invalidated_reason and
+	// invalidated_prev_confidence, ignoring the values on m: only ApplyVerdict
+	// changes them, so a stale snapshot written back by a job, a re-import or a
+	// repair cannot reopen the row or lose the confidence a confirmation
+	// restores. This is silent; every other column and metadata key is written.
 	Upsert(ctx context.Context, m *memory.Memory) error
 
 	// Get returns a memory by ID, or ErrNotFound.
@@ -204,7 +211,9 @@ type Store interface {
 	SetSuperseded(ctx context.Context, namespace, id, supersededBy string) error
 
 	// Restore clears superseded_by/valid_to so a tombstoned memory is live
-	// again. Returns ErrNotFound if missing.
+	// again. A row whose validation state is invalid keeps its valid_to (only
+	// ApplyVerdict reopens it); superseded_by is still cleared. Returns
+	// ErrNotFound if missing.
 	Restore(ctx context.Context, namespace, id string) error
 
 	// VectorSearch returns the k memories nearest to vec, best-first.

@@ -55,6 +55,7 @@ func Run(t *testing.T, st store.Store, dims int) {
 	t.Run("MarkContradicted", func(t *testing.T) { testMarkContradicted(t, st, dims) })
 	t.Run("Meta", func(t *testing.T) { testMeta(t, st) })
 	t.Run("ApplyVerdict", func(t *testing.T) { testApplyVerdict(t, st, dims) })
+	t.Run("InvalidStaysClosed", func(t *testing.T) { testInvalidStaysClosed(t, st, dims) })
 	t.Run("GetByFingerprint", func(t *testing.T) { testGetByFingerprint(t, st, dims) })
 	t.Run("LevelFilter", func(t *testing.T) { testLevelFilter(t, st, dims) })
 	t.Run("VectorlessRow", func(t *testing.T) { testVectorlessRow(t, st, dims) })
@@ -2118,6 +2119,84 @@ func testApplyVerdict(t *testing.T, st store.Store, dims int) { //nolint:gocyclo
 	}
 	if err := st.ApplyVerdict(ctx, ns+"-other", a, confirm(now, nil)); !errors.Is(err, store.ErrNotFound) {
 		t.Errorf("wrong namespace: %v", err)
+	}
+}
+
+// testInvalidStaysClosed pins that a stale snapshot written back through
+// Upsert, or a Restore, cannot reopen a row an invalid verdict closed, nor
+// erase the verdict's reason and the confidence it saved.
+func testInvalidStaysClosed(t *testing.T, st store.Store, dims int) {
+	ctx := context.Background()
+	ns := freshNS(t, st)
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	orig := 0.7
+	x := mem(ns, "x", "stale fact", vec(dims, 1))
+	x.Confidence = &orig
+	mustUpsert(t, st, x)
+	xid := id(ns, "x")
+	snapshot, err := st.Get(ctx, ns, xid) // read before the verdict, as a list-then-upsert job does
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot.Embedding = vec(dims, 1)
+	snapshot.Metadata = map[string]any{"k": "v"} // a job's own metadata edit must still land
+	lowered := 0.13
+	const reason = "outdated"
+	invalid := store.Verdict{State: memory.ValidationInvalid, Reason: reason, At: now, Confidence: &lowered}
+	if err := st.ApplyVerdict(ctx, ns, xid, invalid); err != nil {
+		t.Fatal(err)
+	}
+	closed := func(step string) {
+		t.Helper()
+		g, err := st.Get(ctx, ns, xid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if g.ValidTo == nil || !g.ValidTo.Equal(now) || g.Validation != memory.ValidationInvalid {
+			t.Fatalf("%s: valid_to=%v state=%q, want closed at %v and invalid", step, g.ValidTo, g.Validation, now)
+		}
+		// The verdict's bookkeeping survives too, or a later confirmation could not restore 0.7.
+		if g.Confidence == nil || *g.Confidence != 0.13 ||
+			g.Metadata["invalidated_reason"] != reason || g.Metadata["invalidated_prev_confidence"] != 0.7 {
+			t.Fatalf("%s: confidence=%v metadata=%v, want 0.13 and the two invalidated_ keys", step, g.Confidence, g.Metadata)
+		}
+	}
+	mustUpsert(t, st, snapshot) // stale copy carries valid_to = nil, confidence 0.7 and no invalidated_ keys
+	closed("after stale upsert")
+	if g, _ := st.Get(ctx, ns, xid); g.Metadata["k"] != "v" {
+		t.Errorf("the stale upsert's other metadata was dropped: %v", g.Metadata)
+	}
+	later := now.Add(24 * time.Hour)
+	snapshot.ValidTo = &later
+	mustUpsert(t, st, snapshot)
+	closed("after upsert with a later valid_to")
+
+	if err := st.SetSuperseded(ctx, ns, xid, id(ns, "gone")); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Restore(ctx, ns, xid); err != nil {
+		t.Fatal(err)
+	}
+	closed("after restore")
+	if g, _ := st.Get(ctx, ns, xid); g.SupersededBy != nil {
+		t.Errorf("restore must still clear superseded_by, got %v", *g.SupersededBy)
+	}
+
+	// A confirmation after the stale write-backs still restores the original confidence.
+	if err := st.ApplyVerdict(ctx, ns, xid, store.Verdict{State: memory.ValidationConfirmed, At: now, Hash: "h"}); err != nil {
+		t.Fatal(err)
+	}
+	g, _ := st.Get(ctx, ns, xid)
+	if g.Confidence == nil || *g.Confidence != 0.7 || g.ValidTo != nil || g.Metadata["k"] != "v" {
+		t.Fatalf("confirm after stale write-back: confidence=%v valid_to=%v metadata=%v, want 0.7 restored", g.Confidence, g.ValidTo, g.Metadata)
+	}
+	if _, has := g.Metadata["invalidated_prev_confidence"]; has {
+		t.Errorf("confirm left invalidated_prev_confidence: %v", g.Metadata)
+	}
+	// Once confirmed, Upsert owns valid_to, confidence and metadata again.
+	mustUpsert(t, st, snapshot)
+	if g, _ := st.Get(ctx, ns, xid); g.ValidTo == nil || !g.ValidTo.Equal(later) {
+		t.Errorf("after confirm: valid_to=%v, want %v", g.ValidTo, later)
 	}
 }
 

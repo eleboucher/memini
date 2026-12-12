@@ -598,15 +598,27 @@ func (s *Store) Upsert(ctx context.Context, m *memory.Memory) error {
 		// never a write-back of a possibly stale snapshot.
 		// Including it let an update-by-ID (CreatedAt=now) corrupt recency
 		// ranking and GetByFingerprint's created_at DESC ordering.
+		// While the stored row is invalid, valid_to, confidence and the two
+		// invalidated_ metadata keys belong to ApplyVerdict: the stored values
+		// are kept so a stale snapshot cannot reopen the row or lose the
+		// confidence a confirmation restores. Every SET reads the pre-update row.
 		if _, uerr := tx.ExecContext(ctx, `UPDATE memories SET
-			tier=?, content=?, summary=?, metadata=?, tags=?, importance=?,
+			tier=?, content=?, summary=?,
+			metadata=CASE WHEN validation_state = 'invalid' THEN json_set(?,
+				'$.invalidated_reason', json_extract(metadata, '$.invalidated_reason'),
+				'$.invalidated_prev_confidence', json_extract(metadata, '$.invalidated_prev_confidence'))
+				ELSE ? END,
+			tags=?, importance=?,
 			updated_at=?, last_accessed_at=?, access_count=?, expires_at=?, superseded_by=?,
-			valid_from=?, valid_to=?, confidence=?, assessed_importance=?, fingerprint=?,
+			valid_from=?,
+			valid_to=CASE WHEN validation_state = 'invalid' THEN valid_to ELSE ? END,
+			confidence=CASE WHEN validation_state = 'invalid' THEN confidence ELSE ? END,
+			assessed_importance=?, fingerprint=?,
 			level=?, linked_memory_ids=?, authorship=?, citations=?,
 			embed_state=?, embed_attempts=CASE WHEN ?='' THEN 0 ELSE embed_attempts END,
 			embed_next_run_at=?
 			WHERE rowid=?`,
-			string(m.Tier), m.Content, m.Summary, string(metaJSON), string(tagsJSON),
+			string(m.Tier), m.Content, m.Summary, string(metaJSON), string(metaJSON), string(tagsJSON),
 			m.Importance, ms(m.UpdatedAt), ms(m.LastAccessedAt), m.AccessCount,
 			msPtr(m.ExpiresAt), strPtr(m.SupersededBy), msPtr(m.ValidFrom), msPtr(m.ValidTo), f64Ptr(m.Confidence),
 			f64Ptr(m.AssessedImportance), fp, string(m.Level), string(linkedJSON),
@@ -936,10 +948,13 @@ func (s *Store) SetSuperseded(ctx context.Context, namespace, id, supersededBy s
 	return nil
 }
 
-// Restore clears superseded_by/valid_to so a tombstoned memory is live again.
+// Restore clears superseded_by/valid_to so a tombstoned memory is live again;
+// an invalid row keeps its valid_to (see store.Store.Restore).
 func (s *Store) Restore(ctx context.Context, namespace, id string) error {
 	res, err := s.execVecMeta(ctx,
-		`UPDATE memories SET superseded_by=NULL, valid_to=NULL WHERE id=? AND namespace=?`,
+		`UPDATE memories SET superseded_by=NULL,
+			valid_to=CASE WHEN validation_state = 'invalid' THEN valid_to ELSE NULL END
+		 WHERE id=? AND namespace=?`,
 		id, namespace)
 	if err != nil {
 		return err

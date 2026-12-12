@@ -233,6 +233,13 @@ func TestVecMetadataFollowsEveryWrite(t *testing.T) {
 	if got := live(); len(got) != 0 {
 		t.Fatalf("invalidated row returned: %v", got)
 	}
+	if err := s.ApplyVerdict(ctx, "ns", "a", store.Verdict{State: memory.ValidationConfirmed, At: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	assertVecMetaInSync(t, s, "ApplyVerdict reopen")
+	if got := live(); !slices.Equal(got, []string{"a"}) {
+		t.Fatalf("reopened row missing: %v", got)
+	}
 	if _, err := s.Reassign(ctx, "ns", []string{"a"}, "other"); err != nil {
 		t.Fatal(err)
 	}
