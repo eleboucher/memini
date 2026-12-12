@@ -22,6 +22,10 @@ import (
 // supersession, tier) still leaves roughly k live results.
 const overFetch = 4
 
+// maxVecK is the largest k sqlite-vec accepts in a vec0 KNN query
+// (SQLITE_VEC_VEC0_K_MAX); a larger value is an error, not a clamp.
+const maxVecK = 4096
+
 // memoryColumns is the canonical column order for scanning a memory row.
 const memoryColumns = `id, namespace, tier, content, summary, metadata, tags, importance,
 	created_at, updated_at, last_accessed_at, access_count, expires_at, superseded_by,
@@ -827,9 +831,28 @@ func (s *Store) VectorSearch(ctx context.Context, namespace string, vec []float3
 		ORDER BY v.distance
 		LIMIT ?`, prefixed(memoryColumns, "m"), where)
 
-	callArgs := append([]any{namespace, blob, k * overFetch}, args...)
-	callArgs = append(callArgs, k)
-	return s.queryScored(ctx, q, callArgs, distanceToScore)
+	// The KNN window is filtered after the fact, so tombstoned or filtered-out
+	// neighbours can use it up and leave fewer than k live rows. When that
+	// happens and the window came back full, there may be live rows just past
+	// it: widen and retry. A window that was not full already saw the whole
+	// partition, so there is nothing more to find.
+	for window := min(k*overFetch, maxVecK); ; window = min(window*2, maxVecK) {
+		callArgs := append([]any{namespace, blob, window}, args...)
+		callArgs = append(callArgs, k)
+		out, err := s.queryScored(ctx, q, callArgs, distanceToScore)
+		if err != nil || len(out) >= k || window >= maxVecK {
+			return out, err
+		}
+		var seen int
+		if err := s.db.QueryRowContext(ctx,
+			`SELECT count(*) FROM vec_memories WHERE namespace = ? AND embedding MATCH ? AND k = ?`,
+			namespace, blob, window).Scan(&seen); err != nil {
+			return nil, err
+		}
+		if seen < window {
+			return out, nil
+		}
+	}
 }
 
 // KeywordSearch returns the k best BM25 full-text matches in the namespace.

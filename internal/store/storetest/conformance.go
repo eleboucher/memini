@@ -34,6 +34,7 @@ func Run(t *testing.T, st store.Store, dims int) {
 	t.Run("ExcludeMetadataFilter", func(t *testing.T) { testExcludeMetadataFilter(t, st, dims) })
 	t.Run("ExcludeIDsFilter", func(t *testing.T) { testExcludeIDsFilter(t, st, dims) })
 	t.Run("SetSuperseded", func(t *testing.T) { testSetSuperseded(t, st, dims) })
+	t.Run("VectorSearchPastTombstones", func(t *testing.T) { testVectorSearchPastTombstones(t, st, dims) })
 	t.Run("PredecessorIDs", func(t *testing.T) { testPredecessorIDs(t, st, dims) })
 	t.Run("Restore", func(t *testing.T) { testRestore(t, st, dims) })
 	t.Run("Reinforce", func(t *testing.T) { testReinforce(t, st, dims) })
@@ -2143,6 +2144,26 @@ func testSetSuperseded(t *testing.T, st store.Store, dims int) {
 
 	if err := st.SetSuperseded(ctx, ns, id(ns, "missing"), id(ns, "new")); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("set superseded on missing: want ErrNotFound, got %v", err)
+	}
+}
+
+// testVectorSearchPastTombstones pins that superseded near-duplicates cannot
+// crowd a live memory out of a vector search: 20 tombstones sit closer to the
+// query than the one live row, which must still be returned.
+func testVectorSearchPastTombstones(t *testing.T, st store.Store, dims int) {
+	ctx := context.Background()
+	ns := t.Name()
+	mustUpsert(t, st, mem(ns, "live", "the one live memory", vec(dims, 1, 0.5)))
+	for i := range 20 {
+		short := fmt.Sprintf("dead-%02d", i)
+		mustUpsert(t, st, mem(ns, short, "a superseded restatement", vec(dims, 1, float32(i)*0.001)))
+		if err := st.SetSuperseded(ctx, ns, id(ns, short), id(ns, "live")); err != nil {
+			t.Fatalf("supersede %s: %v", short, err)
+		}
+	}
+	res := mustSearch(t, st, ns, vec(dims, 1), store.Filter{}, 1)
+	if got := idsOf(res); len(got) != 1 || got[0] != id(ns, "live") {
+		t.Fatalf("search past 20 tombstones = %v, want [%s]", got, id(ns, "live"))
 	}
 }
 
