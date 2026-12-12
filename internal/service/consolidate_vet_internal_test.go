@@ -203,16 +203,26 @@ func scoredIDs(prefix string, n int) []store.Scored {
 // contradictions the vector leg ranks low, so a full vector leg still leaves
 // room for keyword-only hits. The top vector hit stays first for the gate.
 func TestFuseCandidatesCapsAndKeepsBothLegs(t *testing.T) {
+	// v0 is the memory itself, as in the async path where it tops its own
+	// vector search. The keyword leg leads with a hit the vector leg lacks,
+	// scored on the keyword scale.
 	vec := scoredIDs("v", 11)
-	kw := append([]store.Scored{vec[1]}, scoredIDs("k", 10)...)
+	for i := range vec {
+		vec[i].Score = 0.9
+	}
+	kw := scoredIDs("k", 10)
+	for i := range kw {
+		kw[i].Score = 12.5
+	}
+	kw = append(kw[:1:1], append([]store.Scored{{Memory: vec[1].Memory, Score: 12.5}}, kw[1:]...)...)
 
 	out := fuseCandidates(vec, kw, "v0", consolidateCandidates)
 
 	if len(out) != consolidateCandidates {
 		t.Fatalf("got %d candidates, want %d", len(out), consolidateCandidates)
 	}
-	if out[0].Memory.ID != "v1" {
-		t.Errorf("first candidate = %s, want the top vector hit v1", out[0].Memory.ID)
+	if out[0].Memory.ID != "v1" || out[0].Score != 0.9 {
+		t.Errorf("first candidate = %s (score %v), want the vector leg's v1 at 0.9", out[0].Memory.ID, out[0].Score)
 	}
 	seen := map[string]int{}
 	kwOnly := 0

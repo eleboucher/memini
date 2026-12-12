@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"time"
 	"unicode/utf8"
 
@@ -200,14 +201,19 @@ func (s *Service) candidates(ctx context.Context, m *memory.Memory, excludeID st
 
 // fuseCandidates merges the two legs into at most limit candidates, dropping
 // excludeID and duplicates. It alternates between the legs, vector first, so
-// the top vector hit stays at index 0 (gated reads its score) and a full
-// vector leg cannot push every keyword-only hit past the cap. The legs' scores
-// are on different scales, so they are not compared.
+// the best vector hit that is not excludeID stays at index 0 (gated reads its
+// score) and a full vector leg cannot push every keyword-only hit past the
+// cap. The legs' scores are on different scales, so they are not compared.
 func fuseCandidates(vec, kw []store.Scored, excludeID string, limit int) []store.Scored {
-	seen := map[string]struct{}{excludeID: {}}
+	isSelf := func(c store.Scored) bool { return c.Memory.ID == excludeID }
+	legs := [][]store.Scored{
+		slices.DeleteFunc(slices.Clone(vec), isSelf),
+		slices.DeleteFunc(slices.Clone(kw), isSelf),
+	}
+	seen := make(map[string]struct{}, limit)
 	out := make([]store.Scored, 0, limit)
-	for i := 0; i < max(len(vec), len(kw)) && len(out) < limit; i++ {
-		for _, leg := range [][]store.Scored{vec, kw} {
+	for i := 0; i < max(len(legs[0]), len(legs[1])) && len(out) < limit; i++ {
+		for _, leg := range legs {
 			if i >= len(leg) || len(out) >= limit {
 				continue
 			}
