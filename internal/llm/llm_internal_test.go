@@ -1,7 +1,10 @@
 package llm
 
 import (
+	"encoding/json"
 	"net/http"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -125,5 +128,25 @@ func TestDecodeScores(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestDecodeFactsSources(t *testing.T) {
+	facts, err := decodeFacts(`{"facts":[{"content":"a","sources":["e0","e2"]},{"content":"b"},{"content":"c","sources":[]}]}`)
+	if err != nil || len(facts) != 3 {
+		t.Fatalf("decode: %v (%d facts)", err, len(facts))
+	}
+	if !slices.Equal(facts[0].Sources, []string{"e0", "e2"}) || len(facts[1].Sources) != 0 || len(facts[2].Sources) != 0 {
+		t.Fatalf("sources = %v %v %v", facts[0].Sources, facts[1].Sources, facts[2].Sources)
+	}
+}
+
+func TestDistillInputCarriesRefs(t *testing.T) {
+	raw, _ := json.Marshal(DistillInput{Episodes: []Episode{{Ref: "e0", Content: "x"}}})
+	if string(raw) != `{"episodes":[{"content":"x","ref":"e0"}]}` && string(raw) != `{"episodes":[{"ref":"e0","content":"x"}]}` {
+		t.Fatalf("payload = %s", raw)
+	}
+	if !strings.Contains(distillPrompt, `"sources":["e0"]`) || !strings.Contains(distillPrompt, `never invent one`) {
+		t.Fatal("distillPrompt lacks the sources instruction")
 	}
 }

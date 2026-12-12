@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"maps"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -134,7 +135,9 @@ func (s *Service) promote(ctx context.Context, ns string, batch []*memory.Memory
 
 	episodes := make([]llm.Episode, len(stamped))
 	for i, m := range stamped {
-		e := llm.Episode{Content: clipRunes(m.Content, distillEpisodeRunes)}
+		// Escape role labels so recorded text cannot pose as a turn of the
+		// distiller's own conversation; the ref lets each fact cite its sources.
+		e := llm.Episode{Ref: "e" + strconv.Itoa(i), Content: llm.EscapeRoleLabels(clipRunes(m.Content, distillEpisodeRunes))}
 		// Surface a captured failure (metadata.failed, set by the integrations)
 		// into the content so the distiller can pair a failed turn with a later
 		// success into a recovery procedure.
@@ -158,27 +161,32 @@ func (s *Service) promote(ctx context.Context, ns string, batch []*memory.Memory
 	}
 
 	// Provenance: every distilled fact records the episodic IDs it was distilled
-	// from. Batch-granular (the LLM does not attribute facts to episodes), so a
-	// single-episode batch also gets the exact promoted_from pointer and inherits
-	// the source's session_id for the integrations' session-echo guard.
-	sourceIDs := make([]string, len(stamped))
-	for i, m := range stamped {
-		sourceIDs[i] = m.ID
-	}
-
-	authorship := leastTrustedOf(stamped)
+	// from. A fact that names valid episode refs gets exactly those sources
+	// (source_attribution "fact"); otherwise it falls back to the whole batch
+	// ("batch"). A single-source fact also gets the exact promoted_from pointer
+	// and inherits the source's session_id for the integrations' session-echo
+	// guard. Authorship is the least trusted of the fact's own sources.
 	written := 0
 	for _, f := range facts {
 		if strings.TrimSpace(f.Content) == "" {
 			continue
 		}
-		meta := map[string]any{"source_ids": sourceIDs}
+		sources, exact := factSources(f.Sources, stamped)
+		sourceIDs := make([]string, len(sources))
+		for i, m := range sources {
+			sourceIDs[i] = m.ID
+		}
+		attribution := "batch"
+		if exact {
+			attribution = "fact"
+		}
+		meta := map[string]any{"source_ids": sourceIDs, "source_attribution": attribution}
 		if cat := strings.ToLower(strings.TrimSpace(f.Category)); cat != "" {
 			meta["distill_category"] = cat
 		}
-		if len(stamped) == 1 {
-			meta["promoted_from"] = stamped[0].ID
-			if sid, ok := stamped[0].Metadata["session_id"].(string); ok && sid != "" {
+		if len(sources) == 1 {
+			meta["promoted_from"] = sources[0].ID
+			if sid, ok := sources[0].Metadata["session_id"].(string); ok && sid != "" {
 				meta["session_id"] = sid
 			}
 		}
@@ -186,7 +194,7 @@ func (s *Service) promote(ctx context.Context, ns string, batch []*memory.Memory
 			Namespace: ns, Content: f.Content, Summary: f.Summary, Tier: tierForCategory(f.Category),
 			Level: memory.LevelDeduced, Metadata: meta, Confidence: f.Confidence,
 			AssessedImportance: f.Importance,
-			Authorship:         authorship, automatic: true,
+			Authorship:         leastTrustedOf(sources), automatic: true,
 		}
 		stored, err := s.Remember(ctx, in)
 		if err != nil {
@@ -240,6 +248,31 @@ func (s *Service) copyToHome(ctx context.Context, home, ns string, stored *memor
 	if _, err := s.Remember(ctx, in); err != nil {
 		slog.WarnContext(ctx, "promote: copy personal fact to home", "home", home, "err", err)
 	}
+}
+
+// factSources returns the batch members a fact names and true, or the whole
+// batch and false when refs is empty or any ref is not "e<i>" with 0 <= i < len(batch).
+// Duplicate refs collapse; order follows the batch.
+func factSources(refs []string, batch []*memory.Memory) ([]*memory.Memory, bool) {
+	if len(refs) == 0 {
+		return batch, false
+	}
+	named := make([]bool, len(batch))
+	for _, ref := range refs {
+		// Accept only the exact tokens promote emits: "e1", not "e01" or "e+1".
+		i, err := strconv.Atoi(strings.TrimPrefix(ref, "e"))
+		if err != nil || i < 0 || i >= len(batch) || ref != "e"+strconv.Itoa(i) {
+			return batch, false
+		}
+		named[i] = true
+	}
+	out := make([]*memory.Memory, 0, len(refs))
+	for i, m := range batch {
+		if named[i] {
+			out = append(out, m)
+		}
+	}
+	return out, true
 }
 
 // DefaultPromoteWholeMaxChars bounds whole-content heuristic promotion, in
