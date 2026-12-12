@@ -153,10 +153,12 @@ func TestMigrateScopesReportsMergeWhenDedupFails(t *testing.T) {
 	ctx := context.Background()
 	st, emb := openScopesStore(t)
 
-	// Two memories in the target after the merge (>= MinClusterSize), so the
-	// dedup pass embeds them — and the failEmbedder trips on the marker.
+	// Two memories in the target after the merge (>= MinClusterSize), one of
+	// them vectorless, so the dedup pass embeds it — and the failEmbedder trips
+	// on the marker.
 	putScoped(t, st, emb, "acme", "t1", "root marker fact", 0.5)
 	putScoped(t, st, emb, "acme/_shared", "s1", "shared marker fact", 0.5)
+	dropVector(t, st, "acme", "t1")
 
 	rep, err := maintenance.MigrateScopes(ctx, st, maintenance.ScopesOptions{
 		Embedder: failEmbedder{inner: emb, marker: "marker"},

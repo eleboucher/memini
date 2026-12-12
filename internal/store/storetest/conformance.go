@@ -54,6 +54,7 @@ func Run(t *testing.T, st store.Store, dims int) {
 	t.Run("LevelFilter", func(t *testing.T) { testLevelFilter(t, st, dims) })
 	t.Run("VectorlessRow", func(t *testing.T) { testVectorlessRow(t, st, dims) })
 	t.Run("GetEmbedding", func(t *testing.T) { testGetEmbedding(t, st, dims) })
+	t.Run("GetEmbeddings", func(t *testing.T) { testGetEmbeddings(t, st, dims) })
 	t.Run("NamespaceLinks", func(t *testing.T) { testNamespaceLinks(t, st, dims) })
 	t.Run("NamespaceActivity", func(t *testing.T) { testNamespaceActivity(t, st, dims) })
 	t.Run("APIKeys", func(t *testing.T) { testAPIKeys(t, st, dims) })
@@ -773,6 +774,34 @@ func testNamespaceActivity(t *testing.T, st store.Store, dims int) {
 	}
 	if _, ok := byNS[nsDead]; ok {
 		t.Errorf("%s holds only expired rows and must yield no activity row, got %+v", nsDead, byNS[nsDead])
+	}
+}
+
+// testGetEmbeddings pins the batched vector read: stored vectors round-trip
+// keyed by ID, while vectorless, absent and other-namespace memories have no
+// entry, so a caller can embed exactly what is missing.
+func testGetEmbeddings(t *testing.T, st store.Store, dims int) {
+	ctx := context.Background()
+	ns, other := t.Name(), t.Name()+"-other"
+	a, b := vec(dims, 0.25, -0.5), vec(dims, 0.75, 1)
+	mustUpsert(t, st, mem(ns, "a", "first vectored", a))
+	mustUpsert(t, st, mem(ns, "b", "second vectored", b))
+	mustUpsert(t, st, mem(ns, "vectorless", "no vector", nil))
+	mustUpsert(t, st, mem(other, "elsewhere", "another namespace", vec(dims, 1)))
+
+	got, err := st.GetEmbeddings(ctx, ns, []string{
+		id(ns, "a"), id(ns, "b"), id(ns, "vectorless"), id(ns, "absent"), id(other, "elsewhere"),
+	})
+	if err != nil {
+		t.Fatalf("get embeddings: %v", err)
+	}
+	if len(got) != 2 || !slices.Equal(got[id(ns, "a")], a) || !slices.Equal(got[id(ns, "b")], b) {
+		t.Fatalf("get embeddings = %v, want exactly a and b", got)
+	}
+
+	got, err = st.GetEmbeddings(ctx, ns, nil)
+	if err != nil || len(got) != 0 {
+		t.Fatalf("get embeddings with no ids = %v, %v; want empty, nil", got, err)
 	}
 }
 

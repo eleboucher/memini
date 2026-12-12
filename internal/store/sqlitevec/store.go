@@ -659,6 +659,40 @@ func (s *Store) GetEmbedding(ctx context.Context, namespace, id string) ([]float
 	return deserializeFloat32(emb)
 }
 
+// GetEmbeddings returns the stored vectors of the given memories keyed by ID,
+// omitting absent and vectorless ones (the inner join drops both).
+func (s *Store) GetEmbeddings(ctx context.Context, namespace string, ids []string) (map[string][]float32, error) {
+	out := make(map[string][]float32, len(ids))
+	if len(ids) == 0 {
+		return out, nil
+	}
+	args := make([]any, 0, len(ids)+1)
+	args = append(args, namespace)
+	for _, id := range ids {
+		args = append(args, id)
+	}
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT m.id, v.embedding FROM memories m JOIN vec_memories v ON v.rowid = m.rowid
+		 WHERE m.namespace = ? AND m.id IN (?`+strings.Repeat(",?", len(ids)-1)+`)`, args...)
+	if err != nil {
+		return nil, fmt.Errorf("sqlitevec: get embeddings: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var id string
+		var emb []byte
+		if err := rows.Scan(&id, &emb); err != nil {
+			return nil, fmt.Errorf("sqlitevec: get embeddings: scan: %w", err)
+		}
+		vec, err := deserializeFloat32(emb)
+		if err != nil {
+			return nil, err
+		}
+		out[id] = vec
+	}
+	return out, rows.Err()
+}
+
 // PredecessorIDs returns the IDs of memories in the namespace superseded by id.
 func (s *Store) PredecessorIDs(ctx context.Context, namespace, id string) ([]string, error) {
 	rows, err := s.db.QueryContext(ctx,

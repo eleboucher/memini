@@ -158,6 +158,11 @@ type Store interface {
 	// through here rather than off the Memory it just loaded.
 	GetEmbedding(ctx context.Context, namespace, id string) ([]float32, error)
 
+	// GetEmbeddings returns the stored vectors of the given memories in the
+	// namespace, keyed by ID. A memory that is absent or vectorless has no
+	// entry, so a caller embeds exactly the IDs missing from the result.
+	GetEmbeddings(ctx context.Context, namespace string, ids []string) (map[string][]float32, error)
+
 	// PredecessorIDs returns the IDs of memories in the namespace whose
 	// SupersededBy points at id — the versions id replaced. Empty when none.
 	// Used to walk a memory's supersession lineage backwards.

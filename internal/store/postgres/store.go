@@ -456,6 +456,31 @@ func (s *Store) GetEmbedding(ctx context.Context, namespace, id string) ([]float
 	return emb.Slice(), nil
 }
 
+// GetEmbeddings returns the stored vectors of the given memories keyed by ID,
+// omitting absent and vectorless ones.
+func (s *Store) GetEmbeddings(ctx context.Context, namespace string, ids []string) (map[string][]float32, error) {
+	out := make(map[string][]float32, len(ids))
+	if len(ids) == 0 {
+		return out, nil
+	}
+	rows, err := s.pool.Query(ctx,
+		`SELECT id, embedding FROM memories
+		 WHERE namespace=$1 AND id = ANY($2) AND embedding IS NOT NULL`, namespace, ids)
+	if err != nil {
+		return nil, fmt.Errorf("postgres: get embeddings: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		var emb pgvector.Vector
+		if err := rows.Scan(&id, &emb); err != nil {
+			return nil, fmt.Errorf("postgres: get embeddings: scan: %w", err)
+		}
+		out[id] = emb.Slice()
+	}
+	return out, rows.Err()
+}
+
 // PredecessorIDs returns the IDs of memories in the namespace superseded by id.
 func (s *Store) PredecessorIDs(ctx context.Context, namespace, id string) ([]string, error) {
 	rows, err := s.pool.Query(ctx,

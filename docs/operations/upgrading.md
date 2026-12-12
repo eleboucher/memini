@@ -214,6 +214,12 @@ The intent is that low-quality durable debris (a bulk import, mostly) ages out o
 
 Set `MEMINI_DEMOTE_AFTER=0` to restore the old behaviour, or raise it (for example `1440h`, 60 days) if you want the sweep but on a longer horizon.
 
+### The periodic dedup pass no longer runs at boot
+
+The background dedup job (`MEMINI_DEDUP_INTERVAL`, daily by default) used to run its first pass the moment the server started. It now waits 10 minutes (or one interval, if you set a shorter one), then repeats on the interval as before. A pass also reads the vectors already stored instead of re-embedding every live memory, so it only calls the embedder for memories that have no vector yet.
+
+Nothing to configure. If you restart the server and look for the `dedup pass complete` log line straight away, it now appears 10 minutes later. `POST /v1/dedup` and `memini migrate scopes` still run immediately.
+
 ### MCP is stateless now, and reads its headers per request
 
 Two changes to how `/mcp` is served. Both take effect the moment you restart into the new version; neither has a variable to turn it off.

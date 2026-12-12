@@ -69,6 +69,7 @@ func TestDedupSkipsInvalidAnchor(t *testing.T) {
 			putContent(t, st, emb, "dup-lo", "the sky is blue", 0.1)
 			putContent(t, st, emb, "dup-hi", "the sky is blue", 0.9)
 			putContent(t, st, emb, "invalid", "ferns reproduce via spores", 0.0)
+			dropVector(t, st, dedupTestNS, "invalid")
 			var logs strings.Builder
 			rep, err := maintenance.Dedup(context.Background(), st, invalidAnchorEmbedder{emb, tc.dims}, maintenance.DedupOptions{
 				Namespaces: []string{dedupTestNS}, Similarity: 0.9, Now: nowFixed(t),
@@ -110,6 +111,67 @@ func putContent(t *testing.T, st *sqlitevec.Store, emb *embedtest.Fake, id, cont
 	}
 	if err := st.Upsert(ctx, m); err != nil {
 		t.Fatalf("upsert %s: %v", id, err)
+	}
+}
+
+// dropVector makes a stored memory vectorless, the state a write lands in while
+// the embedder is down. Dedup reads stored vectors and only embeds rows like
+// this one, so tests of its embedder paths need one.
+func dropVector(t *testing.T, st store.Store, ns, id string) {
+	t.Helper()
+	ctx := context.Background()
+	m, err := st.Get(ctx, ns, id)
+	if err != nil {
+		t.Fatalf("get %s/%s: %v", ns, id, err)
+	}
+	m.Embedding = nil
+	if err := st.Upsert(ctx, m); err != nil {
+		t.Fatalf("drop vector %s/%s: %v", ns, id, err)
+	}
+}
+
+// countingEmbedder counts the texts it is asked to embed.
+type countingEmbedder struct {
+	embed.Embedder
+	texts int
+}
+
+func (c *countingEmbedder) Embed(ctx context.Context, texts []string) ([][]float32, error) {
+	c.texts += len(texts)
+	return c.Embedder.Embed(ctx, texts)
+}
+
+func TestDedupReadsStoredVectors(t *testing.T) {
+	ctx := context.Background()
+	st, emb := openStoreAndFake(t)
+	putContent(t, st, emb, "dup-lo", "the sky is blue", 0.1)
+	putContent(t, st, emb, "dup-hi", "the sky is blue", 0.9)
+	putContent(t, st, emb, "other", "ferns reproduce via spores", 0.5)
+
+	counter := &countingEmbedder{Embedder: emb}
+	opts := maintenance.DedupOptions{Namespaces: []string{dedupTestNS}, Similarity: 0.9, Now: nowFixed(t), DryRun: true}
+	rep, err := maintenance.Dedup(ctx, st, counter, opts)
+	if err != nil {
+		t.Fatalf("dedup: %v", err)
+	}
+	if counter.texts != 0 {
+		t.Errorf("embedded %d texts on a fully vectored store, want 0", counter.texts)
+	}
+	if rep.ClustersFound != 1 || len(rep.Actions) != 1 || rep.Actions[0].RepresentativeID != "dup-hi" {
+		t.Fatalf("report = %+v, want the one sky cluster kept on dup-hi", rep)
+	}
+
+	// A vectorless row is the only one embedded, and it still anchors its cluster.
+	dropVector(t, st, dedupTestNS, "dup-hi")
+	rep, err = maintenance.Dedup(ctx, st, counter, opts)
+	if err != nil {
+		t.Fatalf("dedup with a vectorless row: %v", err)
+	}
+	if counter.texts != 1 {
+		t.Errorf("embedded %d texts with one vectorless row, want 1", counter.texts)
+	}
+	if rep.ClustersFound != 1 || rep.Actions[0].Size != 2 {
+		t.Fatalf("report = %+v, want the sky cluster found from the vectorless anchor", rep)
 	}
 }
 
@@ -347,6 +409,43 @@ func TestDedupRepresentativePicksHighestRetention(t *testing.T) {
 	}
 }
 
+// The periodic job must not run a pass the moment it starts: boot is when the
+// store is busiest. The first pass comes after the start delay, which a short
+// interval caps.
+func TestDedupJobDelaysFirstPass(t *testing.T) {
+	st, emb := openStoreAndFake(t)
+	putContent(t, st, emb, "dup-lo", "the sky is blue", 0.1)
+	putContent(t, st, emb, "dup-hi", "the sky is blue", 0.9)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	job := maintenance.NewDedupJob(st, emb, store.NopMetrics(), slog.New(slog.NewTextHandler(io.Discard, nil)),
+		500*time.Millisecond, maintenance.DedupOptions{Similarity: 0.9})
+	done := make(chan struct{})
+	go func() { job.Run(ctx); close(done) }()
+
+	tombstoned := func() bool {
+		m, err := st.Get(ctx, dedupTestNS, "dup-lo")
+		if err != nil {
+			t.Fatalf("get: %v", err)
+		}
+		return m.SupersededBy != nil
+	}
+	time.Sleep(100 * time.Millisecond)
+	if tombstoned() {
+		t.Fatal("dedup job ran a pass at start, want it delayed")
+	}
+	deadline := time.Now().Add(10 * time.Second)
+	for !tombstoned() {
+		if time.Now().After(deadline) {
+			t.Fatal("dedup job never ran its first pass")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	cancel()
+	<-done
+}
+
 func TestDedupDisabled(t *testing.T) {
 	ctx := context.Background()
 	st, emb := openStoreAndFake(t)
@@ -499,6 +598,7 @@ func TestDedupStoreWideSkipsFailingNamespace(t *testing.T) {
 	st, emb := openStoreAndFake(t)
 	seedPair(t, st, emb, "good", "the sky is blue")
 	seedPair(t, st, emb, "bad", "boom marker content")
+	dropVector(t, st, "bad", "bad-1")
 
 	rep, err := maintenance.Dedup(ctx, st, failEmbedder{inner: emb, marker: "boom"}, maintenance.DedupOptions{
 		Similarity: 0.5, Now: nowFixed(t),
@@ -527,6 +627,7 @@ func TestDedupScopedNamespacePropagatesError(t *testing.T) {
 	ctx := context.Background()
 	st, emb := openStoreAndFake(t)
 	seedPair(t, st, emb, "bad", "boom marker content")
+	dropVector(t, st, "bad", "bad-1")
 
 	_, err := maintenance.Dedup(ctx, st, failEmbedder{inner: emb, marker: "boom"}, maintenance.DedupOptions{
 		Similarity: 0.5, Namespaces: []string{"bad"}, Now: nowFixed(t),

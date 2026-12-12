@@ -19,6 +19,8 @@ const (
 	defaultDedupSimilarity       = 0.85
 	defaultDedupMinClusterSize   = 2
 	defaultDedupNeighboursAnchor = 20
+	// dedupVectorBatch bounds how many stored vectors one store read returns.
+	dedupVectorBatch = 500
 )
 
 // DedupOptions configures one dedup pass.
@@ -88,8 +90,8 @@ type DedupReport struct {
 // with a store-level GC (not implemented here). The action is symmetric with
 // consolidation's supersede, so the read path needs no changes.
 //
-// Dedup is O(n · vector_search(n)) per namespace; with the embedder cache warm
-// (the typical post-import case) the batched embed is near-free. For very
+// Dedup is O(n · vector_search(n)) per namespace. Anchor vectors are read back
+// from the store; only memories with no stored vector are embedded. For very
 // large corpora, NeighboursPerAnchor bounds the union-find fan-out; the
 // cluster of a memory can only ever be as wide as that fan-out allows.
 //
@@ -128,9 +130,9 @@ func Dedup(ctx context.Context, st store.Store, emb embed.Embedder, opts DedupOp
 
 	// A single requested namespace (the one-shot API path) propagates its
 	// error so the caller sees a 5xx. A store-wide pass over many namespaces is
-	// best-effort instead: dedupNamespace calls the external embedder, so a
-	// namespace whose content trips it would otherwise abort every later
-	// namespace on every tick. We log and skip it rather than poison the pass.
+	// best-effort instead: dedupNamespace calls the external embedder for
+	// memories with no stored vector, so a namespace whose content trips it
+	// would otherwise abort every later namespace on every tick. We log and skip it rather than poison the pass.
 	scoped := len(namespaces) == 1
 	for _, ns := range namespaces {
 		if err := ctx.Err(); err != nil {
@@ -201,11 +203,7 @@ func dedupNamespace(ctx context.Context, st store.Store, emb embed.Embedder, ns 
 	}
 	res.memoriesSeen = len(mems)
 
-	texts := make([]string, len(mems))
-	for i, m := range mems {
-		texts[i] = m.Content
-	}
-	vecs, err := emb.Embed(ctx, texts)
+	vecs, err := anchorVectors(ctx, st, emb, ns, mems)
 	if err != nil {
 		return res, err
 	}
@@ -285,6 +283,47 @@ func dedupNamespace(ctx context.Context, st store.Store, emb embed.Embedder, ns 
 		}
 	}
 	return res, nil
+}
+
+// anchorVectors returns one vector per memory, index-aligned with mems. It
+// reads the vectors the store already holds (written by the same embedder from
+// the same content) and embeds only the memories that have none, so a pass over
+// an unchanged store makes no embedder calls.
+func anchorVectors(ctx context.Context, st store.Store, emb embed.Embedder, ns string, mems []*memory.Memory) ([][]float32, error) {
+	vecs := make([][]float32, len(mems))
+	ids := idsOf(mems)
+	var missing []int
+	for start := 0; start < len(mems); start += dedupVectorBatch {
+		end := min(start+dedupVectorBatch, len(mems))
+		stored, err := st.GetEmbeddings(ctx, ns, ids[start:end])
+		if err != nil {
+			return nil, err
+		}
+		for i := start; i < end; i++ {
+			if v, ok := stored[ids[i]]; ok {
+				vecs[i] = v
+			} else {
+				missing = append(missing, i)
+			}
+		}
+	}
+	if len(missing) == 0 {
+		return vecs, nil
+	}
+	texts := make([]string, len(missing))
+	for j, i := range missing {
+		texts[j] = mems[i].Content
+	}
+	embedded, err := emb.Embed(ctx, texts)
+	if err != nil {
+		return nil, err
+	}
+	for j, i := range missing {
+		if j < len(embedded) {
+			vecs[i] = embedded[j]
+		}
+	}
+	return vecs, nil
 }
 
 // mergeCluster merges a cluster's content into the representative via LLM when
@@ -406,12 +445,22 @@ func NewDedupJob(st store.Store, emb embed.Embedder, m store.Metrics, log *slog.
 	}
 }
 
-// Run loops on a ticker until ctx is cancelled. It runs one pass immediately
-// and again on every tick. It is a no-op if the job was built with
-// interval <= 0.
+// dedupStartDelay is how long after start the periodic job waits before its
+// first pass, so the store-wide scan does not compete with boot (migrations,
+// backfill, the first requests). An interval shorter than this caps it.
+const dedupStartDelay = 10 * time.Minute
+
+// Run loops on a ticker until ctx is cancelled. It runs the first pass after
+// dedupStartDelay (or one interval, when that is shorter) and then again on
+// every tick. It is a no-op if the job was built with interval <= 0.
 func (d *DedupJob) Run(ctx context.Context) {
 	if d.interval <= 0 || d.opts.Similarity < 0 {
 		return
+	}
+	select {
+	case <-ctx.Done():
+		return
+	case <-time.After(min(dedupStartDelay, d.interval)):
 	}
 	d.pass(ctx)
 	t := time.NewTicker(d.interval)
