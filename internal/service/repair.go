@@ -120,8 +120,32 @@ func (s *Service) RunRepairWorker(ctx context.Context, interval time.Duration) {
 	}
 	t := time.NewTicker(interval)
 	defer t.Stop()
+	// down is set when a drain stopped because the embedder is unreachable.
+	// The worker then stops claiming rows, so the outage does not use up their
+	// attempts or push them into long backoff, and probes the embedder itself
+	// on a short backoff. The first probe that is answered resumes the drain
+	// with every row still due.
+	down, failedProbes := false, 0
 	for {
-		s.drainRepairs(ctx)
+		if !down || s.embedderAnswers(ctx) {
+			if down {
+				slog.InfoContext(ctx, "repair: the embedder answers again, resuming")
+			}
+			down, failedProbes = s.drainRepairs(ctx), 0
+			if down {
+				slog.WarnContext(ctx, "repair: the embedder is unreachable, pausing repairs and probing until it answers")
+			}
+		} else {
+			failedProbes++
+		}
+		if down {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(repairProbeDelay(interval, failedProbes)):
+			}
+			continue
+		}
 		select {
 		case <-ctx.Done():
 			return
@@ -129,6 +153,44 @@ func (s *Service) RunRepairWorker(ctx context.Context, interval time.Duration) {
 		case <-s.repairKick:
 		}
 	}
+}
+
+// repairProbeMax caps the wait between probes of an unreachable embedder. It
+// is also the longest the queue waits to start draining after the embedder
+// returns.
+const repairProbeMax = time.Minute
+
+// repairProbeDelay is the wait before the next probe: the poll interval,
+// doubling per failed probe, capped at repairProbeMax.
+func repairProbeDelay(interval time.Duration, failedProbes int) time.Duration {
+	d := interval
+	for range failedProbes {
+		d *= 2
+		if d >= repairProbeMax {
+			break
+		}
+	}
+	return min(d, repairProbeMax)
+}
+
+// embedderAnswers probes an embedder a drain found unreachable. The text is
+// new every time so no cache can answer for the backend. Any answer counts,
+// even an error status: what the drain needs to know is whether a request gets
+// through.
+func (s *Service) embedderAnswers(ctx context.Context) bool {
+	_, err := s.embedForRepair(ctx, "repair probe "+time.Now().UTC().Format(time.RFC3339Nano))
+	return !embedderDown(err)
+}
+
+// embedderDown reports whether err means the embedder could not be reached or
+// did not answer in time, as opposed to answering with a refusal. Such a
+// failure belongs to the embedder, not to the row being repaired.
+func embedderDown(err error) bool {
+	if err == nil {
+		return false
+	}
+	kind := embed.ErrorKind(err)
+	return kind == embed.KindTimeout || kind == embed.KindConnect
 }
 
 // DrainRepairs runs repair batches until nothing is due, returning how many
@@ -141,14 +203,14 @@ func (s *Service) DrainRepairs(ctx context.Context) (int, error) {
 	}
 	total := 0
 	for _, state := range []store.RepairState{store.RepairPending, store.RepairEnrich} {
-		var mismatch error
+		var drain repairDrain
 		for {
-			n, err := s.runRepairBatch(ctx, rs, state, &mismatch)
+			n, err := s.runRepairBatch(ctx, rs, state, &drain)
 			if err != nil {
 				return total, err
 			}
 			total += n
-			if n < repairBatch || ctx.Err() != nil {
+			if n < repairBatch || ctx.Err() != nil || drain.down {
 				break
 			}
 		}
@@ -158,35 +220,48 @@ func (s *Service) DrainRepairs(ctx context.Context) (int, error) {
 
 // drainRepairs is the worker loop's batch driver: same walk as DrainRepairs but
 // logging instead of returning errors, since a poll tick has nobody to report
-// to.
-func (s *Service) drainRepairs(ctx context.Context) {
+// to. It reports whether the drain stopped because the embedder is unreachable.
+func (s *Service) drainRepairs(ctx context.Context) (down bool) {
 	rs, ok := s.repairStore()
 	if !ok {
-		return
+		return false
 	}
 	for _, state := range []store.RepairState{store.RepairPending, store.RepairEnrich} {
-		var mismatch error
+		var drain repairDrain
 		for {
-			n, err := s.runRepairBatch(ctx, rs, state, &mismatch)
+			n, err := s.runRepairBatch(ctx, rs, state, &drain)
 			if err != nil {
 				slog.WarnContext(ctx, "repair: claiming work failed, retrying next tick",
 					"stage", string(state), "err", err)
 				break
 			}
-			if n < repairBatch || ctx.Err() != nil {
+			if n < repairBatch || ctx.Err() != nil || drain.down {
 				break
 			}
 		}
+		down = down || drain.down
 	}
+	return down
+}
+
+// repairDrain is what one stage of a drain learns about the embedder and
+// carries across its batches.
+type repairDrain struct {
+	// mismatch is an embedding-width mismatch. That failure belongs to the
+	// configuration, not to a row, so once one row has hit it the rest are
+	// parked without spending an embedder call each.
+	mismatch error
+	// down is set when an embed failed because the embedder could not be
+	// reached or did not answer in time. The rest of the batch is released
+	// untried and the drain stops: trying each row would spend the embed
+	// timeout on every one and charge the outage to rows it has nothing to do
+	// with.
+	down bool
 }
 
 // runRepairBatch claims and runs one batch, returning how many rows it claimed.
-//
-// mismatch carries an embedding-width mismatch across the batches of one drain.
-// That failure belongs to the configuration, not to a row, so once one row has
-// hit it the rest are parked without spending an embedder call each.
 func (s *Service) runRepairBatch(
-	ctx context.Context, rs store.RepairStore, state store.RepairState, mismatch *error,
+	ctx context.Context, rs store.RepairStore, state store.RepairState, drain *repairDrain,
 ) (int, error) {
 	rows, err := rs.ClaimRepairs(ctx, state, s.now(), repairLeaseTTL, repairBatch)
 	if err != nil {
@@ -199,11 +274,15 @@ func (s *Service) runRepairBatch(
 		if ctx.Err() != nil {
 			// Shutdown: release the rest of the batch so a restart picks them
 			// up immediately instead of waiting out the whole lease.
-			s.releaseUnrun(rs, rows[i:])
+			s.releaseUnrun(rs, rows[i:], "worker shutdown")
 			return len(rows), nil
 		}
-		if *mismatch != nil && s.owesVector(ctx, row) {
-			s.parkRepair(context.WithoutCancel(ctx), rs, row, *mismatch)
+		if drain.down {
+			s.releaseUnrun(rs, rows[i:], "embedder unreachable")
+			return len(rows), nil
+		}
+		if drain.mismatch != nil && s.owesVector(ctx, row) {
+			s.parkRepair(context.WithoutCancel(ctx), rs, row, drain.mismatch)
 			continue
 		}
 		if limited != nil && s.owesVector(ctx, row) {
@@ -214,21 +293,25 @@ func (s *Service) runRepairBatch(
 		err := s.runOneRepair(ctx, rs, row)
 		switch {
 		case isDimensionMismatch(err):
-			*mismatch = err
+			drain.mismatch = err
 		case isRateLimited(err):
 			limited = err
+		case state == store.RepairPending && embedderDown(err):
+			// Only the embed stage: enrichment fails for other reasons (the
+			// LLM, the store) that say nothing about the embedder.
+			drain.down = true
 		}
 	}
 	return len(rows), nil
 }
 
 // releaseUnrun returns rows claimed but never started to the queue, due now.
-// Uses a detached context because the reason we are here is that ctx is done.
-func (s *Service) releaseUnrun(rs store.RepairStore, rows []store.RepairRow) {
+// Uses a detached context because one reason to be here is that ctx is done.
+func (s *Service) releaseUnrun(rs store.RepairStore, rows []store.RepairRow, reason string) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(context.Background()), 5*time.Second)
 	defer cancel()
 	for _, row := range rows {
-		if err := rs.FailRepair(ctx, row.Namespace, row.ID, "worker shutdown", s.now()); err != nil {
+		if err := rs.FailRepair(ctx, row.Namespace, row.ID, reason, s.now()); err != nil {
 			slog.WarnContext(ctx, "repair: releasing an unrun row failed",
 				"namespace", row.Namespace, "id", row.ID, "err", err)
 		}

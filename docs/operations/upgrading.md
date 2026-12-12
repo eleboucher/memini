@@ -350,6 +350,12 @@ Calls with no deadline (`MEMINI_RECALL_EMBED_TIMEOUT=0`, `MEMINI_WRITE_EMBED_TIM
 
 New setting, off by default: `MEMINI_EMBED_KEEPWARM_INTERVAL`. When set, memini sends a one-text embedding request whenever the embedder has gone that long without a request, so the model stays loaded. See [production.md](production.md#keeping-a-local-model-loaded) for when to use it and for the alternative of configuring the model server.
 
+### Vectorless writes are repaired within a minute of the embedder coming back
+
+Default behaviour change, no setting. During an embedder outage the repair worker used to try every queued memory on its own schedule, so each one failed its way into a backoff that doubles from 5 seconds to 30 minutes and, after 12 attempts, was parked for an hour. After a long outage the queue could take an hour or more to drain. Now the first repair that cannot reach the embedder (connection error or timeout) stops the drain: the worker leaves the other memories untouched, probes the embedder itself with a tiny request (after `MEMINI_REPAIR_POLL_INTERVAL`, doubling up to one minute), and resumes as soon as a probe is answered, with the whole queue due at once. Repairs run as background embedding, so they stand aside for recall queries while they drain.
+
+What you may notice: during an outage the embedder sees one small probe a minute instead of repeated attempts per memory and `memini_repair_results_total{result="parked"}` no longer climbs because of an outage.
+
 ## The admin UI now requires signing in
 
 Before this release, when `MEMINI_API_KEY` was set the server **injected** that key into the UI shell (a `<meta name="memini-token">` tag) so the same-origin browser authenticated with no interaction. That injection is **removed**. The served shell is now credential-free (it never contains `MEMINI_API_KEY`), and the UI is a real login: you paste an API key once per browser, it is verified against `GET /v1/self`, and it persists in that browser's `localStorage`.
