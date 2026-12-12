@@ -5,6 +5,7 @@ package maintenance
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"log/slog"
 	"sort"
@@ -16,6 +17,32 @@ import (
 
 // purgeBatch bounds how many expired memories are fetched per round.
 const purgeBatch = 500
+
+// pageSize bounds how many memories a maintenance job holds at once while it
+// walks a namespace or a store-wide candidate list.
+const pageSize = 500
+
+// eachPage calls fn with successive ID-ordered pages of the memories in ns
+// matching f, so a job can walk a namespace of any size in bounded memory.
+func eachPage(ctx context.Context, st store.Store, ns string, f store.Filter, fn func([]*memory.Memory) error) error {
+	after := ""
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		page, err := st.ListPage(ctx, ns, f, after, pageSize)
+		if err != nil {
+			return err
+		}
+		if len(page) == 0 {
+			return nil
+		}
+		if err := fn(page); err != nil {
+			return err
+		}
+		after = page[len(page)-1].ID
+	}
+}
 
 // shortTermTiers are the tiers subject to the short-term capacity cap.
 var shortTermTiers = []memory.Tier{memory.TierWorking, memory.TierEpisodic}
@@ -59,6 +86,15 @@ func EnforceShortTermCap(ctx context.Context, st store.Store, cap int, now time.
 	}
 	total := 0
 	for _, ns := range namespaces {
+		// Most namespaces are under the cap; count first so only an over-cap
+		// one is loaded for retention scoring.
+		n, err := st.Count(ctx, ns, store.Filter{Tiers: shortTermTiers})
+		if err != nil {
+			return total, err
+		}
+		if n <= cap {
+			continue
+		}
 		mems, err := st.List(ctx, ns, store.Filter{Tiers: shortTermTiers}, 0)
 		if err != nil {
 			return total, err
@@ -113,14 +149,18 @@ func Fsck(ctx context.Context, st store.Store, cap int, now time.Time) (Report, 
 	}
 	rep.Namespaces = len(namespaces)
 	for _, ns := range namespaces {
-		mems, err := st.List(ctx, ns, store.Filter{}, 0)
+		// Keyed by a digest of the normalized content, so the audit holds IDs
+		// and fixed-size keys rather than every memory's text.
+		groups := map[[sha256.Size]byte][]string{}
+		err := eachPage(ctx, st, ns, store.Filter{}, func(page []*memory.Memory) error {
+			for _, m := range page {
+				key := sha256.Sum256([]byte(memory.NormalizeContent(m.Content)))
+				groups[key] = append(groups[key], m.ID)
+			}
+			return nil
+		})
 		if err != nil {
 			return rep, err
-		}
-		groups := map[string][]string{}
-		for _, m := range mems {
-			key := memory.NormalizeContent(m.Content)
-			groups[key] = append(groups[key], m.ID)
 		}
 		for _, ids := range groups {
 			if len(ids) > 1 {

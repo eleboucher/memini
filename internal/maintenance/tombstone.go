@@ -14,19 +14,22 @@ import (
 // those results; it only frees space and bounds how far back time-travel (as_of)
 // recall can reach. Returns the count deleted.
 func PurgeTombstones(ctx context.Context, st store.Store, olderThan time.Time) (int, error) {
-	namespaces, err := st.ListNamespaces(ctx)
-	if err != nil {
-		return 0, err
-	}
 	total := 0
-	for _, ns := range namespaces {
+	after := ""
+	for {
 		if err := ctx.Err(); err != nil {
 			return total, err
 		}
-		mems, err := st.List(ctx, ns, store.Filter{IncludeSuperseded: true, IncludeExpired: true}, 0)
+		// The store returns only tombstones aged past olderThan; the checks
+		// below stay as the exact rule.
+		mems, err := st.ListTombstoned(ctx, olderThan, after, pageSize)
 		if err != nil {
 			return total, err
 		}
+		if len(mems) == 0 {
+			return total, nil
+		}
+		after = mems[len(mems)-1].ID
 		for _, m := range mems {
 			if m.SupersededBy == nil {
 				continue // live memory
@@ -41,7 +44,7 @@ func PurgeTombstones(ctx context.Context, st store.Store, olderThan time.Time) (
 			if !tombstonedAt.Before(olderThan) {
 				continue // tombstoned too recently to GC
 			}
-			if err := st.Delete(ctx, ns, m.ID); err != nil {
+			if err := st.Delete(ctx, m.Namespace, m.ID); err != nil {
 				if !errors.Is(err, store.ErrNotFound) {
 					return total, err
 				}
@@ -50,5 +53,4 @@ func PurgeTombstones(ctx context.Context, st store.Store, olderThan time.Time) (
 			total++
 		}
 	}
-	return total, nil
 }

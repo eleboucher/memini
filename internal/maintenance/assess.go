@@ -179,23 +179,25 @@ func assessCandidates(
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		mems, err := st.List(ctx, ns, store.Filter{Tiers: longTermTiers, Now: now}, 0)
+		err := eachPage(ctx, st, ns, store.Filter{Tiers: longTermTiers, Now: now}, func(page []*memory.Memory) error {
+			for _, m := range page {
+				if m.AssessedImportance != nil {
+					continue
+				}
+				if now.Sub(m.CreatedAt) <= opts.MinAge {
+					continue
+				}
+				if m.Importance != memory.SeedImportance(m.Tier) {
+					continue
+				}
+				cands = append(cands, assessCandidate{
+					namespace: ns, id: m.ID, content: m.Content, createdAt: m.CreatedAt,
+				})
+			}
+			return nil
+		})
 		if err != nil {
 			return nil, err
-		}
-		for _, m := range mems {
-			if m.AssessedImportance != nil {
-				continue
-			}
-			if now.Sub(m.CreatedAt) <= opts.MinAge {
-				continue
-			}
-			if m.Importance != memory.SeedImportance(m.Tier) {
-				continue
-			}
-			cands = append(cands, assessCandidate{
-				namespace: ns, id: m.ID, content: m.Content, createdAt: m.CreatedAt,
-			})
 		}
 	}
 	sort.SliceStable(cands, func(i, j int) bool {

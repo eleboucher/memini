@@ -42,20 +42,24 @@ var longTermTiers = []memory.Tier{memory.TierSemantic, memory.TierProcedural}
 // sweeper wires it to the memini_demoted_total counter so demotion volume is
 // observable rather than log-only.
 func DemoteStale(ctx context.Context, st store.Store, olderThan, now time.Time, report func(fromTier string)) (int, error) {
-	namespaces, err := st.ListNamespaces(ctx)
-	if err != nil {
-		return 0, err
-	}
 	exp := now.Add(memory.TierEpisodic.DefaultTTL())
 	total := 0
-	for _, ns := range namespaces {
+	// The store narrows the scan to the few candidates (durable, never
+	// recalled, below the importance ceiling, confidence tracked, old enough);
+	// the checks below stay as the exact rule.
+	after := ""
+	for {
 		if err := ctx.Err(); err != nil {
 			return total, err
 		}
-		mems, err := st.List(ctx, ns, store.Filter{Tiers: longTermTiers, Now: now}, 0)
+		mems, err := st.ListDemotable(ctx, olderThan, now, after, pageSize)
 		if err != nil {
 			return total, err
 		}
+		if len(mems) == 0 {
+			return total, nil
+		}
+		after = mems[len(mems)-1].ID
 		for _, m := range mems {
 			// Anything ever recalled, marked important, explicitly trusted
 			// (corroborated/legacy memories read as fully confident), or pinned is
@@ -66,7 +70,7 @@ func DemoteStale(ctx context.Context, st store.Store, olderThan, now time.Time, 
 			// not immunize a memory from demotion, because switching this silently
 			// would widen demote immunity across a whole backfilled corpus. Moving it
 			// to the assessed signal is a deliberate follow-up, not a side effect.
-			if m.AccessCount > 0 || m.Importance >= 0.75 {
+			if m.AccessCount > 0 || m.Importance >= store.DemoteImportanceCeiling {
 				continue
 			}
 			if !m.UpdatedAt.Before(olderThan) {
@@ -78,7 +82,7 @@ func DemoteStale(ctx context.Context, st store.Store, olderThan, now time.Time, 
 			if slices.Contains(m.Tags, PinnedTag) || slices.Contains(m.Tags, HandoffTag) {
 				continue
 			}
-			if err := st.Retier(ctx, ns, m.ID, memory.TierEpisodic, &exp); err != nil {
+			if err := st.Retier(ctx, m.Namespace, m.ID, memory.TierEpisodic, &exp); err != nil {
 				if errors.Is(err, store.ErrNotFound) {
 					continue
 				}
@@ -90,5 +94,4 @@ func DemoteStale(ctx context.Context, st store.Store, olderThan, now time.Time, 
 			total++
 		}
 	}
-	return total, nil
 }

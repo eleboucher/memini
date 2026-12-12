@@ -48,44 +48,58 @@ func RepairSupersession(ctx context.Context, st store.Store, namespaces []string
 }
 
 func repairNamespace(ctx context.Context, st store.Store, ns string, dryRun bool) (int, error) {
-	mems, err := st.List(ctx, ns, store.Filter{IncludeSuperseded: true, IncludeExpired: true}, 0)
+	// The chain walk needs every row's successor but nothing else, so keep
+	// only id -> superseded_by ("" for a live row) rather than the memories.
+	next := map[string]string{}
+	var tombstones []string
+	err := eachPage(ctx, st, ns, store.Filter{IncludeSuperseded: true, IncludeExpired: true},
+		func(page []*memory.Memory) error {
+			for _, m := range page {
+				if m.SupersededBy == nil {
+					next[m.ID] = ""
+					continue
+				}
+				next[m.ID] = *m.SupersededBy
+				tombstones = append(tombstones, m.ID)
+			}
+			return nil
+		})
 	if err != nil {
 		return 0, err
 	}
-	byID := make(map[string]*memory.Memory, len(mems))
-	for _, m := range mems {
-		byID[m.ID] = m
-	}
 	var restored int
-	for _, m := range mems {
-		if m.SupersededBy == nil || reachesLive(m, byID) {
+	for _, id := range tombstones {
+		if reachesLive(id, next) {
 			continue
 		}
 		restored++
 		if dryRun {
 			continue
 		}
-		if err := st.Restore(ctx, ns, m.ID); err != nil && !errors.Is(err, store.ErrNotFound) {
+		if err := st.Restore(ctx, ns, id); err != nil && !errors.Is(err, store.ErrNotFound) {
 			return restored, err
 		}
 	}
 	return restored, nil
 }
 
-// reachesLive reports whether m's superseded_by chain ends at a live row. A
-// missing target or a cycle returns false: the cluster has no recallable head.
-func reachesLive(m *memory.Memory, byID map[string]*memory.Memory) bool {
+// reachesLive reports whether id's superseded_by chain ends at a live row
+// (one whose next entry is ""). A missing target or a cycle returns false: the
+// cluster has no recallable head.
+func reachesLive(id string, next map[string]string) bool {
 	seen := map[string]bool{}
-	for m.SupersededBy != nil {
-		if seen[m.ID] {
-			return false
-		}
-		seen[m.ID] = true
-		next, ok := byID[*m.SupersededBy]
+	for {
+		succ, ok := next[id]
 		if !ok {
 			return false
 		}
-		m = next
+		if succ == "" {
+			return true
+		}
+		if seen[id] {
+			return false
+		}
+		seen[id] = true
+		id = succ
 	}
-	return true
 }

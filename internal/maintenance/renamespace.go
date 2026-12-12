@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/eleboucher/memini/internal/httputil"
+	"github.com/eleboucher/memini/internal/memory"
 	"github.com/eleboucher/memini/internal/store"
 )
 
@@ -24,21 +25,10 @@ type RenamespaceReport struct {
 	DryRun  bool           `json:"dry_run"`
 }
 
-// listAll returns every memory in a namespace, including superseded and expired
-// ones, so a recovery move relocates the whole namespace (not just live rows).
-func listAll(ctx context.Context, st store.Store, ns string) ([]string, []map[string]any, error) {
-	mems, err := st.List(ctx, ns, store.Filter{IncludeSuperseded: true, IncludeExpired: true}, 0)
-	if err != nil {
-		return nil, nil, err
-	}
-	ids := make([]string, len(mems))
-	metas := make([]map[string]any, len(mems))
-	for i, m := range mems {
-		ids[i] = m.ID
-		metas[i] = m.Metadata
-	}
-	return ids, metas, nil
-}
+// wholeNamespace matches every memory in a namespace, including superseded and
+// expired ones, so a recovery move relocates the whole namespace (not just
+// live rows).
+var wholeNamespace = store.Filter{IncludeSuperseded: true, IncludeExpired: true}
 
 // reassignBatch bounds how many memories one Reassign transaction moves, so a
 // large move never holds the write lock for the whole namespace.
@@ -58,19 +48,18 @@ func Move(ctx context.Context, st store.Store, fromNS, toNS string, dryRun bool)
 		return rep, nil
 	}
 	if dryRun {
-		ids, _, err := listAll(ctx, st, fromNS)
+		n, err := st.Count(ctx, fromNS, wholeNamespace)
 		if err != nil {
 			return rep, err
 		}
-		if len(ids) > 0 {
-			rep.Moved = len(ids)
-			rep.Targets[toNS] = len(ids)
+		if n > 0 {
+			rep.Moved = n
+			rep.Targets[toNS] = n
 		}
 		return rep, nil
 	}
-	all := store.Filter{IncludeSuperseded: true, IncludeExpired: true}
 	for {
-		mems, err := st.List(ctx, fromNS, all, reassignBatch)
+		mems, err := st.List(ctx, fromNS, wholeNamespace, reassignBatch)
 		if err != nil {
 			return rep, err
 		}
@@ -135,23 +124,26 @@ func Split(ctx context.Context, st store.Store, fromNS string, byKeys []string, 
 	}
 	rep := RenamespaceReport{DryRun: dryRun, Targets: map[string]int{}}
 
-	ids, metas, err := listAll(ctx, st, fromNS)
+	// Group the whole namespace before moving anything, holding only IDs.
+	groups := map[string][]string{}
+	err := eachPage(ctx, st, fromNS, wholeNamespace, func(page []*memory.Memory) error {
+		for _, m := range page {
+			// Targets come from stored metadata values, so normalize and validate
+			// before minting a namespace from one: an oversized, NUL-bearing, or
+			// "*"-bearing value would create a namespace the namespace header (or
+			// read-set patterns) cannot address. Invalid targets stay put.
+			target := httputil.NormalizeNamespace(firstMetaValue(m.Metadata, byKeys))
+			if target == "" || target == fromNS ||
+				httputil.ValidateNamespace(target) != nil || strings.Contains(target, "*") {
+				rep.Skipped++
+				continue
+			}
+			groups[target] = append(groups[target], m.ID)
+		}
+		return nil
+	})
 	if err != nil {
 		return rep, err
-	}
-	groups := map[string][]string{}
-	for i, meta := range metas {
-		// Targets come from stored metadata values, so normalize and validate
-		// before minting a namespace from one: an oversized, NUL-bearing, or
-		// "*"-bearing value would create a namespace the namespace header (or
-		// read-set patterns) cannot address. Invalid targets stay put.
-		target := httputil.NormalizeNamespace(firstMetaValue(meta, byKeys))
-		if target == "" || target == fromNS ||
-			httputil.ValidateNamespace(target) != nil || strings.Contains(target, "*") {
-			rep.Skipped++
-			continue
-		}
-		groups[target] = append(groups[target], ids[i])
 	}
 
 	// Deterministic order so dry-run and apply report the same way.
