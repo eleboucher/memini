@@ -432,9 +432,9 @@ class SyncTurnTest(unittest.TestCase):
 
 class OnMemoryWriteTest(unittest.TestCase):
     def _provider(self, captured):
-        p = make_provider(lambda *a, **k: None)
-        # on_memory_write writes via the background helper; capture it directly.
-        p._call_bg = lambda path, body: captured.update(path=path, body=body)
+        p = make_provider(lambda path, body, method="POST", timeout=None: captured.update(path=path, body=body))
+        # on_memory_write writes via the ordered mirror helper; run it inline.
+        p._run_mirror = lambda fn: fn()
         return p
 
     def test_mirrors_add_and_replace(self):
@@ -456,9 +456,27 @@ class OnMemoryWriteTest(unittest.TestCase):
 
     def _replacing_provider(self, calls):
         p = make_provider(lambda path, body, method="POST", timeout=None: calls.append((method, path, body)))
-        p._run_bg = lambda fn: fn()
-        p._call_bg = lambda path, body: calls.append(("POST", path, body))
+        p._run_mirror = lambda fn: fn()
         return p
+
+    def test_remove_then_readd_of_the_same_text_keeps_the_entry(self):
+        # The mirror id is derived from the text, so the delete of a remove and
+        # the write of an immediate re-add address the same id. A slow delete
+        # must still reach the server before the write that follows it.
+        calls = []
+        lock = threading.Lock()
+
+        def api(path, body, method="POST", timeout=None):
+            if method == "DELETE":
+                time.sleep(0.2)
+            with lock:
+                calls.append(method)
+
+        p = make_provider(api)
+        p.on_memory_write("remove", "memory", "", metadata={"previous_content": "likes tea"})
+        p.on_memory_write("add", "memory", "likes tea")
+        p._mirror_tail.join(timeout=5)
+        self.assertEqual(calls, ["DELETE", "POST"])
 
     def test_replace_deletes_the_mirror_of_the_previous_entry_then_writes(self):
         # Hermes passes the replaced entry as metadata["previous_content"]

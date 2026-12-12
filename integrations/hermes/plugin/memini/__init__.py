@@ -975,6 +975,9 @@ class MeminiMemoryProvider(MemoryProvider):
         self._prefetch_missed = False
         self._queued_prefetch: tuple[str, dict] | None = None
         self._queued_prefetch_lock = threading.Lock()
+        # Tail of the chain of mirror operations; see _run_mirror.
+        self._mirror_lock = threading.Lock()
+        self._mirror_tail: threading.Thread | None = None
         # Hermes' initialize kwargs carry no project path (agent_workspace is a
         # label, not a dir), so the working directory is the only signal for the
         # default namespace; set MEMINI_NAMESPACE to scope explicitly. Order:
@@ -1099,6 +1102,22 @@ class MeminiMemoryProvider(MemoryProvider):
 
     def _run_bg(self, fn: Any) -> None:
         threading.Thread(target=fn, daemon=True).start()
+
+    def _run_mirror(self, fn: Any) -> None:
+        """Run a MEMORY.md/USER.md mirror operation off the caller's thread, after
+        every mirror operation issued before it. Mirror ids are derived from the
+        entry text, so a remove followed by a re-add of the same text must reach
+        the server in that order or the delete lands on the fresh copy."""
+        with self._mirror_lock:
+            prev = self._mirror_tail
+
+            def run() -> None:
+                if prev is not None:
+                    prev.join()
+                fn()
+
+            self._mirror_tail = threading.Thread(target=run, daemon=True)
+            self._mirror_tail.start()
 
     def get_config_schema(self) -> list[dict]:
         return [
@@ -1455,17 +1474,16 @@ class MeminiMemoryProvider(MemoryProvider):
         # the tail of a memory the caller asked to store is worse than a
         # large write.
         body = {"id": new_id, "content": content}
-        if not old_id:
-            if new_id:
-                self._call_bg("/v1/memories", body)
+        if not old_id and not new_id:
             return
 
-        def replace() -> None:
-            self._call(f"/v1/memories/{quote(old_id, safe='')}", None, "DELETE")
+        def mirror() -> None:
+            if old_id:
+                self._call(f"/v1/memories/{quote(old_id, safe='')}", None, "DELETE")
             if new_id:
                 self._call("/v1/memories", body)
 
-        self._run_bg(replace)
+        self._run_mirror(mirror)
 
     def get_tool_schemas(self) -> list[dict]:
         return [
