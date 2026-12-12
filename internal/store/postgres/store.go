@@ -1165,6 +1165,78 @@ func (s *Store) SetMeta(ctx context.Context, key, value string) error {
 	return nil
 }
 
+// verdictClosedPG matches a row a verdict or a contradiction closed by $1 (the
+// verdict time): its validity window has ended and either an invalid verdict
+// or a contradiction stamped it.
+const verdictClosedPG = `(valid_to IS NOT NULL AND valid_to <= $1 AND
+	(validation_state = 'invalid' OR metadata ? 'contradicted_by'))`
+
+// savedConfidencePG is the confidence snapshotted before the row was closed,
+// preferring an earlier verdict's snapshot over a contradiction's.
+const savedConfidencePG = `coalesce((metadata->>'invalidated_prev_confidence')::float8,
+	(metadata->>'contradicted_prev_confidence')::float8)`
+
+// ApplyVerdict records a validation verdict in one UPDATE. As in
+// MarkContradicted, every SET expression reads the pre-update row, so the
+// verdict-closed test and the saved confidence see the row as it was. The
+// verdict time is cut to the millisecond so every backend reads back the same
+// instant. jsonb_set is strict, so a value that can be NULL is wrapped to a
+// JSON null rather than nulling the whole metadata column.
+func (s *Store) ApplyVerdict(ctx context.Context, namespace, id string, v store.Verdict) error {
+	at := v.At.Truncate(time.Millisecond)
+	var (
+		q    string
+		args []any
+	)
+	switch v.State {
+	case memory.ValidationInvalid:
+		// $1 at, $2 confidence, $3 reason, $4 id, $5 namespace.
+		q = `UPDATE memories SET
+			valid_to = CASE WHEN valid_to IS NULL OR valid_to > $1 THEN $1 ELSE valid_to END,
+			validation_state = 'invalid',
+			metadata = jsonb_set(
+				jsonb_set(metadata, '{invalidated_reason}', to_jsonb($3::text)),
+				'{invalidated_prev_confidence}',
+				coalesce(to_jsonb(coalesce(` + savedConfidencePG + `, confidence)), 'null'::jsonb)),
+			confidence = CASE WHEN $2::float8 IS NOT NULL AND confidence IS NOT NULL THEN $2 ELSE confidence END,
+			updated_at = CASE WHEN $2::float8 IS NOT NULL AND confidence IS NOT NULL THEN $1 ELSE updated_at END
+		 WHERE id = $4 AND namespace = $5`
+		args = []any{at, v.Confidence, v.Reason, id, namespace}
+	case memory.ValidationConfirmed:
+		// $1 at, $2 confidence, $3 hash, $4 id, $5 namespace.
+		q = `UPDATE memories SET
+			validated_at = $1,
+			validated_hash = $3,
+			validation_state = 'confirmed',
+			valid_to = CASE WHEN ` + verdictClosedPG + ` THEN NULL ELSE valid_to END,
+			confidence = CASE
+				WHEN confidence IS NULL THEN NULL
+				WHEN $2::float8 IS NOT NULL THEN $2
+				WHEN ` + verdictClosedPG + ` THEN coalesce(` + savedConfidencePG + `, confidence)
+				ELSE confidence END,
+			metadata = CASE WHEN ` + verdictClosedPG + `
+				THEN metadata - ARRAY['invalidated_reason', 'invalidated_prev_confidence',
+					'contradicted_by', 'contradicted_prev_confidence']
+				ELSE metadata END,
+			updated_at = CASE
+				WHEN ` + verdictClosedPG + ` THEN $1
+				WHEN $2::float8 IS NOT NULL AND confidence IS NOT NULL THEN $1
+				ELSE updated_at END
+		 WHERE id = $4 AND namespace = $5`
+		args = []any{at, v.Confidence, v.Hash, id, namespace}
+	default:
+		return fmt.Errorf("postgres: apply verdict: unknown state %q", v.State)
+	}
+	tag, err := s.pool.Exec(ctx, q, args...)
+	if err != nil {
+		return fmt.Errorf("postgres: apply verdict: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return store.ErrNotFound
+	}
+	return nil
+}
+
 const metaEmbedModel = "embed_model"
 
 // EmbedModel returns the recorded embedding model name, or "" if none was set.

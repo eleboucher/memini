@@ -304,11 +304,32 @@ type Store interface {
 	// missing.
 	MarkContradicted(ctx context.Context, namespace, id, contradictedBy string, confidence float64, now time.Time) error
 
+	// ApplyVerdict records a validation verdict in place; the validation
+	// columns are written only here, never by Upsert. An invalid verdict closes
+	// validity at v.At the way MarkContradicted does, keeping the earliest saved
+	// confidence in metadata for reversal; a confirmed verdict stamps
+	// validated_at and the hash, and on a row a verdict or contradiction closed
+	// it reopens validity and restores that saved confidence. updated_at moves
+	// to v.At only when confidence is written or the row is reopened: otherwise
+	// the verdict is an annotation and must not reset confidence lazy-decay.
+	// Confidence is never written on a row whose column is NULL. Returns
+	// ErrNotFound if missing.
+	ApplyVerdict(ctx context.Context, namespace, id string, v Verdict) error
+
 	// Ping verifies the backend is reachable, for readiness checks.
 	Ping(ctx context.Context) error
 
 	// Close releases backend resources.
 	Close() error
+}
+
+// Verdict is a validation outcome applied by Store.ApplyVerdict.
+type Verdict struct {
+	State      memory.ValidationState // ValidationConfirmed or ValidationInvalid
+	Reason     string                 // "refuted" or "outdated" when State is invalid
+	At         time.Time
+	Hash       string   // memory.ValidationHash at the time of a confirmation
+	Confidence *float64 // new stored confidence, nil to leave it
 }
 
 // EmbedModelStore is implemented by drivers that record which embedding model

@@ -1407,6 +1407,81 @@ func (s *Store) MarkContradicted(ctx context.Context, namespace, id, contradicte
 	return nil
 }
 
+// verdictClosedSQLite matches a row a verdict or a contradiction closed by
+// ?1 (the verdict time): its validity window has ended and either an invalid
+// verdict or a contradiction stamped it.
+const verdictClosedSQLite = `(valid_to IS NOT NULL AND valid_to <= ?1 AND
+	(validation_state = 'invalid' OR json_type(metadata, '$.contradicted_by') IS NOT NULL))`
+
+// savedConfidenceSQLite is the confidence snapshotted before the row was
+// closed, preferring an earlier verdict's snapshot over a contradiction's.
+const savedConfidenceSQLite = `COALESCE(json_extract(metadata, '$.invalidated_prev_confidence'),
+	json_extract(metadata, '$.contradicted_prev_confidence'))`
+
+// ApplyVerdict records a validation verdict in one UPDATE. As in
+// MarkContradicted, every SET expression reads the pre-update row, so the
+// verdict-closed test and the saved confidence see the row as it was.
+func (s *Store) ApplyVerdict(ctx context.Context, namespace, id string, v store.Verdict) error {
+	var conf any
+	if v.Confidence != nil {
+		conf = *v.Confidence
+	}
+	var (
+		q    string
+		args []any
+	)
+	switch v.State {
+	case memory.ValidationInvalid:
+		// ?1 at, ?2 confidence, ?3 reason, ?4 id, ?5 namespace.
+		q = `UPDATE memories SET
+			valid_to = CASE WHEN valid_to IS NULL OR valid_to > ?1 THEN ?1 ELSE valid_to END,
+			validation_state = 'invalid',
+			metadata = json_set(metadata,
+				'$.invalidated_reason', ?3,
+				'$.invalidated_prev_confidence', COALESCE(` + savedConfidenceSQLite + `, confidence)),
+			confidence = CASE WHEN ?2 IS NOT NULL AND confidence IS NOT NULL THEN ?2 ELSE confidence END,
+			updated_at = CASE WHEN ?2 IS NOT NULL AND confidence IS NOT NULL THEN ?1 ELSE updated_at END
+		 WHERE id = ?4 AND namespace = ?5`
+		args = []any{ms(v.At), conf, v.Reason, id, namespace}
+	case memory.ValidationConfirmed:
+		// ?1 at, ?2 confidence, ?3 hash, ?4 id, ?5 namespace.
+		q = `UPDATE memories SET
+			validated_at = ?1,
+			validated_hash = ?3,
+			validation_state = 'confirmed',
+			valid_to = CASE WHEN ` + verdictClosedSQLite + ` THEN NULL ELSE valid_to END,
+			confidence = CASE
+				WHEN confidence IS NULL THEN NULL
+				WHEN ?2 IS NOT NULL THEN ?2
+				WHEN ` + verdictClosedSQLite + ` THEN COALESCE(` + savedConfidenceSQLite + `, confidence)
+				ELSE confidence END,
+			metadata = CASE WHEN ` + verdictClosedSQLite + `
+				THEN json_remove(metadata, '$.invalidated_reason', '$.invalidated_prev_confidence',
+					'$.contradicted_by', '$.contradicted_prev_confidence')
+				ELSE metadata END,
+			updated_at = CASE
+				WHEN ` + verdictClosedSQLite + ` THEN ?1
+				WHEN ?2 IS NOT NULL AND confidence IS NOT NULL THEN ?1
+				ELSE updated_at END
+		 WHERE id = ?4 AND namespace = ?5`
+		args = []any{ms(v.At), conf, v.Hash, id, namespace}
+	default:
+		return fmt.Errorf("sqlitevec: apply verdict: unknown state %q", v.State)
+	}
+	res, err := s.execVecMeta(ctx, q, args...)
+	if err != nil {
+		return fmt.Errorf("sqlitevec: apply verdict: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return store.ErrNotFound
+	}
+	return nil
+}
+
 func collectRowIDs(tx *sql.Tx, ctx context.Context, namespace string) ([]int64, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT rowid FROM memories WHERE namespace=?`, namespace)
 	if err != nil {

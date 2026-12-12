@@ -54,6 +54,7 @@ func Run(t *testing.T, st store.Store, dims int) {
 	t.Run("SetAssessedImportance", func(t *testing.T) { testSetAssessedImportance(t, st, dims) })
 	t.Run("MarkContradicted", func(t *testing.T) { testMarkContradicted(t, st, dims) })
 	t.Run("Meta", func(t *testing.T) { testMeta(t, st) })
+	t.Run("ApplyVerdict", func(t *testing.T) { testApplyVerdict(t, st, dims) })
 	t.Run("GetByFingerprint", func(t *testing.T) { testGetByFingerprint(t, st, dims) })
 	t.Run("LevelFilter", func(t *testing.T) { testLevelFilter(t, st, dims) })
 	t.Run("VectorlessRow", func(t *testing.T) { testVectorlessRow(t, st, dims) })
@@ -1957,6 +1958,166 @@ func testMarkContradicted(t *testing.T, st store.Store, dims int) {
 
 	if err := st.MarkContradicted(ctx, ns, id(ns, "missing"), id(ns, "new"), 0.1, now); !errors.Is(err, store.ErrNotFound) {
 		t.Errorf("mark contradicted on missing: want ErrNotFound, got %v", err)
+	}
+}
+
+// testApplyVerdict pins both verdict statements: invalid closes validity the
+// way a contradiction does and snapshots the earliest saved confidence;
+// confirmed stamps the validation columns and reopens only a verdict-closed
+// row, restoring the saved confidence and clearing the audit keys.
+func testApplyVerdict(t *testing.T, st store.Store, dims int) { //nolint:gocyclo // one walk over shared fixtures
+	ctx := context.Background()
+	ns := freshNS(t, st)
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	f := func(v float64) *float64 { return &v }
+	put := func(key string, conf *float64, tier memory.Tier) string {
+		m := mem(ns, key, "fact "+key, vec(dims, 1))
+		m.Tier, m.Confidence = tier, conf
+		mustUpsert(t, st, m)
+		return id(ns, key)
+	}
+	get := func(mid string) *memory.Memory {
+		m, err := st.Get(ctx, ns, mid)
+		if err != nil {
+			t.Fatalf("get %s: %v", mid, err)
+		}
+		return m
+	}
+	apply := func(mid string, v store.Verdict) {
+		if err := st.ApplyVerdict(ctx, ns, mid, v); err != nil {
+			t.Fatalf("apply %s: %v", mid, err)
+		}
+	}
+	invalid := func(at time.Time, c *float64) store.Verdict {
+		return store.Verdict{State: memory.ValidationInvalid, Reason: "refuted", At: at, Confidence: c}
+	}
+	confirm := func(at time.Time, c *float64) store.Verdict {
+		return store.Verdict{State: memory.ValidationConfirmed, At: at, Hash: "h1", Confidence: c}
+	}
+
+	// A: invalid on a durable row, then confirm reopens and restores.
+	a := put("a", f(0.7), memory.TierSemantic)
+	apply(a, invalid(now, f(0.13)))
+	g := get(a)
+	if g.Validation != memory.ValidationInvalid || g.ValidTo == nil || !g.ValidTo.Equal(now) {
+		t.Fatalf("A invalid: state=%q valid_to=%v", g.Validation, g.ValidTo)
+	}
+	if g.Confidence == nil || *g.Confidence != 0.13 || !g.UpdatedAt.Equal(now) {
+		t.Errorf("A invalid: confidence=%v updated_at=%v", g.Confidence, g.UpdatedAt)
+	}
+	if g.Metadata["invalidated_reason"] != "refuted" || g.Metadata["invalidated_prev_confidence"] != 0.7 {
+		t.Errorf("A invalid metadata = %v", g.Metadata)
+	}
+	live, err := st.VectorSearch(ctx, ns, vec(dims, 1), store.Filter{Now: now.Add(time.Second)}, 10)
+	if err != nil {
+		t.Fatalf("live search: %v", err)
+	}
+	if slices.Contains(idsOf(live), a) {
+		t.Errorf("A: invalid row returned by live search")
+	}
+	asof, err := st.VectorSearch(ctx, ns, vec(dims, 1), store.Filter{AsOf: now.Add(-time.Hour)}, 10)
+	if err != nil {
+		t.Fatalf("asof search: %v", err)
+	}
+	if !slices.Contains(idsOf(asof), a) {
+		t.Errorf("A: invalid row not reachable with AsOf before the verdict")
+	}
+	t2 := now.Add(time.Hour)
+	apply(a, confirm(t2, nil))
+	g = get(a)
+	if g.Validation != memory.ValidationConfirmed || g.ValidTo != nil || g.ValidatedHash != "h1" ||
+		g.ValidatedAt == nil || !g.ValidatedAt.Equal(t2) || !g.UpdatedAt.Equal(t2) {
+		t.Fatalf("A confirm: %+v", g)
+	}
+	if g.Confidence == nil || *g.Confidence != 0.7 {
+		t.Errorf("A confirm: confidence=%v, want restored 0.7", g.Confidence)
+	}
+	for _, k := range []string{"invalidated_reason", "invalidated_prev_confidence", "contradicted_by", "contradicted_prev_confidence"} {
+		if _, ok := g.Metadata[k]; ok {
+			t.Errorf("A confirm: metadata key %q not removed", k)
+		}
+	}
+
+	// B: confirm on a live row. No confidence => updated_at untouched.
+	b := put("b", f(0.4), memory.TierSemantic)
+	before := get(b).UpdatedAt
+	apply(b, confirm(t2, nil))
+	if g = get(b); !g.UpdatedAt.Equal(before) || *g.Confidence != 0.4 || g.Validation != memory.ValidationConfirmed {
+		t.Errorf("B confirm without confidence: %+v", g)
+	}
+	apply(b, confirm(t2, f(0.46)))
+	if g = get(b); *g.Confidence != 0.46 || !g.UpdatedAt.Equal(t2) {
+		t.Errorf("B confirm with confidence: confidence=%v updated_at=%v", *g.Confidence, g.UpdatedAt)
+	}
+
+	// C: nil confidence stays nil through both verdicts; updated_at moves only on reopen.
+	c := put("c", nil, memory.TierEpisodic)
+	before = get(c).UpdatedAt
+	apply(c, invalid(now, f(0.1)))
+	if g = get(c); g.Confidence != nil || g.ValidTo == nil || !g.UpdatedAt.Equal(before) || g.Metadata["invalidated_prev_confidence"] != nil {
+		t.Errorf("C invalid: %+v", g)
+	}
+	apply(c, confirm(t2, f(0.9)))
+	if g = get(c); g.Confidence != nil || g.ValidTo != nil || !g.UpdatedAt.Equal(t2) {
+		t.Errorf("C confirm: %+v", g)
+	}
+
+	// D: contradicted first, then invalid keeps the earliest snapshot; confirm restores it.
+	d := put("d", f(0.7), memory.TierSemantic)
+	if err := st.MarkContradicted(ctx, ns, d, "other", 0.2, now); err != nil {
+		t.Fatal(err)
+	}
+	apply(d, invalid(now.Add(time.Minute), nil))
+	if g = get(d); g.Metadata["invalidated_prev_confidence"] != 0.7 || !g.ValidTo.Equal(now) {
+		t.Errorf("D invalid after contradiction: %+v", g)
+	}
+	apply(d, confirm(t2, nil))
+	if g = get(d); *g.Confidence != 0.7 || g.ValidTo != nil {
+		t.Errorf("D confirm: %+v", g)
+	}
+
+	// E: a writer-set past valid_to is not reopened by a confirmation.
+	e := mem(ns, "e", "historic fact", vec(dims, 1))
+	past := now.Add(-time.Hour)
+	e.ValidTo = &past
+	mustUpsert(t, st, e)
+	apply(e.ID, confirm(t2, nil))
+	if g = get(e.ID); g.ValidTo == nil || !g.ValidTo.Equal(past) || g.Validation != memory.ValidationConfirmed {
+		t.Errorf("E: %+v", g)
+	}
+
+	// F: a future valid_to is pulled in to the verdict time.
+	fm := mem(ns, "f", "expiring fact", vec(dims, 1))
+	future := now.Add(48 * time.Hour)
+	fm.ValidTo = &future
+	mustUpsert(t, st, fm)
+	apply(fm.ID, invalid(now, nil))
+	if g = get(fm.ID); !g.ValidTo.Equal(now) {
+		t.Errorf("F: valid_to=%v, want %v", g.ValidTo, now)
+	}
+
+	// G: a second invalid verdict keeps the first close time and the first saved confidence.
+	gid := put("g", f(0.7), memory.TierSemantic)
+	apply(gid, invalid(now, f(0.13)))
+	apply(gid, store.Verdict{State: memory.ValidationInvalid, Reason: "outdated", At: t2, Confidence: f(0.05)})
+	if g = get(gid); !g.ValidTo.Equal(now) || g.Metadata["invalidated_prev_confidence"] != 0.7 ||
+		g.Metadata["invalidated_reason"] != "outdated" || *g.Confidence != 0.05 {
+		t.Errorf("G repeated invalid: %+v", g)
+	}
+
+	// An unknown state is rejected and writes nothing.
+	if err := st.ApplyVerdict(ctx, ns, b, store.Verdict{State: "maybe", At: t2}); err == nil {
+		t.Errorf("unknown state accepted")
+	}
+	if g = get(b); g.Validation != memory.ValidationConfirmed {
+		t.Errorf("unknown state changed the row: %+v", g)
+	}
+
+	if err := st.ApplyVerdict(ctx, ns, id(ns, "missing"), confirm(now, nil)); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("missing id: %v", err)
+	}
+	if err := st.ApplyVerdict(ctx, ns+"-other", a, confirm(now, nil)); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("wrong namespace: %v", err)
 	}
 }
 
