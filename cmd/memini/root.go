@@ -248,6 +248,8 @@ func mcpServerOptions(cfg *config.Config) []mcpapi.ServerOption {
 	return []mcpapi.ServerOption{
 		mcpapi.WithToolTimeout(cfg.RequestTimeout),
 		mcpapi.WithDefaultMaxTokens(cfg.MCPMaxTokens),
+		mcpapi.WithListMaxLimit(cfg.MCPListMaxLimit),
+		mcpapi.WithHistoryMax(cfg.MCPHistoryMax),
 	}
 }
 

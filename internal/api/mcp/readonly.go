@@ -42,6 +42,20 @@ type serverOpts struct {
 	readOnly    bool
 	toolTimeout time.Duration
 	maxTokens   int
+	listMax     int
+	historyMax  int
+}
+
+// WithListMaxLimit caps memory_list's limit argument (and its default) at n.
+// 0 (the default) leaves the limit uncapped.
+func WithListMaxLimit(n int) ServerOption {
+	return func(o *serverOpts) { o.listMax = n }
+}
+
+// WithHistoryMax caps memory_history at the n newest versions of a lineage.
+// 0 (the default) returns the whole lineage.
+func WithHistoryMax(n int) ServerOption {
+	return func(o *serverOpts) { o.historyMax = n }
 }
 
 // WithDefaultMaxTokens sets the token budget memory_recall, memory_briefing and

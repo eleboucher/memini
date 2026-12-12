@@ -235,7 +235,10 @@ func NewServer(svc *service.Service, defaultNS, home, author, authorKind string,
 		s.AddReceivingMiddleware(toolTimeoutMiddleware(cfg.toolTimeout))
 	}
 
-	h := &tools{svc: svc, defaultNS: defaultNS, defaultHome: home, defaultAuthor: author, maxTokens: cfg.maxTokens}
+	h := &tools{
+		svc: svc, defaultNS: defaultNS, defaultHome: home, defaultAuthor: author,
+		maxTokens: cfg.maxTokens, listMax: cfg.listMax, historyMax: cfg.historyMax,
+	}
 
 	mcpsdk.AddTool(s, &mcpsdk.Tool{
 		Name:  "memory_remember",
@@ -589,6 +592,10 @@ type tools struct {
 	// maxTokens is the token budget applied to a recall, briefing or list call
 	// that names none; 0 is no budget. See WithDefaultMaxTokens.
 	maxTokens int
+	// listMax caps memory_list's limit and historyMax the versions
+	// memory_history returns; 0 is no cap. See WithListMaxLimit, WithHistoryMax.
+	listMax    int
+	historyMax int
 }
 
 // budget resolves a call's max_tokens argument: a positive value wins, anything
@@ -1268,7 +1275,14 @@ func (t *tools) history(ctx context.Context, _ *mcpsdk.CallToolRequest, in idArg
 	if err != nil {
 		return nil, listResult{}, notFoundErr(in.ID, ns, err)
 	}
-	out := listResult{Memories: make([]memoryItem, len(mems))}
+	var out listResult
+	if n := len(mems); t.historyMax > 0 && n > t.historyMax {
+		// Oldest-first, so the tail is the current fact and what led to it.
+		mems = mems[n-t.historyMax:]
+		out.Omitted = n - t.historyMax
+		out.Note = fmt.Sprintf("showing the newest %d of %d versions (server cap)", t.historyMax, n)
+	}
+	out.Memories = make([]memoryItem, len(mems))
 	for i, m := range mems {
 		out.Memories[i] = toMemoryItem(m)
 	}
@@ -1336,8 +1350,13 @@ type listArgs struct {
 type listResult struct {
 	Memories []memoryItem `json:"memories"`
 	// Omitted counts the memories dropped off the end of the result by a token
-	// budget; absent when nothing was dropped.
+	// budget, or the older versions memory_history left out under the server's
+	// cap; absent when nothing was dropped.
 	Omitted int `json:"omitted,omitempty"`
+	// Note says so in plain language when the server capped the result: a
+	// memory_list limit above the operator's maximum, or a lineage longer than
+	// memory_history is configured to return.
+	Note string `json:"note,omitempty"`
 }
 
 // fitListBudget keeps the leading items that fit maxTokens, using the recall
@@ -1383,6 +1402,11 @@ func (t *tools) list(ctx context.Context, _ *mcpsdk.CallToolRequest, in listArgs
 	if limit <= 0 {
 		limit = defaultListLimit
 	}
+	var note string
+	if t.listMax > 0 && limit > t.listMax {
+		limit = t.listMax
+		note = fmt.Sprintf("limit capped at %d by this server; page with offset for more", t.listMax)
+	}
 	mems, err := t.svc.List(ctx, service.ListInput{
 		Namespace: ns,
 		Tiers:     tiers,
@@ -1401,7 +1425,7 @@ func (t *tools) list(ctx context.Context, _ *mcpsdk.CallToolRequest, in listArgs
 			mems = mems[in.Offset:]
 		}
 	}
-	out := listResult{Memories: make([]memoryItem, len(mems))}
+	out := listResult{Memories: make([]memoryItem, len(mems)), Note: note}
 	for i, m := range mems {
 		out.Memories[i] = toMemoryItem(m)
 		if in.ResponseFormat == formatConcise {

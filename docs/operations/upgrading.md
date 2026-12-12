@@ -429,6 +429,15 @@ The REST API has honoured `max_tokens` for a while; the MCP tools never set it, 
 
 Nothing changes for a client that sends neither argument to a server with the setting unset. The tools' input and output schemas gain the optional fields.
 
+### Upper bounds for `memory_list` and `memory_history`
+
+Today `memory_list` returns 20 memories by default but accepts any `limit`, and `memory_history` returns a whole lineage however long it is; both ship full content. Two settings bound them over `/mcp`:
+
+- [`MEMINI_MCP_LIST_MAX_LIMIT`](../reference/configuration.md#memini_mcp_list_max_limit) caps `limit` (and the default of 20, when the cap is lower). `offset` still pages through everything.
+- [`MEMINI_MCP_HISTORY_MAX`](../reference/configuration.md#memini_mcp_history_max) keeps the newest versions of a lineage and reports the rest in `omitted`.
+
+A capped result carries a `note` saying so. Both default to `0`, which is no cap. The stdio transport does not read them.
+
 ## The admin UI now requires signing in
 
 Before this release, when `MEMINI_API_KEY` was set the server **injected** that key into the UI shell (a `<meta name="memini-token">` tag) so the same-origin browser authenticated with no interaction. That injection is **removed**. The served shell is now credential-free (it never contains `MEMINI_API_KEY`), and the UI is a real login: you paste an API key once per browser, it is verified against `GET /v1/self`, and it persists in that browser's `localStorage`.

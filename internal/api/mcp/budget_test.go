@@ -288,3 +288,47 @@ func TestMCPConciseBriefingAndList(t *testing.T) {
 			len(ls.Memories[0].Content), ls.Memories[0].ContentTruncated)
 	}
 }
+
+// TestMCPListAndHistoryCaps pins the two operator caps: memory_list's limit is
+// clamped (the offset still pages through everything) and memory_history
+// returns the newest versions, both saying so.
+func TestMCPListAndHistoryCaps(t *testing.T) {
+	svc := service.New(openStore(t), embedtest.New(dims))
+	cs := connectAs(t, svc, "", "none", meminimcp.WithListMaxLimit(8), meminimcp.WithHistoryMax(5))
+	seedFacts(t, cs, 30)
+
+	var ls listOut
+	structured(t, callTool(t, cs, "memory_list", map[string]any{"limit": 500}), &ls)
+	if len(ls.Memories) != 8 || !strings.Contains(ls.Note, "capped at 8") {
+		t.Errorf("limit=500 under a cap of 8: %d memories, note %q", len(ls.Memories), ls.Note)
+	}
+	structured(t, callTool(t, cs, "memory_list", map[string]any{}), &ls)
+	if len(ls.Memories) != 8 || ls.Note == "" {
+		t.Errorf("default limit under a cap of 8: %d memories, note %q", len(ls.Memories), ls.Note)
+	}
+	res := callTool(t, cs, "memory_list", map[string]any{"limit": 5})
+	structured(t, res, &ls)
+	if len(ls.Memories) != 5 || hasKey(t, res, "note") {
+		t.Errorf("limit=5 under a cap of 8: %d memories, note present=%v; want 5 and no note",
+			len(ls.Memories), hasKey(t, res, "note"))
+	}
+	seen := map[string]bool{}
+	for offset := 0; offset < 30; offset += 8 {
+		structured(t, callTool(t, cs, "memory_list", map[string]any{"limit": 500, "offset": offset, "tiers": []string{"semantic"}}), &ls)
+		for _, m := range ls.Memories {
+			seen[m.ID] = true
+		}
+	}
+	if len(seen) != 30 {
+		t.Errorf("paging under the cap reached %d memories, want all 30", len(seen))
+	}
+
+	id := seedHistory(t, svc, cs, 12)
+	structured(t, callTool(t, cs, "memory_history", map[string]any{"id": id}), &ls)
+	if len(ls.Memories) != 5 || ls.Omitted != 7 || !strings.Contains(ls.Note, "newest 5 of 12") {
+		t.Errorf("history under a cap of 5: %d versions, %d omitted, note %q", len(ls.Memories), ls.Omitted, ls.Note)
+	}
+	if got := ls.Memories[len(ls.Memories)-1].ID; got != id {
+		t.Errorf("capped history ends at %s, want the live version %s", got, id)
+	}
+}

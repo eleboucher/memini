@@ -891,6 +891,20 @@ type Config struct {
 	// HTTP; the stdio transport (`memini mcp`) ignores it. REST is unaffected.
 	MCPMaxTokens int `env:"MEMINI_MCP_MAX_TOKENS" envDefault:"0"`
 
+	// MCPListMaxLimit caps the limit argument of the MCP tool memory_list, and
+	// its default of 20 when the cap is lower. A capped call says so in the
+	// result's note, and offset still pages through everything. 0 (the
+	// default) leaves it uncapped, as it has always been: a caller may ask for
+	// any number of full memories in one result. Read by /mcp over HTTP; the
+	// stdio transport ignores it. REST is unaffected.
+	MCPListMaxLimit int `env:"MEMINI_MCP_LIST_MAX_LIMIT" envDefault:"0"`
+	// MCPHistoryMax caps how many versions the MCP tool memory_history
+	// returns. A longer lineage is cut to its newest versions, with the number
+	// left out in the result's omitted field and a note saying so. 0 (the
+	// default) returns the whole lineage, as it always has. Read by /mcp over
+	// HTTP; the stdio transport ignores it. REST is unaffected.
+	MCPHistoryMax int `env:"MEMINI_MCP_HISTORY_MAX" envDefault:"0"`
+
 	// ClientDefaultsRaw (MEMINI_CLIENT_DEFAULTS; optional; config-handshake
 	// redesign), when set, is a
 	// JSON-encoded ClientSettings object (e.g. `{"capture_turns":false}`) that
@@ -1394,6 +1408,8 @@ func (c *Config) validateHTTP() error {
 		value int
 	}{
 		{"MEMINI_MCP_MAX_TOKENS", c.MCPMaxTokens},
+		{"MEMINI_MCP_LIST_MAX_LIMIT", c.MCPListMaxLimit},
+		{"MEMINI_MCP_HISTORY_MAX", c.MCPHistoryMax},
 	} {
 		if v.value < 0 {
 			return fmt.Errorf("%s must be >= 0, got %d", v.name, v.value)

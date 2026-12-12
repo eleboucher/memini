@@ -262,7 +262,7 @@ var groups = []group{
 		Key:   "mcp",
 		Title: "MCP tool output",
 		Intro: "How much the MCP tools return. All of these are off by default and none of them changes the REST API.",
-		Vars:  []string{"MEMINI_MCP_MAX_TOKENS"},
+		Vars:  []string{"MEMINI_MCP_MAX_TOKENS", "MEMINI_MCP_LIST_MAX_LIMIT", "MEMINI_MCP_HISTORY_MAX"},
 	},
 	{
 		Key:   "namespace",
