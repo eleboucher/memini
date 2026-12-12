@@ -15,6 +15,7 @@ oxfmt = "0.77.0"
 yq = "4.54.3"
 jq = "1.8.2"
 node = "24.23.0"
+pnpm = "11.29.1"
 
 [settings]
 # Required for the postinstall hook below (auto-installs git hooks via lefthook).
@@ -57,9 +58,25 @@ node --test plugin/scripts/_codex_test.mjs
 node --test plugin/scripts/_cursor_test.mjs
 '''
 
+[tasks.plugin-validate]
+description = "Validate the Claude Code plugin manifest, hooks and skills (CI gate)"
+# Runs a pinned Claude Code through npx so the gate does not depend on, or
+# shadow, whatever `claude` the contributor has installed. Needs no login.
+# renovate: datasource=npm depName=@anthropic-ai/claude-code
+env.CLAUDE_CODE_VERSION = "2.1.346"
+run = 'npx --yes "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" plugin validate --strict plugin'
+
 [tasks.test-integration]
 description = "Run integration tests (testcontainers; requires Docker)"
 run = "go test -tags=integration ./... -count=1"
+
+[tasks.test-postgres]
+description = "Run the Postgres store conformance suite (needs MEMINI_TEST_POSTGRES_DSN; CI gate)"
+run = "CGO_ENABLED=1 go test -race -count=1 -timeout 300s -tags integration ./internal/store/postgres/"
+
+[tasks.test-e2e]
+description = "Run the end-to-end server tests (Postgres too when MEMINI_TEST_POSTGRES_DSN is set; CI gate)"
+run = "CGO_ENABLED=1 go test -race -count=1 -timeout 300s -tags integration ./cmd/memini/"
 
 [tasks.test-opencode]
 description = "Run the opencode plugin tests (integrations/opencode/plugin)"
@@ -165,6 +182,10 @@ run = "go run ./cmd/memini"
 [tasks.bench]
 description = "Run the retrieval benchmark (offline sample by default)"
 run = "go run ./cmd/bench"
+
+[tasks.bench-compile]
+description = "Compile the bench eval harnesses without running them (CI gate)"
+run = "CGO_ENABLED=1 go test -race -count=1 -timeout 120s -run=^$ -tags bench ./bench/"
 
 [tasks.bench-tables]
 description = "Regenerate the bench/README.md tables from bench/results/*.json"
