@@ -288,13 +288,14 @@ func dedupNamespace(ctx context.Context, st store.Store, emb embed.Embedder, ns 
 }
 
 // mergeCluster merges a cluster's content into the representative via LLM when
-// a merger is configured. Best-effort: LLM or embed errors fall through to the
+// a merger is configured. A dry run skips it: the merge result is never
+// reported, so calling the LLM would only spend tokens. Best-effort: LLM or embed errors fall through to the
 // existing behavior (representative keeps its original content).
 func mergeCluster(
 	ctx context.Context, log *slog.Logger, st store.Store, emb embed.Embedder,
 	ns string, keep *memory.Memory, comp []*memory.Memory, opts DedupOptions,
 ) {
-	if opts.Merger == nil || len(comp) < 2 {
+	if opts.Merger == nil || len(comp) < 2 || opts.DryRun {
 		return
 	}
 	maxCluster := opts.MaxMergeClusterSize
@@ -325,10 +326,8 @@ func mergeCluster(
 	keep.Content = merged
 	keep.Embedding = vec
 	keep.UpdatedAt = opts.Now
-	if !opts.DryRun {
-		if err := st.Upsert(ctx, keep); err != nil {
-			log.WarnContext(ctx, "dedup: update representative with merged content failed", "err", err)
-		}
+	if err := st.Upsert(ctx, keep); err != nil {
+		log.WarnContext(ctx, "dedup: update representative with merged content failed", "err", err)
 	}
 }
 

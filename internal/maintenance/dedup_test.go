@@ -703,8 +703,8 @@ func TestDedupLLMMergeDryRunDoesNotUpsert(t *testing.T) {
 	if err != nil {
 		t.Fatalf("dedup: %v", err)
 	}
-	if merger.called != 1 {
-		t.Fatalf("merger called %d times, want 1", merger.called)
+	if merger.called != 0 {
+		t.Fatalf("dry run called the merger %d times, want 0", merger.called)
 	}
 
 	// Dry-run: neither tombstoned nor merged content persisted.
