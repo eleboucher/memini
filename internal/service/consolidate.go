@@ -590,21 +590,16 @@ func (s *Service) asyncUpdate(ctx context.Context, m *memory.Memory, dec llm.Dec
 		s.metrics.ConsolidateResult("error")
 		return
 	}
-	target, err := s.store.Get(ctx, m.Namespace, dec.Target)
-	if errors.Is(err, store.ErrNotFound) {
-		s.metrics.ConsolidateResult("noop")
+	// m was read before the LLM call. If a verdict closed it meanwhile, its
+	// refuted text must not be merged into the live target.
+	if _, ok := s.liveForConsolidate(ctx, m.Namespace, m.ID, "source"); !ok {
 		return
 	}
-	if err != nil {
-		slog.WarnContext(ctx, "consolidate: get target", "err", err)
-		s.metrics.ConsolidateResult("error")
-		return
-	}
-	if invalidOrClosed(target, s.now()) {
-		// Closed while the LLM decided: rewriting it would put new text on a
-		// row a verdict took out of recall, and tombstoning m onto it would
-		// hide m too. Leave both as they are.
-		s.metrics.ConsolidateResult("noop")
+	// A target closed while the LLM decided is left alone too: rewriting it
+	// would put new text on a row a verdict took out of recall, and
+	// tombstoning m onto it would hide m as well.
+	target, ok := s.liveForConsolidate(ctx, m.Namespace, dec.Target, "target")
+	if !ok {
 		return
 	}
 	if ranksBelow(m, target) {
@@ -652,6 +647,15 @@ func (s *Service) asyncSupersede(ctx context.Context, m *memory.Memory, dec llm.
 		s.metrics.ConsolidateResult("noop")
 		return
 	}
+	// Both rows were judged before the LLM call: a source closed meanwhile is
+	// a refuted claim that must not retire a live fact, and a closed target
+	// has nothing left to supersede.
+	if _, ok := s.liveForConsolidate(ctx, m.Namespace, m.ID, "source"); !ok {
+		return
+	}
+	if _, ok := s.liveForConsolidate(ctx, m.Namespace, dec.Target, "target"); !ok {
+		return
+	}
 	if err := s.store.SetSuperseded(ctx, m.Namespace, dec.Target, m.ID); err != nil && !errors.Is(err, store.ErrNotFound) {
 		slog.WarnContext(ctx, "consolidate: supersede target", "err", err)
 		s.metrics.ConsolidateResult("error")
@@ -659,4 +663,26 @@ func (s *Service) asyncSupersede(ctx context.Context, m *memory.Memory, dec llm.
 	}
 	s.keepAssessedImportance(ctx, m, dec)
 	s.metrics.ConsolidateResult("supersede")
+}
+
+// liveForConsolidate re-reads a row an async job is about to act on and
+// returns it with true while it is still live. A row that is gone, superseded,
+// invalid or past its valid_to records a noop (a read error records an error)
+// and returns false, so the caller leaves every row as it is.
+func (s *Service) liveForConsolidate(ctx context.Context, ns, id, role string) (*memory.Memory, bool) {
+	cur, err := s.store.Get(ctx, ns, id)
+	if errors.Is(err, store.ErrNotFound) {
+		s.metrics.ConsolidateResult("noop")
+		return nil, false
+	}
+	if err != nil {
+		slog.WarnContext(ctx, "consolidate: re-read "+role, "id", id, "err", err)
+		s.metrics.ConsolidateResult("error")
+		return nil, false
+	}
+	if cur.SupersededBy != nil || invalidOrClosed(cur, s.now()) {
+		s.metrics.ConsolidateResult("noop")
+		return nil, false
+	}
+	return cur, true
 }

@@ -207,3 +207,42 @@ func TestSyncConsolidateSkipsTargetClosedMidCall(t *testing.T) {
 		t.Fatalf("invalidated target rewritten: %q", a.Content)
 	}
 }
+
+func TestAsyncConsolidateSkipsRowClosedMidJob(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		action  llm.Action
+		refuted string
+	}{
+		{"update, source refuted", llm.ActionUpdate, "b"},
+		{"supersede, source refuted", llm.ActionSupersede, "b"},
+		{"supersede, target refuted", llm.ActionSupersede, "a"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fc := &hookConsolidator{}
+			svc, st := newAsyncSvc(t, fc, 0, nil)
+			e := embedtest.New(testDims)
+			put(t, st, e, "a", "the sky is blue")
+			put(t, st, e, "b", "the sky is azure")
+			fc.dec = llm.Decision{Action: tc.action, Target: "a", Content: "the sky is azure"}
+			fc.before = func() { refute(t, st, tc.refuted) } // the verdict lands while the LLM decides
+
+			svc.consolidateOne(context.Background(), consolidateJob{namespace: "ns", id: "b"})
+
+			if fc.called != 1 {
+				t.Fatalf("consolidator called %d times, want 1", fc.called)
+			}
+			a, b := mustGet(t, st, "a"), mustGet(t, st, "b")
+			if a.Content != "the sky is blue" {
+				t.Fatalf("target rewritten: %q", a.Content)
+			}
+			if a.SupersededBy != nil || b.SupersededBy != nil {
+				t.Fatalf("a row was tombstoned: a.superseded_by=%v b.superseded_by=%v", a.SupersededBy, b.SupersededBy)
+			}
+			closed := mustGet(t, st, tc.refuted)
+			if closed.Validation != memory.ValidationInvalid || closed.ValidTo == nil {
+				t.Fatalf("%s reopened: validation %q, valid_to %v", tc.refuted, closed.Validation, closed.ValidTo)
+			}
+		})
+	}
+}
