@@ -397,6 +397,32 @@ go run ./cmd/qa -suite longmemeval -data bench/data/longmemeval_s.json \
 > quality with memory quality and cannot be attributed to either from these
 > numbers.
 
+## Arms with no published numbers yet
+
+These arms exist in the harness and write result JSON in the same format as the
+runs above, but have not been run against a real embedder. Every cell is
+**pending**; nothing below is evidence yet.
+
+### Postgres + VectorChord backend (`-backend postgres`)
+
+Every number in this file is sqlite-vec. `-backend postgres` runs the same
+suites on the Postgres store, in a scratch database created beside the one the
+DSN names and dropped at exit. Results go to `<dataset>-postgres.json`.
+
+```sh
+docker compose up -d db
+export MEMINI_TEST_POSTGRES_DSN="postgres://postgres:memini@localhost:5432/memini?sslmode=disable"
+go run ./cmd/bench -backend postgres -suite longmemeval -data ./longmemeval_s.json -k 5,10
+go run ./cmd/bench -backend postgres -suite locomo      -data ./locomo.json        -k 5,10
+# offline smoke on the sample (fake embedder):
+go test -tags bench ./bench/ -run TestPostgresSystem -v
+```
+
+| Backend           | LongMemEval · session | LoCoMo · turn-level | LoCoMo · session-level |
+| ----------------- | --------------------- | ------------------- | ---------------------- |
+| sqlite-vec        | see Full results      | see Full results    | see Full results       |
+| Postgres + VChord | pending               | pending             | pending                |
+
 ## Metrics
 
 - **Recall@K** — any-hit: fraction of questions with at least one gold memory in

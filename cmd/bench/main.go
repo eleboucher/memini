@@ -83,6 +83,10 @@ func run() error {
 	rewrite := flag.Bool("rewrite", false,
 		"enable LLM query expansion on the hybrid recall path (needs MEMINI_LLM_*); "+
 			"rewrites the query into 2-3 variants and fuses via RRF")
+	backend := flag.String("backend", backendSQLite,
+		"store backend: sqlite (default, every published number) | postgres (Postgres+VectorChord)")
+	postgresDSN := flag.String("postgres-dsn", os.Getenv("MEMINI_TEST_POSTGRES_DSN"),
+		"URL-form DSN for -backend=postgres; the run uses a scratch database created beside it and dropped at exit")
 	tables := flag.String("tables", "",
 		"regenerate the generated tables in this README from the result JSON under -out, then exit")
 	flag.Parse()
@@ -122,16 +126,14 @@ func run() error {
 	}
 
 	ctx := context.Background()
-	tmpDir, err := os.MkdirTemp("", "memini-bench-")
+	st, closeStore, err := openStore(ctx, *backend, *postgresDSN, dim)
 	if err != nil {
 		return err
 	}
-	defer func() { _ = os.RemoveAll(tmpDir) }()
-	st, err := sqlitevec.Open(ctx, filepath.Join(tmpDir, "bench.db"), dim)
-	if err != nil {
-		return err
+	defer closeStore()
+	if *backend != backendSQLite {
+		ds.Name += "-" + *backend // keep result files distinct from the sqlite runs
 	}
-	defer func() { _ = st.Close() }()
 
 	ks := parseKs(*k)
 
@@ -235,7 +237,7 @@ func run() error {
 		FusionAlpha: *fusionAlpha, PoolFactor: *poolFactor, PoolFloor: *poolFloor,
 		EmbedBaseURL: os.Getenv("MEMINI_EMBED_BASE_URL"), EmbedModel: embedModel(), EmbedDims: dim,
 		QueryPrefix: queryPrefix, DocPrefix: os.Getenv("MEMINI_EMBED_DOC_PREFIX"),
-		GitCommit: gitCommit(),
+		GitCommit: gitCommit(), Backend: *backend,
 	}
 	return writeReport(*outDir, ds.Name, cfg, results)
 }
@@ -277,6 +279,40 @@ type runConfig struct {
 	QueryPrefix  string  `json:"query_prefix,omitempty"`
 	DocPrefix    string  `json:"doc_prefix,omitempty"`
 	GitCommit    string  `json:"git_commit,omitempty"`
+	Backend      string  `json:"backend,omitempty"`
+}
+
+const (
+	backendSQLite   = "sqlite"
+	backendPostgres = "postgres"
+)
+
+// openStore opens the store under test: a throwaway sqlite-vec file, or a
+// scratch Postgres+VectorChord database.
+func openStore(ctx context.Context, backend, dsn string, dims int) (store.Store, func(), error) {
+	switch backend {
+	case backendSQLite:
+		tmpDir, err := os.MkdirTemp("", "memini-bench-")
+		if err != nil {
+			return nil, nil, err
+		}
+		st, err := sqlitevec.Open(ctx, filepath.Join(tmpDir, "bench.db"), dims)
+		if err != nil {
+			_ = os.RemoveAll(tmpDir)
+			return nil, nil, err
+		}
+		return st, func() {
+			_ = st.Close()
+			_ = os.RemoveAll(tmpDir)
+		}, nil
+	case backendPostgres:
+		if dsn == "" {
+			return nil, nil, fmt.Errorf("-backend=postgres needs -postgres-dsn (or MEMINI_TEST_POSTGRES_DSN)")
+		}
+		return bench.OpenPostgres(ctx, dsn, dims)
+	default:
+		return nil, nil, fmt.Errorf("unknown -backend %q (want sqlite|postgres)", backend)
+	}
 }
 
 // suiteLongMemEval names the LongMemEval suite and its result file.
