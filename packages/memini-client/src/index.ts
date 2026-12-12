@@ -170,3 +170,15 @@ export {
   type TokenFit,
   type InjectedReportBody,
 } from "./enforce/index.js";
+
+export {
+  CITE_MAX_PER_INVOCATION,
+  CITE_MAX_FILE_BYTES,
+  CITE_READ_BUDGET_MS,
+  CITE_MISSING_NOTICE,
+  citeMissingMarker,
+  newCitationBudget,
+  citationTextFound,
+  checkHitCitations,
+  type CitationBudget,
+} from "./citations.js";
