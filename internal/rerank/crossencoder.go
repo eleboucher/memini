@@ -12,28 +12,13 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/eleboucher/memini/internal/httputil"
 )
 
 const defaultTimeout = 60 * time.Second
 
-// idleConnTimeout retires pooled conns before the backend does: llama-server
-// drops idle sockets after ~5s, and Go will not replay a POST that hits one.
-const idleConnTimeout = 4 * time.Second
 const maxRerankBodyBytes = 8 << 20
-
-// defaultTransport lifts MaxIdleConns above the stdlib default of 2/host
-// so concurrent recalls reuse warm TCP. maxInFlight > 0 also aligns
-// MaxIdleConnsPerHost to the rerank.Limited cap.
-func defaultTransport(maxInFlight int) *http.Transport {
-	t := http.DefaultTransport.(*http.Transport).Clone()
-	t.MaxIdleConns = 100
-	t.MaxIdleConnsPerHost = 100
-	t.IdleConnTimeout = idleConnTimeout
-	if maxInFlight > 0 && maxInFlight < t.MaxIdleConnsPerHost {
-		t.MaxIdleConnsPerHost = maxInFlight
-	}
-	return t
-}
 
 // Config configures the cross-encoder reranker client.
 type Config struct {
@@ -84,7 +69,7 @@ func New(cfg Config) (*CrossEncoder, error) {
 	}
 	c := cfg.HTTPClient
 	if c == nil {
-		c = &http.Client{Timeout: defaultTimeout, Transport: defaultTransport(0)}
+		c = &http.Client{Timeout: defaultTimeout, Transport: httputil.NewBackendTransport()}
 	}
 	return &CrossEncoder{
 		url:           strings.TrimRight(cfg.BaseURL, "/") + "/rerank",

@@ -10,6 +10,8 @@ import (
 
 	"github.com/openai/openai-go/v3"
 	"github.com/openai/openai-go/v3/option"
+
+	"github.com/eleboucher/memini/internal/httputil"
 )
 
 // maxRetries bounds SDK retries on rate-limit (429) and 5xx responses.
@@ -26,21 +28,6 @@ const queryMaxRetries = 1
 // cannot park a recall/import goroutine indefinitely. Each SDK retry gets a
 // fresh attempt under this bound; callers also pass a request context.
 const defaultHTTPTimeout = 60 * time.Second
-
-// defaultTransport lifts the idle-conn cap above the stdlib default of 2/host
-// so concurrent recalls reuse warm TCP/TLS. maxInFlight, when > 0, also
-// aligns MaxIdleConnsPerHost to the embed.Limited cap (the pool size should
-// match the concurrency cap — otherwise we open 100 idle conns to a backend
-// that only sees 2 in flight).
-func defaultTransport(maxInFlight int) *http.Transport {
-	t := http.DefaultTransport.(*http.Transport).Clone()
-	t.MaxIdleConns = 100
-	t.MaxIdleConnsPerHost = 100
-	if maxInFlight > 0 && maxInFlight < t.MaxIdleConnsPerHost {
-		t.MaxIdleConnsPerHost = maxInFlight
-	}
-	return t
-}
 
 // OpenAIConfig configures the OpenAI-compatible embeddings client.
 type OpenAIConfig struct {
@@ -73,7 +60,7 @@ func NewOpenAI(cfg OpenAIConfig) (*OpenAIClient, error) {
 	}
 	httpClient := cfg.HTTPClient
 	if httpClient == nil {
-		httpClient = &http.Client{Timeout: defaultHTTPTimeout, Transport: defaultTransport(0)}
+		httpClient = &http.Client{Timeout: defaultHTTPTimeout, Transport: httputil.NewBackendTransport()}
 	}
 	opts := []option.RequestOption{
 		option.WithBaseURL(strings.TrimRight(cfg.BaseURL, "/")),

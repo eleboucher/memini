@@ -330,6 +330,12 @@ Default behaviour change. Repair, backfill, dedup, promotion, import and reembed
 
 Recall queries and writes are not capped by this; they behave as before unless you set `MEMINI_EMBED_MAX_CONCURRENCY`. What you may notice: a large backlog (a long outage, a first chunk backfill, `memini reembed`) drains one request at a time. On a hosted API that serves requests in parallel, raise `MEMINI_EMBED_BACKGROUND_CONCURRENCY`; `0` removes the cap and restores the old behaviour apart from the brief wait for recall queries. A background request already sent is not taken back, so on a slow single-request backend a recall can still wait for the one in flight: lower `MEMINI_EMBED_MAX_BATCH` if that request is longer than your recall budget.
 
+### Connections to the embedder, reranker and LLM are retired sooner and checked while idle
+
+Default behaviour change, no setting. The three outbound clients now share one connection policy: an idle connection is closed after 4 seconds (it was Go's 90 seconds for the embedder and the LLM; the reranker already used 4), connecting is bounded at 5 seconds for the TCP dial and 5 seconds for the TLS handshake (30 and 10 before), TCP keep-alive probes start after 15 seconds of silence, and HTTP/2 connections are pinged after 15 seconds of silence and dropped if the ping is not answered within 5.
+
+This targets requests that hang because they were written to a connection the far side or a NAT, proxy or load balancer had already dropped: llama-server and uvicorn-based servers close idle sockets after about 5 seconds. There is deliberately no timeout on how long an established connection may take to answer, so a slow or cold model is not cut off; `MEMINI_RECALL_EMBED_TIMEOUT`, `MEMINI_WRITE_EMBED_TIMEOUT`, `MEMINI_BACKGROUND_EMBED_TIMEOUT` and `MEMINI_LLM_TIMEOUT` still decide that. What you may notice: with traffic sparser than one request every 4 seconds, each request opens a new connection, which adds a TLS handshake against a hosted API.
+
 ## The admin UI now requires signing in
 
 Before this release, when `MEMINI_API_KEY` was set the server **injected** that key into the UI shell (a `<meta name="memini-token">` tag) so the same-origin browser authenticated with no interaction. That injection is **removed**. The served shell is now credential-free (it never contains `MEMINI_API_KEY`), and the UI is a real login: you paste an API key once per browser, it is verified against `GET /v1/self`, and it persists in that browser's `localStorage`.

@@ -18,6 +18,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/eleboucher/memini/internal/httputil"
 )
 
 // errEmptyResponse is returned when a chat backend yields no usable text (e.g.
@@ -217,7 +219,7 @@ func httpClientOr(c *http.Client, timeout time.Duration) *http.Client {
 	if timeout == 0 {
 		timeout = defaultHTTPTimeout
 	}
-	return &http.Client{Timeout: timeout}
+	return &http.Client{Timeout: timeout, Transport: httputil.NewBackendTransport()}
 }
 
 // defaultMaxTokens leaves headroom for JSON consolidation decisions, short QA
