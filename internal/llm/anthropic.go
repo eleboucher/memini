@@ -14,8 +14,13 @@ import (
 // AnthropicClient is a Client backed by an Anthropic Messages endpoint. It
 // works against the real Anthropic API and against Anthropic-compatible
 // providers (e.g. MiniMax) via a BaseURL override. The static system prompt is
-// marked for prompt caching, so repeated consolidation calls reuse it at the
-// cache-read rate.
+// marked for prompt caching, but the mark only takes effect when the prompt
+// reaches the model's minimum cacheable length — 512 to 4096 tokens depending
+// on the Claude model. The built-in prompts are a few hundred tokens each (the
+// consolidation prompt, the longest, is roughly 800), so they are cached on
+// models with the 512-token minimum and sent at the normal input rate on the
+// rest. A prompt under the minimum is processed uncached without error, so the
+// mark is harmless either way.
 type AnthropicClient struct {
 	client       anthropic.Client
 	extra        []option.RequestOption

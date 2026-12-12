@@ -4,9 +4,10 @@
 //
 // Two backends implement the same surface: an OpenAI-compatible chat client
 // (openai-go) and an Anthropic Messages client (anthropic-sdk-go). The
-// Anthropic backend caches the static system prompt, which makes high-write
-// consolidation cheaper against providers like MiniMax that support prompt
-// caching on the Anthropic-compatible API.
+// Anthropic backend marks the static system prompt for prompt caching, which
+// can make high-write consolidation cheaper against providers that support it
+// on the Anthropic-compatible API (e.g. MiniMax). Whether a given prompt is
+// actually cached depends on the model: see AnthropicClient.
 package llm
 
 import (
@@ -194,7 +195,8 @@ type API string
 const (
 	// APIOpenAI talks to an OpenAI-compatible /chat/completions endpoint.
 	APIOpenAI API = "openai"
-	// APIAnthropic talks to an Anthropic Messages endpoint (with prompt caching).
+	// APIAnthropic talks to an Anthropic Messages endpoint (system prompt
+	// marked for prompt caching).
 	APIAnthropic API = "anthropic"
 )
 
