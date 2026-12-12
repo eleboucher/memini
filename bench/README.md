@@ -458,6 +458,37 @@ go test -tags bench ./bench/ -run 'TestReadSetArm|TestSmallPoolDataset' -v
 | `readset-smallpool`                               | pending                 | pending              |
 | `smallpool` (hybrid / vector / keyword)           | pending                 | n/a                  |
 
+### Longitudinal lifecycle (`longitudinal_test.go`)
+
+Every table in this file scores one recall over a store frozen at one instant.
+`TestLongitudinalLifecycle` is the only harness where writes, recalls, and
+nightly maintenance interleave over simulated time: it replays ninety days of
+one project's sessions (40 decisions, half of them changed around day 30, half
+recalled every other day and half never) through the production no-LLM stack,
+twice. The **on** arm is the shipped lifecycle: recalls reinforce, tier TTLs
+expire, the promoter, the stale-durable demoter and the nightly dedup pass run,
+and write-time dedup, corroboration and contradiction invalidation are on. The
+**off** arm is an append-only store with none of that. At days 10, 20, 30, 45,
+60 and 90 every topic is probed without reinforcement for recall@3 / @10 of the
+value in force, precision@3, and how often a superseded value is still in the
+top 3, split by hot and cold topics.
+
+Whether the lifecycle helps or hurts over time is exactly what this measures,
+and it has **not been measured**: no real-embedder run exists. Without a
+reachable embedder the test runs on the deterministic fake embedder as a smoke
+test of the harness; that output is not evidence and is not recorded here.
+
+```sh
+MEMINI_SWEEP_EMBEDDERS="http://127.0.0.1:8001/v1|text-embedding-qwen3-embedding-0.6b|1024,http://127.0.0.1:8001/v1|text-embedding-all-minilm-l6-v2-embedding|384" \
+  go test -tags bench ./bench/ -run TestLongitudinalLifecycle -v -timeout 60m
+# writes bench/results/longitudinal-<embedder>.json
+```
+
+| Day 90, per embedder | recall@3 | recall@10 | precision@3 | stale@3 |
+| -------------------- | -------- | --------- | ----------- | ------- |
+| lifecycle on         | pending  | pending   | pending     | pending |
+| lifecycle off        | pending  | pending   | pending     | pending |
+
 ## Metrics
 
 - **Recall@K** — any-hit: fraction of questions with at least one gold memory in
@@ -468,6 +499,9 @@ go test -tags bench ./bench/ -run 'TestReadSetArm|TestSmallPoolDataset' -v
   questions.
 - **MRR** — mean reciprocal rank of the first gold hit.
 - **p50/p95** — recall latency; **ingest** — total ingest time.
+- **inj tok / tok-eff** — mean estimated tokens of the top-K contents (what
+  recall would inject), and that figure over the corpus's total tokens
+  (`tokens_injected_mean`, `token_efficiency` in the result JSON).
 
 Output is a Markdown table (stdout) plus JSON under `bench/results/`
 (`<dataset>.json`: the run's config snapshot and one result per system and K).
