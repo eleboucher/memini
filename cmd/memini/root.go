@@ -689,7 +689,7 @@ func buildEmbedder(
 		log.Info("embed concurrency cap", "max_in_flight", cfg.EmbedMaxConcurrency)
 	}
 	// The gate wraps the limiter so its timings include time spent queued.
-	gate := embed.NewGate(limited, embed.GateConfig{Metrics: calls})
+	gate := embed.NewGate(limited, embed.GateConfig{BackgroundMax: cfg.EmbedBackgroundConcurrency, Metrics: calls})
 	batched := embed.NewBatched(gate, cfg.EmbedMaxBatch, cfg.EmbedMaxBatchChars, cfg.EmbedMaxItemChars)
 	cached, err := embed.NewCached(batched, 4096)
 	if err != nil {

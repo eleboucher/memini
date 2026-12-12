@@ -391,7 +391,7 @@ func (s *Service) embedForRepair(ctx context.Context, content string) ([]float32
 	if budget <= 0 {
 		budget = repairEmbedTimeout
 	}
-	ectx, cancel := context.WithTimeout(ctx, budget)
+	ectx, cancel := context.WithTimeout(embed.WithBackground(ctx), budget)
 	defer cancel()
 	return embed.EmbedOne(ectx, s.embedder, content)
 }

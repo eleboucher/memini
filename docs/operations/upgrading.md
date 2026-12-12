@@ -324,6 +324,12 @@ You are affected only if a browser page served from a different origin writes to
 
 Additive; no existing series or label changed. `memini_embed_call_duration_seconds{class,result}` and `memini_embed_call_errors_total{class,kind}` split embedding calls that reach the backend by who is waiting (`recall`, `write`, `background`) and by failure kind (`timeout`, `connect`, `rate_limit`, `http_status`, `dims`, `canceled`, `other`). `memini_recall_breaker_state{dependency}` reports the recall circuit breakers (0 closed, 1 open, 2 half-open). `GET /healthz?verbose=1` gains `last_error_at` beside each dependency's `last_error`. Alert recipes are in [production.md](production.md#embedder-health-metrics-and-alerts).
 
+### Background embedding stands aside for recall
+
+Default behaviour change. Repair, backfill, dedup, promotion, import and reembed now share a concurrency cap of their own on the embeddings backend, `MEMINI_EMBED_BACKGROUND_CONCURRENCY` (default `1`), and each background request waits, for at most 2 seconds, while a recall query is in flight. Before, every job sent requests with no ordering, and on a backend that serves one request at a time a recall query queued behind one request per job until its 2 second budget ran out.
+
+Recall queries and writes are not capped by this; they behave as before unless you set `MEMINI_EMBED_MAX_CONCURRENCY`. What you may notice: a large backlog (a long outage, a first chunk backfill, `memini reembed`) drains one request at a time. On a hosted API that serves requests in parallel, raise `MEMINI_EMBED_BACKGROUND_CONCURRENCY`; `0` removes the cap and restores the old behaviour apart from the brief wait for recall queries. A background request already sent is not taken back, so on a slow single-request backend a recall can still wait for the one in flight: lower `MEMINI_EMBED_MAX_BATCH` if that request is longer than your recall budget.
+
 ## The admin UI now requires signing in
 
 Before this release, when `MEMINI_API_KEY` was set the server **injected** that key into the UI shell (a `<meta name="memini-token">` tag) so the same-origin browser authenticated with no interaction. That injection is **removed**. The served shell is now credential-free (it never contains `MEMINI_API_KEY`), and the UI is a real login: you paste an API key once per browser, it is verified against `GET /v1/self`, and it persists in that browser's `localStorage`.

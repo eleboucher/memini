@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/eleboucher/memini/internal/chunk"
+	"github.com/eleboucher/memini/internal/embed"
 	"github.com/eleboucher/memini/internal/memory"
 )
 
@@ -207,7 +208,7 @@ func (s *Service) embedChunks(ctx context.Context, texts []string) ([]memory.Chu
 	if len(keep) == 0 {
 		return nil, nil
 	}
-	vecs, err := s.embedder.Embed(ctx, keep)
+	vecs, err := s.embedder.Embed(embed.WithBackground(ctx), keep)
 	if err != nil {
 		return nil, err
 	}

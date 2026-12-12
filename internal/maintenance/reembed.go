@@ -65,7 +65,7 @@ func Reembed(
 			for i, m := range batch {
 				texts[i] = m.Content
 			}
-			vecs, err := emb.Embed(ctx, texts)
+			vecs, err := emb.Embed(embed.WithBackground(ctx), texts)
 			if err != nil {
 				return rep, fmt.Errorf("reembed: embed %q: %w", ns, err)
 			}

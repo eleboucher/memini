@@ -53,6 +53,7 @@ server deployment. Treat the rest as tuning you reach for when you have a reason
 | [`MEMINI_EMBED_MAX_BATCH_CHARS`](#memini_embed_max_batch_chars) | `24000` | [Embeddings](#embeddings) |
 | [`MEMINI_EMBED_MAX_ITEM_CHARS`](#memini_embed_max_item_chars) | `8000` | [Embeddings](#embeddings) |
 | [`MEMINI_EMBED_MAX_CONCURRENCY`](#memini_embed_max_concurrency) | `0` | [Embeddings](#embeddings) |
+| [`MEMINI_EMBED_BACKGROUND_CONCURRENCY`](#memini_embed_background_concurrency) | `1` | [Embeddings](#embeddings) |
 | [`MEMINI_CHUNK_EMBED`](#memini_chunk_embed) | `false` | [Embeddings](#embeddings) |
 | [`MEMINI_CHUNK_SIZE`](#memini_chunk_size) | `1200` | [Embeddings](#embeddings) |
 | [`MEMINI_CHUNK_OVERLAP`](#memini_chunk_overlap) | `200` | [Embeddings](#embeddings) |
@@ -303,6 +304,12 @@ This bounds what is findable, not what is stored: a memory longer than this is s
 int, default `0`. Set by `Config.EmbedMaxConcurrency`.
 
 `MEMINI_EMBED_MAX_CONCURRENCY` caps in-flight calls to the embeddings backend. 0 is unbounded. Set to 1-2 for self-hosted backends that can't service a recall burst in parallel.
+
+### `MEMINI_EMBED_BACKGROUND_CONCURRENCY`
+
+int, default `1`. Set by `Config.EmbedBackgroundConcurrency`.
+
+`MEMINI_EMBED_BACKGROUND_CONCURRENCY` caps in-flight embedding calls made by background work (repair, backfill, dedup, promotion, import, reembed), so a backlog cannot crowd recall queries off a backend that serves one request at a time. Recall queries and writes are not counted against it. Background calls also wait briefly while a recall query is in flight. Raise it for a hosted API that serves requests in parallel and has a large backlog to work through; 0 removes the cap.
 
 ### `MEMINI_CHUNK_EMBED`
 

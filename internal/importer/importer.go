@@ -325,7 +325,7 @@ func (lw *localWriter) write(ctx context.Context, recs []Record, opts Options) (
 	for i, r := range pending {
 		texts[i] = r.Content
 	}
-	vecs, err := lw.embedder.Embed(ctx, texts)
+	vecs, err := lw.embedder.Embed(embed.WithBackground(ctx), texts)
 	if err != nil {
 		return res, fmt.Errorf("import: embed: %w", err)
 	}

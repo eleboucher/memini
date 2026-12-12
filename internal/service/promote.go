@@ -7,6 +7,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/eleboucher/memini/internal/embed"
 	"github.com/eleboucher/memini/internal/extract"
 	"github.com/eleboucher/memini/internal/llm"
 	"github.com/eleboucher/memini/internal/memory"
@@ -271,7 +272,7 @@ func (s *Service) stampPromoted(ctx context.Context, batch []*memory.Memory, now
 	for i, m := range batch {
 		texts[i] = m.Content
 	}
-	vecs, err := s.embedder.Embed(ctx, texts)
+	vecs, err := s.embedder.Embed(embed.WithBackground(ctx), texts)
 	if err != nil {
 		slog.WarnContext(ctx, "promote: embed sources for stamping", "err", err)
 		return nil
@@ -363,7 +364,7 @@ func (s *Service) retierWorkingToEpisodic(ctx context.Context, ns string, mems [
 			}
 		}
 		// Re-embed: List omits embeddings, and Upsert's dim check needs one.
-		vecs, err := s.embedder.Embed(ctx, []string{m.Content})
+		vecs, err := s.embedder.Embed(embed.WithBackground(ctx), []string{m.Content})
 		if err != nil {
 			slog.WarnContext(ctx, "promote: retier embed", "namespace", ns, "id", m.ID, "err", err)
 			continue

@@ -226,6 +226,14 @@ type Config struct {
 	// is unbounded. Set to 1-2 for self-hosted backends that can't service a
 	// recall burst in parallel.
 	EmbedMaxConcurrency int `env:"MEMINI_EMBED_MAX_CONCURRENCY" envDefault:"0"`
+	// EmbedBackgroundConcurrency caps in-flight embedding calls made by
+	// background work (repair, backfill, dedup, promotion, import, reembed),
+	// so a backlog cannot crowd recall queries off a backend that serves one
+	// request at a time. Recall queries and writes are not counted against it.
+	// Background calls also wait briefly while a recall query is in flight.
+	// Raise it for a hosted API that serves requests in parallel and has a
+	// large backlog to work through; 0 removes the cap.
+	EmbedBackgroundConcurrency int `env:"MEMINI_EMBED_BACKGROUND_CONCURRENCY" envDefault:"1"`
 
 	// ChunkEmbed additionally embeds long memories in overlapping segments, so
 	// recall can match text past MEMINI_EMBED_MAX_ITEM_CHARS instead of only the
@@ -1209,6 +1217,9 @@ func (c *Config) validateRepair() error {
 	}
 	if c.BackgroundEmbedTimeout < 0 {
 		return fmt.Errorf("MEMINI_BACKGROUND_EMBED_TIMEOUT must be >= 0, got %v", c.BackgroundEmbedTimeout)
+	}
+	if c.EmbedBackgroundConcurrency < 0 {
+		return fmt.Errorf("MEMINI_EMBED_BACKGROUND_CONCURRENCY must be >= 0, got %d", c.EmbedBackgroundConcurrency)
 	}
 	return nil
 }

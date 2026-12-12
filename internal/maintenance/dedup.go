@@ -314,7 +314,7 @@ func anchorVectors(ctx context.Context, st store.Store, emb embed.Embedder, ns s
 	for j, i := range missing {
 		texts[j] = mems[i].Content
 	}
-	embedded, err := emb.Embed(ctx, texts)
+	embedded, err := emb.Embed(embed.WithBackground(ctx), texts)
 	if err != nil {
 		return nil, err
 	}
@@ -357,7 +357,7 @@ func mergeCluster(
 	if merged == "" || merged == keep.Content {
 		return
 	}
-	vec, err := embed.EmbedOne(ctx, emb, merged)
+	vec, err := embed.EmbedOne(embed.WithBackground(ctx), emb, merged)
 	if err != nil {
 		log.WarnContext(ctx, "dedup: re-embed merged content failed", "err", err)
 		return
