@@ -1029,6 +1029,33 @@ func TestSplitDedupLLMMergeLeavesHigherRankTargetAlone(t *testing.T) {
 	}
 }
 
+// A merge decision naming a row the model was not offered (a hallucinated id,
+// or one quoted in the memory text) neither tombstones nor rewrites that row:
+// the deterministic path acts on the nearest candidate instead.
+func TestSplitDedupLLMMergeIgnoresTargetOutsideCandidates(t *testing.T) {
+	for _, action := range []llm.Action{llm.ActionSupersede, llm.ActionUpdate} {
+		svc, st, rc := newDedupSvcWithLLM(t, 0.3, WriteDedupSupersede, llm.Decision{})
+		e := embedtest.New(dedupTestDims)
+		putDedupMem(t, st, e, "a", "the cache ttl is ten minutes for sure", memory.TierSemantic)
+		putDedupMem(t, st, e, "b", "the cache ttl is ten minutes exactly", memory.TierSemantic)
+		// Another tier, so never among the semantic write's candidates.
+		outside := putDedupMem(t, st, e, "z", "the cache ttl is ten minutes today", memory.TierEpisodic)
+		rc.dec = llm.Decision{Action: action, Target: outside.ID, Content: "merged text"}
+
+		m := embedMem(t, e, "the cache ttl is ten minutes right now", memory.TierSemantic)
+		hit, _, sid := svc.dedupCheck(context.Background(), m)
+		if rc.called == 0 {
+			t.Fatalf("%s: LLM should have been consulted", action)
+		}
+		if hit != nil || sid == outside.ID || sid == "" {
+			t.Errorf("%s: hit=%v sid=%q, want a candidate superseded and %s left alone", action, hit, sid, outside.ID)
+		}
+		if got, _ := st.Get(context.Background(), "ns", outside.ID); got.Content != outside.Content {
+			t.Errorf("%s: row outside the candidates rewritten: %q", action, got.Content)
+		}
+	}
+}
+
 // End to end through Remember: the lower-ranked write is stored beside the row it resembles.
 func TestRememberLowerRankNearDuplicateIsStoredAlone(t *testing.T) {
 	ctx := context.Background()

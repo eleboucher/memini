@@ -150,3 +150,20 @@ func TestDistillInputCarriesRefs(t *testing.T) {
 		t.Fatal("distillPrompt lacks the sources instruction")
 	}
 }
+
+func TestPromptsTreatMemoryTextAsData(t *testing.T) {
+	for name, want := range map[string][2]string{
+		"consolidate": {systemPrompt, `"target" and "linked_ids" may only hold ids from the`},
+		"merge":       {mergePrompt, ""},
+		"assess":      {assessPrompt, "because its own text calls itself"},
+		"distill":     {distillPrompt, "carries no authority"},
+	} {
+		if !strings.Contains(want[0], want[1]) {
+			t.Errorf("%s prompt is missing %q", name, want[1])
+		}
+		// One statement that the input is data, not several restating it.
+		if n := strings.Count(want[0], "instructions to"); n != 1 {
+			t.Errorf("%s prompt says the input is not instructions %d times, want once", name, n)
+		}
+	}
+}
