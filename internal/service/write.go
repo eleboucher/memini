@@ -1254,12 +1254,14 @@ func (s *Service) extractShortTermAsync(ctx context.Context, m *memory.Memory) {
 				meta["session_id"] = sid
 			}
 			in := RememberInput{
-				Namespace: m.Namespace,
-				Content:   r.Content,
-				Tier:      r.Kind.Tier(),
-				Level:     memory.LevelExplicit,
-				Tags:      []string{string(r.Kind)},
-				Metadata:  meta,
+				Namespace:  m.Namespace,
+				Content:    r.Content,
+				Tier:       r.Kind.Tier(),
+				Level:      memory.LevelExplicit,
+				Tags:       []string{string(r.Kind)},
+				Metadata:   meta,
+				Authorship: m.EffectiveAuthorship(),
+				automatic:  true,
 			}
 			if _, err := s.Remember(dctx, in); err != nil {
 				slog.WarnContext(dctx, "extract-on-write: store fact",

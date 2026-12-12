@@ -166,6 +166,7 @@ func (s *Service) promote(ctx context.Context, ns string, batch []*memory.Memory
 		sourceIDs[i] = m.ID
 	}
 
+	authorship := leastTrustedOf(stamped)
 	written := 0
 	for _, f := range facts {
 		if strings.TrimSpace(f.Content) == "" {
@@ -185,6 +186,7 @@ func (s *Service) promote(ctx context.Context, ns string, batch []*memory.Memory
 			Namespace: ns, Content: f.Content, Summary: f.Summary, Tier: tierForCategory(f.Category),
 			Level: memory.LevelDeduced, Metadata: meta, Confidence: f.Confidence,
 			AssessedImportance: f.Importance,
+			Authorship:         authorship, automatic: true,
 		}
 		stored, err := s.Remember(ctx, in)
 		if err != nil {
@@ -268,16 +270,18 @@ func (s *Service) promoteHeuristic(ctx context.Context, ns string, batch []*memo
 			for _, r := range results {
 				ins = append(ins, RememberInput{
 					Namespace: ns, Content: r.Content, Tier: r.Kind.Tier(),
-					Level:    memory.LevelExplicit,
-					Tags:     []string{string(r.Kind)},
-					Metadata: map[string]any{"memory_type": string(r.Kind), "promoted_from": m.ID},
+					Level:      memory.LevelExplicit,
+					Tags:       []string{string(r.Kind)},
+					Metadata:   map[string]any{"memory_type": string(r.Kind), "promoted_from": m.ID},
+					Authorship: m.EffectiveAuthorship(), automatic: true,
 				})
 			}
 		} else if src != "" && utf8.RuneCountInString(src) <= s.promoteWholeMaxChars {
 			ins = append(ins, RememberInput{
 				Namespace: ns, Content: src, Tier: memory.TierSemantic,
-				Level:    memory.LevelExplicit,
-				Metadata: map[string]any{"promoted_from": m.ID},
+				Level:      memory.LevelExplicit,
+				Metadata:   map[string]any{"promoted_from": m.ID},
+				Authorship: m.EffectiveAuthorship(), automatic: true,
 			})
 		}
 		for _, in := range ins {

@@ -80,3 +80,13 @@ func resolveAuthorship(in RememberInput, existing *memory.Memory) memory.Authors
 		return existing.Authorship
 	}
 }
+
+// leastTrustedOf is the authorship a fact derived from sources carries: the
+// least trusted of theirs, agent for an empty slice.
+func leastTrustedOf(sources []*memory.Memory) memory.Authorship {
+	out := memory.AuthorshipAgent
+	for _, m := range sources {
+		out = memory.LeastTrusted(out, m.EffectiveAuthorship())
+	}
+	return out
+}

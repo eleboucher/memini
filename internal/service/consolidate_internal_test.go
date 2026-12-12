@@ -298,6 +298,29 @@ func putEpisodic(t *testing.T, st store.Store, e embed.Embedder, id, content str
 	}
 }
 
+func TestDistilledFactTakesLeastTrustedSource(t *testing.T) {
+	imp, conf := 0.9, 0.7
+	fd := &fakeDistiller{facts: []llm.Fact{{Content: "user prefers Go", Importance: &imp, Confidence: &conf}}}
+	svc, st := newPromoterSvc(t, fd)
+	e := embedtest.New(testDims)
+	putEpisodic(t, st, e, "ep-agent", "we talked about Go", 3)
+	putEpisodic(t, st, e, "session-end:s1", "the user said they prefer Go", 3)
+	if n, err := svc.Promote(context.Background()); err != nil || n != 1 {
+		t.Fatalf("promote: n=%d err=%v", n, err)
+	}
+	facts, _ := st.List(context.Background(), "ns", store.Filter{Tiers: []memory.Tier{memory.TierSemantic}}, 0)
+	if len(facts) != 1 || facts[0].Authorship != memory.AuthorshipCaptured {
+		t.Fatalf("facts=%d, want 1 captured: %+v", len(facts), facts)
+	}
+	// Assessed importance and confidence are not capped.
+	if facts[0].AssessedImportance == nil || *facts[0].AssessedImportance != 0.9 {
+		t.Errorf("assessed importance = %v, want 0.9", facts[0].AssessedImportance)
+	}
+	if facts[0].Confidence == nil || *facts[0].Confidence != 0.7 {
+		t.Errorf("confidence = %v, want 0.7", facts[0].Confidence)
+	}
+}
+
 func TestPromoteWritesFactsAndStampsSources(t *testing.T) {
 	fd := &fakeDistiller{facts: []llm.Fact{{Content: "user prefers Go", Summary: "lang pref"}}}
 	svc, st := newPromoterSvc(t, fd)
