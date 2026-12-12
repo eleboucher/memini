@@ -3,12 +3,15 @@ package service_test
 import (
 	"context"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/eleboucher/memini/internal/embed/embedtest"
 	"github.com/eleboucher/memini/internal/memory"
 	"github.com/eleboucher/memini/internal/service"
 	"github.com/eleboucher/memini/internal/store"
+	"github.com/eleboucher/memini/internal/store/sqlitevec"
 )
 
 // words builds deterministic n-word content around a shared recall anchor so
@@ -265,5 +268,53 @@ func TestBriefingMaxTokensBudget(t *testing.T) {
 	}
 	if b.Omitted != total-1 {
 		t.Fatalf("tiny budget: omitted = %d, want %d", b.Omitted, total-1)
+	}
+}
+
+// TestRecallBudgetPackingThroughRecall runs the opt-in packing end to end: two
+// 200-word memories with short summaries cannot both fit 40 tokens whole, so
+// the default keeps one (the first always ships, over budget) and packing
+// ships both as their summaries, inside the budget, with the stored content
+// untouched.
+func TestRecallBudgetPackingThroughRecall(t *testing.T) {
+	ctx := context.Background()
+	recall := func(opts ...service.Option) ([]store.Scored, int) {
+		t.Helper()
+		st, err := sqlitevec.Open(ctx, filepath.Join(t.TempDir(), "pack.db"), dims)
+		if err != nil {
+			t.Fatalf("open: %v", err)
+		}
+		t.Cleanup(func() { _ = st.Close() })
+		svc := service.New(st, embedtest.New(dims), append([]service.Option{service.WithSyncReinforce()}, opts...)...)
+		for i := range 2 {
+			if _, err := svc.Remember(ctx, service.RememberInput{
+				Namespace: "n", Content: words(fmt.Sprintf("p%d", i), 200),
+				Summary: "tiny summary here", Tier: memory.TierSemantic,
+			}); err != nil {
+				t.Fatalf("remember %d: %v", i, err)
+			}
+		}
+		var omitted int
+		res, err := svc.Recall(ctx, service.RecallInput{
+			Namespace: "n", Query: "budget anchor", Limit: 10, MaxTokens: 40, Omitted: &omitted,
+		})
+		if err != nil {
+			t.Fatalf("recall: %v", err)
+		}
+		return res, omitted
+	}
+
+	if res, omitted := recall(); len(res) != 1 || omitted != 1 || res[0].Excerpt != "" {
+		t.Fatalf("default: got %d results, omitted %d, excerpt %q; want 1, 1 and no excerpt", len(res), omitted, res[0].Excerpt)
+	}
+	res, omitted := recall(service.WithBudgetPacking(true))
+	if len(res) != 2 || omitted != 0 {
+		t.Fatalf("packing: got %d results, omitted %d; want 2, 0", len(res), omitted)
+	}
+	for _, r := range res {
+		if r.Excerpt != "tiny summary here" || len(r.Memory.Content) < 500 {
+			t.Fatalf("packing: excerpt %q, content length %d; want the summary as excerpt and the content whole",
+				r.Excerpt, len(r.Memory.Content))
+		}
 	}
 }

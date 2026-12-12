@@ -93,6 +93,7 @@ server deployment. Treat the rest as tuning you reach for when you have a reason
 | [`MEMINI_RANKING_MODE`](#memini_ranking_mode) | `legacy` | [Recall tuning](#recall-tuning) |
 | [`MEMINI_ANCHORED_MIN_SCORE`](#memini_anchored_min_score) | `0` | [Recall tuning](#recall-tuning) |
 | [`MEMINI_ANCHORED_INJECT_MIN_SCORE`](#memini_anchored_inject_min_score) | `0.05` | [Recall tuning](#recall-tuning) |
+| [`MEMINI_RECALL_BUDGET_PACKING`](#memini_recall_budget_packing) | `false` | [Recall tuning](#recall-tuning) |
 | [`MEMINI_RECALL_SEMANTIC_RESERVE`](#memini_recall_semantic_reserve) | `2` | [Recall tuning](#recall-tuning) |
 | [`MEMINI_RECALL_IMPORTANCE_RESERVE`](#memini_recall_importance_reserve) | `2` | [Recall tuning](#recall-tuning) |
 | [`MEMINI_RECALL_IMPORTANCE_MIN`](#memini_recall_importance_min) | `0.75` | [Recall tuning](#recall-tuning) |
@@ -582,6 +583,12 @@ float64, default `0`. Set by `Config.AnchoredMinScore`.
 float64, default `0.05`. Set by `Config.AnchoredInjectMinScore`.
 
 `MEMINI_ANCHORED_INJECT_MIN_SCORE` is the default injection floor the server hands to plugins in the anchored ranking mode, in place of the built-in 0.5 of the `inject_recall_min_score` and `inject_pretool_min_score` client settings. Plugins send that floor back with each recall, so a plugin that predates the mode gets a value on the right scale without an update. The default (0.05) is arithmetic, not a measurement: at the default fusion weight it is roughly a vector-only match an eighth of the way from the semantic floor to an exact match. 0 disables the floor. A floor set in the global client defaults, on an API key, or in a plugin's own environment still wins, and is not translated. Ignored in legacy mode.
+
+### `MEMINI_RECALL_BUDGET_PACKING`
+
+bool, default `false`. Set by `Config.RecallBudgetPacking`.
+
+`MEMINI_RECALL_BUDGET_PACKING` changes what recall does when a result does not fit the caller's token budget (`max_tokens`, which the per-prompt hooks send with a small value). Off (the default), recall stops there and drops that result and everything ranked after it. On, the result is sent in a shorter form if one fits (its summary or a cut of its content, else the passage that matched the query), marked as truncated; if none fits it is skipped and the results ranked after it are still considered. The effect on what gets injected has not been benchmarked.
 
 ### `MEMINI_RECALL_SEMANTIC_RESERVE`
 

@@ -42,9 +42,15 @@ func budgetItemCost(m *memory.Memory, concise bool, conciseMax int) int {
 // count through the in.Omitted out-param when wired (kept here, not at the
 // call sites, so Recall pays one call instead of branch-per-site — it sits
 // at its cyclomatic limit). MaxTokens <= 0 is unbounded (no trim, omitted 0).
-func applyRecallBudget(in RecallInput, results []store.Scored) ([]store.Scored, int) {
+//
+// With budget packing on (WithBudgetPacking) an item that does not fit is not
+// the end: see packRecallBudget.
+func (s *Service) applyRecallBudget(in RecallInput, results []store.Scored) ([]store.Scored, int) {
 	omitted := 0
-	if in.MaxTokens > 0 && len(results) > 0 {
+	if s.budgetPacking && in.MaxTokens > 0 && len(results) > 0 {
+		kept := packRecallBudget(in, results)
+		results, omitted = kept, len(results)-len(kept)
+	} else if in.MaxTokens > 0 && len(results) > 0 {
 		used := 0
 		kept := 0
 		for i, r := range results {
@@ -61,6 +67,71 @@ func applyRecallBudget(in RecallInput, results []store.Scored) ([]store.Scored, 
 		*in.Omitted = omitted
 	}
 	return results, omitted
+}
+
+// packRecallBudget fills in.MaxTokens in rank order without stopping at the
+// first item that overflows. An item that does not fit whole is tried in a
+// shorter form (shorterForms) and ships as that, marked through Scored.Excerpt;
+// if no form fits it is skipped and the items ranked after it still get their
+// turn, so one long memory near the top no longer empties the rest of the
+// budget. Kept items stay in rank order.
+//
+// A non-empty recall still never becomes empty: when nothing fits at all, the
+// top result ships alone in its shortest form, over budget.
+func packRecallBudget(in RecallInput, results []store.Scored) []store.Scored {
+	kept := make([]store.Scored, 0, len(results))
+	used := 0
+	for _, r := range results {
+		cost := budgetItemCost(r.Memory, in.EstimateConcise, render.SearchMax)
+		if used+cost > in.MaxTokens {
+			fits := false
+			for _, text := range shorterForms(r, in.EstimateConcise) {
+				if c := render.ApproxTokens(text) + render.ItemOverheadTokens; c < cost && used+c <= in.MaxTokens {
+					r.Excerpt, cost, fits = text, c, true
+					break
+				}
+			}
+			if !fits {
+				continue
+			}
+		}
+		used += cost
+		kept = append(kept, r)
+	}
+	if len(kept) == 0 {
+		top := results[0]
+		best := budgetItemCost(top.Memory, in.EstimateConcise, render.SearchMax)
+		for _, text := range shorterForms(top, in.EstimateConcise) {
+			if c := render.ApproxTokens(text) + render.ItemOverheadTokens; c < best {
+				top.Excerpt, best = text, c
+			}
+		}
+		kept = append(kept, top)
+	}
+	return kept
+}
+
+// shorterForms lists the texts a result can ship as when its priced form does
+// not fit, in the order to try them: the concise projection (the summary, else
+// a boundary cut) when the response would otherwise carry the full content,
+// then the chunk that matched the query. With concise set the concise
+// projection is what was already priced, so only the chunk, cut to the same
+// cap, is left.
+func shorterForms(r store.Scored, concise bool) []string {
+	var forms []string
+	if !concise {
+		if text, _ := render.Concise(r.Memory.Content, r.Memory.Summary, render.SearchMax); text != r.Memory.Content {
+			forms = append(forms, text)
+		}
+	}
+	if r.MatchedChunk != "" {
+		chunk := r.MatchedChunk
+		if concise {
+			chunk, _ = render.Concise(chunk, "", render.SearchMax)
+		}
+		forms = append(forms, chunk)
+	}
+	return forms
 }
 
 // applyBriefingBudget trims a built briefing to maxTokens, filling WHOLE

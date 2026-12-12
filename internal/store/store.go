@@ -37,6 +37,12 @@ type Scored struct {
 	// it on hits its vector leg returned; 0 means the hit has no vector score
 	// (a keyword-only match, or a result recall added afterwards).
 	RawScore float64
+	// Excerpt, when set, is the text a response should carry in place of the
+	// memory's content: recall's token budget set it because the whole content
+	// did not fit and this shorter form (the summary, a cut of the content, or
+	// the matched chunk) did. The memory itself is untouched, so identity
+	// (the content hash) is still computed over the full content.
+	Excerpt string
 }
 
 // WithScore returns the hit with only its score changed. Score adjusters must

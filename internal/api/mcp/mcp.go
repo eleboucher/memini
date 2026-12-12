@@ -840,6 +840,9 @@ func scoredItem(s store.Scored, responseFormat string, origins map[string]string
 	if responseFormat == "concise" {
 		content, truncated = render.Concise(s.Memory.Content, s.Memory.Summary, render.SearchMax)
 	}
+	if s.Excerpt != "" {
+		content, truncated = s.Excerpt, true
+	}
 	return recallItem{
 		ID: s.Memory.ID, Content: content, ContentHash: render.ContentHash(s.Memory.Content, s.Memory.Summary),
 		ContentTruncated: truncated, Tier: string(s.Memory.Tier),

@@ -389,6 +389,12 @@ The `0.05` default is derived from the scale, not measured.
 
 On SQLite, anchored mode also drops English stopwords from the keyword query, which Postgres' text search already does. Until now SQLite searched every word of the query, so "the" or "is" alone matched most rows. A query made only of stopwords is still searched as written. In legacy mode the SQLite keyword query is unchanged.
 
+### Token-budget packing
+
+When a recall carries a token budget (`max_tokens`; the per-prompt and pre-tool hooks send a small one), the server fills results in rank order and stops at the first that does not fit, dropping it and everything after it. [`MEMINI_RECALL_BUDGET_PACKING=true`](../reference/configuration.md#memini_recall_budget_packing) changes that: a result that does not fit is sent in a shorter form when one fits (its summary or a cut of its content, else the passage that matched the query) with `content_truncated` set, and when no form fits it is skipped so that lower-ranked results that do fit are still returned. `content_hash` is still computed over the full content, so plugins' duplicate tracking is unaffected. When nothing fits at all the top result is still returned, in its shortest form.
+
+It is off by default and the briefing budget is not affected. Because this changes what every plugin user gets injected per prompt, measure it before turning it on widely; it has not been benchmarked.
+
 ## The admin UI now requires signing in
 
 Before this release, when `MEMINI_API_KEY` was set the server **injected** that key into the UI shell (a `<meta name="memini-token">` tag) so the same-origin browser authenticated with no interaction. That injection is **removed**. The served shell is now credential-free (it never contains `MEMINI_API_KEY`), and the UI is a real login: you paste an API key once per browser, it is verified against `GET /v1/self`, and it persists in that browser's `localStorage`.

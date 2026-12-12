@@ -73,6 +73,9 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.RankingMode != config.RankingLegacy || cfg.AnchoredMinScore != 0 {
 		t.Errorf("RankingMode = %q, AnchoredMinScore = %v; want legacy and 0", cfg.RankingMode, cfg.AnchoredMinScore)
 	}
+	if cfg.RecallBudgetPacking {
+		t.Error("RecallBudgetPacking should default to off")
+	}
 	if cfg.RecallFusionWeight != 0.5 {
 		t.Errorf("RecallFusionWeight = %v, want 0.5 (the weight that was built in)", cfg.RecallFusionWeight)
 	}
@@ -575,6 +578,7 @@ var meminiEnvKeys = []string{
 	"MEMINI_RECALL_REWRITE_TIMEOUT", "MEMINI_REQUEST_TIMEOUT",
 	"MEMINI_RECALL_MIN_SEMANTIC_SCORE", "MEMINI_RECALL_FUSION_WEIGHT",
 	"MEMINI_RANKING_MODE", "MEMINI_ANCHORED_MIN_SCORE", "MEMINI_ANCHORED_INJECT_MIN_SCORE",
+	"MEMINI_RECALL_BUDGET_PACKING",
 	"MEMINI_GLOBAL_NAMESPACE", "MEMINI_TENANT_SHARED",
 	"MEMINI_HOME",
 	"MEMINI_CLIENT_DEFAULTS",

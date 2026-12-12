@@ -1479,7 +1479,11 @@ components:
             budget. An estimate, not a tokenizer — treat the bound as
             approximate. 0 (or absent) is unbounded. The drop count is also
             recorded server-side as `budget_omitted` on the recall activity
-            event.
+            event. With MEMINI_RECALL_BUDGET_PACKING on (off by default) a
+            result that does not fit is instead shipped in a shorter form
+            when one fits (marked content_truncated), or skipped so that
+            lower-ranked results that do fit are still returned; `omitted`
+            counts the skipped results.
         min_rank_score:
           type: number
           format: double
@@ -2171,7 +2175,11 @@ components:
             /v1/namespaces/briefing) when this memory's content was replaced
             by a boundary cut of the stored content. Absent when the concise
             text is a stored summary or content short enough to pass through
-            verbatim — and always absent in detailed responses.
+            verbatim — and absent in detailed responses, with one exception:
+            when the server runs with MEMINI_RECALL_BUDGET_PACKING and a
+            search result did not fit `max_tokens` whole, its content is the
+            shorter form that did fit (the summary, a cut, or the passage that
+            matched) and this is true in either format.
         summary: { type: string }
         metadata: { type: object, additionalProperties: true }
         tags: { type: array, items: { type: string } }

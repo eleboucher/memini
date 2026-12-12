@@ -385,6 +385,7 @@ func buildServiceStack(
 		service.WithBackgroundEmbedTimeout(cfg.BackgroundEmbedTimeout),
 		service.WithDistillTimeout(cfg.DistillTimeout),
 		service.WithRecallMinScore(cfg.RecallMinScore),
+		service.WithBudgetPacking(cfg.RecallBudgetPacking),
 		service.WithRecallMinSemanticScore(cfg.RecallMinSemanticScore),
 		service.WithRecallSemanticReserve(cfg.RecallSemanticReserve),
 		service.WithImportancePoolReserve(cfg.RecallImportanceReserve),

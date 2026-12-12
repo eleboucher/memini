@@ -1400,6 +1400,12 @@ func apiScored(res []store.Scored, origins map[string]string, format contentForm
 			sm.RawScore = &s.RawScore
 		}
 		projectMemory(&sm.Memory, s.Memory, format, render.SearchMax)
+		if s.Excerpt != "" {
+			// The token budget substituted a shorter form; the hash above is
+			// still over the full content.
+			truncated := true
+			sm.Memory.Content, sm.Memory.ContentTruncated = s.Excerpt, &truncated
+		}
 		if from := service.ReadSetFrom(origins, s.Memory.Namespace); from != "" {
 			sm.From = &from
 		}

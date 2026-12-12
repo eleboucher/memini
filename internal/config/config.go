@@ -558,6 +558,15 @@ type Config struct {
 	// trustworthy than word overlap on your content, lower it when exact terms
 	// (identifiers, error codes) matter more. No other value has been benchmarked.
 	RecallFusionWeight float64 `env:"MEMINI_RECALL_FUSION_WEIGHT" envDefault:"0.5"`
+	// RecallBudgetPacking changes what recall does when a result does not fit
+	// the caller's token budget (`max_tokens`, which the per-prompt hooks send
+	// with a small value). Off (the default), recall stops there and drops that
+	// result and everything ranked after it. On, the result is sent in a
+	// shorter form if one fits (its summary or a cut of its content, else the
+	// passage that matched the query), marked as truncated; if none fits it is
+	// skipped and the results ranked after it are still considered. The effect
+	// on what gets injected has not been benchmarked.
+	RecallBudgetPacking bool `env:"MEMINI_RECALL_BUDGET_PACKING" envDefault:"false"`
 	// RankingMode selects how recall turns raw search scores into the score it
 	// ranks and reports. "legacy" (the default) scales each result list between
 	// its own lowest and highest score, per namespace, so scores are relative to

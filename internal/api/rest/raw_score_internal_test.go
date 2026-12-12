@@ -24,3 +24,18 @@ func TestScoredMemoryCarriesRawScoreOnlyWhenPresent(t *testing.T) {
 		t.Errorf("raw_score present on a hit without a vector score: %s", without)
 	}
 }
+
+func TestScoredMemoryShipsTheBudgetExcerptAndKeepsTheFullContentHash(t *testing.T) {
+	m := &memory.Memory{ID: "a", Content: "the whole stored content of the memory", Summary: "short"}
+	whole := apiScored([]store.Scored{{Memory: m, Score: 0.9}}, nil, formatDetailed)[0]
+	cut := apiScored([]store.Scored{{Memory: m, Score: 0.9, Excerpt: "short"}}, nil, formatDetailed)[0]
+	if whole.Memory.Content != m.Content || whole.Memory.ContentTruncated != nil {
+		t.Fatalf("without an excerpt the content must ship whole and unmarked: %+v", whole.Memory)
+	}
+	if cut.Memory.Content != "short" || cut.Memory.ContentTruncated == nil || !*cut.Memory.ContentTruncated {
+		t.Fatalf("excerpt not shipped as truncated content: %+v", cut.Memory)
+	}
+	if *cut.Memory.ContentHash != *whole.Memory.ContentHash {
+		t.Fatalf("content hash changed with the excerpt: %s vs %s", *cut.Memory.ContentHash, *whole.Memory.ContentHash)
+	}
+}

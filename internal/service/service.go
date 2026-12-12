@@ -425,6 +425,10 @@ type Service struct {
 	// fused-score floor, used in place of recallMinScore.
 	anchoredRanking  bool
 	anchoredMinScore float64
+	// budgetPacking makes the recall token budget substitute a shorter form or
+	// skip an item that does not fit, instead of stopping there. See
+	// packRecallBudget.
+	budgetPacking bool
 	// poolFactor / poolFloor size the per-leg recall candidate pool as
 	// max(k*poolFactor, poolFloor); zero values use the package defaults.
 	poolFactor, poolFloor int
@@ -794,6 +798,12 @@ func WithScoreFusion(alpha float64) Option { return func(s *Service) { s.scoreFu
 func WithAnchoredRanking(minScore float64) Option {
 	return func(s *Service) { s.anchoredRanking, s.anchoredMinScore = true, minScore }
 }
+
+// WithBudgetPacking makes the recall token budget (RecallInput.MaxTokens) keep
+// filling past an item that does not fit: the item ships in a shorter form
+// when one fits, else it is skipped and later items are still considered.
+// Off, the budget stops at the first item that overflows.
+func WithBudgetPacking(on bool) Option { return func(s *Service) { s.budgetPacking = on } }
 
 // WithRecallMinScore sets an absolute relevance floor on the fused score:
 // candidates below the threshold are dropped before composite re-ranking and
@@ -2594,7 +2604,7 @@ func (s *Service) Recall(ctx context.Context, in RecallInput) ([]store.Scored, e
 	// neither count as used nor appear as served — the event instead records the
 	// drop count (budget_omitted), keeping the omission visible. The Omitted
 	// out-param is written inside applyRecallBudget.
-	results, budgetOmitted := applyRecallBudget(in, results)
+	results, budgetOmitted := s.applyRecallBudget(in, results)
 	if !in.NoReinforce {
 		s.reinforceResults(ctx, results)
 	}
@@ -2877,7 +2887,7 @@ func (s *Service) tryQueryRewrite(ctx context.Context, in RecallInput) ([]store.
 		}
 	}
 	fused := search.Fuse(results, clampRecallLimit(in.Limit), search.DefaultRRFK)
-	served, budgetOmitted := applyRecallBudget(in, fused)
+	served, budgetOmitted := s.applyRecallBudget(in, fused)
 	if !in.NoReinforce {
 		s.reinforceResults(ctx, served)
 	}
