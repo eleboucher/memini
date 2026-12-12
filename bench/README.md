@@ -33,9 +33,10 @@ go run ./cmd/bench -suite longmemeval -data ./longmemeval_s.json -rerank -k 5
 
 ## Full results
 
-Everything this harness measures, in one table — sourced from the committed
-[`results/`](results/) JSON, all on the **same all-MiniLM-L6-v2** (384-d)
-endpoint. Cells are `recall_any@5 / @10 / MRR` (%); `p50` is in-process recall
+Everything this harness measures, in one table, all on the **same
+all-MiniLM-L6-v2** (384-d) endpoint. Every memini number in this file was
+measured on the **sqlite-vec backend only**; nothing here has been run on
+Postgres + VectorChord. Cells are `recall_any@5 / @10 / MRR` (%); `p50` is in-process recall
 latency (rerank rows show the added cost). The detailed per-dataset sections
 below explain the methodology, sweeps, and caveats behind each column.
 
@@ -54,9 +55,11 @@ turn-level** 1,982 (gold = exact evidence turns), **LoCoMo session-level** 1,981
 the sections below (`-suite longmemeval`, `locomo`, `locomo-sessions`; add
 `-rerank-url`/`-llm-rerank` for the rerank rows).
 
-Reading it: **hybrid** never trails either single leg on the saturated session
-sets (it ties keyword on LoCoMo-session, where keyword's exact-token match is
-already near-ceiling). On **turn-level LoCoMo** base recall has real headroom, so
+Reading it: **hybrid** leads both single legs on LongMemEval, but it does
+**not** dominate everywhere. On **LoCoMo session-level** it trails keyword on
+all three cells (90.9 / 96.6 / 74.3 vs 92.6 / 96.8 / 79.4), and on **LoCoMo
+turn-level** it leads keyword on recall but trails it on MRR (42.4 vs 44.8).
+On **turn-level LoCoMo** base recall has real headroom, so
 the rerank tier earns its keep — the cross-encoder lands **+11pp R@5 / +17pp
 MRR** over hybrid at a fraction of the LLM's latency, and the LLM adds a few more
 points (**+15pp / +25pp**) if you already run a chat model. Where recall is
@@ -66,10 +69,12 @@ already at ceiling (both session sets), reranking is a measured no-op.
 
 All memini numbers below are **measured by this harness** against a live
 **all-MiniLM-L6-v2** (384-d) endpoint — the same embedding model agentmemory
-benchmarks with. Competitor numbers are **cited from
-their own publications** — we cannot re-run their systems here, and they use
-different embedding models, readers, and judges. Treat cross-system rows as
-**directional**, not a controlled head-to-head. (This mirrors how
+benchmarks with — on the sqlite-vec backend. Competitor rows are **cited from
+their own publications, not re-run**: we cannot run their systems here, and
+they use different embedding models, readers, and judges. A row marked "as
+cited, not re-verified" is reported to be stale against its source and has not
+been re-checked. Treat cross-system rows as **directional**, not a controlled
+head-to-head. (This mirrors how
 [agentmemory documents its comparison](https://github.com/rohitg00/agentmemory/blob/main/benchmark/COMPARISON.md).)
 
 ### LongMemEval-S — retrieval `recall_any@K`
@@ -94,16 +99,25 @@ decay lets both-leg mediocrity outscore single-leg excellence
 magnitude directly, and beat RRF on 3 of 4 model×dataset cells (and on MRR in
 all 4).
 
-| System                         | Embedding model          |       R@5 |      R@10 | Source                                                                                  |
-| ------------------------------ | ------------------------ | --------: | --------: | --------------------------------------------------------------------------------------- |
-| **memini — hybrid (score)**    | all-MiniLM-L6-v2 (384-d) | **98.4%** | **99.4%** | measured                                                                                |
-| memini — keyword (Porter BM25) | —                        |     97.6% |     99.0% | measured                                                                                |
-| memini — vector                | all-MiniLM-L6-v2         |     91.8% |     96.6% | measured                                                                                |
-| agentmemory — BM25 + Vector    | all-MiniLM-L6-v2         |     95.2% |     98.6% | [published](https://github.com/rohitg00/agentmemory/blob/main/benchmark/LONGMEMEVAL.md) |
-| agentmemory — BM25 only        | —                        |     86.2% |     94.6% | published                                                                               |
-| MemPalace (vector only)        | larger model             |    ~96.6% |         — | self-reported                                                                           |
+| System                         | Embedding model          |       R@5 |      R@10 | Source                                                                                                  |
+| ------------------------------ | ------------------------ | --------: | --------: | ------------------------------------------------------------------------------------------------------- |
+| **memini — hybrid (score)**    | all-MiniLM-L6-v2 (384-d) | **98.4%** | **99.4%** | measured                                                                                                |
+| memini — keyword (Porter BM25) | —                        |     97.6% |     99.0% | measured                                                                                                |
+| memini — vector                | all-MiniLM-L6-v2         |     91.8% |     96.6% | measured                                                                                                |
+| agentmemory — BM25 + Vector    | all-MiniLM-L6-v2         |     95.2% |     98.6% | [as cited, not re-verified](https://github.com/rohitg00/agentmemory/blob/main/benchmark/LONGMEMEVAL.md) |
+| agentmemory — BM25 only        | —                        |     86.2% |     94.6% | cited, not re-run                                                                                       |
+| MemPalace (vector only)        | larger model             |    ~96.6% |         — | self-reported, not re-run                                                                               |
 
-On the **same model/dataset/metric** (full 500 questions), memini hybrid
+> **Inconsistent, pending re-run.** The memini rows above and the
+> [Full results](#full-results) table describe the same LongMemEval-S / MiniLM
+> run but disagree: hybrid R@10 is 99.4% here and 99.2% there, vector is
+> 91.8% / 96.6% here and 92.6% / 95.4% there, and hybrid MRR is 92.3% below
+> (and in the pool-depth table) but 93.0% in the Full results and held-out
+> tables. No result JSON for either run is committed, so neither set is picked
+> over the other until the run is repeated.
+
+On the **same model/dataset/metric** (full 500 questions), and taking the
+agentmemory figures as cited (not re-verified), memini hybrid
 **beats agentmemory at R@5 (98.4% vs 95.2%)**, R@10 (99.4% vs 98.6%), and MRR
 (92.3% vs 88.2%). memini's keyword leg is **+11.4pp over agentmemory's
 BM25-only** (97.6% vs 86.2%) thanks to Porter stemming, and hybrid fusion now
@@ -124,6 +138,12 @@ deep pools degrades badly.
 | **memini — hybrid (score)**    | 59.8% | 69.8% |
 | memini — keyword (Porter BM25) | 58.7% | 67.1% |
 | memini — vector                | 41.5% | 52.1% |
+
+> **Inconsistent, pending re-run.** These rows and the
+> [Full results](#full-results) table describe the same LoCoMo turn-level /
+> MiniLM run but disagree (hybrid 59.8% / 69.8% here vs 59.7 / 69.9 there;
+> vector 41.5% / 52.1% here vs 41.3 / 51.8 there; hybrid MRR 42.6 in the
+> pool-depth table vs 42.4 there).
 
 No published turn-level retrieval baselines exist to compare against (mem0 /
 Letta report LLM-judged QA accuracy, below). This is the one cell where the
@@ -291,11 +311,11 @@ against the gold answer. memini's number uses a fast instruct reader+judge
 (Llama-3.3-70B-Instruct); the competitor numbers use their own readers/judges,
 so this is directional.
 
-| System                                      | LoCoMo QA accuracy | Source                                                           |
-| ------------------------------------------- | -----------------: | ---------------------------------------------------------------- |
-| memini (hybrid retrieval + instruct reader) | _full run pending_ | measured                                                         |
-| Letta / MemGPT                              |              83.2% | [published](https://letta.com/blog/benchmarking-ai-agent-memory) |
-| Mem0                                        |              68.5% | [published](https://mem0.ai)                                     |
+| System                                      | LoCoMo QA accuracy | Source                                                                           |
+| ------------------------------------------- | -----------------: | -------------------------------------------------------------------------------- |
+| memini (hybrid retrieval + instruct reader) | _full run pending_ | measured                                                                         |
+| Letta / MemGPT                              |              83.2% | [as cited, not re-verified](https://letta.com/blog/benchmarking-ai-agent-memory) |
+| Mem0                                        |              68.5% | [cited, not re-run](https://mem0.ai)                                             |
 
 > Sources: agentmemory COMPARISON.md/LONGMEMEVAL.md; LongMemEval (arXiv 2410.10813);
 > LoCoMo (snap-stanford.github.io/LoCoMo); mem0.ai; letta.com.
@@ -310,13 +330,13 @@ reasoning tags, "most-recent-wins" for knowledge updates, temporal grounding
 numbers use GPT-4o as answerer+judge; memini uses Qwen3.6-35b-fast — so this is
 directional, not a controlled head-to-head.
 
-| System                                 | Answerer/Judge       | QA accuracy | Source                                                                  |
-| -------------------------------------- | -------------------- | ----------: | ----------------------------------------------------------------------- |
-| **mem0**                               | GPT-4o               |       94.4% | [mem0ai/memory-benchmarks](https://github.com/mem0ai/memory-benchmarks) |
-| **Hindsight** (TEMPR + CARA)           | Gemini-3             |       91.4% | [Hindsight paper](https://arxiv.org/html/2512.12818v1)                  |
-| **memini** (CoT prompt + agentic loop) | **Qwen3.6-35b-fast** |   **82.8%** | measured                                                                |
-| **Zep** (Graphiti)                     | GPT-4o               |       71.0% | published                                                               |
-| Full-context (entire history)          | GPT-4o               |       60.2% | LongMemEval paper                                                       |
+| System                                 | Answerer/Judge       | QA accuracy | Source                                                                                     |
+| -------------------------------------- | -------------------- | ----------: | ------------------------------------------------------------------------------------------ |
+| **mem0**                               | GPT-4o               |       94.4% | cited, not re-run: [mem0ai/memory-benchmarks](https://github.com/mem0ai/memory-benchmarks) |
+| **Hindsight** (TEMPR + CARA)           | Gemini-3             |       91.4% | cited, not re-run: [Hindsight paper](https://arxiv.org/html/2512.12818v1)                  |
+| **memini** (CoT prompt + agentic loop) | **Qwen3.6-35b-fast** |   **82.8%** | measured (inconsistent, pending re-run: see the note below)                                |
+| **Zep** (Graphiti)                     | GPT-4o               |       71.0% | cited, not re-run                                                                          |
+| Full-context (entire history)          | GPT-4o               |       60.2% | cited, not re-run: LongMemEval paper                                                       |
 
 Per-category breakdown (memini, Qwen3.6-35b-fast, k=10, bge-m3):
 
@@ -347,12 +367,17 @@ go run ./cmd/qa -suite longmemeval -data bench/data/longmemeval_s.json \
   -ingest upsert -k 10 -workers 4
 ```
 
-> **Note on comparability**: mem0 uses GPT-4o (trillion-parameter) for both
-> answering and judging. memini uses Qwen3.6-35b-fast (35B). The gap to mem0
-> (80.6% vs 94.4%) is primarily answerer LLM quality — mem0's own data shows a
-> 12pp spread between GPT-5 (91.0%) and GPT-OSS-120B (89.8%) as extraction
-> models, and the answerer matters even more. With a GPT-4o-class answerer,
-> memini's retrieval (R@5=98.4%) and answer prompt are competitive.
+> **Inconsistent, pending re-run.** This section reports memini's overall
+> accuracy as 82.8% (the table, the per-category breakdown, and the 57.6% →
+> 82.8% gain), but an earlier revision of this note quoted 80.6% for the same
+> run. No result file for the run is committed, so the figure stands unverified
+> until it is repeated.
+
+> **Note on comparability**: the competitor rows use a different answerer and
+> judge model (GPT-4o or Gemini-3) from memini's (Qwen3.6-35b-fast), on top of
+> different retrieval stacks. The gap between rows therefore mixes answerer
+> quality with memory quality and cannot be attributed to either from these
+> numbers.
 
 ## Metrics
 
@@ -373,7 +398,10 @@ value of hybrid fusion:
 | `memini-vector`  | dense vector only                                |
 | `memini-keyword` | BM25 keyword only                                |
 
-`memini-hybrid` should never score below either single strategy.
+Hybrid is expected to match or beat both single strategies, and the offline
+sample test asserts it, but the measured tables above show it does not hold
+everywhere: hybrid trails keyword on LoCoMo session-level and on LoCoMo
+turn-level MRR.
 
 ## Datasets
 

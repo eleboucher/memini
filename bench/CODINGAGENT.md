@@ -72,6 +72,13 @@ version only:
 | tier-omitted write tier                  | working → episodic                        | git:a8c11f8       |
 | `MEMINI_RERANK_TIMEOUT` default          | 3s → 10s                                  | git:f8e5315       |
 
+The chains record the corpus as of its mining cutoff (2026-07), not today's
+code. In particular the tier-omitted write tier has changed again since: the
+current default is **working** (`defaultTier` in `internal/service/service.go`),
+raised to a durable tier only when the marker classifier fires. The dataset's
+gold answer ("episodic") is correct for the question dates in the corpus and is
+left as mined.
+
 ## 3. Schema
 
 Extends the normalized bench schema (`bench/dataset.go`), loaded by
