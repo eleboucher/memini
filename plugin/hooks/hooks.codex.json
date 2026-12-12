@@ -21,7 +21,7 @@
             "type": "command",
             "command": "\"${PLUGIN_ROOT}/scripts/run.sh\" \"${PLUGIN_ROOT}/scripts/user-prompt-submit.mjs\"",
             "commandWindows": "node \"${PLUGIN_ROOT}/scripts/user-prompt-submit.mjs\"",
-            "timeout": 15
+            "timeout": 30
           }
         ]
       }
@@ -58,7 +58,7 @@
             "type": "command",
             "command": "\"${PLUGIN_ROOT}/scripts/run.sh\" \"${PLUGIN_ROOT}/scripts/pre-tool-use.mjs\"",
             "commandWindows": "node \"${PLUGIN_ROOT}/scripts/pre-tool-use.mjs\"",
-            "timeout": 15
+            "timeout": 30
           }
         ]
       }

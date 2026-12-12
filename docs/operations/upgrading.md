@@ -412,9 +412,9 @@ Two related changes in the Stop hook: it no longer writes anything when the sess
 
 Per-prompt recall (`UserPromptSubmit`) and pre-tool recall (`PreToolUse`) used to wait up to the request timeout (`MEMINI_TIMEOUT_MS`, 30 s by default) on every prompt and tool call, so an unreachable or wedged server stalled the agent. They now give up after `MEMINI_RECALL_BUDGET_MS` (default `2000`, the same variable and default the opencode plugin already uses) and the turn proceeds without recalled memories.
 
-If your server legitimately takes longer than 2 seconds to answer a search (a cross-encoder reranker, a cold model), hook recall will come back empty after this update. Set `MEMINI_RECALL_BUDGET_MS` in the agent's environment to a value above your search latency, or to `0` to restore the old behaviour where only `MEMINI_TIMEOUT_MS` applies. The budget is a client environment variable, not a server-pushed setting. Explicit `memory_recall` tool calls are not affected.
+If your server legitimately takes longer than 2 seconds to answer a search (a cross-encoder reranker, a cold model), hook recall will come back empty after this update. Set `MEMINI_RECALL_BUDGET_MS` in the agent's environment to a value above your search latency, or to `0` so that only `MEMINI_TIMEOUT_MS` applies. Either way the host's hook timeout is the outer limit: the plugin declares 25 seconds for Claude Code's `UserPromptSubmit` (the host discards output after 30) and 30 seconds for Codex's prompt and pre-tool hooks. The budget is a client environment variable, not a server-pushed setting. Explicit `memory_recall` tool calls are not affected.
 
-Also in this update: when the session handshake fails, `SessionStart` no longer attempts the briefing fetch and `Stop` no longer attempts its writes, since both would only wait out the same unreachable server. The Claude Code `UserPromptSubmit` hook declares a 10 second timeout.
+Also in this update: when the session handshake fails, `SessionStart` no longer attempts the briefing fetch and `Stop` no longer attempts its writes, since both would only wait out the same unreachable server.
 
 ### Hook recall no longer goes quiet after ten minutes or a `cd`
 
@@ -429,3 +429,9 @@ Cursor's `beforeSubmitPrompt` and `preToolUse` hooks have no output that reaches
 ### Claude Code: the plugin's slash commands are now its skills
 
 The Claude Code plugin shipped a `commands/` directory holding nine commands that duplicated nine of its ten skills, so each appeared twice. The directory is gone and the manifest no longer declares `commands`. Claude Code exposes plugin skills under the same names, so `/memini:status`, `/memini:namespace`, `/memini:remember`, `/memini:recall`, `/memini:pin`, `/memini:handoff`, `/memini:forget`, `/memini:doctor` and `/memini:backfill` keep working; anything a command said that its skill did not was moved into the skill. One visible difference: `/memini:backfill` now shows a dry-run preview before importing, as the skill always did. Run `/reload-plugins` after updating.
+
+### Codex: recall on `apply_patch`, and explicit hook timeouts
+
+The Codex pre-tool hook was spawned on every `Bash` and `apply_patch` call but could never inject anything: the tool allowlist rejected both and the patch payload carries no file path field. It now treats `apply_patch` as an edit, recalls once per file named in the patch (when `inject_pretool_tools` allows `Edit`, `Write` or `apply_patch`), and is no longer spawned on `Bash`. Expect `pretool` recall events from Codex sessions where there were none.
+
+Every Codex hook entry now sets a `timeout` in seconds (10 to 60, depending on the hook) instead of inheriting Codex's 600 second default.

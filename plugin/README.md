@@ -14,7 +14,7 @@ A Claude Code / Codex / Cursor / opencode plugin that wires the [memini](../) me
 | `PreCompact`       | Before context compaction, distills the buffer into an episodic emergency checkpoint (Claude Code only)                                                                                            |
 | `SessionEnd`       | Distills the buffer into one durable episodic **session digest**                                                                                                                                   |
 
-The table describes the full Claude lifecycle. Codex uses the same shared scripts for its documented events but omits `SessionEnd` and all transcript-dependent behavior; see [Codex CLI](#codex-cli) for the stable differences. Cursor wires all seven events in its native hook format and shares Codex's transcript-related limitations; see [Cursor](#cursor).
+The table describes the full Claude lifecycle. Codex uses the same shared scripts for its documented events but omits `SessionEnd` and all transcript-dependent behavior; see [Codex CLI](#codex-cli) for the stable differences. Cursor wires six of them in its native hook format (no `preToolUse`: file recall runs from `postToolUse`, and there is no per-prompt recall) and shares Codex's transcript-related limitations; see [Cursor](#cursor).
 
 ### Auto-save (Stop)
 
