@@ -1769,6 +1769,9 @@ func (s *Service) dedupLLMMerge(
 		Tier:       string(m.Tier),
 		Candidates: cands,
 	})
+	if err == nil {
+		dec, err = vetDecision(dec, m.Content, cands)
+	}
 	if err != nil {
 		slog.WarnContext(ctx, "remember: split-dedup LLM merge failed, falling back to deterministic",
 			"namespace", m.Namespace, "err", err)
@@ -1799,6 +1802,7 @@ func (s *Service) dedupLLMMerge(
 		if err != nil {
 			return nil, ""
 		}
+		prior := target.Content
 		target.Content = content
 		target.Embedding = vec
 		if dec.Summary != "" {
@@ -1807,6 +1811,7 @@ func (s *Service) dedupLLMMerge(
 		if err := s.store.Upsert(ctx, target); err != nil {
 			return nil, ""
 		}
+		s.logConsolidatedUpdate(ctx, target, prior)
 		s.metrics.ConsolidateResult("split-merge-update")
 		return target, ""
 	}

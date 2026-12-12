@@ -1,0 +1,189 @@
+package service
+
+import (
+	"context"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/eleboucher/memini/internal/embed"
+	"github.com/eleboucher/memini/internal/embed/embedtest"
+	"github.com/eleboucher/memini/internal/llm"
+	"github.com/eleboucher/memini/internal/memory"
+	"github.com/eleboucher/memini/internal/store"
+)
+
+// putTier stores a memory in an arbitrary tier; put only writes semantic ones.
+func putTier(t *testing.T, st store.Store, e embed.Embedder, id, content string, tier memory.Tier) {
+	t.Helper()
+	vec, err := embed.EmbedOne(context.Background(), e, content)
+	if err != nil {
+		t.Fatalf("embed: %v", err)
+	}
+	now := time.Unix(1_700_000_000, 0).UTC()
+	m := &memory.Memory{
+		ID: id, Namespace: "ns", Tier: tier, Content: content,
+		CreatedAt: now, UpdatedAt: now, LastAccessedAt: now, Embedding: vec,
+	}
+	if err := st.Upsert(context.Background(), m); err != nil {
+		t.Fatalf("upsert %s: %v", id, err)
+	}
+}
+
+// A decision may only act on a memory the consolidator was shown. An episodic
+// memory is never offered (candidates are durable tiers only), so a decision
+// naming one is a model error or an injected instruction and must change
+// nothing.
+func TestConsolidateOneRejectsNonCandidateTarget(t *testing.T) {
+	for _, action := range []llm.Action{llm.ActionUpdate, llm.ActionSupersede} {
+		t.Run(string(action), func(t *testing.T) {
+			fc := &recordingConsolidator{}
+			mx := newCountingMetrics()
+			svc, st := newAsyncSvc(t, fc, 0.5, mx)
+			e := embedtest.New(testDims)
+			put(t, st, e, "a", "the sky is green")
+			b := put(t, st, e, "b", "the sky is blue")
+			putTier(t, st, e, "private", "a note that was never offered", memory.TierEpisodic)
+			fc.dec = llm.Decision{Action: action, Target: "private", Content: "overwritten"}
+
+			svc.consolidateOne(context.Background(), consolidateJob{namespace: "ns", id: b.ID})
+
+			got, err := st.Get(context.Background(), "ns", "private")
+			if err != nil {
+				t.Fatalf("get private: %v", err)
+			}
+			if got.Content != "a note that was never offered" || got.SupersededBy != nil {
+				t.Errorf("non-candidate was modified: content=%q superseded_by=%v", got.Content, got.SupersededBy)
+			}
+			src, err := st.Get(context.Background(), "ns", b.ID)
+			if err != nil {
+				t.Fatalf("get b: %v", err)
+			}
+			if src.SupersededBy != nil {
+				t.Errorf("source was tombstoned onto a non-candidate: %v", *src.SupersededBy)
+			}
+			if mx.results["error"] != 1 {
+				t.Errorf("rejected decision should count as an error, got %v", mx.results)
+			}
+		})
+	}
+}
+
+func TestConsolidateSyncRejectsNonCandidateTarget(t *testing.T) {
+	fc := &recordingConsolidator{}
+	svc, st := newAsyncSvc(t, fc, 0, nil)
+	svc.consolidateMode = ConsolidateSync
+	e := embedtest.New(testDims)
+	put(t, st, e, "a", "the sky is green")
+	putTier(t, st, e, "private", "a note that was never offered", memory.TierEpisodic)
+	fc.dec = llm.Decision{Action: llm.ActionUpdate, Target: "private", Content: "overwritten"}
+
+	m, err := svc.Remember(context.Background(), RememberInput{
+		Namespace: "ns", Content: "the sky is blue", Tier: memory.TierSemantic,
+	})
+	if err != nil {
+		t.Fatalf("remember: %v", err)
+	}
+	if m.ID == "private" || m.Content != "the sky is blue" {
+		t.Errorf("write should be stored as its own memory, got id=%s content=%q", m.ID, m.Content)
+	}
+	got, err := st.Get(context.Background(), "ns", "private")
+	if err != nil {
+		t.Fatalf("get private: %v", err)
+	}
+	if got.Content != "a note that was never offered" {
+		t.Errorf("non-candidate was overwritten: %q", got.Content)
+	}
+}
+
+func TestConsolidateOneDropsNonCandidateLinks(t *testing.T) {
+	fc := &recordingConsolidator{}
+	svc, st := newAsyncSvc(t, fc, 0.5, nil)
+	e := embedtest.New(testDims)
+	a := put(t, st, e, "a", "the sky is green")
+	b := put(t, st, e, "b", "the sky is blue")
+	fc.dec = llm.Decision{Action: llm.ActionNew, LinkedIDs: []string{"ghost", a.ID}}
+
+	svc.consolidateOne(context.Background(), consolidateJob{namespace: "ns", id: b.ID})
+
+	got, err := st.Get(context.Background(), "ns", b.ID)
+	if err != nil {
+		t.Fatalf("get b: %v", err)
+	}
+	if !slices.Equal(got.LinkedMemoryIDs, []string{a.ID}) {
+		t.Errorf("linked ids = %v, want only the offered candidate %s", got.LinkedMemoryIDs, a.ID)
+	}
+}
+
+func TestConsolidateOneRejectsOversizedMerge(t *testing.T) {
+	fc := &recordingConsolidator{}
+	svc, st := newAsyncSvc(t, fc, 0.5, nil)
+	e := embedtest.New(testDims)
+	a := put(t, st, e, "a", "the sky is green")
+	b := put(t, st, e, "b", "the sky is blue")
+	fc.dec = llm.Decision{Action: llm.ActionUpdate, Target: a.ID, Content: strings.Repeat("filler ", 500)}
+
+	svc.consolidateOne(context.Background(), consolidateJob{namespace: "ns", id: b.ID})
+
+	got, err := st.Get(context.Background(), "ns", a.ID)
+	if err != nil {
+		t.Fatalf("get a: %v", err)
+	}
+	if got.Content != "the sky is green" {
+		t.Errorf("oversized merge was applied: %d bytes", len(got.Content))
+	}
+}
+
+// An update rewrites the target in place, so the text it replaces is recorded
+// in the activity log first.
+func TestConsolidateUpdateRecordsPriorContent(t *testing.T) {
+	fc := &recordingConsolidator{}
+	svc, st := newAsyncSvc(t, fc, 0.5, nil)
+	svc.eventLogOn, svc.syncEventLog = true, true
+	e := embedtest.New(testDims)
+	a := put(t, st, e, "a", "the sky is green")
+	b := put(t, st, e, "b", "the sky is blue")
+	fc.dec = llm.Decision{Action: llm.ActionUpdate, Target: a.ID, Content: "the sky is azure"}
+
+	svc.consolidateOne(context.Background(), consolidateJob{namespace: "ns", id: b.ID})
+
+	page, err := svc.Events(context.Background(), EventsInput{Namespace: "ns", Kinds: []store.EventKind{store.EventUpdate}})
+	if err != nil {
+		t.Fatalf("events: %v", err)
+	}
+	if len(page.Events) != 1 {
+		t.Fatalf("want one update event, got %d", len(page.Events))
+	}
+	ev := page.Events[0]
+	if ev.Detail["prior_content"] != "the sky is green" {
+		t.Errorf("prior_content = %v, want the replaced text", ev.Detail["prior_content"])
+	}
+	if len(ev.Memories) != 1 || ev.Memories[0].ID != a.ID {
+		t.Errorf("event should be recorded against the target %s, got %+v", a.ID, ev.Memories)
+	}
+}
+
+func TestDedupLLMMergeRejectsNonCandidateTarget(t *testing.T) {
+	fc := &recordingConsolidator{}
+	svc, st := newAsyncSvc(t, fc, 0, nil)
+	e := embedtest.New(testDims)
+	a := put(t, st, e, "a", "the sky is green")
+	putTier(t, st, e, "private", "a note that was never offered", memory.TierEpisodic)
+	m := &memory.Memory{Namespace: "ns", Tier: memory.TierSemantic, Content: "the sky is blue"}
+	above := []store.Scored{{Memory: a, Score: 0.9}}
+
+	for _, action := range []llm.Action{llm.ActionUpdate, llm.ActionSupersede} {
+		fc.dec = llm.Decision{Action: action, Target: "private", Content: "overwritten"}
+		if hit, sid := svc.dedupLLMMerge(context.Background(), m, above); hit != nil || sid != "" {
+			t.Errorf("%s: non-candidate target accepted: hit=%v supersede=%q", action, hit, sid)
+		}
+	}
+	got, err := st.Get(context.Background(), "ns", "private")
+	if err != nil {
+		t.Fatalf("get private: %v", err)
+	}
+	if got.Content != "a note that was never offered" {
+		t.Errorf("non-candidate was overwritten: %q", got.Content)
+	}
+}

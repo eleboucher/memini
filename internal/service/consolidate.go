@@ -3,8 +3,10 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"time"
+	"unicode/utf8"
 
 	"github.com/eleboucher/memini/internal/llm"
 	"github.com/eleboucher/memini/internal/memory"
@@ -16,6 +18,20 @@ import (
 // 10 matches mem0's candidate count; the LLM needs enough context to find the
 // actual match when it ranks below the nearest by vector similarity alone.
 const consolidateCandidates = 10
+
+// Bounds on what a consolidator decision may write, in runes.
+const (
+	// A merge of two restatements has no reason to be much longer than both
+	// together: past twice their combined length (plus slack for very short
+	// inputs) the reply is treated as runaway output and discarded.
+	mergeGrowthFactor = 2
+	mergeSlackRunes   = 200
+	// maxDecisionSummaryRunes bounds the one-line summary; a longer one is
+	// dropped and the target keeps the summary it has.
+	maxDecisionSummaryRunes = 500
+	// maxPriorContentRunes bounds the replaced text kept in the activity log.
+	maxPriorContentRunes = 8000
+)
 
 // Async-consolidation tuning.
 const (
@@ -211,6 +227,9 @@ func (s *Service) askConsolidator(ctx context.Context, m *memory.Memory, cands [
 		in.Candidates = append(in.Candidates, llm.Candidate{ID: c.Memory.ID, Content: c.Memory.Content})
 	}
 	dec, err := s.consolidator.Consolidate(ctx, in)
+	if err == nil {
+		dec, err = vetDecision(dec, in.New, in.Candidates)
+	}
 	if err != nil {
 		// LLM is best-effort; a transient failure must not lose the write.
 		slog.WarnContext(ctx, "consolidation failed, storing raw", "err", err)
@@ -218,6 +237,64 @@ func (s *Service) askConsolidator(ctx context.Context, m *memory.Memory, cands [
 		return llm.Decision{}, false
 	}
 	return dec, true
+}
+
+// vetDecision checks a consolidator decision against the candidates it was
+// shown, so a confused or prompt-injected model cannot reach past them: an
+// update or supersede must name an offered candidate, linked IDs outside the
+// offered set are dropped, and a merge far longer than its inputs is refused.
+// An error means the decision must not be applied at all.
+func vetDecision(dec llm.Decision, newContent string, offered []llm.Candidate) (llm.Decision, error) {
+	byID := make(map[string]string, len(offered))
+	for _, c := range offered {
+		byID[c.ID] = c.Content
+	}
+	var linked []string
+	for _, id := range dec.LinkedIDs {
+		if _, ok := byID[id]; ok {
+			linked = append(linked, id)
+		}
+	}
+	dec.LinkedIDs = linked
+	if utf8.RuneCountInString(dec.Summary) > maxDecisionSummaryRunes {
+		dec.Summary = ""
+	}
+	if dec.Action == llm.ActionNew || dec.Target == "" {
+		return dec, nil
+	}
+	target, ok := byID[dec.Target]
+	if !ok {
+		return llm.Decision{}, fmt.Errorf("consolidator named target %q, which was not an offered candidate", dec.Target)
+	}
+	if dec.Action == llm.ActionUpdate {
+		limit := mergeGrowthFactor*(utf8.RuneCountInString(newContent)+utf8.RuneCountInString(target)) + mergeSlackRunes
+		if n := utf8.RuneCountInString(dec.Content); n > limit {
+			return llm.Decision{}, fmt.Errorf("consolidator returned a %d-rune merge for target %q, over the %d-rune bound", n, dec.Target, limit)
+		}
+	}
+	return dec, nil
+}
+
+// clipRunes cuts s to at most n runes.
+func clipRunes(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return string(r[:n])
+}
+
+// logConsolidatedUpdate records a consolidation update in the activity log
+// together with the text it replaced. An update rewrites the target in place
+// and nothing else keeps the earlier wording.
+func (s *Service) logConsolidatedUpdate(ctx context.Context, target *memory.Memory, prior string) {
+	detail := writeOutcomeDetail(target.Tier, "", nil)
+	detail["consolidated"] = true
+	detail["prior_content"] = clipRunes(prior, maxPriorContentRunes)
+	s.logMemoryEvent(ctx, store.EventUpdate, target.Namespace, target, detail)
 }
 
 // consolidateSync runs the LLM pipeline for a new durable memory m that has not
@@ -302,6 +379,7 @@ func (s *Service) applyUpdate(ctx context.Context, m *memory.Memory, dec llm.Dec
 	if err != nil {
 		return nil, false, err
 	}
+	prior := target.Content
 	target.Content = content
 	if dec.Summary != "" {
 		target.Summary = dec.Summary
@@ -319,6 +397,7 @@ func (s *Service) applyUpdate(ctx context.Context, m *memory.Memory, dec llm.Dec
 	if err := s.store.Upsert(ctx, target); err != nil {
 		return nil, false, err
 	}
+	s.logConsolidatedUpdate(ctx, target, prior)
 	s.metrics.ConsolidateResult("update")
 	return target, true, nil
 }
@@ -458,6 +537,7 @@ func (s *Service) asyncUpdate(ctx context.Context, m *memory.Memory, dec llm.Dec
 	}
 
 	now := s.now()
+	prior := target.Content
 	target.Content = content
 	if dec.Summary != "" {
 		target.Summary = dec.Summary
@@ -474,6 +554,7 @@ func (s *Service) asyncUpdate(ctx context.Context, m *memory.Memory, dec llm.Dec
 		s.metrics.ConsolidateResult("error")
 		return
 	}
+	s.logConsolidatedUpdate(ctx, target, prior)
 	// Tombstone the merged source rather than hard-delete it: a prior supersede
 	// may point another memory at m.ID, and deleting m would orphan that.
 	if err := s.store.SetSuperseded(ctx, m.Namespace, m.ID, dec.Target); err != nil && !errors.Is(err, store.ErrNotFound) {

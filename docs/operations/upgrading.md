@@ -278,6 +278,12 @@ A local `memini import` now applies the same redaction before it embeds a record
 
 This applies to new writes. Text that was already stored with `[REDACTED]` in place of a harmless value cannot be restored, and rows written before the upgrade are not re-scanned.
 
+### LLM consolidation only acts on the memories it was shown
+
+A consolidation decision is now checked before it is applied. An `update` or `supersede` that names a memory the model was not offered as a candidate is discarded, as is a merged text far longer than the two memories it merges; linked IDs outside the offered set are dropped. A discarded decision stores the new memory unmerged and counts under the existing `error` consolidation result, with a warning in the log.
+
+A consolidation `update` rewrites the target memory in place. It now also writes an `update` event to the activity log (when `MEMINI_ACTIVITY_LOG` is on, the default) whose detail carries `consolidated: true` and `prior_content`, the text that was replaced, so the earlier wording stays recoverable for as long as the event is retained. These merges did not appear in the activity feed before.
+
 ## The admin UI now requires signing in
 
 Before this release, when `MEMINI_API_KEY` was set the server **injected** that key into the UI shell (a `<meta name="memini-token">` tag) so the same-origin browser authenticated with no interaction. That injection is **removed**. The served shell is now credential-free (it never contains `MEMINI_API_KEY`), and the UI is a real login: you paste an API key once per browser, it is verified against `GET /v1/self`, and it persists in that browser's `localStorage`.
