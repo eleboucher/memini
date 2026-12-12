@@ -250,6 +250,7 @@ func mcpServerOptions(cfg *config.Config) []mcpapi.ServerOption {
 		mcpapi.WithDefaultMaxTokens(cfg.MCPMaxTokens),
 		mcpapi.WithListMaxLimit(cfg.MCPListMaxLimit),
 		mcpapi.WithHistoryMax(cfg.MCPHistoryMax),
+		mcpapi.WithCompactText(cfg.MCPCompactText),
 	}
 }
 

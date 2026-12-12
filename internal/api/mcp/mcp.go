@@ -238,6 +238,7 @@ func NewServer(svc *service.Service, defaultNS, home, author, authorKind string,
 	h := &tools{
 		svc: svc, defaultNS: defaultNS, defaultHome: home, defaultAuthor: author,
 		maxTokens: cfg.maxTokens, listMax: cfg.listMax, historyMax: cfg.historyMax,
+		compactText: cfg.compactText,
 	}
 
 	mcpsdk.AddTool(s, &mcpsdk.Tool{
@@ -596,6 +597,9 @@ type tools struct {
 	// memory_history returns; 0 is no cap. See WithListMaxLimit, WithHistoryMax.
 	listMax    int
 	historyMax int
+	// compactText swaps the JSON text content of the list-shaped read tools for
+	// a plain-text rendering. See WithCompactText.
+	compactText bool
 }
 
 // budget resolves a call's max_tokens argument: a positive value wins, anything
@@ -964,7 +968,7 @@ func (t *tools) recall(ctx context.Context, _ *mcpsdk.CallToolRequest, in recall
 		out.Results[i] = scoredItem(s, in.ResponseFormat, origins)
 	}
 	out.Degraded, out.Note = service.DegradedWire(degraded, dropped)
-	return nil, out, nil
+	return t.compact(func(b *strings.Builder) { compactRecall(b, out) }), out, nil
 }
 
 type briefingArgs struct {
@@ -1125,7 +1129,7 @@ func (t *tools) briefing(ctx context.Context, _ *mcpsdk.CallToolRequest, in brie
 			out.ChildrenNote += "s"
 		}
 	}
-	return nil, out, nil
+	return t.compact(func(b *strings.Builder) { compactBriefing(b, out) }), out, nil
 }
 
 type answerArgs struct {
@@ -1286,7 +1290,9 @@ func (t *tools) history(ctx context.Context, _ *mcpsdk.CallToolRequest, in idArg
 	for i, m := range mems {
 		out.Memories[i] = toMemoryItem(m)
 	}
-	return nil, out, nil
+	return t.compact(func(b *strings.Builder) {
+		compactList(b, out, ns, "older versions left out by the server cap")
+	}), out, nil
 }
 
 type updateArgs struct {
@@ -1434,7 +1440,9 @@ func (t *tools) list(ctx context.Context, _ *mcpsdk.CallToolRequest, in listArgs
 		}
 	}
 	out.Memories, out.Omitted = fitListBudget(out.Memories, t.budget(in.MaxTokens))
-	return nil, out, nil
+	return t.compact(func(b *strings.Builder) {
+		compactList(b, out, ns, "memories dropped by the token budget; continue at offset plus the number returned")
+	}), out, nil
 }
 
 type forgetResult struct {

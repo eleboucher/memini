@@ -44,6 +44,14 @@ type serverOpts struct {
 	maxTokens   int
 	listMax     int
 	historyMax  int
+	compactText bool
+}
+
+// WithCompactText makes memory_recall, memory_briefing, memory_list and
+// memory_history return a plain-text rendering as their text content instead
+// of the JSON copy of the structured output. Off by default. See compact.go.
+func WithCompactText(v bool) ServerOption {
+	return func(o *serverOpts) { o.compactText = v }
 }
 
 // WithListMaxLimit caps memory_list's limit argument (and its default) at n.

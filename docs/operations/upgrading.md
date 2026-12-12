@@ -438,6 +438,22 @@ Today `memory_list` returns 20 memories by default but accepts any `limit`, and 
 
 A capped result carries a `note` saying so. Both default to `0`, which is no cap. The stdio transport does not read them.
 
+### Compact text for MCP read tools
+
+Every MCP tool result carries its output twice: as structured content, and as a JSON copy of it in a text block, which is what the MCP specification recommends for clients that predate structured content. [`MEMINI_MCP_COMPACT_TEXT=true`](../reference/configuration.md#memini_mcp_compact_text) replaces that JSON copy with a plain-text rendering for `memory_recall`, `memory_briefing`, `memory_list` and `memory_history`:
+
+```
+2 memories
+- id=3b53384e-b46c-4718-a4c8-0ab01b52916d tier=semantic created=2026-12-12 score=0.82
+  The billing service retries a failed charge three times.
+- id=cd74c49e-3240-406a-9440-36d870c100f6 tier=semantic created=2026-11-30 score=0.61 namespace=acme from=acme
+  acme deploys through the forgejo runbook.
+```
+
+The structured content is unchanged and the other tools keep their JSON text.
+
+Whether this saves anything depends on the host, and we have not measured any host: one that passes the text block to the model gets the shorter text, one that passes the structured content gets what it got before. The text keeps what an agent acts on (full ids, the namespace of anything outside the session's own, handoff pointers with `author_is_caller`, the `omitted` and degraded notices) and leaves out content hashes, levels, confidence, metadata and access counts, which stay available through `memory_get`. Leave it off for any client that parses the text block as JSON. The stdio transport does not read it.
+
 ## The admin UI now requires signing in
 
 Before this release, when `MEMINI_API_KEY` was set the server **injected** that key into the UI shell (a `<meta name="memini-token">` tag) so the same-origin browser authenticated with no interaction. That injection is **removed**. The served shell is now credential-free (it never contains `MEMINI_API_KEY`), and the UI is a real login: you paste an API key once per browser, it is verified against `GET /v1/self`, and it persists in that browser's `localStorage`.

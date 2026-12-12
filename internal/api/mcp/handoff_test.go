@@ -15,7 +15,13 @@ import (
 // connectAs connects a client to a server built for the given credential.
 func connectAs(t *testing.T, svc *service.Service, author, kind string, opts ...meminimcp.ServerOption) *mcpsdk.ClientSession {
 	t.Helper()
-	srv := meminimcp.NewServer(svc, "default", "", author, kind, opts...)
+	return connectIn(t, svc, "default", author, kind, opts...)
+}
+
+// connectIn is connectAs for a server whose namespace is ns.
+func connectIn(t *testing.T, svc *service.Service, ns, author, kind string, opts ...meminimcp.ServerOption) *mcpsdk.ClientSession {
+	t.Helper()
+	srv := meminimcp.NewServer(svc, ns, "", author, kind, opts...)
 	clientT, serverT := mcpsdk.NewInMemoryTransports()
 	ctx := context.Background()
 	if _, err := srv.Connect(ctx, serverT, nil); err != nil {

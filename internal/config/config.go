@@ -905,6 +905,21 @@ type Config struct {
 	// HTTP; the stdio transport ignores it. REST is unaffected.
 	MCPHistoryMax int `env:"MEMINI_MCP_HISTORY_MAX" envDefault:"0"`
 
+	// MCPCompactText changes the text content of the MCP tools memory_recall,
+	// memory_briefing, memory_list and memory_history. Every tool result
+	// carries its output twice, as structured content and as a JSON copy of it
+	// in a text block. When this is on, those four tools put a plain-text
+	// rendering in the text block instead: one or two lines per memory with
+	// its full id, tier, date and content, plus the namespace of anything from
+	// outside the session's namespace, handoff pointers, and the omitted and
+	// degraded notices. The structured content is unchanged. It saves tokens
+	// only on a host that gives the model the text block; a host that gives it
+	// the structured content sees no difference. It leaves out fields the JSON
+	// carries (content hash, level, confidence, metadata, access counts), so a
+	// client that parses the text block as JSON must stay on the default. Off
+	// by default. Read by /mcp over HTTP; the stdio transport ignores it.
+	MCPCompactText bool `env:"MEMINI_MCP_COMPACT_TEXT" envDefault:"false"`
+
 	// ClientDefaultsRaw (MEMINI_CLIENT_DEFAULTS; optional; config-handshake
 	// redesign), when set, is a
 	// JSON-encoded ClientSettings object (e.g. `{"capture_turns":false}`) that

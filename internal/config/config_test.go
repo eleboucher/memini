@@ -583,7 +583,7 @@ var meminiEnvKeys = []string{
 	"MEMINI_HOME",
 	"MEMINI_CLIENT_DEFAULTS",
 	"MEMINI_HANDOFF_SAME_KEY_ONLY", "MEMINI_MCP_MAX_TOKENS",
-	"MEMINI_MCP_LIST_MAX_LIMIT", "MEMINI_MCP_HISTORY_MAX",
+	"MEMINI_MCP_LIST_MAX_LIMIT", "MEMINI_MCP_HISTORY_MAX", "MEMINI_MCP_COMPACT_TEXT",
 }
 
 func TestEmbedModelAliasList(t *testing.T) {
@@ -997,17 +997,22 @@ func TestLoadOptInOutputSettings(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	if cfg.HandoffSameKeyOnly || cfg.MCPMaxTokens != 0 || cfg.MCPListMaxLimit != 0 || cfg.MCPHistoryMax != 0 {
-		t.Errorf("unset: HandoffSameKeyOnly=%v MCPMaxTokens=%d MCPListMaxLimit=%d MCPHistoryMax=%d, want all off",
-			cfg.HandoffSameKeyOnly, cfg.MCPMaxTokens, cfg.MCPListMaxLimit, cfg.MCPHistoryMax)
+	if cfg.HandoffSameKeyOnly || cfg.MCPCompactText ||
+		cfg.MCPMaxTokens != 0 || cfg.MCPListMaxLimit != 0 || cfg.MCPHistoryMax != 0 {
+		t.Errorf("unset: HandoffSameKeyOnly=%v MCPCompactText=%v MCPMaxTokens=%d MCPListMaxLimit=%d MCPHistoryMax=%d, want all off",
+			cfg.HandoffSameKeyOnly, cfg.MCPCompactText, cfg.MCPMaxTokens, cfg.MCPListMaxLimit, cfg.MCPHistoryMax)
 	}
 
 	t.Setenv("MEMINI_HANDOFF_SAME_KEY_ONLY", "true")
 	t.Setenv("MEMINI_MCP_MAX_TOKENS", "1500")
 	t.Setenv("MEMINI_MCP_LIST_MAX_LIMIT", "50")
 	t.Setenv("MEMINI_MCP_HISTORY_MAX", "10")
+	t.Setenv("MEMINI_MCP_COMPACT_TEXT", "true")
 	if cfg, err = config.Load(); err != nil {
 		t.Fatalf("Load: %v", err)
+	}
+	if !cfg.MCPCompactText {
+		t.Error("set: MCPCompactText = false")
 	}
 	if !cfg.HandoffSameKeyOnly || cfg.MCPMaxTokens != 1500 || cfg.MCPListMaxLimit != 50 || cfg.MCPHistoryMax != 10 {
 		t.Errorf("set: HandoffSameKeyOnly=%v MCPMaxTokens=%d MCPListMaxLimit=%d MCPHistoryMax=%d",

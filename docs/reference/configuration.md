@@ -140,6 +140,7 @@ server deployment. Treat the rest as tuning you reach for when you have a reason
 | [`MEMINI_MCP_MAX_TOKENS`](#memini_mcp_max_tokens) | `0` | [MCP tool output](#mcp-tool-output) |
 | [`MEMINI_MCP_LIST_MAX_LIMIT`](#memini_mcp_list_max_limit) | `0` | [MCP tool output](#mcp-tool-output) |
 | [`MEMINI_MCP_HISTORY_MAX`](#memini_mcp_history_max) | `0` | [MCP tool output](#mcp-tool-output) |
+| [`MEMINI_MCP_COMPACT_TEXT`](#memini_mcp_compact_text) | `false` | [MCP tool output](#mcp-tool-output) |
 | [`MEMINI_DEFAULT_NAMESPACE`](#memini_default_namespace) | `auto` | [Namespaces](#namespaces) |
 | [`MEMINI_NAMESPACE`](#memini_namespace) | none | [Namespaces](#namespaces) |
 | [`MEMINI_AGENT`](#memini_agent) | none | [Namespaces](#namespaces) |
@@ -931,6 +932,12 @@ int, default `0`. Set by `Config.MCPListMaxLimit`.
 int, default `0`. Set by `Config.MCPHistoryMax`.
 
 `MEMINI_MCP_HISTORY_MAX` caps how many versions the MCP tool memory_history returns. A longer lineage is cut to its newest versions, with the number left out in the result's omitted field and a note saying so. 0 (the default) returns the whole lineage, as it always has. Read by /mcp over HTTP; the stdio transport ignores it. REST is unaffected.
+
+### `MEMINI_MCP_COMPACT_TEXT`
+
+bool, default `false`. Set by `Config.MCPCompactText`.
+
+`MEMINI_MCP_COMPACT_TEXT` changes the text content of the MCP tools memory_recall, memory_briefing, memory_list and memory_history. Every tool result carries its output twice, as structured content and as a JSON copy of it in a text block. When this is on, those four tools put a plain-text rendering in the text block instead: one or two lines per memory with its full id, tier, date and content, plus the namespace of anything from outside the session's namespace, handoff pointers, and the omitted and degraded notices. The structured content is unchanged. It saves tokens only on a host that gives the model the text block; a host that gives it the structured content sees no difference. It leaves out fields the JSON carries (content hash, level, confidence, metadata, access counts), so a client that parses the text block as JSON must stay on the default. Off by default. Read by /mcp over HTTP; the stdio transport ignores it.
 
 ## Namespaces
 
