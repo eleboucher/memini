@@ -158,10 +158,27 @@ func Open(ctx context.Context, dsn string, dims int, opts ...Option) (*Store, er
 	return s, nil
 }
 
+// MigrateLockKey is the session-level advisory lock that serializes schema
+// creation across processes opening the same database (the bytes of "memini").
+// It differs from the vector-switch key, and neither holder takes the other
+// lock, so the two cannot deadlock.
+const MigrateLockKey int64 = 0x6d656d696e69
+
 // migrate creates or upgrades the schema. vecIndexWith is appended to the
 // definition of the two vector indexes when they are created; it is empty
 // unless lists are configured (see vectorIndexWith).
 func migrate(ctx context.Context, conn *pgx.Conn, dims int, vecIndexWith string) error {
+	// Concurrent first-boot migrations race on CREATE EXTENSION and CREATE
+	// TABLE IF NOT EXISTS, so take the lock before the first statement. The
+	// wait honours ctx. The unlock ignores errors: Open closes this connection
+	// straight after, which ends the session and releases the lock anyway.
+	if _, err := conn.Exec(ctx, `SELECT pg_advisory_lock($1)`, MigrateLockKey); err != nil {
+		return fmt.Errorf("postgres: migrate lock: %w", err)
+	}
+	defer func() {
+		_, _ = conn.Exec(context.WithoutCancel(ctx), `SELECT pg_advisory_unlock($1)`, MigrateLockKey)
+	}()
+
 	stmts := []string{
 		`CREATE EXTENSION IF NOT EXISTS vchord CASCADE`,
 		`CREATE OR REPLACE FUNCTION memini_tags_to_text(text[]) RETURNS text

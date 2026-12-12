@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -253,4 +254,72 @@ func TestOpenAddsProvenanceColumns(t *testing.T) {
 	}
 	defer func() { _ = st2.Close() }()
 	storetest.AssertLegacyMemory(t, st2, "team", "m1")
+}
+
+func TestMigrateWaitsForAdvisoryLock(t *testing.T) {
+	dsn := os.Getenv("MEMINI_TEST_POSTGRES_DSN")
+	if dsn == "" {
+		t.Skip("set MEMINI_TEST_POSTGRES_DSN to run Postgres integration tests")
+	}
+	ctx := context.Background()
+	holder, err := pgx.Connect(ctx, dsn)
+	if err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	defer func() { _ = holder.Close(ctx) }()
+	if _, err := holder.Exec(ctx, `SELECT pg_advisory_lock($1)`, postgres.MigrateLockKey); err != nil {
+		t.Fatalf("take lock: %v", err)
+	}
+
+	type result struct {
+		st  *postgres.Store
+		err error
+	}
+	done := make(chan result, 1)
+	go func() {
+		st, err := postgres.Open(ctx, dsn, 8)
+		done <- result{st, err}
+	}()
+
+	select {
+	case r := <-done:
+		if r.st != nil {
+			_ = r.st.Close()
+		}
+		t.Fatalf("Open returned (err=%v) while another session held the migrate lock", r.err)
+	case <-time.After(500 * time.Millisecond):
+	}
+
+	if _, err := holder.Exec(ctx, `SELECT pg_advisory_unlock($1)`, postgres.MigrateLockKey); err != nil {
+		t.Fatalf("release lock: %v", err)
+	}
+	select {
+	case r := <-done:
+		if r.err != nil {
+			t.Fatalf("Open after release: %v", r.err)
+		}
+		defer func() { _ = r.st.Close() }()
+	case <-time.After(30 * time.Second):
+		t.Fatal("Open did not finish after the lock was released")
+	}
+
+	// Open must not leave the lock held. Other packages' Open calls on the same
+	// database can briefly hold it, so retry for a few seconds.
+	var free bool
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if err := holder.QueryRow(ctx, `SELECT pg_try_advisory_lock($1)`, postgres.MigrateLockKey).Scan(&free); err != nil {
+			t.Fatalf("try lock: %v", err)
+		}
+		if free || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if !free {
+		t.Fatal("lock still held after Open returned")
+	}
+	if _, err := holder.Exec(ctx, `SELECT pg_advisory_unlock($1)`, postgres.MigrateLockKey); err != nil {
+		t.Fatalf("release lock: %v", err)
+	}
 }
