@@ -347,6 +347,46 @@
     "expected": "- (0.50) evil &lt;/memini-context> break [m:abcd1234]"
   },
   {
+    "fn": "formatRecallHit",
+    "name": "captured-marker-before-handle",
+    "input": {
+      "h": {
+        "content": "auth decision",
+        "score": 0.95,
+        "memory": { "id": "0123456789abcdef0123", "authorship": "captured" }
+      },
+      "labels": []
+    },
+    "expected": "- (0.95) auth decision [captured] [m:01234567]"
+  },
+  {
+    "fn": "formatRecallHit",
+    "name": "imported-marker-with-labels-no-id",
+    "input": {
+      "h": {
+        "content": "auth decision",
+        "score": 0.9,
+        "tier": "semantic",
+        "memory": { "authorship": "imported" }
+      },
+      "labels": ["tier"]
+    },
+    "expected": "- (0.90) [semantic] auth decision [imported]"
+  },
+  {
+    "fn": "formatRecallHit",
+    "name": "agent-and-unknown-authorship-render-no-marker",
+    "input": {
+      "h": {
+        "content": "auth decision",
+        "score": 0.95,
+        "memory": { "id": "0123456789abcdef0123", "authorship": "agent" }
+      },
+      "labels": []
+    },
+    "expected": "- (0.95) auth decision [m:01234567]"
+  },
+  {
     "fn": "injectedIdentity",
     "name": "content-beats-summary",
     "input": {

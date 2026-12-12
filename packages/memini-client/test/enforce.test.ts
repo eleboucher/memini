@@ -254,6 +254,14 @@ test("formatRecallHit: bullet + handle + optional labels; null without text", ()
     ),
     "- (0.90) [semantic · conf=0.87 · relevant memory] d [m:abcd1234]",
   );
+  assert.equal(
+    formatRecallHit({ content: "auth decision", score: 0.95, memory: { id: "0123456789abcdef0123", authorship: "captured" } }, none),
+    "- (0.95) auth decision [captured] [m:01234567]",
+  );
+  assert.equal(
+    formatRecallHit({ content: "auth decision", score: 0.95, memory: { id: "0123456789abcdef0123", authorship: "owner" } }, none),
+    "- (0.95) auth decision [m:01234567]",
+  );
   assert.equal(formatRecallHit({ score: 0.5, memory: { id: "abcd" } }, none), null);
 });
 

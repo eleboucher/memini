@@ -874,7 +874,9 @@ function formatRecallHit(h, labels) {
   const text = escapeMeminiTags(h?.content || h?.summary || "");
   if (!text) return null;
   const h8 = memoryHandle(h?.memory?.id);
-  const handle = h8 ? ` ${h8}` : "";
+  const authorship = h?.memory?.authorship;
+  const marker = authorship === "captured" || authorship === "imported" ? ` [${authorship}]` : "";
+  const handle = `${marker}${h8 ? ` ${h8}` : ""}`;
   if (labels.size === 0) {
     return `- (${h.score.toFixed(2)}) ${truncate(text, 240)}${handle}`;
   }

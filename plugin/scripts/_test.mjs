@@ -6800,6 +6800,14 @@ test("formatRecallHit: renders an [m:<id8>] handle when the hit has an id; none 
   // no id → no handle (both the empty-memory and missing-memory shapes).
   assert.equal(formatRecallHit({ content: "auth decision", score: 0.95, memory: {} }, none), "- (0.95) auth decision");
   assert.equal(formatRecallHit({ content: "auth decision", score: 0.95 }, none), "- (0.95) auth decision");
+  assert.equal(
+    formatRecallHit({ content: "auth decision", score: 0.95, memory: { id: "0123456789abcdef0123", authorship: "captured" } }, none),
+    "- (0.95) auth decision [captured] [m:01234567]",
+  );
+  assert.equal(
+    formatRecallHit({ content: "auth decision", score: 0.95, memory: { id: "0123456789abcdef0123", authorship: "owner" } }, none),
+    "- (0.95) auth decision [m:01234567]",
+  );
   // labels keep the handle at the tail.
   assert.equal(
     formatRecallHit({ content: "auth decision", score: 0.9, tier: "semantic", memory: { id: "abcd1234ef" } }, new Set(["tier"])),
