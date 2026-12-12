@@ -2275,6 +2275,9 @@ type RecallInput struct {
 	// Degraded/ReadSet; nil disables reporting. The count also lands in the
 	// recall activity event's detail as budget_omitted.
 	Omitted *int
+	// noEventLog suppresses this recall's activity event. Set on the per-variant
+	// recalls of a query rewrite, which log once for the fused result instead.
+	noEventLog bool
 }
 
 // durableTiers restricts a requested tier set to the durable tiers (semantic,
@@ -2388,12 +2391,6 @@ func (s *Service) Recall(ctx context.Context, in RecallInput) ([]store.Scored, e
 	}
 
 	if results, ok := s.tryQueryRewrite(ctx, in); ok {
-		// The budget applies to the FUSED result — the variant sub-recalls run
-		// unbudgeted (see tryQueryRewrite) so no variant pre-trims what fusion
-		// might rank differently. This early-return path logs per-variant
-		// events only, so budget_omitted rides the Omitted out-param alone
-		// (written by applyRecallBudget).
-		results, _ = applyRecallBudget(in, results)
 		return results, nil
 	}
 
@@ -2709,12 +2706,17 @@ func (s *Service) resolveTurnEchoWindow(in RecallInput) time.Duration {
 // of which goroutine finishes first -- same fused order as the old sequential
 // loop, just running concurrently.
 //
-// RecallInput.Degraded is a *string out-param; `sub := in` only copies the
-// pointer, so handing every variant goroutine the SAME pointer would be a
-// data race the moment more than one variant degrades at once. Each variant
-// instead gets its own local slot; once every variant has joined, the
-// coordinating goroutine (this one, after g.Wait()) aggregates them into the
-// caller's Degraded exactly once.
+// The variants are candidate generators, not recalls the caller made: each runs
+// without reinforcement and without an activity event, and the fused set is
+// clamped, budgeted, reinforced and logged once here, the way a single-query
+// recall treats its own result. A variant that fails is left out of the fusion;
+// only when every variant fails does the path fall through.
+//
+// The out-params (Degraded, ReadSet, DroppedNamespaces) are pointers; `sub := in`
+// only copies the pointer, so handing every variant goroutine the SAME pointer
+// would be a data race. Each variant instead gets its own local slot; once every
+// variant has joined, the coordinating goroutine (this one, after g.Wait())
+// writes the caller's out-params exactly once.
 //
 // MinRankScore rides through unchanged via `sub := in`, so each variant's own
 // recall applies the composite floor to its result list; the RRF fusion below
@@ -2729,42 +2731,55 @@ func (s *Service) tryQueryRewrite(ctx context.Context, in RecallInput) ([]store.
 		return nil, false
 	}
 	results := make([][]store.Scored, len(queries))
+	errs := make([]error, len(queries))
 	degradedReasons := make([]string, len(queries))
-	g, gctx := errgroup.WithContext(ctx)
+	readSets := make([][]ReadSetEntry, len(queries))
+	dropped := make([][]string, len(queries))
+	// A plain group, not errgroup.WithContext: a derived context would let the
+	// first variant to fail cancel the ones still running.
+	var g errgroup.Group
 	g.SetLimit(recallSearchConcurrency)
 	for i, q := range queries {
 		g.Go(func() error {
 			sub := in
 			sub.Query = q
 			sub.QueryRewrite = false // prevent recursion into tryQueryRewrite
+			sub.NoReinforce = true
+			sub.noEventLog = true
 			sub.Degraded = &degradedReasons[i]
+			sub.ReadSet = &readSets[i]
+			sub.DroppedNamespaces = &dropped[i]
 			// The token budget belongs to the FUSED result the caller receives,
 			// not to any one variant: a per-variant trim would starve fusion of
 			// candidates another variant ranked lower but the fused order ranks
-			// higher. Recall applies the budget once, after this path returns.
-			// Omitted is nil'd for the same reason ReadSet is below — a shared
-			// out-param pointer across variant goroutines would race.
+			// higher. It is applied once, below.
 			sub.MaxTokens = 0
 			sub.Omitted = nil
-			if i != 0 {
-				// RecallInput.ReadSet is a *[]ReadSetEntry out-param: handing every
-				// variant goroutine the SAME pointer would race the moment more
-				// than one variant writes concurrently (same hazard as Degraded
-				// above). Every variant resolves an identical read-set (same
-				// namespace/home/scope, only Query differs), so only the first
-				// variant needs to populate it.
-				sub.ReadSet = nil
-			}
-			res, err := s.Recall(gctx, sub)
-			if err != nil {
-				return err
-			}
-			results[i] = res
+			results[i], errs[i] = s.Recall(ctx, sub)
 			return nil
 		})
 	}
-	if err := g.Wait(); err != nil {
+	_ = g.Wait() // every variant returns nil; failures are collected above
+	first := -1
+	for i, err := range errs {
+		if err != nil {
+			slog.WarnContext(ctx, "recall: query rewrite variant failed, fusing the rest", "err", err)
+			continue
+		}
+		if first < 0 {
+			first = i
+		}
+	}
+	if first < 0 || ctx.Err() != nil {
 		return nil, false
+	}
+	// Every variant resolves an identical read-set (same namespace/home/scope,
+	// only Query differs), so the first that succeeded speaks for all.
+	if in.ReadSet != nil {
+		*in.ReadSet = readSets[first]
+	}
+	if in.DroppedNamespaces != nil {
+		*in.DroppedNamespaces = dropped[first]
 	}
 	if in.Degraded != nil {
 		for _, reason := range degradedReasons {
@@ -2774,7 +2789,13 @@ func (s *Service) tryQueryRewrite(ctx context.Context, in RecallInput) ([]store.
 			}
 		}
 	}
-	return search.Fuse(results, in.Limit, search.DefaultRRFK), true
+	fused := search.Fuse(results, clampRecallLimit(in.Limit), search.DefaultRRFK)
+	served, budgetOmitted := applyRecallBudget(in, fused)
+	if !in.NoReinforce {
+		s.reinforceResults(ctx, served)
+	}
+	s.logRecallEvent(ctx, in, fused, served, nil, budgetOmitted)
+	return served, true
 }
 
 // applyTurnEchoGuard drops just-captured episodic turns (metadata.format="turn"

@@ -2,10 +2,14 @@ package service_test
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/eleboucher/memini/internal/embed/embedtest"
+	"github.com/eleboucher/memini/internal/memory"
 	"github.com/eleboucher/memini/internal/search"
 	"github.com/eleboucher/memini/internal/service"
 	"github.com/eleboucher/memini/internal/store"
@@ -157,5 +161,126 @@ func TestQueryRewriteDegradedOutParamNoRace(t *testing.T) {
 	}
 	if degraded != "embed_error" {
 		t.Fatalf("Degraded out-param = %q, want %q", degraded, "embed_error")
+	}
+}
+
+// seedRewriteGroups stores three groups of twelve memories, one group per
+// query variant fixedRewriteAnswerer produces, plus one memory every variant
+// matches. It returns that shared memory's id.
+func seedRewriteGroups(t *testing.T, svc *service.Service) string {
+	t.Helper()
+	ctx := context.Background()
+	for _, word := range []string{"hello", "second", "third"} {
+		for i := range 12 {
+			if _, err := svc.Remember(ctx, service.RememberInput{
+				Namespace: "alice", Content: fmt.Sprintf("%s note%d", word, i), Tier: memory.TierSemantic,
+			}); err != nil {
+				t.Fatalf("seed remember: %v", err)
+			}
+		}
+	}
+	shared, err := svc.Remember(ctx, service.RememberInput{
+		Namespace: "alice", Content: "hello second third phrasing", Tier: memory.TierSemantic,
+	})
+	if err != nil {
+		t.Fatalf("seed remember: %v", err)
+	}
+	return shared.ID
+}
+
+// TestQueryRewriteReinforcesAndLogsOnce pins the side effects of one rewritten
+// recall: a memory every variant matched is reinforced once, the result is
+// capped at the default limit when the caller sent none, and the activity log
+// records one recall operation.
+func TestQueryRewriteReinforcesAndLogsOnce(t *testing.T) {
+	st := openTestStore(t)
+	svc := service.New(st, embedtest.New(dims), service.WithSyncReinforce(),
+		service.WithAnswerer(fixedRewriteAnswerer{}), service.WithEventLog(true), service.WithSyncEventLog())
+	sharedID := seedRewriteGroups(t, svc)
+	ctx := context.Background()
+
+	res, err := svc.Recall(ctx, service.RecallInput{
+		Namespace: "alice", Query: "hello there general question", QueryRewrite: true,
+	})
+	if err != nil {
+		t.Fatalf("recall: %v", err)
+	}
+	if len(res) == 0 || len(res) > 10 {
+		t.Fatalf("got %d results, want 1..10 (the default limit) when limit is omitted", len(res))
+	}
+	served := false
+	for _, r := range res {
+		served = served || r.Memory.ID == sharedID
+	}
+	if !served {
+		t.Fatal("the memory every variant matched was not served")
+	}
+	got, err := st.Get(ctx, "alice", sharedID)
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	if got.AccessCount != 1 {
+		t.Fatalf("access_count = %d after one recall, want 1", got.AccessCount)
+	}
+	events, err := st.(store.EventLogStore).ListEvents(ctx, store.EventFilter{
+		Namespace: "alice", Kinds: []store.EventKind{store.EventRecall},
+	})
+	if err != nil {
+		t.Fatalf("list events: %v", err)
+	}
+	ops := map[string]int{}
+	for _, e := range events {
+		ops[e.OpID]++
+	}
+	if len(ops) != 1 {
+		t.Fatalf("recall operations logged = %d, want 1", len(ops))
+	}
+	if len(events) != len(res) {
+		t.Fatalf("logged %d rows, want one per served result (%d)", len(events), len(res))
+	}
+}
+
+// variantFailEmbedder fails the embed of any text containing fail.
+type variantFailEmbedder struct {
+	*embedtest.Fake
+	fail string
+}
+
+func (e variantFailEmbedder) Embed(ctx context.Context, texts []string) ([][]float32, error) {
+	for _, text := range texts {
+		if strings.Contains(text, e.fail) {
+			return nil, errors.New("embed boom")
+		}
+	}
+	return e.Fake.Embed(ctx, texts)
+}
+
+// TestQueryRewriteKeepsSucceededVariants confirms one failing variant does not
+// discard the others: the fused result still holds what the surviving rewrite
+// found, which the original query alone would not.
+func TestQueryRewriteKeepsSucceededVariants(t *testing.T) {
+	st := openTestStore(t)
+	seedRewriteGroups(t, service.New(st, embedtest.New(dims), service.WithSyncReinforce()))
+
+	svc := service.New(st, variantFailEmbedder{Fake: embedtest.New(dims), fail: "second"},
+		service.WithSyncReinforce(), service.WithAnswerer(fixedRewriteAnswerer{}),
+		service.WithRecallMinSemanticScore(0.45))
+	res, err := svc.Recall(context.Background(), service.RecallInput{
+		Namespace: "alice", Query: "hello there general question", Limit: 40, QueryRewrite: true,
+	})
+	if err != nil {
+		t.Fatalf("recall: %v", err)
+	}
+	// Under the semantic floor the original query alone reaches only a few of
+	// the "third" group (hash collisions in the fake embedder); the surviving
+	// rewrite matches all twelve.
+	fromThird := 0
+	for _, r := range res {
+		if strings.HasPrefix(r.Memory.Content, "third note") {
+			fromThird++
+		}
+	}
+	if fromThird != 12 {
+		t.Fatalf("got %d of 12 memories only the surviving rewrite finds; a failed variant discarded the others", fromThird)
 	}
 }

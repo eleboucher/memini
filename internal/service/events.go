@@ -171,7 +171,7 @@ func (s *Service) logEventsPrepared(ctx context.Context, events []store.Event,
 // single row with no memory: "this query found nothing" is exactly the kind of
 // thing you go to an activity feed to discover.
 func (s *Service) logRecallEvent(ctx context.Context, in RecallInput, finalized, served, floored []store.Scored, budgetOmitted int) {
-	if _, ok := s.eventLog(); !ok {
+	if _, ok := s.eventLog(); !ok || in.noEventLog {
 		return
 	}
 	detail := map[string]any{}

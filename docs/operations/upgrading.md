@@ -224,6 +224,12 @@ The one visible consequence is on the other end of the endpoint: a bare `GET /mc
 
 **`X-Memini-Namespace` and `X-Memini-Home` are now resolved per request**, instead of being frozen when the session was created. The old freezing was a bug: requests 2..N of a session inherited the first request's namespace, home, and identity, so a client that changed namespace mid-session kept writing to the old one, and a different valid key reusing a session ID inherited the first key's identity and read-only flag. If you have out-of-tree tooling that sets those headers only on the first request of a session, send them on every request — they now apply where they are sent.
 
+### A query_rewrite recall now counts as one recall
+
+A recall with `query_rewrite` runs the query and two or three rewrites, then fuses them. Each of those used to behave as its own recall: a memory several variants found had its `access_count` raised once per variant, the activity feed showed one recall event per variant, and a call that sent no `limit` returned every fused candidate instead of the default 10. One failing variant also threw away the others and fell back to the plain query.
+
+Now the variants only gather candidates. The fused result is capped at the same limit as any other recall (10 when omitted, 100 at most), reinforced once, and logged as one event under the query the caller sent. A failed variant is left out and the rest are still fused. The event for a rewritten recall no longer lists hits a `min_rank_score` floor dropped inside a variant. Returned scores are unchanged.
+
 ## The admin UI now requires signing in
 
 Before this release, when `MEMINI_API_KEY` was set the server **injected** that key into the UI shell (a `<meta name="memini-token">` tag) so the same-origin browser authenticated with no interaction. That injection is **removed**. The served shell is now credential-free (it never contains `MEMINI_API_KEY`), and the UI is a real login: you paste an API key once per browser, it is verified against `GET /v1/self`, and it persists in that browser's `localStorage`.
