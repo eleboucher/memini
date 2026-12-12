@@ -9038,6 +9038,114 @@ test("stop.mjs --capture: the detached process caches a handshake under the sess
   }
 });
 
+// ─── citation check on recall hits ────────────────────────────────────────
+
+const CITE_MARK = "[cited text not found in src/a.go; verify before relying on this]";
+
+// A git repo whose src/a.go defines LoadConfig only, and a stale hit that cites
+// SaveConfig in it.
+function citeRepo(prefix) {
+  const repo = gitRepo(prefix);
+  mkdirSync(join(repo, "src"));
+  writeFileSync(join(repo, "src/a.go"), "func LoadConfig() {}\n");
+  return repo;
+}
+const staleCite = { id: "0123456789abcdef", content: "config is written by SaveConfig", citations: [{ path: "src/a.go", symbol: "SaveConfig" }] };
+
+async function runPromptWithHits(cwd, results, hs = mkHS({ namespace: "srv/app" })) {
+  const cache = freshCache();
+  await primeCache(cache, cwd, hs);
+  const calls = [];
+  const { url, close } = await startMockServer((req, res) => {
+    calls.push({ method: req.method, url: req.url });
+    res.setHeader("Content-Type", "application/json");
+    res.end(JSON.stringify(searchBody(results)));
+  });
+  try {
+    const { stdout } = await runHook(
+      "user-prompt-submit.mjs",
+      JSON.stringify({ session_id: "cite-1", cwd, prompt: "how does the config get loaded here" }),
+      { MEMINI_BASE_URL: url, XDG_CACHE_HOME: cache, MEMINI_INJECT_TELEMETRY: "0" },
+    );
+    return { text: stdout ? JSON.parse(stdout).hookSpecificOutput.additionalContext : "", calls };
+  } finally {
+    await close();
+  }
+}
+
+test("user-prompt-submit.mjs: a missing citation marks the item and adds the validate notice", async () => {
+  const repo = citeRepo("cite-miss");
+  const { text, calls } = await runPromptWithHits(repo, [
+    sm(staleCite, 0.92),
+    sm({ id: "fedcba9876543210", content: "config is read by LoadConfig", citations: [{ path: "src/a.go", symbol: "LoadConfig" }] }, 0.9),
+  ]);
+  const lines = text.split("\n");
+  assert.ok(lines.find((l) => l.includes("[m:01234567]")).endsWith(`[m:01234567] ${CITE_MARK}`));
+  assert.ok(!lines.find((l) => l.includes("[m:fedcba98]")).includes("cited text not found"));
+  const { CITE_MISSING_NOTICE } = await import("./_shared.mjs");
+  assert.equal(lines.at(-2), CITE_MISSING_NOTICE);
+  assert.equal(lines.at(-1), "</memini-recall>");
+  assert.deepEqual(calls.map((c) => `${c.method} ${c.url}`), ["POST /v1/search"], "the check must write nothing to the server");
+});
+
+test("user-prompt-submit.mjs: a hit whose citations all resolve renders no marker and no notice", async () => {
+  const repo = citeRepo("cite-hit");
+  const { text } = await runPromptWithHits(repo, [
+    sm({ id: "fedcba9876543210", content: "config is read by LoadConfig", citations: [{ path: "src/a.go", symbol: "LoadConfig" }] }, 0.9),
+  ]);
+  assert.match(text, /\[m:fedcba98\]/);
+  assert.ok(!text.includes("cited text not found"));
+  assert.ok(!text.includes("memory_validate"));
+});
+
+test("user-prompt-submit.mjs: inherited hits, non-git directories and read-only keys", async () => {
+  const repo = citeRepo("cite-skip");
+
+  let out = await runPromptWithHits(repo, [sm(staleCite, 0.92, "acme")]); // inherited from an ancestor
+  assert.match(out.text, /\[m:01234567\]/);
+  assert.ok(!out.text.includes("cited text not found"));
+  assert.ok(!out.text.includes("memory_validate"));
+
+  const plain = mkdtempSync(join(tmpdir(), "memini-cite-nogit-")); // not a git repository
+  mkdirSync(join(plain, "src"));
+  out = await runPromptWithHits(plain, [sm(staleCite, 0.92)]);
+  assert.match(out.text, /\[m:01234567\]/);
+  assert.ok(!out.text.includes("cited text not found"));
+  assert.ok(!out.text.includes("memory_validate"));
+
+  out = await runPromptWithHits(repo, [sm(staleCite, 0.92)],
+    mkHS({ namespace: "srv/app", identity: { authenticated: true, key_name: "ro", read_only: true } }));
+  assert.ok(out.text.includes(CITE_MARK), "a read-only key still sees the marker");
+  assert.ok(!out.text.includes("memory_validate"), "but not a notice it cannot act on");
+});
+
+test("pre-tool-use.mjs: a missing citation marks the item inside <memini-pretool>", async () => {
+  const repo = citeRepo("cite-pretool");
+  const cache = freshCache();
+  await primeCache(cache, repo, mkHS({ namespace: "srv/app" }));
+  const calls = [];
+  const { url, close } = await startMockServer((req, res) => {
+    calls.push(`${req.method} ${req.url}`);
+    res.setHeader("Content-Type", "application/json");
+    res.end(JSON.stringify(searchBody([sm(staleCite, 0.92)])));
+  });
+  try {
+    const { stdout } = await runHook(
+      "pre-tool-use.mjs",
+      JSON.stringify({ session_id: "cite-pt", cwd: repo, tool_name: "Read", tool_input: { file_path: join(repo, "src/a.go") } }),
+      { MEMINI_BASE_URL: url, XDG_CACHE_HOME: cache, MEMINI_INJECT_TELEMETRY: "0" },
+    );
+    const lines = JSON.parse(stdout).hookSpecificOutput.additionalContext.split("\n");
+    assert.ok(lines.some((l) => l.endsWith(`[m:01234567] ${CITE_MARK}`)), lines.join("\n"));
+    const { CITE_MISSING_NOTICE } = await import("./_shared.mjs");
+    assert.equal(lines.at(-1), "</memini-pretool>");
+    assert.equal(lines.at(-2), CITE_MISSING_NOTICE);
+    assert.ok(calls.every((c) => c === "POST /v1/search"), "the check must write nothing to the server");
+  } finally {
+    await close();
+  }
+});
+
 test("stop.mjs --decision: with the server down, an expired cached handshake does not supply the auto-save settings", async () => {
   // A Stop whose live handshake failed decides from env overrides and built-in
   // defaults. The capture half may fall back to an older handshake for its

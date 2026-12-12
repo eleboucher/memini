@@ -73,6 +73,11 @@ import {
   briefingDropFooter,
   // enforce/ — telemetry
   injectedReport,
+  // citations — mark-only check of recalled memories
+  checkHitCitations,
+  newCitationBudget,
+  citeMissingMarker,
+  CITE_MISSING_NOTICE,
 } from "./_client.gen.mjs";
 
 export {
@@ -102,6 +107,10 @@ export {
   recallDropFooter,
   briefingDropFooter,
   injectedReport,
+  checkHitCitations,
+  newCitationBudget,
+  citeMissingMarker,
+  CITE_MISSING_NOTICE,
 };
 
 export const DEBUG = process.env["MEMINI_DEBUG"] === "1";
@@ -498,6 +507,10 @@ export async function postSearch(query, namespace, { limit = 5, tiers, exclude, 
       score: typeof r?.score === "number" ? r.score : 0,
       memory: r?.memory || null,
       tier: r?.memory?.tier || "",
+      // Provenance: "" for the project's own namespace, else the ancestor,
+      // personal or link namespace the hit was inherited from. The citation
+      // check reads only the project's own hits.
+      from: typeof r?.from === "string" ? r.from : "",
       // Concise-wire markers, normalized onto the hit whether the server put
       // them on the memory (canonical) or the result wrapper (tolerated).
       content_truncated: r?.memory?.content_truncated === true || r?.content_truncated === true,
@@ -540,6 +553,32 @@ const MAX_RECALL_EXCLUDE_IDS = 512;
  * so old rows carry an id the exact-match exclusion can't name).
  */
 export const TURN_ECHO_WINDOW_MS = 30 * 60 * 1000;
+
+/**
+ * Render recall hits as bullets, with the mark-only citation check: a hit from
+ * this project's own namespace whose cited text is gone from the checkout under
+ * `root` gets citeMissingMarker(path) appended to its line. Returns the lines
+ * and the set of marked lines, so a caller can tell after fitByTokens whether a
+ * marked line survived whole. Reads files only under `root` (undefined outside
+ * a git repository: nothing is read) and sends nothing to the server.
+ */
+export function renderRecallLines(hits, labels, root, budget) {
+  const lines = [];
+  const marked = new Set();
+  for (const h of hits) {
+    const line = formatRecallHit(h, labels);
+    if (!line) continue;
+    const missing = checkHitCitations(h, root, budget);
+    if (typeof missing === "string") {
+      const m = `${line} ${citeMissingMarker(missing)}`;
+      marked.add(m);
+      lines.push(m);
+    } else {
+      lines.push(line);
+    }
+  }
+  return { lines, marked };
+}
 
 /** Drop turn-format captures younger than the echo window from recall hits. */
 export function filterFreshTurnEchoes(hits, now = Date.now()) {

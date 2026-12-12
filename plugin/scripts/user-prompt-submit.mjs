@@ -29,7 +29,9 @@ import {
   fitByTokens,
   escapeMeminiTags,
   filterFreshTurnEchoes,
-  formatRecallHit,
+  renderRecallLines,
+  newCitationBudget,
+  CITE_MISSING_NOTICE,
   recallHitTruncated,
   RECALL_DETAIL_HEADER,
   recallDropFooter,
@@ -237,7 +239,10 @@ async function main() {
     return;
   }
 
-  const lines = hits.map((h) => formatRecallHit(h, labels)).filter(Boolean);
+  // Render with the mark-only citation check (renderRecallLines): the marker
+  // is part of the line, so the token budget measures it.
+  const citeBudget = newCitationBudget();
+  const { lines, marked } = renderRecallLines(hits, labels, ctx.facts.toplevel_path, citeBudget);
   const fit = fitByTokens(lines, maxTokens);
   if (fit.items.length === 0) {
     await beacon([], 0, 0);
@@ -261,6 +266,12 @@ async function main() {
   // path as memory content — escape it so a forged tag can't break the wrapper.
   if (degraded) {
     out.push(`[memini: ${escapeMeminiTags(note || "semantic search unavailable — results are keyword-only and may be incomplete")}]`);
+  }
+  // The notice rides only when a marked line survived the token budget whole
+  // (a cut line has lost its marker). A read-only credential sees the markers
+  // but not a notice asking for a write it cannot make.
+  if (!ctx.handshake?.identity?.read_only && fit.items.some((item) => marked.has(item))) {
+    out.push(CITE_MISSING_NOTICE);
   }
   out.push("</memini-recall>");
 
