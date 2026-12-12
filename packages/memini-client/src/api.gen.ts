@@ -866,10 +866,10 @@ export interface components {
             memories: components["schemas"]["Memory"][];
         };
         /**
-         * @description The operation an activity event records. Reads: recall, get, briefing. Writes: remember, update, forget, supersede, pin, unpin, settings. Client telemetry: inject (a POST /v1/activity/injected report).
+         * @description The operation an activity event records. Reads: recall, get, briefing. Writes: remember, update, forget, supersede, validate, pin, unpin, settings. Client telemetry: inject (a POST /v1/activity/injected report).
          * @enum {string}
          */
-        EventKind: "recall" | "get" | "briefing" | "remember" | "update" | "forget" | "supersede" | "pin" | "unpin" | "settings" | "inject";
+        EventKind: "recall" | "get" | "briefing" | "remember" | "update" | "forget" | "supersede" | "validate" | "pin" | "unpin" | "settings" | "inject";
         /** @description One memory as it appeared in an event — a snapshot taken at serve time, so a forgotten memory still renders — plus why it was there. */
         ActivityMemory: {
             id: string;

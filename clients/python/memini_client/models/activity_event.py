@@ -26,7 +26,8 @@ class ActivityEvent:
     Attributes:
         op_id (str):
         kind (EventKind): The operation an activity event records. Reads: recall, get, briefing. Writes: remember,
-            update, forget, supersede, pin, unpin, settings. Client telemetry: inject (a POST /v1/activity/injected report).
+            update, forget, supersede, validate, pin, unpin, settings. Client telemetry: inject (a POST
+            /v1/activity/injected report).
         time (datetime.datetime):
         namespace (str): The namespace the request was made against.
         actor (str | Unset): Who performed the operation: the name of the API key that authenticated the request. Absent

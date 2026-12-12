@@ -49,8 +49,8 @@ type UpdateInput struct {
 	Metadata map[string]any
 }
 
-// Update applies a partial edit to an existing memory and returns the stored
-// result. Returns store.ErrNotFound when id is absent, and ErrInvalidInput when
+// Update applies a partial edit to an existing memory and returns the row as
+// stored after the write. Returns store.ErrNotFound when id is absent, and ErrInvalidInput when
 // the edit is rejected.
 //
 // It composes Get + Remember with the current ID (the documented upsert path)
@@ -131,7 +131,10 @@ func (s *Service) Update(ctx context.Context, in UpdateInput) (*memory.Memory, e
 		return nil, invalidInputf("update dropped: the new content is below the episodic value gate " +
 			"(too short/low-signal); provide more substantive content or set a durable tier")
 	}
-	return m, nil
+	// Respond with the row as stored, not as sent: the store keeps a row marked
+	// invalid closed (valid_to, confidence and the invalidation metadata are not
+	// overwritten), and the validation fields are never written by this path.
+	return s.store.Get(ctx, m.Namespace, m.ID)
 }
 
 // mergeMetadata overlays patch onto cur key-by-key, deleting any key whose patch

@@ -173,6 +173,7 @@ const (
 	EventKindSupersede EventKind = "supersede"
 	EventKindUnpin     EventKind = "unpin"
 	EventKindUpdate    EventKind = "update"
+	EventKindValidate  EventKind = "validate"
 )
 
 // Valid indicates whether the value is a known member of the EventKind enum.
@@ -199,6 +200,8 @@ func (e EventKind) Valid() bool {
 	case EventKindUnpin:
 		return true
 	case EventKindUpdate:
+		return true
+	case EventKindValidate:
 		return true
 	default:
 		return false
@@ -645,7 +648,7 @@ type ActivityEvent struct {
 	// Detail Kind-specific context — a recall's degraded mode, a supersession's replacement id.
 	Detail *map[string]interface{} `json:"detail,omitempty"`
 
-	// Kind The operation an activity event records. Reads: recall, get, briefing. Writes: remember, update, forget, supersede, pin, unpin, settings. Client telemetry: inject (a POST /v1/activity/injected report).
+	// Kind The operation an activity event records. Reads: recall, get, briefing. Writes: remember, update, forget, supersede, validate, pin, unpin, settings. Client telemetry: inject (a POST /v1/activity/injected report).
 	Kind EventKind `json:"kind"`
 
 	// Memories Empty for a recall that matched nothing.
@@ -1064,7 +1067,7 @@ type DeleteNamespaceResponse struct {
 	Deleted int `json:"deleted"`
 }
 
-// EventKind The operation an activity event records. Reads: recall, get, briefing. Writes: remember, update, forget, supersede, pin, unpin, settings. Client telemetry: inject (a POST /v1/activity/injected report).
+// EventKind The operation an activity event records. Reads: recall, get, briefing. Writes: remember, update, forget, supersede, validate, pin, unpin, settings. Client telemetry: inject (a POST /v1/activity/injected report).
 type EventKind string
 
 // FsckReport defines model for FsckReport.

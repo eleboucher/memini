@@ -1377,6 +1377,9 @@ const (
 	// /v1/activity/injected): which served memories a hook actually injected
 	// into model context, and what its local gates suppressed.
 	EventInject EventKind = "inject"
+	// EventValidate is a validation verdict (confirmed or invalid) given on a
+	// memory; its detail carries verdict, reason, evidence and reopened.
+	EventValidate EventKind = "validate"
 )
 
 // ValidEventKind reports whether k is one of the recorded kinds, so the REST
@@ -1384,7 +1387,7 @@ const (
 func ValidEventKind(k EventKind) bool {
 	switch k {
 	case EventRecall, EventGet, EventBriefing, EventRemember, EventUpdate, EventForget, EventSupersede,
-		EventPin, EventUnpin, EventSettings, EventInject:
+		EventPin, EventUnpin, EventSettings, EventInject, EventValidate:
 		return true
 	}
 	return false

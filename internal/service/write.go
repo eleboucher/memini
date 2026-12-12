@@ -442,17 +442,10 @@ func (s *Service) Remember(ctx context.Context, in RememberInput) (*memory.Memor
 	// because embedForRemember reuses the loaded row's stored vector when the
 	// update leaves content unchanged (see reusableVector). A create skips it
 	// entirely — in.ID is empty — so the fresh-write path pays nothing.
-	var existing *memory.Memory
-	if in.ID != "" {
-		ex, gerr := s.store.Get(ctx, in.Namespace, in.ID)
-		switch {
-		case gerr == nil:
-			existing = ex
-		case errors.Is(gerr, store.ErrNotFound):
-		default:
-			s.metrics.RememberResult("error", string(tier))
-			return nil, fmt.Errorf("remember: load existing: %w", gerr)
-		}
+	existing, err := s.loadExisting(ctx, in)
+	if err != nil {
+		s.metrics.RememberResult("error", string(tier))
+		return nil, err
 	}
 	in = keepElevation(in, existing)
 
@@ -952,6 +945,26 @@ func (s *Service) fingerprintHit(ctx context.Context, in RememberInput, tier mem
 	return existing, true
 }
 
+// loadExisting reads the row a write by id will update: nil for a create (no
+// id) or an id not stored yet. It also rejects a write that would move valid_to
+// on a row marked invalid (see rejectValidToOnInvalid).
+func (s *Service) loadExisting(ctx context.Context, in RememberInput) (*memory.Memory, error) {
+	if in.ID == "" {
+		return nil, nil
+	}
+	ex, err := s.store.Get(ctx, in.Namespace, in.ID)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		return nil, nil
+	case err != nil:
+		return nil, fmt.Errorf("remember: load existing: %w", err)
+	}
+	if err := rejectValidToOnInvalid(in, ex); err != nil {
+		return nil, err
+	}
+	return ex, nil
+}
+
 // resolveValidity sets m's validity window: an explicit ValidFrom/ValidTo wins
 // (for backdating a historical fact), else an update keeps the existing row's
 // bounds, else ValidFrom starts now and ValidTo is open ("still true").
@@ -1182,8 +1195,7 @@ func (s *Service) invalidate(ctx context.Context, m *memory.Memory, newID string
 		return
 	}
 	now := s.now()
-	usage := 1 + math.Log1p(float64(m.AccessCount))
-	target := math.Min(m.EffectiveConfidence(now), 0.9*memory.ConfidenceSeedFresh/usage)
+	target := invalidatedConfidence(m, now)
 	if err := s.store.MarkContradicted(ctx, m.Namespace, m.ID, newID, target, now); err != nil &&
 		!errors.Is(err, store.ErrNotFound) {
 		slog.WarnContext(ctx, "contradict: mark failed",
@@ -1192,6 +1204,14 @@ func (s *Service) invalidate(ctx context.Context, m *memory.Memory, newID string
 	}
 	slog.InfoContext(ctx, "contradict: invalidated stale fact",
 		"namespace", m.Namespace, "id", m.ID, "contradicted_by", newID)
+}
+
+// invalidatedConfidence is the confidence a fact keeps once it is closed as no
+// longer true, by contradiction or by an invalid verdict: no higher than it
+// already was, and usage-aware low enough that a fresh write outranks it.
+func invalidatedConfidence(m *memory.Memory, now time.Time) float64 {
+	usage := 1 + math.Log1p(float64(m.AccessCount))
+	return math.Min(m.EffectiveConfidence(now), 0.9*memory.ConfidenceSeedFresh/usage)
 }
 
 // buildFactsOnWrite routes a fresh short-term capture to write-time fact
