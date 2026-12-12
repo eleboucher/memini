@@ -372,11 +372,20 @@ Recall fuses its vector and keyword results with a fixed weight of 0.5 each. Tha
 
 Scores mean something different in anchored mode and are much lower, so thresholds do not carry over:
 
-| Threshold                                 | Legacy                                                     | Anchored                                                                                                                                   |
-| ----------------------------------------- | ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| Server fused-score floor                  | `MEMINI_RECALL_MIN_SCORE` (default `0.1`)                  | [`MEMINI_ANCHORED_MIN_SCORE`](../reference/configuration.md#memini_anchored_min_score) (default `0`); `MEMINI_RECALL_MIN_SCORE` is ignored |
-| Semantic floor                            | `MEMINI_RECALL_MIN_SEMANTIC_SCORE` gates raw vector scores | Unchanged, and it is also the zero of the score scale                                                                                      |
-| Per-call `min_score` and `min_rank_score` | Compared with the relative score                           | Compared with the anchored score as sent; the server does not translate them                                                               |
+| Threshold                                                                                 | Legacy                                                     | Anchored                                                                                                                                       |
+| ----------------------------------------------------------------------------------------- | ---------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| Server fused-score floor                                                                  | `MEMINI_RECALL_MIN_SCORE` (default `0.1`)                  | [`MEMINI_ANCHORED_MIN_SCORE`](../reference/configuration.md#memini_anchored_min_score) (default `0`); `MEMINI_RECALL_MIN_SCORE` is ignored     |
+| Semantic floor                                                                            | `MEMINI_RECALL_MIN_SEMANTIC_SCORE` gates raw vector scores | Unchanged, and it is also the zero of the score scale                                                                                          |
+| Per-call `min_score` and `min_rank_score`                                                 | Compared with the relative score                           | Compared with the anchored score as sent; the server does not translate them                                                                   |
+| Injection floor pushed to plugins (`inject_recall_min_score`, `inject_pretool_min_score`) | Built-in default `0.5`                                     | Built-in default becomes [`MEMINI_ANCHORED_INJECT_MIN_SCORE`](../reference/configuration.md#memini_anchored_inject_min_score) (default `0.05`) |
+
+Plugins take their injection floor from the handshake and send it back with each recall, so existing plugin releases pick up the anchored floor without an update. Three things are not translated and need your attention before you switch the mode on:
+
+- A floor you set yourself, in the global client defaults (`MEMINI_CLIENT_DEFAULTS` or the admin UI), on an API key, or as `MEMINI_INJECT_RECALL_MIN_SCORE` / `MEMINI_INJECT_PRETOOL_MIN_SCORE` in a plugin's environment, still wins and is still on the legacy scale. A value like `0.5` there blocks nearly every injection in anchored mode. Remove it or lower it.
+- A plugin that cannot reach the handshake falls back to its own built-in `0.5`, so it injects nothing until the handshake succeeds.
+- The admin UI's settings page shows `0.5` as the built-in default for both floors in either mode; `GET /v1/self` shows the value in effect.
+
+The `0.05` default is derived from the scale, not measured.
 
 ## The admin UI now requires signing in
 
