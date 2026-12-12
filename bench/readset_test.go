@@ -116,3 +116,32 @@ func TestReadSetArm(t *testing.T) {
 		}
 	}
 }
+
+// TestReadSetArmAnchored runs the same arm in the anchored ranking mode, with
+// the store options and semantic floor the mode has in production. It checks
+// only that the mode runs and scores; with the fake embedder the result is not
+// a measurement.
+func TestReadSetArmAnchored(t *testing.T) {
+	ctx := context.Background()
+	src, err := bench.Sample()
+	if err != nil {
+		t.Fatalf("sample: %v", err)
+	}
+	const dims = 256
+	ds := bench.ReadSetDataset(src, false)
+	st, err := sqlitevec.Open(ctx, filepath.Join(t.TempDir(), "anchored.db"), dims, sqlitevec.WithStopwordFilter())
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+
+	sys := bench.ReadSetSystem(st, embedtest.New(dims), bench.SystemOpts{FusionAlpha: 0.5, Anchored: true, SemanticFloor: 0.46})
+	rs, err := bench.Run(ctx, sys, ds, []int{3})
+	if err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	t.Logf("fake-embedder smoke, not a measurement: anchored readset per-leg@3 %v", rs[0].PerCategory)
+	if len(rs[0].PerCategory) == 0 {
+		t.Fatal("no per-leg breakdown")
+	}
+}

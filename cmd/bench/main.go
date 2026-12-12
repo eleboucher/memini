@@ -43,6 +43,10 @@ func run() error {
 		"comma-separated question categories for -rerank (empty = all)")
 	fusionAlpha := flag.Float64("fusion", 0.5,
 		"hybrid fusion: >=0 = score fusion with this vector weight (0.5 = balanced, default); <0 = RRF")
+	rankingMode := flag.String("ranking-mode", config.RankingLegacy,
+		"recall ranking (MEMINI_RANKING_MODE): legacy | anchored; anchored also drops stopwords from the sqlite keyword query")
+	semanticFloor := flag.Float64("semantic-floor", 0,
+		"raw vector-score floor (MEMINI_RECALL_MIN_SEMANTIC_SCORE; the server default is 0.46); 0 = no gate")
 	poolFactor := flag.Int("pool-factor", 0, "per-leg recall pool factor (max(k*factor, floor); 0 = default)")
 	poolFloor := flag.Int("pool-floor", 0, "per-leg recall pool floor (0 = default)")
 	holdout := flag.String("holdout", "all", "longmemeval question split: tune (450) | held (50) | all")
@@ -130,7 +134,8 @@ func run() error {
 	}
 
 	ctx := context.Background()
-	st, closeStore, err := openStore(ctx, *backend, *postgresDSN, dim)
+	anchored := *rankingMode == config.RankingAnchored
+	st, closeStore, err := openStore(ctx, *backend, *postgresDSN, dim, *rankingMode)
 	if err != nil {
 		return err
 	}
@@ -184,6 +189,7 @@ func run() error {
 	opts := bench.SystemOpts{
 		Concurrency: *concurrency, QueryPrefix: queryPrefix, FusionAlpha: *fusionAlpha,
 		PoolFactor: *poolFactor, PoolFloor: *poolFloor, Mode: ingestMode, Distiller: distiller,
+		Anchored: anchored, SemanticFloor: *semanticFloor,
 	}
 	if *rewrite {
 		client, err := llm.New(llm.API(os.Getenv("MEMINI_LLM_API")), llm.Config{
@@ -212,7 +218,7 @@ func run() error {
 	runs := []armRun{{ds: ds, systems: bench.MeminiSystemsOpts(st, embedder, opts)}}
 	if *arm != "" {
 		// The read-set arms score a flat control in a second store.
-		flatStore, closeFlat, err := openStore(ctx, *backend, *postgresDSN, dim)
+		flatStore, closeFlat, err := openStore(ctx, *backend, *postgresDSN, dim, *rankingMode)
 		if err != nil {
 			return err
 		}
@@ -248,6 +254,7 @@ func run() error {
 		EmbedBaseURL: os.Getenv("MEMINI_EMBED_BASE_URL"), EmbedModel: embedModel(), EmbedDims: dim,
 		QueryPrefix: queryPrefix, DocPrefix: os.Getenv("MEMINI_EMBED_DOC_PREFIX"),
 		GitCommit: gitCommit(), Backend: *backend, Arm: *arm,
+		RankingMode: strings.TrimPrefix(*rankingMode, config.RankingLegacy), SemanticFloor: *semanticFloor,
 	}
 	return writeReport(*outDir, ds.Name, cfg, results)
 }
@@ -271,26 +278,30 @@ func writeReport(outDir, name string, cfg runConfig, results []bench.Result) err
 // runConfig snapshots everything that shaped a run, embedded in the result
 // JSON so past numbers stay self-describing and reproducible.
 type runConfig struct {
-	Suite        string  `json:"suite"`
-	Dataset      string  `json:"dataset"`
-	Holdout      string  `json:"holdout,omitempty"`
-	SessionDoc   string  `json:"session_doc,omitempty"`
-	IngestMode   string  `json:"ingest_mode"`
-	Distill      bool    `json:"distill,omitempty"`
-	Ks           []int   `json:"ks"`
-	Limit        int     `json:"limit,omitempty"`
-	Concurrency  int     `json:"concurrency"`
-	FusionAlpha  float64 `json:"fusion_alpha"`
-	PoolFactor   int     `json:"pool_factor,omitempty"`
-	PoolFloor    int     `json:"pool_floor,omitempty"`
-	EmbedBaseURL string  `json:"embed_base_url,omitempty"`
-	EmbedModel   string  `json:"embed_model"`
-	EmbedDims    int     `json:"embed_dims"`
-	QueryPrefix  string  `json:"query_prefix,omitempty"`
-	DocPrefix    string  `json:"doc_prefix,omitempty"`
-	GitCommit    string  `json:"git_commit,omitempty"`
-	Backend      string  `json:"backend,omitempty"`
-	Arm          string  `json:"arm,omitempty"`
+	Suite       string  `json:"suite"`
+	Dataset     string  `json:"dataset"`
+	Holdout     string  `json:"holdout,omitempty"`
+	SessionDoc  string  `json:"session_doc,omitempty"`
+	IngestMode  string  `json:"ingest_mode"`
+	Distill     bool    `json:"distill,omitempty"`
+	Ks          []int   `json:"ks"`
+	Limit       int     `json:"limit,omitempty"`
+	Concurrency int     `json:"concurrency"`
+	FusionAlpha float64 `json:"fusion_alpha"`
+	// RankingMode is recorded only for an anchored run and SemanticFloor only
+	// when set, so a default run's file is what it was before the flags existed.
+	RankingMode   string  `json:"ranking_mode,omitempty"`
+	SemanticFloor float64 `json:"semantic_floor,omitempty"`
+	PoolFactor    int     `json:"pool_factor,omitempty"`
+	PoolFloor     int     `json:"pool_floor,omitempty"`
+	EmbedBaseURL  string  `json:"embed_base_url,omitempty"`
+	EmbedModel    string  `json:"embed_model"`
+	EmbedDims     int     `json:"embed_dims"`
+	QueryPrefix   string  `json:"query_prefix,omitempty"`
+	DocPrefix     string  `json:"doc_prefix,omitempty"`
+	GitCommit     string  `json:"git_commit,omitempty"`
+	Backend       string  `json:"backend,omitempty"`
+	Arm           string  `json:"arm,omitempty"`
 }
 
 // armRun is one dataset variant and the systems scored on it.
@@ -346,15 +357,24 @@ const (
 )
 
 // openStore opens the store under test: a throwaway sqlite-vec file, or a
-// scratch Postgres+VectorChord database.
-func openStore(ctx context.Context, backend, dsn string, dims int) (store.Store, func(), error) {
+// scratch Postgres+VectorChord database. In the anchored ranking mode sqlite is
+// opened with the stopword filter the mode turns on (Postgres already drops
+// them).
+func openStore(ctx context.Context, backend, dsn string, dims int, rankingMode string) (store.Store, func(), error) {
+	if rankingMode != config.RankingLegacy && rankingMode != config.RankingAnchored {
+		return nil, nil, fmt.Errorf("unknown -ranking-mode %q (want legacy|anchored)", rankingMode)
+	}
 	switch backend {
 	case backendSQLite:
 		tmpDir, err := os.MkdirTemp("", "memini-bench-")
 		if err != nil {
 			return nil, nil, err
 		}
-		st, err := sqlitevec.Open(ctx, filepath.Join(tmpDir, "bench.db"), dims)
+		var storeOpts []sqlitevec.Option
+		if rankingMode == config.RankingAnchored {
+			storeOpts = append(storeOpts, sqlitevec.WithStopwordFilter())
+		}
+		st, err := sqlitevec.Open(ctx, filepath.Join(tmpDir, "bench.db"), dims, storeOpts...)
 		if err != nil {
 			_ = os.RemoveAll(tmpDir)
 			return nil, nil, err

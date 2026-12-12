@@ -458,6 +458,19 @@ go test -tags bench ./bench/ -run 'TestReadSetArm|TestSmallPoolDataset' -v
 | `readset-smallpool`                               | pending                 | pending              |
 | `smallpool` (hybrid / vector / keyword)           | pending                 | n/a                  |
 
+These arms are where the anchored ranking mode (`MEMINI_RANKING_MODE=anchored`)
+is expected to differ from the default. `-ranking-mode anchored` runs any suite
+or arm in it, including the SQLite stopword filter that rides the mode, and
+`-semantic-floor 0.46` applies the server's default vector floor, which the
+harness otherwise leaves off and which the anchored mode uses as the zero of its
+scale. Run each arm twice, once per mode, with the same floor. No anchored run
+has been recorded.
+
+```sh
+go run ./cmd/bench -suite locomo -data ./locomo.json -arm readset-smallpool -k 1,3 -semantic-floor 0.46
+go run ./cmd/bench -suite locomo -data ./locomo.json -arm readset-smallpool -k 1,3 -semantic-floor 0.46 -ranking-mode anchored
+```
+
 ### Longitudinal lifecycle (`longitudinal_test.go`)
 
 Every table in this file scores one recall over a store frozen at one instant.

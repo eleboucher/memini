@@ -78,8 +78,17 @@ type SystemOpts struct {
 	FusionAlpha float64 // < 0 uses RRF; >= 0 uses convex score fusion
 	PoolFactor  int
 	PoolFloor   int
-	Mode        IngestMode
-	Distiller   llm.Distiller
+	// Anchored runs recall in the anchored ranking mode (MEMINI_RANKING_MODE=
+	// anchored) with no fused-score floor. The SQLite stopword filter that
+	// rides the same mode in production is a store option, so the caller opens
+	// the store with it. SemanticFloor is the raw vector-score floor
+	// (MEMINI_RECALL_MIN_SEMANTIC_SCORE), which the anchored mode also uses as
+	// the zero of its scale; 0 leaves the gate off, the harness's long-standing
+	// behaviour.
+	Anchored      bool
+	SemanticFloor float64
+	Mode          IngestMode
+	Distiller     llm.Distiller
 	// Dated honors Item.Time instead of the fixed benchClock: upsert rows are
 	// stamped and dated at Item.Time; write-mode ingest advances a per-item clock
 	// (with ValidFrom, never-TTL, and session_id metadata), so contradiction and
@@ -170,6 +179,12 @@ func newMeminiBackend(st store.Store, e embed.Embedder, o SystemOpts) *meminiBac
 		service.WithClock(clockFn), service.WithSyncReinforce(),
 		service.WithQueryPrefix(o.QueryPrefix), service.WithScoreFusion(o.FusionAlpha),
 		service.WithRecallPool(o.PoolFactor, o.PoolFloor),
+	}
+	if o.Anchored {
+		opts = append(opts, service.WithAnchoredRanking(0))
+	}
+	if o.SemanticFloor > 0 {
+		opts = append(opts, service.WithRecallMinSemanticScore(o.SemanticFloor))
 	}
 	if o.Answerer != nil {
 		opts = append(opts, service.WithAnswerer(o.Answerer))
