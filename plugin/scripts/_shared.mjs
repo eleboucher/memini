@@ -837,10 +837,23 @@ export async function postRemember(content, namespace, opts = {}) {
   // session/turn capture path) have no reason to set this — it exists for
   // callers (e.g. a future /remember command) that let the user choose.
   if (opts.visibility) body.visibility = opts.visibility;
-  if (opts.queue) return postOrQueue("/v1/memories", body, namespace, opts.queue);
+  let send = body;
+  if (opts.authorship) {
+    send = { ...body, authorship: opts.authorship };
+    if (!serverDown) {
+      // A server older than the authorship field rejects unknown body fields
+      // with a 400. Send the write again without it: the write matters more
+      // than the label.
+      const first = await postJSONStatus("/v1/memories", send, namespace);
+      if (first.status === 400) send = body;
+      else if (first.retryable) serverDown = true;
+      else return first.json;
+    }
+  }
+  if (opts.queue) return postOrQueue("/v1/memories", send, namespace, opts.queue);
   // An outage already seen in this process: do not wait out another timeout.
   if (serverDown) return null;
-  return postJSON("/v1/memories", body, namespace);
+  return postJSON("/v1/memories", send, namespace);
 }
 
 /**
@@ -988,11 +1001,11 @@ async function postOrQueue(path, body, namespace, mode) {
  * delivered. Never throws and never writes stdout.
  *
  * Per entry: 2xx removes it. A 400 on a write that carries the original time
- * (valid_from, which the flush adds) is sent once more without it, for a
- * server older than the field. Any other 4xx removes it, except 401/403 (a
- * missing or wrong key in this one process says nothing about the write) and
- * 408/429 (the server is asking for a later attempt), which stop the flush and
- * keep the queue.
+ * (valid_from, which the flush adds) or an authorship label is sent once more
+ * without either, for a server older than the fields. Any other 4xx removes
+ * it, except 401/403 (a missing or wrong key in this one process says nothing
+ * about the write) and 408/429 (the server is asking for a later attempt),
+ * which stop the flush and keep the queue.
  */
 export async function flushRetryQueue({ budgetMs = 2000, max = 20 } = {}) {
   let sent = 0;
@@ -1048,7 +1061,13 @@ export async function flushRetryQueue({ budgetMs = 2000, max = 20 } = {}) {
       const stamped = entry.path === "/v1/memories" && body && typeof body === "object" && body.valid_from === undefined && typeof entry.queued_at === "string";
       if (stamped) body = { ...body, valid_from: entry.queued_at };
       let res = await postJSONStatus(entry.path, body, entry.namespace, left());
-      if (res.status === 400 && stamped) res = await postJSONStatus(entry.path, entry.body, entry.namespace, left());
+      const labelled = entry.path === "/v1/memories" && body?.authorship !== undefined;
+      if (res.status === 400 && (stamped || labelled)) {
+        // A server older than valid_from or authorship: send the write as plainly
+        // as it was before either field existed.
+        const { authorship: _label, ...plain } = entry.body;
+        res = await postJSONStatus(entry.path, plain, entry.namespace, left());
+      }
       if (res.retryable || [0, 401, 403, 408, 429].includes(res.status)) {
         try {
           fs.renameSync(mine, file);
@@ -1067,6 +1086,20 @@ export async function flushRetryQueue({ budgetMs = 2000, max = 20 } = {}) {
 
 // escapeMeminiTags / truncate live in the shared enforcement core —
 // packages/memini-client/src/enforce/render.ts — re-exported above.
+
+/** A value safe inside a double-quoted wrapper attribute: one line, no quote or angle bracket. */
+export function escapeAttr(value) {
+  return String(value ?? "")
+    .replace(/\s+/g, " ")
+    .replace(/"/g, "&quot;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+}
+
+/** The pre-tool block's per-file heading: one line, memini tags neutralised. */
+export function fileLine(path) {
+  return `File: ${escapeMeminiTags(String(path ?? "")).replace(/\s+/g, " ")}`;
+}
 
 // --- Session event buffer -------------------------------------------------
 //

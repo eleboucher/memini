@@ -293,8 +293,8 @@ async function main() {
   // Legacy inline-block scrape (on by default; opt out with MEMINI_INLINE_EXTRACT=0):
   // back-compat fallback for sessions started under the old instruction that asked
   // for <memory> blocks in the reply text. New sessions save via the memory_remember
-  // MCP tool directly; any block that still shows up here is persisted as a durable
-  // semantic fact so nothing is lost.
+  // MCP tool directly; any block that still shows up here is persisted once per
+  // session as a captured semantic fact.
   if (claudeHost && ctx.setting("inline_extract").value && canWrite && payload.transcript_path) {
     const transcript = readTranscript(payload.transcript_path);
     const assistantTexts = extractAssistantText(transcript);
@@ -318,6 +318,9 @@ async function main() {
         tier: "semantic",
         tags: ["inline-extract", project],
         metadata: { source: "inline_extract", session_id: sessionId },
+        // Scraped from reply text, not saved by a tool call: captured, so the
+        // server's automatic-write rule applies (no pin, importance capped).
+        authorship: "captured",
         queue: true,
       });
       if (saved === null) continue;

@@ -47,6 +47,7 @@ import {
   injectedReport,
   approxTokens,
   pretoolExcludeIds,
+  fileLine,
   DEBUG,
 } from "./_shared.mjs";
 
@@ -329,7 +330,7 @@ async function main() {
     }
 
     any = true;
-    out.push(`File: ${f}`);
+    out.push(fileLine(f));
     if (hits.some((h) => recallHitTruncated(h))) anyTruncated = true;
     for (const h of hits) {
       const id = h?.memory?.id;
