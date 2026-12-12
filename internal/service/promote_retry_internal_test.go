@@ -98,9 +98,14 @@ func TestFailedWriteTimeDistillIsRetriedByPromoter(t *testing.T) {
 	}
 }
 
+// The inline path (a store without a JobStore) bounds the retries with the
+// source's distill_attempts. A durable promote job is retried and retired by
+// the job table instead (see TestPromoteDistillFailureKeepsTheBatchForRetry).
 func TestDistillRetryIsBounded(t *testing.T) {
 	fd := &flakyDistiller{failures: 1 << 30}
-	svc, st := newPromoterSvc(t, fd)
+	durable, st := newPromoterSvc(t, fd)
+	svc := New(plainStore{st}, durable.embedder, WithDistiller(fd), WithPromoteMinAccess(3),
+		WithConsolidateMode(ConsolidateOff), WithSyncReinforce(), WithClock(durable.now))
 	putEpisodic(t, st, embedtest.New(testDims), "poison", "a capture the model always chokes on", 5)
 
 	for range maxDistillAttempts + 3 {

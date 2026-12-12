@@ -70,6 +70,11 @@ func (s *Service) RunPromoter(ctx context.Context, interval time.Duration) {
 // episodic, then the combined pool is distilled. Without a distiller it falls
 // back to the marker extractor, so usage-earned promotion also works on
 // LLM-less deployments. Returns the number of facts written.
+//
+// With a JobStore promotion is durable: each batch of sources is claimed by a
+// promote job, which Promote then drains (the job worker drains it too, and is
+// what retries a failed one). See promote_job.go. A failed job is logged and
+// retried, not an error from Promote; the facts it wrote still count.
 func (s *Service) Promote(ctx context.Context) (int, error) {
 	start := time.Now()
 	defer func() { s.metrics.OpDuration("promote", time.Since(start)) }()
@@ -79,6 +84,8 @@ func (s *Service) Promote(ctx context.Context) (int, error) {
 		return 0, err
 	}
 	now := s.now()
+	js, durable := s.jobStore()
+	var jobs []store.Job
 	total := 0
 	for _, ns := range namespaces {
 		// Broaden from episodic-only to the full short-term set: working is the
@@ -93,6 +100,10 @@ func (s *Service) Promote(ctx context.Context) (int, error) {
 		// worth keeping longer than the 72h intake TTL. Stamped so it isn't
 		// re-retiered on the next tick.
 		s.retierWorkingToEpisodic(ctx, ns, eps, now)
+		if durable {
+			jobs = append(jobs, s.claimPromoteBatches(ctx, js, ns, eps, now)...)
+			continue
+		}
 		var pending []*memory.Memory
 		for _, m := range eps {
 			if (m.AccessCount >= s.promoteMinAccess || distillAttempts(m) > 0) && !alreadyPromoted(m) {
@@ -111,6 +122,14 @@ func (s *Service) Promote(ctx context.Context) (int, error) {
 			total += n
 		}
 	}
+	if durable {
+		n, err := s.runPromoteJobs(ctx, js, jobs)
+		total += n
+		if err != nil {
+			s.metrics.PromoteResult("error", total)
+			return total, err
+		}
+	}
 	s.metrics.PromoteResult("ok", total)
 	return total, nil
 }
@@ -123,19 +142,51 @@ func (s *Service) Promote(ctx context.Context) (int, error) {
 //
 // A Distill error is different: nothing was written, so there is nothing to
 // duplicate, and the sources are released for a bounded number of retries
-// (releaseForRetry). Every caller — the promoter, distill-on-write and the
-// session batcher — goes through here, so all three get the same recovery.
+// (releaseForRetry). The promoter on a store without a JobStore,
+// distill-on-write and the session batcher go through here, so all three get
+// the same recovery. With a JobStore, Promote runs durable jobs instead
+// (promote_job.go), which retry through the job table.
 func (s *Service) promote(ctx context.Context, ns string, batch []*memory.Memory, now time.Time) (int, error) {
 	stamped := s.stampPromoted(ctx, batch, now)
 	if len(stamped) == 0 {
 		return 0, nil
 	}
+	var facts []promoteFact
 	if s.distiller == nil {
-		return s.promoteHeuristic(ctx, ns, stamped)
+		facts = s.heuristicFacts(stamped)
+	} else {
+		var err error
+		if facts, err = s.distillFacts(ctx, ns, stamped, now); err != nil {
+			s.releaseForRetry(ctx, ns, stamped)
+			return 0, err
+		}
 	}
+	written := 0
+	for _, f := range facts {
+		in := f.input(ns)
+		stored, err := s.Remember(ctx, in)
+		if err != nil {
+			slog.WarnContext(ctx, "promote: store fact", "namespace", ns, "err", err)
+			continue
+		}
+		written++
+		s.copyFactToHome(ctx, f, ns, stored, in)
+	}
+	return written, nil
+}
 
-	episodes := make([]llm.Episode, len(stamped))
-	for i, m := range stamped {
+// distillFacts distills sources into the facts promotion writes. Each episode
+// carries a ref ("e<i>", its index in sources) so a fact can cite its sources.
+//
+// Provenance: every distilled fact records the episodic IDs it was distilled
+// from. A fact that names valid episode refs gets exactly those sources
+// (source_attribution "fact"); otherwise it falls back to the whole batch
+// ("batch"). A single-source fact also gets the exact promoted_from pointer
+// and inherits the source's session_id for the integrations' session-echo
+// guard. Authorship is the least trusted of the fact's own sources.
+func (s *Service) distillFacts(ctx context.Context, ns string, sources []*memory.Memory, now time.Time) ([]promoteFact, error) {
+	episodes := make([]llm.Episode, len(sources))
+	for i, m := range sources {
 		// Escape role labels so recorded text cannot pose as a turn of the
 		// distiller's own conversation; the ref lets each fact cite its sources.
 		e := llm.Episode{Ref: "e" + strconv.Itoa(i), Content: llm.EscapeRoleLabels(clipRunes(m.Content, distillEpisodeRunes))}
@@ -150,31 +201,24 @@ func (s *Service) promote(ctx context.Context, ns string, batch []*memory.Memory
 		}
 		episodes[i] = e
 	}
-	home := s.sharedCaptureHome(stamped, ns)
-	facts, err := s.distiller.Distill(ctx, llm.DistillInput{
+	home := s.sharedCaptureHome(sources, ns)
+	distilled, err := s.distiller.Distill(ctx, llm.DistillInput{
 		Episodes:      episodes,
 		Now:           now.UTC().Format(time.DateOnly),
 		PersonalScope: home != "",
 	})
 	if err != nil {
-		s.releaseForRetry(ctx, ns, stamped)
-		return 0, err
+		return nil, err
 	}
 
-	// Provenance: every distilled fact records the episodic IDs it was distilled
-	// from. A fact that names valid episode refs gets exactly those sources
-	// (source_attribution "fact"); otherwise it falls back to the whole batch
-	// ("batch"). A single-source fact also gets the exact promoted_from pointer
-	// and inherits the source's session_id for the integrations' session-echo
-	// guard. Authorship is the least trusted of the fact's own sources.
-	written := 0
-	for _, f := range facts {
+	var facts []promoteFact
+	for _, f := range distilled {
 		if strings.TrimSpace(f.Content) == "" {
 			continue
 		}
-		sources, exact := factSources(f.Sources, stamped)
-		sourceIDs := make([]string, len(sources))
-		for i, m := range sources {
+		srcs, exact := factSources(f.Sources, sources)
+		sourceIDs := make([]string, len(srcs))
+		for i, m := range srcs {
 			sourceIDs[i] = m.ID
 		}
 		attribution := "batch"
@@ -185,29 +229,24 @@ func (s *Service) promote(ctx context.Context, ns string, batch []*memory.Memory
 		if cat := strings.ToLower(strings.TrimSpace(f.Category)); cat != "" {
 			meta["distill_category"] = cat
 		}
-		if len(sources) == 1 {
-			meta["promoted_from"] = sources[0].ID
-			if sid, ok := sources[0].Metadata["session_id"].(string); ok && sid != "" {
+		if len(srcs) == 1 {
+			meta["promoted_from"] = srcs[0].ID
+			if sid, ok := srcs[0].Metadata["session_id"].(string); ok && sid != "" {
 				meta["session_id"] = sid
 			}
 		}
-		in := RememberInput{
-			Namespace: ns, Content: f.Content, Summary: f.Summary, Tier: tierForCategory(f.Category),
+		pf := promoteFact{
+			Content: f.Content, Summary: f.Summary, Tier: tierForCategory(f.Category),
 			Level: memory.LevelDeduced, Metadata: meta, Confidence: f.Confidence,
 			AssessedImportance: f.Importance,
-			Authorship:         leastTrustedOf(sources), automatic: true,
+			Authorship:         leastTrustedOf(srcs),
 		}
-		stored, err := s.Remember(ctx, in)
-		if err != nil {
-			slog.WarnContext(ctx, "promote: store fact", "err", err)
-			continue
-		}
-		written++
 		if home != "" && personalPreference(f) {
-			s.copyToHome(ctx, home, ns, stored, in)
+			pf.CopyToHome = home
 		}
+		facts = append(facts, pf)
 	}
-	return written, nil
+	return facts, nil
 }
 
 // sharedCaptureHome returns the home every source in batch was captured
@@ -227,6 +266,14 @@ func (s *Service) sharedCaptureHome(batch []*memory.Memory, ns string) string {
 		return ""
 	}
 	return home
+}
+
+// copyFactToHome writes the copy of f that distillation marked for the
+// capture home, if any (see copyToHome).
+func (s *Service) copyFactToHome(ctx context.Context, f promoteFact, ns string, stored *memory.Memory, in RememberInput) {
+	if f.CopyToHome != "" {
+		s.copyToHome(ctx, f.CopyToHome, ns, stored, in)
+	}
 }
 
 // personalPreference reports whether a distilled fact is one to copy to the
@@ -287,46 +334,38 @@ func factSources(refs []string, batch []*memory.Memory) ([]*memory.Memory, bool)
 // constant, so only a test keeps the two from drifting apart.
 const DefaultPromoteWholeMaxChars = 240
 
-// promoteHeuristic is the LLM-less promotion path: each stamped source is run
-// through the marker extractor and the typed segments are written as durable
-// facts (via Remember, so they get fingerprint/write-dedup like distilled
-// ones). A short source with no extractable segment is written whole as a
-// semantic fact — it earned durability by being recalled repeatedly, even if
-// it matches no marker. Write-time extraction already mined most sources at
-// capture; fingerprint dedup turns those re-extractions into corroboration
-// instead of duplicates.
-func (s *Service) promoteHeuristic(ctx context.Context, ns string, batch []*memory.Memory) (int, error) {
-	written := 0
-	for _, m := range batch {
+// heuristicFacts is the LLM-less promotion path: each source is run through
+// the marker extractor and the typed segments become durable facts (written
+// via Remember, so they get fingerprint/write-dedup like distilled ones). A
+// short source with no extractable segment becomes a semantic fact whole — it
+// earned durability by being recalled repeatedly, even if it matches no
+// marker. Write-time extraction already mined most sources at capture;
+// fingerprint dedup turns those re-extractions into corroboration instead of
+// duplicates.
+func (s *Service) heuristicFacts(sources []*memory.Memory) []promoteFact {
+	var facts []promoteFact
+	for _, m := range sources {
 		src := strings.TrimSpace(m.Content)
-		var ins []RememberInput
 		if results := extract.TypedMode(src, s.extractStrict); len(results) > 0 {
 			for _, r := range results {
-				ins = append(ins, RememberInput{
-					Namespace: ns, Content: r.Content, Tier: r.Kind.Tier(),
+				facts = append(facts, promoteFact{
+					Content: r.Content, Tier: r.Kind.Tier(),
 					Level:      memory.LevelExplicit,
 					Tags:       []string{string(r.Kind)},
 					Metadata:   map[string]any{"memory_type": string(r.Kind), "promoted_from": m.ID},
-					Authorship: m.EffectiveAuthorship(), automatic: true,
+					Authorship: m.EffectiveAuthorship(),
 				})
 			}
 		} else if src != "" && utf8.RuneCountInString(src) <= s.promoteWholeMaxChars {
-			ins = append(ins, RememberInput{
-				Namespace: ns, Content: src, Tier: memory.TierSemantic,
+			facts = append(facts, promoteFact{
+				Content: src, Tier: memory.TierSemantic,
 				Level:      memory.LevelExplicit,
 				Metadata:   map[string]any{"promoted_from": m.ID},
-				Authorship: m.EffectiveAuthorship(), automatic: true,
+				Authorship: m.EffectiveAuthorship(),
 			})
 		}
-		for _, in := range ins {
-			if _, err := s.Remember(ctx, in); err != nil {
-				slog.WarnContext(ctx, "promote: store fact", "namespace", ns, "err", err)
-				continue
-			}
-			written++
-		}
 	}
-	return written, nil
+	return facts
 }
 
 // tierForCategory routes a distilled fact to a tier by its category: a
@@ -367,13 +406,28 @@ func (s *Service) stampPromoted(ctx context.Context, listed []*memory.Memory, no
 			}
 			continue
 		}
-		if cur.SupersededBy != nil || invalidOrClosed(cur, now) || alreadyPromoted(cur) {
+		if !promotable(cur, now) {
 			continue
 		}
 		batch = append(batch, cur)
 	}
+	stamped, _ := s.markSources(ctx, batch, "promoted_at", now.UTC().Format(time.RFC3339), now)
+	return stamped
+}
+
+// promotable reports whether a re-read source may still be promoted: not
+// superseded, not invalidated or past its valid_to, and not already stamped.
+func promotable(m *memory.Memory, now time.Time) bool {
+	return m.SupersededBy == nil && !invalidOrClosed(m, now) && !alreadyPromoted(m)
+}
+
+// markSources sets metadata[key] = value on each re-read source and writes it
+// back, returning the ones written and the first write error. A per-source
+// Upsert failure is logged and the rest are still written. Get omits
+// embeddings, so the sources are re-embedded to satisfy Upsert's dim check.
+func (s *Service) markSources(ctx context.Context, batch []*memory.Memory, key, value string, now time.Time) ([]*memory.Memory, error) {
 	if len(batch) == 0 {
-		return nil
+		return nil, nil
 	}
 	texts := make([]string, len(batch))
 	for i, m := range batch {
@@ -381,25 +435,28 @@ func (s *Service) stampPromoted(ctx context.Context, listed []*memory.Memory, no
 	}
 	vecs, err := s.embedder.Embed(embed.WithBackground(ctx), texts)
 	if err != nil {
-		slog.WarnContext(ctx, "promote: embed sources for stamping", "err", err)
-		return nil
+		slog.WarnContext(ctx, "promote: embed sources", "key", key, "err", err)
+		return nil, err
 	}
-	stamp := now.UTC().Format(time.RFC3339)
-	stamped := make([]*memory.Memory, 0, len(batch))
+	var firstErr error
+	marked := make([]*memory.Memory, 0, len(batch))
 	for i, m := range batch {
 		if m.Metadata == nil {
 			m.Metadata = map[string]any{}
 		}
-		m.Metadata["promoted_at"] = stamp
+		m.Metadata[key] = value
 		m.Embedding = vecs[i]
 		m.UpdatedAt = now
 		if err := s.store.Upsert(ctx, m); err != nil {
-			slog.WarnContext(ctx, "promote: stamp source", "id", m.ID, "err", err)
+			slog.WarnContext(ctx, "promote: mark source", "id", m.ID, "key", key, "err", err)
+			if firstErr == nil {
+				firstErr = err
+			}
 			continue
 		}
-		stamped = append(stamped, m)
+		marked = append(marked, m)
 	}
-	return stamped
+	return marked, firstErr
 }
 
 // releaseForRetry undoes the promoted_at stamp on sources whose Distill call

@@ -86,11 +86,14 @@ func (s *Service) jobStore() (store.JobStore, bool) {
 
 // jobKindRunnable reports whether this process can run jobs of kind. A
 // consolidation job needs a consolidator; without one it stays queued, so a
-// deployment without an LLM never claims, fails or retires one.
+// deployment without an LLM never claims, fails or retires one. A promotion
+// job always runs: without a distiller it takes the heuristic path.
 func (s *Service) jobKindRunnable(kind store.JobKind) bool {
 	switch kind {
 	case store.JobConsolidate:
 		return s.consolidator != nil && s.consolidateMode != ConsolidateOff
+	case store.JobPromote:
+		return true
 	default:
 		return false
 	}
@@ -100,7 +103,7 @@ func (s *Service) jobKindRunnable(kind store.JobKind) bool {
 // them.
 func (s *Service) runnableJobKinds() []store.JobKind {
 	var kinds []store.JobKind
-	for _, k := range []store.JobKind{store.JobConsolidate} {
+	for _, k := range []store.JobKind{store.JobConsolidate, store.JobPromote} {
 		if s.jobKindRunnable(k) {
 			kinds = append(kinds, k)
 		}
@@ -193,7 +196,7 @@ func (s *Service) RunJobWorker(ctx context.Context, interval time.Duration) {
 // instead of returning errors, since a poll tick has nobody to report to.
 func (s *Service) drainJobsLogged(ctx context.Context, js store.JobStore, kind store.JobKind) {
 	for {
-		n, err := s.runJobBatch(ctx, js, kind)
+		n, _, err := s.runJobBatch(ctx, js, kind)
 		if err != nil {
 			slog.WarnContext(ctx, "jobs: claiming work failed, retrying next tick", "kind", string(kind), "err", err)
 			return
@@ -207,39 +210,47 @@ func (s *Service) drainJobsLogged(ctx context.Context, js store.JobStore, kind s
 // DrainJobs runs batches of kind until none is due and returns the number of
 // jobs run. A no-op without a JobStore or for a kind this process cannot run.
 func (s *Service) DrainJobs(ctx context.Context, kind store.JobKind) (int, error) {
+	ran, _, err := s.drainJobs(ctx, kind)
+	return ran, err
+}
+
+// drainJobs is DrainJobs, also returning the facts the jobs wrote (promotion
+// only), counting jobs that then failed.
+func (s *Service) drainJobs(ctx context.Context, kind store.JobKind) (ran, written int, err error) {
 	js, ok := s.jobStore()
 	if !ok || !s.jobKindRunnable(kind) {
-		return 0, nil
+		return 0, 0, nil
 	}
-	total := 0
 	for {
-		n, err := s.runJobBatch(ctx, js, kind)
+		n, w, err := s.runJobBatch(ctx, js, kind)
+		ran += n
+		written += w
 		if err != nil {
-			return total, err
+			return ran, written, err
 		}
-		total += n
 		if n < jobBatch || ctx.Err() != nil {
-			return total, nil
+			return ran, written, nil
 		}
 	}
 }
 
-// runJobBatch claims and runs one batch, returning how many jobs it claimed.
-func (s *Service) runJobBatch(ctx context.Context, js store.JobStore, kind store.JobKind) (int, error) {
+// runJobBatch claims and runs one batch, returning how many jobs it claimed
+// and how many facts they wrote.
+func (s *Service) runJobBatch(ctx context.Context, js store.JobStore, kind store.JobKind) (claimed, written int, err error) {
 	jobs, err := js.ClaimJobs(ctx, kind, s.now(), jobLeaseTTL, jobBatch)
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 	for i, job := range jobs {
 		if ctx.Err() != nil {
 			// Shutdown: release the rest so a restart picks them up at once
 			// instead of waiting out the lease.
 			s.releaseUnrunJobs(js, jobs[i:])
-			return len(jobs), nil
+			return len(jobs), written, nil
 		}
-		s.runOneJob(ctx, js, job)
+		written += s.runOneJob(ctx, js, job)
 	}
-	return len(jobs), nil
+	return len(jobs), written, nil
 }
 
 // releaseUnrunJobs returns jobs claimed but never started to the queue, due
@@ -253,12 +264,13 @@ func (s *Service) releaseUnrunJobs(js store.JobStore, jobs []store.Job) {
 	}
 }
 
-// runOneJob runs a claimed job and records its outcome against job.Claim.
+// runOneJob runs a claimed job and records its outcome against job.Claim. It
+// returns the facts the job wrote, whether or not it then failed.
 //
 // The job and its outcome writes run on a context detached from the worker's,
 // so a shutdown landing mid-job neither rolls back a write the job already
 // decided on nor leaves a finished job looking unfinished.
-func (s *Service) runOneJob(ctx context.Context, js store.JobStore, job store.Job) {
+func (s *Service) runOneJob(ctx context.Context, js store.JobStore, job store.Job) int {
 	s.jobsInFlight.add()
 	defer s.jobsInFlight.done()
 	bg := context.WithoutCancel(ctx)
@@ -267,11 +279,11 @@ func (s *Service) runOneJob(ctx context.Context, js store.JobStore, job store.Jo
 		// Only a lease that ran out (a crash mid-run) hands a job back past
 		// its ceiling. Running it again would exceed the attempts it is owed.
 		s.retireJob(bg, js, job, errors.New("lease expired with the attempt ceiling reached"))
-		return
+		return 0
 	}
 
 	jctx, cancel := context.WithTimeout(bg, jobTimeout(job.Kind))
-	err := s.dispatchJob(jctx, job)
+	written, err := s.dispatchJob(jctx, job)
 	cancel()
 
 	switch {
@@ -287,6 +299,7 @@ func (s *Service) runOneJob(ctx context.Context, js store.JobStore, job store.Jo
 	default:
 		s.retireJob(bg, js, job, err)
 	}
+	return written
 }
 
 // retireJob parks a job that used up its attempts for this cycle, or marks it
@@ -319,13 +332,16 @@ func (s *Service) logJobWrite(ctx context.Context, op string, job store.Job, ok 
 	}
 }
 
-// dispatchJob routes a claimed job to its handler.
-func (s *Service) dispatchJob(ctx context.Context, job store.Job) error {
+// dispatchJob routes a claimed job to its handler, returning the facts it
+// wrote (promotion only).
+func (s *Service) dispatchJob(ctx context.Context, job store.Job) (int, error) {
 	switch job.Kind {
 	case store.JobConsolidate:
-		return s.runConsolidateJob(ctx, job)
+		return 0, s.runConsolidateJob(ctx, job)
+	case store.JobPromote:
+		return s.runPromoteJob(ctx, job)
 	default:
-		return fmt.Errorf("no handler for job kind %q", job.Kind)
+		return 0, fmt.Errorf("no handler for job kind %q", job.Kind)
 	}
 }
 

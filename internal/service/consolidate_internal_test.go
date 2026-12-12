@@ -467,8 +467,10 @@ func TestPromoteMarksFailedEpisodes(t *testing.T) {
 	}
 }
 
-// stampObservingDistiller records whether the source already carried its
-// promoted_at stamp when Distill was called.
+// stampObservingDistiller records whether the source was already claimed
+// when Distill was called: stamped with promoted_at (inline promotion) or
+// owned by a promote job (durable promotion, whose saved payload is what keeps
+// a retry from distilling again).
 type stampObservingDistiller struct {
 	st      store.Store
 	stamped bool
@@ -479,7 +481,7 @@ func (d *stampObservingDistiller) Distill(ctx context.Context, _ llm.DistillInpu
 	if err != nil {
 		return nil, err
 	}
-	d.stamped = m.Metadata["promoted_at"] != nil
+	d.stamped = m.Metadata["promoted_at"] != nil || m.Metadata[promoteJobKey] != nil
 	return []llm.Fact{{Content: "user prefers Go"}}, nil
 }
 
@@ -498,7 +500,7 @@ func TestPromoteStampsSourcesBeforeDistilling(t *testing.T) {
 		t.Fatalf("promote: %v", err)
 	}
 	if !fd.stamped {
-		t.Fatal("source must be stamped before distillation")
+		t.Fatal("source must be stamped or claimed before distillation")
 	}
 }
 
