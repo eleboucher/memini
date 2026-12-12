@@ -498,6 +498,14 @@ type Service struct {
 	// repair starts in milliseconds rather than on the next poll tick. Capacity
 	// 1 and edge-triggered; see kickRepair for why dropping a send is correct.
 	repairKick chan struct{}
+	// jobKick wakes RunJobWorker when a job is queued or rearmed; capacity 1
+	// and edge-triggered like repairKick. nil without a JobStore.
+	jobKick chan struct{}
+	// jobsInFlight counts the durable jobs this process is running, so
+	// FlushConsolidation can wait for the worker's.
+	jobsInFlight jobTracker
+	// jobDead is the dead-job count SweepJobs last logged, per kind.
+	jobDead deadJobLog
 	// backgroundEmbedTimeout bounds the embed inside a background repair,
 	// deliberately independent of writeEmbedTimeout: the write budget exists to
 	// bound a caller's latency, and a repair has no caller. 0 selects
@@ -1098,9 +1106,14 @@ func New(st store.Store, e embed.Embedder, opts ...Option) *Service {
 	if s.metrics == nil {
 		s.metrics = nopMetrics{}
 	}
-	// The async queue exists only when consolidation can actually run.
-	if s.consolidator != nil && s.consolidateMode == ConsolidateAsync {
+	// The in-memory queue exists only when consolidation can actually run and
+	// the store has no durable job table to carry it instead.
+	_, durableJobs := s.jobStore()
+	if s.consolidator != nil && s.consolidateMode == ConsolidateAsync && !durableJobs {
 		s.consolidateQueue = make(chan consolidateJob, defaultConsolidateQueueCap)
+	}
+	if durableJobs {
+		s.jobKick = make(chan struct{}, 1)
 	}
 	// Bounds concurrent write-time enrichment (LLM distillation or the no-LLM
 	// heuristic extraction; the two are mutually exclusive at runtime).

@@ -519,6 +519,13 @@ func buildServiceStack(
 			embedGate.KeepWarm(workerCtx, cfg.EmbedKeepWarmInterval, cfg.BackgroundEmbedTimeout)
 		})
 	}
+	// Runs durable background jobs (consolidation) from the job table, so a
+	// restart loses none. Woken by the write that queues a job; the poll is a
+	// backstop and falls back to its own default when the repair poll is off.
+	workers.Go(func() { svc.RunJobWorker(workerCtx, cfg.RepairPollInterval) })
+	// Rearms parked jobs and logs dead ones. Keeps its own default cadence
+	// when MEMINI_BACKFILL_INTERVAL disables the repair sweeper.
+	workers.Go(func() { svc.RunJobSweeper(workerCtx, cfg.BackfillInterval) })
 	// The safety net behind it: re-arms repairs parked by a long outage, and
 	// adopts rows that owe a vector but carry no repair state (written by a
 	// release predating the repair columns, or by a path that bypasses

@@ -551,6 +551,10 @@ func (s *Service) Remember(ctx context.Context, in RememberInput) (*memory.Memor
 		}
 	}
 
+	// Async consolidation on a store with a job table: the job commits with
+	// the row, so it survives a restart.
+	s.attachConsolidateJob(ctx, m, consolidate)
+
 	// The write is decided; a client hanging up now must not undo it. Every
 	// driver's Upsert is a transaction, and both database/sql and pgx roll an
 	// in-flight transaction back on context cancellation — so without this, a

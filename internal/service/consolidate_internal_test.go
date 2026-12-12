@@ -75,6 +75,23 @@ func newAsyncSvc(t *testing.T, fc llm.Consolidator, minScore float64, mx Metrics
 		t.Fatalf("open: %v", err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
+	return newConsolidateSvc(st, fc, minScore, mx), st
+}
+
+// newQueueSvc is newAsyncSvc over a store without a JobStore, so async
+// consolidation runs on the in-memory queue.
+func newQueueSvc(t *testing.T, fc llm.Consolidator, minScore float64, mx Metrics) (*Service, store.Store) {
+	t.Helper()
+	st, err := sqlitevec.Open(context.Background(), filepath.Join(t.TempDir(), "a.db"), testDims)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	ps := plainStore{st}
+	return newConsolidateSvc(ps, fc, minScore, mx), ps
+}
+
+func newConsolidateSvc(st store.Store, fc llm.Consolidator, minScore float64, mx Metrics) *Service {
 	opts := []Option{
 		WithConsolidator(fc),
 		WithConsolidateMode(ConsolidateAsync),
@@ -85,7 +102,7 @@ func newAsyncSvc(t *testing.T, fc llm.Consolidator, minScore float64, mx Metrics
 	if mx != nil {
 		opts = append(opts, WithMetrics(mx))
 	}
-	return New(st, embedtest.New(testDims), opts...), st
+	return New(st, embedtest.New(testDims), opts...)
 }
 
 func put(t *testing.T, st store.Store, e embed.Embedder, id, content string) *memory.Memory {
@@ -208,7 +225,7 @@ func TestConsolidateOneSkipsDeleted(t *testing.T) {
 func TestEnqueueDropsWhenFull(t *testing.T) {
 	mx := newCountingMetrics()
 	fc := &recordingConsolidator{}
-	svc, _ := newAsyncSvc(t, fc, 0.5, mx)
+	svc, _ := newQueueSvc(t, fc, 0.5, mx)
 	// Worker not started, so the queue never drains. Fill it to capacity, then
 	// one more must be dropped.
 	for range defaultConsolidateQueueCap {
@@ -234,7 +251,7 @@ func (d *deadlineCapturingConsolidator) Consolidate(ctx context.Context, _ llm.I
 
 func TestConsolidatorWorkerBoundsJobContext(t *testing.T) {
 	fc := &deadlineCapturingConsolidator{gotDeadline: make(chan bool, 1)}
-	svc, st := newAsyncSvc(t, fc, 0, nil) // gate 0 → any candidate reaches the LLM
+	svc, st := newQueueSvc(t, fc, 0, nil) // gate 0 → any candidate reaches the LLM
 	e := embedtest.New(testDims)
 	put(t, st, e, "a", "the sky is blue")
 	put(t, st, e, "b", "the sky is azure")
@@ -522,7 +539,7 @@ func TestPromoteNoDistillerIsNoop(t *testing.T) {
 
 func TestRememberAsyncReturnsBeforeConsolidation(t *testing.T) {
 	fc := &recordingConsolidator{dec: llm.Decision{Action: llm.ActionNew}}
-	svc, _ := newAsyncSvc(t, fc, 0.5, nil)
+	svc, st := newAsyncSvc(t, fc, 0.5, nil)
 	// In async mode the write returns immediately and is enqueued, not consolidated
 	// inline, so the LLM has not been called by the time Remember returns.
 	_, err := svc.Remember(context.Background(), RememberInput{
@@ -534,8 +551,8 @@ func TestRememberAsyncReturnsBeforeConsolidation(t *testing.T) {
 	if fc.called != 0 {
 		t.Fatalf("async Remember must not consolidate inline, LLM called %d times", fc.called)
 	}
-	if len(svc.consolidateQueue) != 1 {
-		t.Fatalf("expected 1 queued job, got %d", len(svc.consolidateQueue))
+	if n := jobCount(t, st, store.JobConsolidate, store.JobPending); n != 1 {
+		t.Fatalf("expected 1 pending consolidation job, got %d", n)
 	}
 }
 
