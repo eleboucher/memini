@@ -16,11 +16,12 @@ import (
 // providers (e.g. MiniMax) via a BaseURL override. The static system prompt is
 // marked for prompt caching, but the mark only takes effect when the prompt
 // reaches the model's minimum cacheable length — 512 to 4096 tokens depending
-// on the Claude model. The built-in prompts are a few hundred tokens each (the
-// consolidation prompt, the longest, is roughly 800), so they are cached on
-// models with the 512-token minimum and sent at the normal input rate on the
-// rest. A prompt under the minimum is processed uncached without error, so the
-// mark is harmless either way.
+// on the Claude model. The built-in prompts are short. By character count the
+// consolidation and distill prompts come to several hundred tokens, enough for
+// a 512-token minimum at best and not for 1024 or more; the merge and assess
+// prompts are around two hundred, under every minimum. So expect little or no
+// cache saving from them. A prompt under the minimum is processed uncached
+// without error, so the mark is harmless.
 type AnthropicClient struct {
 	client       anthropic.Client
 	extra        []option.RequestOption
