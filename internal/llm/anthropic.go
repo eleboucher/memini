@@ -61,7 +61,7 @@ func (c *AnthropicClient) Consolidate(ctx context.Context, in Input) (Decision, 
 	if err != nil {
 		return Decision{}, err
 	}
-	content, err := c.chat(ctx, systemPrompt, string(payload))
+	content, err := c.chat(ctx, systemPrompt, string(payload), true)
 	if err != nil {
 		return Decision{}, err
 	}
@@ -79,7 +79,7 @@ func (c *AnthropicClient) Distill(ctx context.Context, in DistillInput) ([]Fact,
 	if err != nil {
 		return nil, err
 	}
-	content, err := distiller.chat(ctx, distillPrompt, string(payload))
+	content, err := distiller.chat(ctx, distillPrompt, string(payload), true)
 	if err != nil {
 		return nil, err
 	}
@@ -88,7 +88,7 @@ func (c *AnthropicClient) Distill(ctx context.Context, in DistillInput) ([]Fact,
 
 // Complete is a single-turn message returning the concatenated text blocks.
 func (c *AnthropicClient) Complete(ctx context.Context, system, user string) (string, error) {
-	return c.chat(ctx, system, user)
+	return c.chat(ctx, system, user, false)
 }
 
 // MergeMemories merges a cluster of near-duplicate memory texts into one
@@ -104,7 +104,7 @@ func (c *AnthropicClient) MergeMemories(ctx context.Context, contents []string) 
 	if err != nil {
 		return "", err
 	}
-	content, err := c.chat(ctx, mergePrompt, string(input))
+	content, err := c.chat(ctx, mergePrompt, string(input), true)
 	if err != nil {
 		return "", err
 	}
@@ -129,7 +129,7 @@ func (c *AnthropicClient) AssessImportance(ctx context.Context, contents []strin
 	if err != nil {
 		return nil, err
 	}
-	content, err := c.chat(ctx, assessPrompt, string(input))
+	content, err := c.chat(ctx, assessPrompt, string(input), true)
 	if err != nil {
 		return nil, err
 	}
@@ -218,8 +218,9 @@ func (c *AnthropicClient) ChatTools(
 
 // chat sends a Messages request with the system prompt marked for caching, and
 // concatenates the text blocks of the reply (skipping reasoning blocks, which
-// some models — e.g. MiniMax M2 — always emit).
-func (c *AnthropicClient) chat(ctx context.Context, system, user string) (string, error) {
+// some models — e.g. MiniMax M2 — always emit). jsonMode marks a reply that will
+// be decoded as JSON: one cut off at the token budget is then ErrTruncated.
+func (c *AnthropicClient) chat(ctx context.Context, system, user string, jsonMode bool) (string, error) {
 	msg, err := c.client.Messages.New(ctx, anthropic.MessageNewParams{
 		Model:       c.model,
 		MaxTokens:   c.maxTokens,
@@ -234,6 +235,9 @@ func (c *AnthropicClient) chat(ctx context.Context, system, user string) (string
 	}, c.extra...)
 	if err != nil {
 		return "", fmt.Errorf("llm: anthropic: %w", err)
+	}
+	if jsonMode && msg.StopReason == anthropic.StopReasonMaxTokens {
+		return "", fmt.Errorf("llm: anthropic: %w", ErrTruncated)
 	}
 	var b strings.Builder
 	for _, block := range msg.Content {

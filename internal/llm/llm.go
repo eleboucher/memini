@@ -24,6 +24,12 @@ import (
 // distinctly instead of surfacing a downstream JSON-decode failure.
 var errEmptyResponse = errors.New("response contained no text")
 
+// ErrTruncated is returned when a reply that must be JSON was cut off at the
+// token budget (finish reason "length" on OpenAI, stop reason "max_tokens" on
+// Anthropic). The text is an incomplete document, and repeating the same
+// request will be cut off the same way.
+var ErrTruncated = errors.New("response truncated at the max-tokens limit")
+
 // Action is the consolidation decision for a new memory.
 type Action string
 

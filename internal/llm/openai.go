@@ -227,6 +227,9 @@ func (c *OpenAIClient) chat(ctx context.Context, system, user string, jsonMode b
 	if len(resp.Choices) == 0 {
 		return "", errors.New("llm: empty response")
 	}
+	if jsonMode && resp.Choices[0].FinishReason == "length" {
+		return "", fmt.Errorf("llm: openai: %w", ErrTruncated)
+	}
 	out := strings.TrimSpace(resp.Choices[0].Message.Content)
 	if out == "" {
 		// Reasoning models can return a choice whose content is empty (the

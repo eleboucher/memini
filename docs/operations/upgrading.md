@@ -286,6 +286,12 @@ The prompt itself is bounded too: at most 10 candidates are offered (the two sea
 
 A consolidation `update` rewrites the target memory in place. It now also writes an `update` event to the activity log (when `MEMINI_ACTIVITY_LOG` is on, the default) whose detail carries `consolidated: true` and `prior_content`, the text that was replaced, so the earlier wording stays recoverable for as long as the event is retained. These merges did not appear in the activity feed before.
 
+### A failed distillation is retried instead of losing the captures
+
+When the distiller call failed (a timeout, a provider error, a reply cut off at the token limit), the captures in that batch used to stay marked as promoted and never produced facts. They are now released and picked up by the next promoter pass even if they were never recalled, up to three attempts in total; after the third failure they are left marked, with a warning in the log. The attempt count is kept on the capture as `metadata.distill_retry`. This covers the periodic promoter, distill-on-write and the per-session distill batcher alike. The retries run on the promoter's schedule, so they need `MEMINI_PROMOTE_INTERVAL` to be enabled.
+
+Each capture's text is cut to 8000 characters in the distill prompt, and a reply that hit the model's max-tokens limit is reported as `response truncated at the max-tokens limit` rather than as a JSON decode error. If you see that message, raise the LLM max-tokens setting.
+
 ## The admin UI now requires signing in
 
 Before this release, when `MEMINI_API_KEY` was set the server **injected** that key into the UI shell (a `<meta name="memini-token">` tag) so the same-origin browser authenticated with no interaction. That injection is **removed**. The served shell is now credential-free (it never contains `MEMINI_API_KEY`), and the UI is a real login: you paste an API key once per browser, it is verified against `GET /v1/self`, and it persists in that browser's `localStorage`.

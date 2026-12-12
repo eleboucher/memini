@@ -20,6 +20,21 @@ const promoteBatch = 20
 // + source stamping) so a slow provider cannot stall the promoter tick.
 const promoteBatchTimeout = 90 * time.Second
 
+// distillRetryKey is the metadata key counting failed Distill attempts for a
+// source. A source that carries it and no promoted_at stamp is owed a retry,
+// whatever its access count.
+const distillRetryKey = "distill_retry"
+
+// maxDistillAttempts bounds how often one source is sent to the distiller
+// before it is left stamped, so a batch the model cannot handle stops being
+// retried.
+const maxDistillAttempts = 3
+
+// distillEpisodeRunes bounds one episode's text in the distill prompt. A
+// batch holds up to promoteBatch episodes, so an unbounded capture (a pasted
+// log, a long tool transcript) could otherwise fill the model's context alone.
+const distillEpisodeRunes = 8000
+
 // RunPromoter periodically distills frequently-accessed short-term memories
 // into durable semantic facts until ctx is cancelled. It is a no-op without a
 // positive interval. Call once, typically in its own goroutine.
@@ -76,7 +91,7 @@ func (s *Service) Promote(ctx context.Context) (int, error) {
 		s.retierWorkingToEpisodic(ctx, ns, eps, now)
 		var pending []*memory.Memory
 		for _, m := range eps {
-			if m.AccessCount >= s.promoteMinAccess && !alreadyPromoted(m) {
+			if (m.AccessCount >= s.promoteMinAccess || distillAttempts(m) > 0) && !alreadyPromoted(m) {
 				pending = append(pending, m)
 			}
 		}
@@ -101,6 +116,11 @@ func (s *Service) Promote(ctx context.Context) (int, error) {
 // failure can't re-distill them next tick into duplicate (non-deterministically
 // reworded) facts. The cost is losing this batch's facts on such a failure
 // (logged, recoverable) rather than silently duplicating them.
+//
+// A Distill error is different: nothing was written, so there is nothing to
+// duplicate, and the sources are released for a bounded number of retries
+// (releaseForRetry). Every caller — the promoter, distill-on-write and the
+// session batcher — goes through here, so all three get the same recovery.
 func (s *Service) promote(ctx context.Context, ns string, batch []*memory.Memory, now time.Time) (int, error) {
 	stamped := s.stampPromoted(ctx, batch, now)
 	if len(stamped) == 0 {
@@ -112,7 +132,7 @@ func (s *Service) promote(ctx context.Context, ns string, batch []*memory.Memory
 
 	episodes := make([]llm.Episode, len(stamped))
 	for i, m := range stamped {
-		e := llm.Episode{Content: m.Content}
+		e := llm.Episode{Content: clipRunes(m.Content, distillEpisodeRunes)}
 		// Surface a captured failure (metadata.failed, set by the integrations)
 		// into the content so the distiller can pair a failed turn with a later
 		// success into a recovery procedure.
@@ -129,6 +149,7 @@ func (s *Service) promote(ctx context.Context, ns string, batch []*memory.Memory
 		Now:      now.UTC().Format(time.DateOnly),
 	})
 	if err != nil {
+		s.releaseForRetry(ctx, ns, stamped)
 		return 0, err
 	}
 
@@ -271,6 +292,41 @@ func (s *Service) stampPromoted(ctx context.Context, batch []*memory.Memory, now
 		stamped = append(stamped, m)
 	}
 	return stamped
+}
+
+// releaseForRetry undoes the promoted_at stamp on sources whose Distill call
+// failed and counts the attempt, so the promoter picks them up again
+// regardless of access count. A source that has used up maxDistillAttempts
+// stays stamped. The batch context is usually what just expired, so the writes
+// run detached from it. Best-effort: a source whose write fails stays stamped.
+func (s *Service) releaseForRetry(ctx context.Context, ns string, stamped []*memory.Memory) {
+	wctx, cancel := store.DurableCtx(ctx)
+	defer cancel()
+	for _, m := range stamped {
+		attempts := distillAttempts(m) + 1
+		m.Metadata[distillRetryKey] = attempts
+		if attempts < maxDistillAttempts {
+			delete(m.Metadata, "promoted_at")
+		} else {
+			slog.WarnContext(ctx, "promote: giving up on a source after repeated distill failures",
+				"namespace", ns, "id", m.ID, "attempts", attempts)
+		}
+		if err := s.store.Upsert(wctx, m); err != nil {
+			slog.WarnContext(ctx, "promote: release source for retry", "namespace", ns, "id", m.ID, "err", err)
+		}
+	}
+}
+
+// distillAttempts is how many Distill calls have failed for m. The count is
+// an int when just set and a float64 once it has been through the store.
+func distillAttempts(m *memory.Memory) int {
+	switch v := m.Metadata[distillRetryKey].(type) {
+	case int:
+		return v
+	case float64:
+		return int(v)
+	}
+	return 0
 }
 
 // alreadyPromoted reports whether a memory has been distilled before.

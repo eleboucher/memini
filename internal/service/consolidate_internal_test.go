@@ -2,7 +2,6 @@ package service
 
 import (
 	"context"
-	"errors"
 	"path/filepath"
 	"testing"
 	"time"
@@ -424,43 +423,38 @@ func TestPromoteMarksFailedEpisodes(t *testing.T) {
 	}
 }
 
-func TestPromoteStampsSourcesBeforeDistilling(t *testing.T) {
-	// Distillation fails, so no facts are written. The source must still be
-	// stamped (stamping happens before distilling), so the next tick does NOT
-	// re-distill it — which, distillation being non-deterministic, would emit a
-	// differently worded duplicate fact.
-	fd := &fakeDistiller{err: errors.New("distill boom")}
-	svc, st := newPromoterSvc(t, fd)
-	e := embedtest.New(testDims)
-	putEpisodic(t, st, e, "hot1", "wrote a lot of go code", 5)
+// stampObservingDistiller records whether the source already carried its
+// promoted_at stamp when Distill was called.
+type stampObservingDistiller struct {
+	st      store.Store
+	stamped bool
+}
 
-	// Promote swallows per-batch errors (logs + continues), so it returns 0,nil.
-	n, err := svc.Promote(context.Background())
+func (d *stampObservingDistiller) Distill(ctx context.Context, _ llm.DistillInput) ([]llm.Fact, error) {
+	m, err := d.st.Get(ctx, "ns", "hot1")
 	if err != nil {
+		return nil, err
+	}
+	d.stamped = m.Metadata["promoted_at"] != nil
+	return []llm.Fact{{Content: "user prefers Go"}}, nil
+}
+
+func TestPromoteStampsSourcesBeforeDistilling(t *testing.T) {
+	// The stamp is written before the distill call, so once Distill has
+	// returned facts, a failure while storing them cannot leave the source
+	// eligible and re-distill it into a differently worded duplicate. (A failed
+	// Distill call is the opposite case — nothing was written — and releases
+	// the source: see TestFailedWriteTimeDistillIsRetriedByPromoter.)
+	fd := &stampObservingDistiller{}
+	svc, st := newPromoterSvc(t, fd)
+	fd.st = st
+	putEpisodic(t, st, embedtest.New(testDims), "hot1", "wrote a lot of go code", 5)
+
+	if _, err := svc.Promote(context.Background()); err != nil {
 		t.Fatalf("promote: %v", err)
 	}
-	if n != 0 {
-		t.Fatalf("distill failed, want 0 facts written, got %d", n)
-	}
-	if fd.calls != 1 {
-		t.Fatalf("distiller should have been called once, got %d", fd.calls)
-	}
-
-	got, err := st.Get(context.Background(), "ns", "hot1")
-	if err != nil {
-		t.Fatalf("get hot1: %v", err)
-	}
-	if got.Metadata["promoted_at"] == nil {
-		t.Fatal("source must be stamped before distillation so a distill failure cannot cause re-distillation")
-	}
-
-	// Confirm the idempotency guarantee: a second run re-distills nothing.
-	fd.calls = 0
-	if _, err := svc.Promote(context.Background()); err != nil {
-		t.Fatalf("promote 2: %v", err)
-	}
-	if fd.calls != 0 {
-		t.Fatalf("stamped source must not be reprocessed; distiller called %d times", fd.calls)
+	if !fd.stamped {
+		t.Fatal("source must be stamped before distillation")
 	}
 }
 
