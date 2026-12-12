@@ -208,6 +208,7 @@ func finalizeSvc(rr rerank.Reranker, reserve int) *Service {
 		reservePromoteRatio:   defaultReservePromoteRatio,
 		reserveTopAnchor:      defaultReserveTopAnchor,
 		metrics:               nopMetrics{},
+		now:                   time.Now,
 	}
 }
 
@@ -220,8 +221,12 @@ func TestFinalizeRecallGatedRerankerNoDeadlineMarginReturnsEmpty(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Millisecond)
 	defer cancel()
 
-	if got := svc.finalizeRecall(ctx, "q", finalizePool(), 3); len(got) != 0 {
+	var degraded string
+	if got := svc.finalizeRecall(ctx, "q", finalizePool(), 3, &degraded); len(got) != 0 {
 		t.Fatalf("a gated reranker without deadline margin must fail closed: got %q", ids(got))
+	}
+	if degraded != "rerank_timeout" {
+		t.Fatalf("degraded = %q, want rerank_timeout", degraded)
 	}
 }
 
@@ -229,7 +234,7 @@ func TestFinalizeRecallImportanceReservePromotesIntoRerankPool(t *testing.T) {
 	ctx := context.Background()
 
 	off := &stubReranker{}
-	if got := finalizeSvc(off, 0).finalizeRecall(ctx, "q", finalizePool(), 3); len(got) != 3 {
+	if got := finalizeSvc(off, 0).finalizeRecall(ctx, "q", finalizePool(), 3, nil); len(got) != 3 {
 		t.Fatalf("reserve off: got %d results, want 3", len(got))
 	}
 	if slices.Contains(off.seen, "g") {
@@ -237,7 +242,7 @@ func TestFinalizeRecallImportanceReservePromotesIntoRerankPool(t *testing.T) {
 	}
 
 	on := &stubReranker{}
-	got := finalizeSvc(on, 2).finalizeRecall(ctx, "q", finalizePool(), 3)
+	got := finalizeSvc(on, 2).finalizeRecall(ctx, "q", finalizePool(), 3, nil)
 	if !slices.Contains(on.seen, "g") {
 		t.Fatalf("reserve on: buried high-importance candidate never reached the reranker: %q", on.seen)
 	}
@@ -255,8 +260,8 @@ func TestFinalizeRecallImportanceReserveFallbackIsUnchanged(t *testing.T) {
 	ctx := context.Background()
 	boom := errors.New("boom")
 
-	off := finalizeSvc(&stubReranker{err: boom}, 0).finalizeRecall(ctx, "q", finalizePool(), 3)
-	on := finalizeSvc(&stubReranker{err: boom}, 2).finalizeRecall(ctx, "q", finalizePool(), 3)
+	off := finalizeSvc(&stubReranker{err: boom}, 0).finalizeRecall(ctx, "q", finalizePool(), 3, nil)
+	on := finalizeSvc(&stubReranker{err: boom}, 2).finalizeRecall(ctx, "q", finalizePool(), 3, nil)
 
 	if ids(off) != "abc" {
 		t.Fatalf("feature-off fallback %q, want %q", ids(off), "abc")
@@ -282,7 +287,7 @@ func TestFinalizeRecallImportanceReserveDedupsFirst(t *testing.T) {
 	in[6].Memory.Content = in[2].Memory.Content // 'g' now duplicates 'c'
 
 	rr := &stubReranker{}
-	got := finalizeSvc(rr, 2).finalizeRecall(context.Background(), "q", in, 3)
+	got := finalizeSvc(rr, 2).finalizeRecall(context.Background(), "q", in, 3, nil)
 	if slices.Contains(rr.seen, "g") {
 		t.Fatalf("duplicate candidate reached the reranker: %q", rr.seen)
 	}

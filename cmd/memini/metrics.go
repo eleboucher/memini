@@ -130,7 +130,7 @@ func newConsolidateMetrics(reg prometheus.Registerer) *consolidateMetrics {
 		}, []string{labelBackend, labelResult}),
 		recallDegraded: factory.NewCounterVec(prometheus.CounterOpts{
 			Name: "memini_recall_degraded_total",
-			Help: "Recalls that fell back to keyword-only search by reason (embed_timeout, embed_error).",
+			Help: "Degraded recalls by reason: keyword-only fallback (embed_*), gated rerank failed (rerank_*), or a read-set leg lost.",
 		}, []string{labelReason}),
 		recallFloored: factory.NewCounterVec(prometheus.CounterOpts{
 			Name: "memini_recall_floored_total",

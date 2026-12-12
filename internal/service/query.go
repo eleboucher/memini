@@ -775,10 +775,11 @@ func (s *Service) DeleteNamespace(ctx context.Context, namespace string) (int64,
 //
 // Both transports built this string themselves and had drifted into identical
 // copies, which is how the dropped-namespace case would have ended up reported
-// on one surface and not the other. reasons is the embed-degradation reason
-// ("embed_error"/"embed_timeout", empty when the query embed succeeded);
-// dropped names read-set namespaces whose search failed. Returns empty strings
-// on a healthy recall.
+// on one surface and not the other. reasons is RecallInput.Degraded's value:
+// "embed_error"/"embed_timeout" when the query embed failed,
+// "rerank_error"/"rerank_timeout" when a relevance-gated reranker failed and
+// the result was withheld, empty otherwise. dropped names read-set namespaces
+// whose search failed. Returns empty strings on a healthy recall.
 //
 // Telling the caller matters more here than it looks: an agent handed fewer
 // results with no explanation concludes the memory does not exist, which is a
@@ -787,6 +788,10 @@ func DegradedWire(reasons string, dropped []string) (value, note string) {
 	switch {
 	case reasons == "" && len(dropped) == 0:
 		return "", ""
+	case strings.HasPrefix(reasons, "rerank_"):
+		return "rerank_unavailable",
+			"the relevance reranker was unavailable (" + reasons + "), so results were withheld; " +
+				"an empty result here does not mean nothing matched"
 	case len(dropped) == 0:
 		return "keyword_only",
 			"semantic search unavailable (" + reasons + "); results are keyword-only and may be incomplete"

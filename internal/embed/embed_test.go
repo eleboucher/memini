@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/eleboucher/memini/internal/embed"
@@ -246,5 +247,32 @@ func TestDiskCacheRoundTrip(t *testing.T) {
 	}
 	if inner2.calls != 0 {
 		t.Fatalf("expected cross-instance cache hits, inner called %d times", inner2.calls)
+	}
+}
+
+// TestOpenAIRetriesLessOnRecallQueries: a recall query waits on a tight embed
+// budget, so it gets one retry; document embeds (writes, background jobs) keep
+// the full retry count.
+func TestOpenAIRetriesLessOnRecallQueries(t *testing.T) {
+	var attempts atomic.Int64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		attempts.Add(1)
+		w.Header().Set("Retry-After-Ms", "1")
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer srv.Close()
+	c, _ := embed.NewOpenAI(embed.OpenAIConfig{BaseURL: srv.URL, Model: "m", Dims: 2})
+
+	if _, err := embed.EmbedQueryOne(context.Background(), c, "q"); err == nil {
+		t.Fatal("expected an error from a failing endpoint")
+	}
+	if got := attempts.Swap(0); got != 2 {
+		t.Fatalf("recall query made %d attempts, want 2 (one retry)", got)
+	}
+	if _, err := c.Embed(context.Background(), []string{"doc"}); err == nil {
+		t.Fatal("expected an error from a failing endpoint")
+	}
+	if got := attempts.Load(); got != 7 {
+		t.Fatalf("document embed made %d attempts, want 7 (six retries)", got)
 	}
 }

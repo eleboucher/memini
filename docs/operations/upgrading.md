@@ -230,6 +230,18 @@ A recall with `query_rewrite` runs the query and two or three rewrites, then fus
 
 Now the variants only gather candidates. The fused result is capped at the same limit as any other recall (10 when omitted, 100 at most), reinforced once, and logged as one event under the query the caller sent. A failed variant is left out and the rest are still fused. The event for a rewritten recall no longer lists hits a `min_rank_score` floor dropped inside a variant. Returned scores are unchanged.
 
+### A failing embedder or reranker is skipped for 20 seconds
+
+During an embedder outage every recall used to wait out `MEMINI_RECALL_EMBED_TIMEOUT` (2s) before falling back to keyword-only search, and every reranked recall waited out `MEMINI_RERANK_TIMEOUT` (10s). Now, after three recalls in a row fail on the query embed, recalls skip the embedder for 20 seconds and go straight to keyword-only search, still marked `degraded: "keyword_only"`. Then one recall tries the embedder again: if it answers, recall is back to normal; if not, another 20 seconds. The reranker gets the same treatment, with the same result a failed rerank already had. Both numbers are fixed. Nothing changes when `MEMINI_RECALL_EMBED_TIMEOUT=0`: an embed error still fails the recall. Writes and background jobs are not affected.
+
+While the embedder is skipped, a query whose embedding is already cached is also answered keyword-only.
+
+The embeddings client now retries a failing recall query once instead of six times. Writes and background jobs keep six.
+
+### A failed relevance-gated rerank is now reported as degraded
+
+With `MEMINI_RERANK_MIN_SCORE` set, a reranker that fails or times out returns no results on purpose, so the gate is never bypassed. That empty result used to look exactly like "nothing matched". It now carries `degraded: "rerank_unavailable"` and a note, on REST and MCP, and the activity feed shows the recall as degraded. `memini_recall_degraded_total` gains the reasons `rerank_error` and `rerank_timeout`. A reranker that answers "nothing is relevant" is still a healthy empty result. Clients that only check for `keyword_only` should treat any `degraded` value as "incomplete".
+
 ## The admin UI now requires signing in
 
 Before this release, when `MEMINI_API_KEY` was set the server **injected** that key into the UI shell (a `<meta name="memini-token">` tag) so the same-origin browser authenticated with no interaction. That injection is **removed**. The served shell is now credential-free (it never contains `MEMINI_API_KEY`), and the UI is a real login: you paste an API key once per browser, it is verified against `GET /v1/self`, and it persists in that browser's `localStorage`.

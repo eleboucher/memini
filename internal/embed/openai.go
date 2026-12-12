@@ -15,6 +15,13 @@ import (
 // maxRetries bounds SDK retries on rate-limit (429) and 5xx responses.
 const maxRetries = 6
 
+// queryMaxRetries is the retry bound for a recall query (EmbedQueryOne). A
+// recall waits on the embed under a budget of a couple of seconds and degrades
+// to keyword-only search past it, so retrying a failing endpoint six times
+// with backoff only spends that budget; writes and background jobs keep
+// maxRetries.
+const queryMaxRetries = 1
+
 // defaultHTTPTimeout bounds a single embeddings HTTP attempt so a hung endpoint
 // cannot park a recall/import goroutine indefinitely. Each SDK retry gets a
 // fresh attempt under this bound; callers also pass a request context.
@@ -99,12 +106,16 @@ func (c *OpenAIClient) Embed(ctx context.Context, texts []string) ([][]float32, 
 	if m == nil {
 		m = nopMetrics{}
 	}
+	var opts []option.RequestOption
+	if query, _ := ctx.Value(queryKey{}).(bool); query {
+		opts = append(opts, option.WithMaxRetries(queryMaxRetries))
+	}
 	start := time.Now()
 	resp, err := c.client.Embeddings.New(ctx, openai.EmbeddingNewParams{
 		Model:          c.model,
 		Input:          openai.EmbeddingNewParamsInputUnion{OfArrayOfStrings: texts},
 		EncodingFormat: openai.EmbeddingNewParamsEncodingFormatFloat,
-	})
+	}, opts...)
 	if err != nil {
 		m.Error("openai")
 		return nil, fmt.Errorf("embed: %w", err)

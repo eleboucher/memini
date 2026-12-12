@@ -133,9 +133,10 @@ type Metrics interface {
 	// RerankResult records one recall rerank attempt: backend is the reranker's
 	// label ("llm"|"cross_encoder"); result is "ok" or "fallback".
 	RerankResult(backend, result string)
-	// RecallDegraded records one recall that fell back to keyword-only search
-	// because the query embed failed or timed out. reason is "embed_timeout" or
-	// "embed_error".
+	// RecallDegraded records one degraded recall. reason is "embed_timeout" or
+	// "embed_error" (the query embed failed, recall fell back to keyword-only),
+	// "rerank_timeout" or "rerank_error" (a relevance-gated reranker failed, so
+	// the result was withheld), "namespace_unavailable" or "vector_leg_failed".
 	RecallDegraded(reason string)
 	// RecallFloored records the candidates one recall's composite floor
 	// (min_rank_score) dropped from the response. Called once per recall that
@@ -286,6 +287,8 @@ type Service struct {
 	// "nothing relevant" verdict) instead of falling back to composite order.
 	// See WithRerankEmptyVerdict.
 	rerankEmptyVerdict bool
+	// rerankBreaker skips a reranker that keeps failing; see breaker.
+	rerankBreaker breaker
 	// rerankPrompt controls whether automatic prompt recalls use the configured
 	// reranker. It defaults true so existing prompt recall behavior is unchanged.
 	rerankPrompt bool
@@ -307,6 +310,10 @@ type Service struct {
 	// any embed error, recall degrades to keyword-only search instead of failing.
 	// 0 keeps the query embed unbounded and an embed error fatal.
 	recallEmbedTimeout time.Duration
+	// recallEmbedBreaker skips a query embedder that keeps failing, so recalls
+	// during an outage degrade at once instead of each waiting out
+	// recallEmbedTimeout. Only the recall path uses it; see breaker.
+	recallEmbedBreaker breaker
 	// recallRewriteTimeout bounds the LLM query-expansion call on query_rewrite
 	// recalls; past it, expansion yields just the original query and recall
 	// falls through to normal single-query recall. 0 keeps the rewrite call
@@ -1781,7 +1788,7 @@ func (s *Service) dedupLLMMerge(
 		if err != nil {
 			return nil, ""
 		}
-		vec, err := embed.EmbedOne(ctx, s.embedder, content)
+		vec, err := s.embedBounded(ctx, content)
 		if err != nil {
 			return nil, ""
 		}
@@ -2229,11 +2236,13 @@ type RecallInput struct {
 	// recallSemanticReserve (durable-tier slot reservation) for this call. 0
 	// falls back to the server-wide value.
 	SemanticReserve int
-	// Degraded (output-only) is set to the degradation reason
-	// ("embed_error"/"embed_timeout") when this recall fell back to
-	// keyword-only search because the query embed failed or timed out. The
-	// caller passes the address of a local string; it is left untouched
-	// (empty) on a healthy recall. nil disables reporting. Same out-param
+	// Degraded (output-only) is set to the degradation reason:
+	// "embed_error"/"embed_timeout" when this recall fell back to keyword-only
+	// search because the query embed failed or timed out, or
+	// "rerank_error"/"rerank_timeout" when a relevance-gated reranker failed and
+	// the result was withheld (that one wins when both happen: it is why the
+	// result is empty). The caller passes the address of a local string; it is
+	// left untouched (empty) on a healthy recall. nil disables reporting. Same out-param
 	// pattern as MergeHint/AutoSuperseded on RememberInput.
 	Degraded *string
 	// DroppedNamespaces (output-only) receives the read-set namespaces whose
@@ -2294,6 +2303,33 @@ func durableTiers(requested []memory.Tier) []memory.Tier {
 		}
 	}
 	return out
+}
+
+// embedRecallQuery embeds a recall query. With an embed budget set the call is
+// bounded by it and guarded by recallEmbedBreaker: while the embedder is being
+// skipped this returns errBreakerOpen at once, which the caller degrades to
+// keyword-only search like any other embed failure. Without a budget an embed
+// error is fatal to the recall, so the call is neither bounded nor skipped.
+func (s *Service) embedRecallQuery(ctx context.Context, query string) ([]float32, error) {
+	if s.recallEmbedTimeout <= 0 {
+		return embed.EmbedQueryOne(ctx, s.embedder, s.queryPrefix+query)
+	}
+	if !s.recallEmbedBreaker.allow(s.now()) {
+		return nil, errBreakerOpen
+	}
+	ectx, cancel := context.WithTimeout(ctx, s.recallEmbedTimeout)
+	defer cancel()
+	v, err := embed.EmbedQueryOne(ectx, s.embedder, s.queryPrefix+query)
+	switch {
+	case err == nil:
+		s.recallEmbedBreaker.success()
+	case ctx.Err() != nil:
+		// The caller went away or ran out of time; not the embedder's doing.
+		s.recallEmbedBreaker.abandon()
+	default:
+		s.recallEmbedBreaker.failure(s.now())
+	}
+	return v, err
 }
 
 // reportRecallDegraded records and surfaces a query-embed failure that
@@ -2404,13 +2440,7 @@ func (s *Service) Recall(ctx context.Context, in RecallInput) ([]store.Scored, e
 	embedStart := time.Now()
 	g1, g1ctx := errgroup.WithContext(ctx)
 	g1.Go(func() error {
-		ectx := g1ctx
-		if s.recallEmbedTimeout > 0 {
-			var cancel context.CancelFunc
-			ectx, cancel = context.WithTimeout(g1ctx, s.recallEmbedTimeout)
-			defer cancel()
-		}
-		v, err := embed.EmbedQueryOne(ectx, s.embedder, s.queryPrefix+in.Query)
+		v, err := s.embedRecallQuery(g1ctx, in.Query)
 		if err != nil {
 			// With an embed budget set, recall is best-effort: capture the error
 			// and degrade to keyword-only rather than aborting the group.
@@ -2544,7 +2574,7 @@ func (s *Service) Recall(ctx context.Context, in RecallInput) ([]store.Scored, e
 	if in.Source == "prompt" && !s.rerankPrompt {
 		finalized = search.Dedup(ranked, k)
 	} else {
-		finalized = s.finalizeRecall(ctx, in.Query, ranked, k)
+		finalized = s.finalizeRecall(ctx, in.Query, ranked, k, in.Degraded)
 	}
 	// Composite floor: split the finalized (post-rerank) list into served +
 	// floored on the final [0,1] score. Placed BEFORE maybeExpandLinked on
@@ -3311,10 +3341,11 @@ func (s *Service) expandLinked(ctx context.Context, results []store.Scored, k in
 // candidates (at least k) by the reranker's verdict and returns up to k, after
 // reserveImportantPool has swapped any high-importance stragglers into that pool.
 // A rerank failure falls back to the composite order unless a configured
-// relevance gate requires an empty result. The reserve only ever touches
-// candidates at or past position k, so the ungated fallback is byte-identical
-// either way.
-func (s *Service) finalizeRecall(ctx context.Context, query string, ranked []store.Scored, k int) []store.Scored {
+// relevance gate requires an empty result, in which case degraded (the
+// RecallInput.Degraded out-param) receives the reason so the empty result does
+// not read as "nothing matched". The reserve only ever touches candidates at or
+// past position k, so the ungated fallback is byte-identical either way.
+func (s *Service) finalizeRecall(ctx context.Context, query string, ranked []store.Scored, k int, degraded *string) []store.Scored {
 	if s.reranker == nil {
 		return search.Dedup(ranked, k)
 	}
@@ -3360,18 +3391,14 @@ func (s *Service) finalizeRecall(ctx context.Context, query string, ranked []sto
 	if dl, ok := ctx.Deadline(); ok {
 		rem := time.Until(dl) - rerankResponseMargin
 		if rem <= 0 {
-			if s.rerankEmptyVerdict {
-				slog.WarnContext(ctx, "recall: no time left to rerank, returning empty because relevance gate is configured", "backend", s.rerankName)
-				s.metrics.RerankResult(s.rerankName, "fallback")
-				return nil
-			}
-			slog.WarnContext(ctx, "recall: no time left to rerank, using composite order", "backend", s.rerankName)
-			s.metrics.RerankResult(s.rerankName, "fallback")
-			return search.Dedup(ranked, k)
+			return s.rerankUnavailable(ctx, "no time left to rerank", context.DeadlineExceeded, ranked, k, degraded)
 		}
 		if budget <= 0 || rem < budget {
 			budget = rem
 		}
+	}
+	if !s.rerankBreaker.allow(s.now()) {
+		return s.rerankUnavailable(ctx, "reranker skipped", errBreakerOpen, ranked, k, degraded)
 	}
 	rctx := ctx
 	if budget > 0 {
@@ -3383,15 +3410,16 @@ func (s *Service) finalizeRecall(ctx context.Context, query string, ranked []sto
 	order, err := s.reranker.Rerank(rctx, query, cands)
 	s.metrics.OpDuration("rerank", time.Since(start))
 	if err != nil {
-		if s.rerankEmptyVerdict {
-			slog.WarnContext(ctx, "recall: rerank failed, returning empty because relevance gate is configured", "backend", s.rerankName, "err", err)
-			s.metrics.RerankResult(s.rerankName, "fallback")
-			return nil
+		// A call cut short by the caller (gone, or a deadline tighter than the
+		// rerank timeout) says nothing about the reranker's health.
+		if ctx.Err() != nil || (errors.Is(err, context.DeadlineExceeded) && budget != s.rerankTimeout) {
+			s.rerankBreaker.abandon()
+		} else {
+			s.rerankBreaker.failure(s.now())
 		}
-		slog.WarnContext(ctx, "recall: rerank failed, using composite order", "backend", s.rerankName, "err", err)
-		s.metrics.RerankResult(s.rerankName, "fallback")
-		return search.Dedup(ranked, k)
+		return s.rerankUnavailable(ctx, "rerank failed", err, ranked, k, degraded)
 	}
+	s.rerankBreaker.success()
 	byID := make(map[string]store.Scored, len(pool))
 	for _, r := range pool {
 		byID[r.Memory.ID] = r
@@ -3422,6 +3450,32 @@ func (s *Service) finalizeRecall(ctx context.Context, query string, ranked []sto
 	}
 	s.metrics.RerankResult(s.rerankName, "ok")
 	return out
+}
+
+// rerankUnavailable is finalizeRecall's result when the reranker could not
+// judge the pool (it failed, timed out, is being skipped, or there was no time
+// to call it). Ungated, recall keeps the composite order. With a relevance gate
+// configured the result is empty — the gate exists to keep ungated candidates
+// out — and the recall is marked degraded ("rerank_error"/"rerank_timeout").
+func (s *Service) rerankUnavailable(
+	ctx context.Context, cause string, err error, ranked []store.Scored, k int, degraded *string,
+) []store.Scored {
+	s.metrics.RerankResult(s.rerankName, "fallback")
+	if !s.rerankEmptyVerdict {
+		slog.WarnContext(ctx, "recall: "+cause+", using composite order", "backend", s.rerankName, "err", err)
+		return search.Dedup(ranked, k)
+	}
+	reason := "rerank_error"
+	if errors.Is(err, context.DeadlineExceeded) {
+		reason = "rerank_timeout"
+	}
+	slog.WarnContext(ctx, "recall: "+cause+", returning empty because relevance gate is configured",
+		"backend", s.rerankName, "reason", reason, "err", err)
+	s.metrics.RecallDegraded(reason)
+	if degraded != nil {
+		*degraded = reason
+	}
+	return nil
 }
 
 // reinforceResults records that recalled memories were used. By default it runs

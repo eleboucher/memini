@@ -1538,7 +1538,10 @@ components:
             search fell back to keyword-only matching. "partial" means one or
             more read-set namespaces were unreachable and were skipped (the
             namespace you asked about is never among them — losing it fails the
-            request instead). Omitted on a healthy search.
+            request instead). "rerank_unavailable" means a reranker with a
+            relevance gate (MEMINI_RERANK_MIN_SCORE) failed or timed out, so the
+            results were withheld: empty here does not mean nothing matched.
+            Omitted on a healthy search.
         note:
           type: string
           description: >-

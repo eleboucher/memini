@@ -858,7 +858,9 @@ func scoredItem(s store.Scored, responseFormat string, origins map[string]string
 type recallResult struct {
 	Results []recallItem `json:"results"`
 	// Degraded is set to "keyword_only" when the query embed failed or timed
-	// out and recall fell back to keyword-only search; omitted on a healthy
+	// out and recall fell back to keyword-only search, "partial" when read-set
+	// namespaces were skipped, and "rerank_unavailable" when a relevance-gated
+	// reranker failed and the results were withheld; omitted on a healthy
 	// (vector+keyword) recall.
 	Degraded string `json:"degraded,omitempty"`
 	// Note explains Degraded in plain language for an agent consuming the

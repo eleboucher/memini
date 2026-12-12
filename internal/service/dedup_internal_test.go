@@ -897,3 +897,40 @@ type erroringConsolidator struct{}
 func (e *erroringConsolidator) Consolidate(_ context.Context, _ llm.Input) (llm.Decision, error) {
 	return llm.Decision{}, fmt.Errorf("simulated LLM failure")
 }
+
+// hangingEmbedder blocks every embed until its context ends.
+type hangingEmbedder struct{}
+
+func (hangingEmbedder) Embed(ctx context.Context, _ []string) ([][]float32, error) {
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+func (hangingEmbedder) Dims() int { return dedupTestDims }
+
+// TestSplitDedupLLMMergeEmbedIsBounded: the re-embed of an LLM-merged target
+// runs under the write-embed budget, so a hung embedder costs that budget and
+// the write falls back to deterministic dedup instead of blocking.
+func TestSplitDedupLLMMergeEmbedIsBounded(t *testing.T) {
+	dec := llm.Decision{Action: llm.ActionUpdate, Target: "a", Content: "merged content"}
+	svc, st, _ := newDedupSvcWithLLM(t, 0.02, WriteDedupSupersede, dec)
+	e := embedtest.New(dedupTestDims)
+	putDedupMem(t, st, e, "a", "the cache ttl is ten minutes for sure", memory.TierSemantic)
+	putDedupMem(t, st, e, "b", "the cache ttl is ten minutes exactly", memory.TierSemantic)
+	m := embedMem(t, e, "the cache ttl is ten minutes right now", memory.TierSemantic)
+
+	svc.embedder = hangingEmbedder{}
+	svc.writeEmbedTimeout = 20 * time.Millisecond
+	done := make(chan string, 1)
+	go func() {
+		_, _, supersedeID := svc.dedupCheck(context.Background(), m)
+		done <- supersedeID
+	}()
+	select {
+	case supersedeID := <-done:
+		if supersedeID == "" {
+			t.Fatal("a failed merge embed should fall through to the deterministic supersede")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("dedup merge embed ignored the write-embed budget and hung")
+	}
+}

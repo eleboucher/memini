@@ -1440,7 +1440,7 @@ type SearchRequestScope string
 
 // SearchResponse defines model for SearchResponse.
 type SearchResponse struct {
-	// Degraded Set when this search returned less than the full corpus. "keyword_only" means the query embed failed or timed out and the search fell back to keyword-only matching. "partial" means one or more read-set namespaces were unreachable and were skipped (the namespace you asked about is never among them — losing it fails the request instead). Omitted on a healthy search.
+	// Degraded Set when this search returned less than the full corpus. "keyword_only" means the query embed failed or timed out and the search fell back to keyword-only matching. "partial" means one or more read-set namespaces were unreachable and were skipped (the namespace you asked about is never among them — losing it fails the request instead). "rerank_unavailable" means a reranker with a relevance gate (MEMINI_RERANK_MIN_SCORE) failed or timed out, so the results were withheld: empty here does not mean nothing matched. Omitted on a healthy search.
 	Degraded *string `json:"degraded,omitempty"`
 
 	// Note Human-readable explanation of `degraded`; omitted alongside it on a healthy search.
