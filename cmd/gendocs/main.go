@@ -259,6 +259,12 @@ var groups = []group{
 		Vars: []string{"MEMINI_API_KEY", "MEMINI_API_KEYS_FILE", "MEMINI_HANDOFF_SAME_KEY_ONLY"},
 	},
 	{
+		Key:   "mcp",
+		Title: "MCP tool output",
+		Intro: "How much the MCP tools return. All of these are off by default and none of them changes the REST API.",
+		Vars:  []string{"MEMINI_MCP_MAX_TOKENS"},
+	},
+	{
 		Key:   "namespace",
 		Title: "Namespaces",
 		Intro: "Which namespace a request reads and writes. See [namespace scoping](../scopes.md) for the " +

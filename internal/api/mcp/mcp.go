@@ -69,6 +69,9 @@ const (
 	propTiers  = "tiers"
 	propLevels = "levels"
 	propScope  = "scope"
+
+	propResponseFormat = "response_format"
+	formatConcise      = "concise"
 )
 
 // Input schemas with enum constraints, computed once. get/forget (idArgs) have
@@ -83,19 +86,24 @@ var (
 	// back-compat alias (internal/api/rest.restScopeAlias); memory_recall,
 	// memory_briefing, and memory_answer reject them outright (see
 	// service.parseScope).
-	scopeEnum = []any{"project", "full", "everywhere"}
+	scopeEnum  = []any{"project", "full", "everywhere"}
+	formatEnum = []any{formatConcise, "detailed"}
 
 	rememberSchema = enumSchema[rememberArgs](map[string][]any{"tier": tierEnum, "level": levelEnum})
 	recallSchema   = enumSchema[recallArgs](map[string][]any{
 		propTiers: tierEnum, propLevels: levelEnum, propScope: scopeEnum,
-		"response_format": {"concise", "detailed"},
+		propResponseFormat: formatEnum,
 	})
-	briefingSchema = enumSchema[briefingArgs](map[string][]any{propScope: scopeEnum})
-	answerSchema   = enumSchema[answerArgs](map[string][]any{
+	briefingSchema = enumSchema[briefingArgs](map[string][]any{
+		propScope: scopeEnum, propResponseFormat: formatEnum,
+	})
+	answerSchema = enumSchema[answerArgs](map[string][]any{
 		propTiers: tierEnum, propLevels: levelEnum, propScope: scopeEnum,
 		"reasoning_level": {"minimal", "low", "medium", "high"},
 	})
-	listSchema   = enumSchema[listArgs](map[string][]any{propTiers: tierEnum, propLevels: levelEnum})
+	listSchema = enumSchema[listArgs](map[string][]any{
+		propTiers: tierEnum, propLevels: levelEnum, propResponseFormat: formatEnum,
+	})
 	updateSchema = enumSchema[updateArgs](map[string][]any{"tier": tierEnum})
 )
 
@@ -227,7 +235,7 @@ func NewServer(svc *service.Service, defaultNS, home, author, authorKind string,
 		s.AddReceivingMiddleware(toolTimeoutMiddleware(cfg.toolTimeout))
 	}
 
-	h := &tools{svc: svc, defaultNS: defaultNS, defaultHome: home, defaultAuthor: author}
+	h := &tools{svc: svc, defaultNS: defaultNS, defaultHome: home, defaultAuthor: author, maxTokens: cfg.maxTokens}
 
 	mcpsdk.AddTool(s, &mcpsdk.Tool{
 		Name:  "memory_remember",
@@ -559,11 +567,11 @@ func HTTPHandlerWithAuth(svc *service.Service, nsHeader, defaultNS, homeHeader s
 // RunStdio serves the MCP server over stdio, blocking until ctx is cancelled or
 // the client disconnects. Used by `memini mcp` for local agent integrations.
 // home is resolved by the caller from MEMINI_HOME (there are no headers on
-// stdio); "" means no home leg.
-func RunStdio(ctx context.Context, svc *service.Service, defaultNS, home string) error {
+// stdio); "" means no home leg. opts apply to the one server it builds.
+func RunStdio(ctx context.Context, svc *service.Service, defaultNS, home string, opts ...ServerOption) error {
 	// Stdio has no auth: an unauthenticated local session, so attribution kind
 	// is "none" with no key name.
-	return NewServer(svc, defaultNS, home, "", "none").Run(ctx, &mcpsdk.StdioTransport{})
+	return NewServer(svc, defaultNS, home, "", "none", opts...).Run(ctx, &mcpsdk.StdioTransport{})
 }
 
 // tools holds the MCP tool handlers.
@@ -578,6 +586,18 @@ type tools struct {
 	// stdio process) this server instance was built for; "" for the admin key
 	// or an unauthenticated session. See NewServer.
 	defaultAuthor string
+	// maxTokens is the token budget applied to a recall, briefing or list call
+	// that names none; 0 is no budget. See WithDefaultMaxTokens.
+	maxTokens int
+}
+
+// budget resolves a call's max_tokens argument: a positive value wins, anything
+// else falls back to the server default.
+func (t *tools) budget(arg int) int {
+	if arg > 0 {
+		return arg
+	}
+	return t.maxTokens
 }
 
 // parseTiers validates a tier filter. An unknown tier is an error rather than
@@ -785,6 +805,8 @@ type recallArgs struct {
 	AsOf  string `json:"as_of,omitempty" jsonschema:"RFC3339 time for time-travel recall (facts true then)"`
 	//nolint:lll // the jsonschema description is agent-facing documentation and cannot be wrapped
 	ResponseFormat string `json:"response_format,omitempty" jsonschema:"'concise' returns summary-or-truncated content (~1 line each; fetch full text with memory_get); 'detailed' (default) returns full content"`
+	//nolint:lll // the jsonschema description is agent-facing documentation and cannot be wrapped
+	MaxTokens int `json:"max_tokens,omitempty" jsonschema:"approximate token budget for the results: once it is spent the lower-ranked results are dropped whole and counted in omitted (the first result always ships); omit for the server default"`
 }
 
 type recallItem struct {
@@ -839,7 +861,7 @@ var (
 func scoredItem(s store.Scored, responseFormat string, origins map[string]string) recallItem {
 	content := s.Memory.Content
 	truncated := false
-	if responseFormat == "concise" {
+	if responseFormat == formatConcise {
 		content, truncated = render.Concise(s.Memory.Content, s.Memory.Summary, render.SearchMax)
 	}
 	if s.Excerpt != "" {
@@ -866,6 +888,9 @@ type recallResult struct {
 	// Note explains Degraded in plain language for an agent consuming the
 	// tool result; omitted alongside Degraded on a healthy recall.
 	Note string `json:"note,omitempty"`
+	// Omitted counts the results the token budget dropped off the tail; absent
+	// when no budget applied or everything fit.
+	Omitted int `json:"omitted,omitempty"`
 }
 
 func (t *tools) recall(ctx context.Context, _ *mcpsdk.CallToolRequest, in recallArgs) (*mcpsdk.CallToolResult, recallResult, error) {
@@ -902,6 +927,10 @@ func (t *tools) recall(ctx context.Context, _ *mcpsdk.CallToolRequest, in recall
 		// other unrecognized string) errors there with the current vocabulary
 		// rather than being silently aliased.
 		Scope: in.Scope,
+		// The budget is enforced in the service so the activity log records
+		// what was served, estimated over the text this response ships.
+		MaxTokens:       t.budget(in.MaxTokens),
+		EstimateConcise: in.ResponseFormat == formatConcise,
 	}
 	if in.AsOf != "" {
 		asOf, perr := time.Parse(time.RFC3339, in.AsOf)
@@ -916,12 +945,14 @@ func (t *tools) recall(ctx context.Context, _ *mcpsdk.CallToolRequest, in recall
 	input.DroppedNamespaces = &dropped
 	var readset []service.ReadSetEntry
 	input.ReadSet = &readset
+	var out recallResult
+	input.Omitted = &out.Omitted
 	res, err := t.svc.Recall(ctx, input)
 	if err != nil {
 		return nil, recallResult{}, err
 	}
 	origins := originMapFrom(readset)
-	out := recallResult{Results: make([]recallItem, len(res))}
+	out.Results = make([]recallItem, len(res))
 	for i, s := range res {
 		out.Results[i] = scoredItem(s, in.ResponseFormat, origins)
 	}
@@ -937,6 +968,10 @@ type briefingArgs struct {
 	PerSectionRecent *int `json:"per_section_recent,omitempty" jsonschema:"max recent episodic entries; 0 disables"`
 	//nolint:lll // the jsonschema description is agent-facing documentation and cannot be wrapped
 	Scope string `json:"scope,omitempty" jsonschema:"how wide to brief: 'project' = just this namespace's own memories; 'full' (default) = project plus inherited context (ancestors, your personal namespace, links); 'everywhere' = full plus nested sub-projects"`
+	//nolint:lll // the jsonschema description is agent-facing documentation and cannot be wrapped
+	ResponseFormat string `json:"response_format,omitempty" jsonschema:"'concise' returns summary-or-truncated content for each item (fetch full text with memory_get); 'detailed' (default) returns full content"`
+	//nolint:lll // the jsonschema description is agent-facing documentation and cannot be wrapped
+	MaxTokens int `json:"max_tokens,omitempty" jsonschema:"approximate token budget across the sections, filled pinned, facts, procedures, recent: items past it are dropped whole and counted in omitted (handoffs entries are never dropped); omit for the server default"`
 }
 
 type briefingResult struct {
@@ -968,6 +1003,9 @@ type briefingResult struct {
 	Degraded []string `json:"degraded,omitempty"`
 	// Note explains Degraded in plain language; omitted alongside it.
 	Note string `json:"note,omitempty"`
+	// Omitted counts the items the token budget dropped across the four
+	// sections; absent when no budget applied or everything fit.
+	Omitted int `json:"omitted,omitempty"`
 }
 
 // briefingChild is the MCP wire shape of one child rollup entry: namespace,
@@ -995,12 +1033,17 @@ func childTitles(mems []*memory.Memory) []string {
 	return out
 }
 
-func briefingItems(mems []*memory.Memory, origins map[string]string) []recallItem {
+func briefingItems(mems []*memory.Memory, origins map[string]string, concise bool) []recallItem {
 	out := make([]recallItem, len(mems))
 	for i, m := range mems {
+		content, truncated := m.Content, false
+		if concise {
+			content, truncated = render.Concise(m.Content, m.Summary, render.BriefingMax)
+		}
 		out[i] = recallItem{
-			ID: m.ID, Content: m.Content, ContentHash: render.ContentHash(m.Content, m.Summary),
-			Tier: string(m.Tier), Namespace: m.Namespace,
+			ID: m.ID, Content: content, ContentHash: render.ContentHash(m.Content, m.Summary),
+			ContentTruncated: truncated,
+			Tier:             string(m.Tier), Namespace: m.Namespace,
 			Confidence: m.Confidence,
 			CreatedAt:  m.CreatedAt.Format(time.RFC3339), Tags: m.Tags,
 			From: readSetFrom(origins, m.Namespace),
@@ -1022,6 +1065,7 @@ func (t *tools) briefing(ctx context.Context, _ *mcpsdk.CallToolRequest, in brie
 		return in.PerSection
 	}
 	var readset []service.ReadSetEntry
+	concise := in.ResponseFormat == formatConcise
 	b, err := t.svc.Briefing(ctx, t.defaultNS, service.BriefingOpts{
 		Pinned:     pick(in.PerSectionPinned),
 		Facts:      pick(in.PerSectionFacts),
@@ -1033,6 +1077,9 @@ func (t *tools) briefing(ctx context.Context, _ *mcpsdk.CallToolRequest, in brie
 		// via the shared parseScope.
 		Scope:   in.Scope,
 		ReadSet: &readset,
+		// Enforced in the service, like recall's budget.
+		MaxTokens:       t.budget(in.MaxTokens),
+		EstimateConcise: concise,
 	})
 	if err != nil {
 		return nil, briefingResult{}, err
@@ -1041,11 +1088,12 @@ func (t *tools) briefing(ctx context.Context, _ *mcpsdk.CallToolRequest, in brie
 	out := briefingResult{
 		Namespace:   b.Namespace,
 		ScopeHeader: b.ScopeHeader,
-		Pinned:      briefingItems(b.Pinned, origins),
+		Pinned:      briefingItems(b.Pinned, origins, concise),
 		Handoffs:    b.Handoffs,
-		Facts:       briefingItems(b.Facts, origins),
-		Procedures:  briefingItems(b.Procedures, origins),
-		Recent:      briefingItems(b.Recent, origins),
+		Facts:       briefingItems(b.Facts, origins, concise),
+		Procedures:  briefingItems(b.Procedures, origins, concise),
+		Recent:      briefingItems(b.Recent, origins, concise),
+		Omitted:     b.Omitted,
 	}
 	if len(b.Degraded) > 0 {
 		out.Degraded = b.Degraded
@@ -1138,14 +1186,17 @@ type idArgs struct {
 // results stay slim via recallItem; a get has no score and should not drop
 // the record's metadata).
 type memoryItem struct {
-	ID         string         `json:"id"`
-	Content    string         `json:"content"`
-	Tier       string         `json:"tier"`
-	Level      string         `json:"level,omitempty"`
-	Summary    string         `json:"summary,omitempty"`
-	Tags       []string       `json:"tags,omitempty"`
-	Metadata   map[string]any `json:"metadata,omitempty"`
-	Importance float64        `json:"importance"`
+	ID      string `json:"id"`
+	Content string `json:"content"`
+	// ContentTruncated marks a concise memory_list rendering whose content is a
+	// truncating cut of the stored content; absent everywhere else.
+	ContentTruncated bool           `json:"content_truncated,omitempty"`
+	Tier             string         `json:"tier"`
+	Level            string         `json:"level,omitempty"`
+	Summary          string         `json:"summary,omitempty"`
+	Tags             []string       `json:"tags,omitempty"`
+	Metadata         map[string]any `json:"metadata,omitempty"`
+	Importance       float64        `json:"importance"`
 	// AssessedImportance is the LLM's own read of how important the content is,
 	// absent when it was never assessed. Read-only: supplying importance on a
 	// write clears it.
@@ -1276,10 +1327,37 @@ type listArgs struct {
 	Limit     int               `json:"limit,omitempty" jsonschema:"max results (default 20, newest first)"`
 	Offset    int               `json:"offset,omitempty" jsonschema:"skip this many results for paging"`
 	Namespace string            `json:"namespace,omitempty" jsonschema:"namespace; defaults to the server namespace"`
+	//nolint:lll // the jsonschema description is agent-facing documentation and cannot be wrapped
+	ResponseFormat string `json:"response_format,omitempty" jsonschema:"'concise' returns summary-or-truncated content for each memory (fetch full text with memory_get); 'detailed' (default) returns full content"`
+	//nolint:lll // the jsonschema description is agent-facing documentation and cannot be wrapped
+	MaxTokens int `json:"max_tokens,omitempty" jsonschema:"approximate token budget for the page: memories past it are dropped whole and counted in omitted (the first always ships); continue at offset plus the number returned; omit for the server default"`
 }
 
 type listResult struct {
 	Memories []memoryItem `json:"memories"`
+	// Omitted counts the memories dropped off the end of the result by a token
+	// budget; absent when nothing was dropped.
+	Omitted int `json:"omitted,omitempty"`
+}
+
+// fitListBudget keeps the leading items that fit maxTokens, using the recall
+// budget's recipe (render.ApproxTokens over the content each item ships plus
+// render.ItemOverheadTokens) and its guarantee that the first item always
+// ships. It returns the kept prefix and how many it dropped. maxTokens <= 0
+// keeps everything.
+func fitListBudget(items []memoryItem, maxTokens int) ([]memoryItem, int) {
+	if maxTokens <= 0 {
+		return items, 0
+	}
+	used := 0
+	for i, it := range items {
+		cost := render.ApproxTokens(it.Content) + render.ItemOverheadTokens
+		if i > 0 && used+cost > maxTokens {
+			return items[:i], len(items) - i
+		}
+		used += cost
+	}
+	return items, 0
 }
 
 func (t *tools) list(ctx context.Context, _ *mcpsdk.CallToolRequest, in listArgs) (*mcpsdk.CallToolResult, listResult, error) {
@@ -1326,7 +1404,12 @@ func (t *tools) list(ctx context.Context, _ *mcpsdk.CallToolRequest, in listArgs
 	out := listResult{Memories: make([]memoryItem, len(mems))}
 	for i, m := range mems {
 		out.Memories[i] = toMemoryItem(m)
+		if in.ResponseFormat == formatConcise {
+			it := &out.Memories[i]
+			it.Content, it.ContentTruncated = render.Concise(m.Content, m.Summary, render.SearchMax)
+		}
 	}
+	out.Memories, out.Omitted = fitListBudget(out.Memories, t.budget(in.MaxTokens))
 	return nil, out, nil
 }
 

@@ -48,7 +48,7 @@ func saveHandoff(t *testing.T, cs *mcpsdk.ClientSession, summary string) string 
 		ID string `json:"id"`
 	}
 	structured(t, callTool(t, cs, "memory_remember", map[string]any{
-		"content": strings.Repeat("Read the plan, then run the migration step by step.\n", 40),
+		"content": "# " + summary + "\n" + strings.Repeat("Read the plan, then run the migration step by step.\n", 40),
 		"summary": summary,
 		"tags":    []string{"handoff"},
 	}), &out)

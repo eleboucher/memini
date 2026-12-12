@@ -41,6 +41,13 @@ type ServerOption func(*serverOpts)
 type serverOpts struct {
 	readOnly    bool
 	toolTimeout time.Duration
+	maxTokens   int
+}
+
+// WithDefaultMaxTokens sets the token budget memory_recall, memory_briefing and
+// memory_list apply when a call names none. 0 (the default) is no budget.
+func WithDefaultMaxTokens(n int) ServerOption {
+	return func(o *serverOpts) { o.maxTokens = n }
 }
 
 // WithToolTimeout bounds every tool call at d. 0 (the default) leaves calls

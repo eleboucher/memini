@@ -61,11 +61,13 @@ Layered session-start briefing for this namespace — pinned context, durable fa
 
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
+| `max_tokens` | integer |  | approximate token budget across the sections, filled pinned, facts, procedures, recent: items past it are dropped whole and counted in omitted (handoffs entries are never dropped); omit for the server default |
 | `per_section` | integer |  | default cap for any section when its dedicated cap is unset (default 5) |
 | `per_section_facts` | integer |  | max durable semantic facts; 0 disables |
 | `per_section_pinned` | integer |  | max pinned memories; 0 disables this section |
 | `per_section_procedures` | integer |  | max procedural how-to memories; 0 disables |
 | `per_section_recent` | integer |  | max recent episodic entries; 0 disables |
+| `response_format` | string |  | 'concise' returns summary-or-truncated content for each item (fetch full text with memory_get); 'detailed' (default) returns full content. One of `concise`, `detailed`. |
 | `scope` | string |  | how wide to brief: 'project' = just this namespace's own memories; 'full' (default) = project plus inherited context (ancestors, your personal namespace, links); 'everywhere' = full plus nested sub-projects. One of `project`, `full`, `everywhere`. |
 
 ## `memory_recall`
@@ -84,6 +86,7 @@ Search prior context via hybrid (semantic + keyword) retrieval, ranked by releva
 | `include_handoffs` | boolean |  | also return stored session handoffs (excluded by default — they are long prompts reached through the briefing pointer and memory_get, not through recall); only when searching across handoffs themselves |
 | `levels` | string[] |  | restrict to levels (explicit/deduced); empty means all. One of `explicit`, `deduced`. |
 | `limit` | integer |  | max results (default 10) |
+| `max_tokens` | integer |  | approximate token budget for the results: once it is spent the lower-ranked results are dropped whole and counted in omitted (the first result always ships); omit for the server default |
 | `metadata` | object |  | only memories whose metadata has each key=value pair (AND) |
 | `min_rank_score` | number |  | drop results whose final ranked score is below this ([0,1)); rarely needed — the server already gates relevance |
 | `query_rewrite` | boolean |  | rewrite query into 2-3 variants and fuse via RRF |
@@ -141,9 +144,11 @@ Browse memories without a query — filter by tier, tags, or metadata (e.g. all 
 | --- | --- | --- | --- |
 | `levels` | string[] |  | restrict to levels (explicit/deduced); empty means all. One of `explicit`, `deduced`. |
 | `limit` | integer |  | max results (default 20, newest first) |
+| `max_tokens` | integer |  | approximate token budget for the page: memories past it are dropped whole and counted in omitted (the first always ships); continue at offset plus the number returned; omit for the server default |
 | `metadata` | object |  | only memories whose metadata has each key=value pair (AND) |
 | `namespace` | string |  | namespace; defaults to the server namespace |
 | `offset` | integer |  | skip this many results for paging |
+| `response_format` | string |  | 'concise' returns summary-or-truncated content for each memory (fetch full text with memory_get); 'detailed' (default) returns full content. One of `concise`, `detailed`. |
 | `tags` | string[] |  | only memories carrying every listed tag (AND) |
 | `tiers` | string[] |  | restrict to tiers (working/episodic/semantic/procedural); empty means all. One of `working`, `episodic`, `semantic`, `procedural`. |
 

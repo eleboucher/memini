@@ -880,6 +880,17 @@ type Config struct {
 	// with the user before acting on one.
 	HandoffSameKeyOnly bool `env:"MEMINI_HANDOFF_SAME_KEY_ONLY" envDefault:"false"`
 
+	// MCPMaxTokens is the token budget the MCP tools memory_recall,
+	// memory_briefing and memory_list apply when a call passes no max_tokens of
+	// its own. Once it is spent the remaining items are dropped whole and
+	// counted in the result's omitted field; the first item always ships, and a
+	// briefing's handoff pointers are never dropped. The count is the same
+	// word-based estimate the REST max_tokens uses, over memory content only,
+	// so treat it as approximate. A call's own positive max_tokens replaces it,
+	// upward or downward. 0 (the default) applies no budget. Read by /mcp over
+	// HTTP; the stdio transport (`memini mcp`) ignores it. REST is unaffected.
+	MCPMaxTokens int `env:"MEMINI_MCP_MAX_TOKENS" envDefault:"0"`
+
 	// ClientDefaultsRaw (MEMINI_CLIENT_DEFAULTS; optional; config-handshake
 	// redesign), when set, is a
 	// JSON-encoded ClientSettings object (e.g. `{"capture_turns":false}`) that
@@ -1378,6 +1389,16 @@ func (c *Config) validateBackend() error {
 // validateHTTP checks the request-handling knobs. Split out of validate to keep
 // it under the cyclomatic budget.
 func (c *Config) validateHTTP() error {
+	for _, v := range []struct {
+		name  string
+		value int
+	}{
+		{"MEMINI_MCP_MAX_TOKENS", c.MCPMaxTokens},
+	} {
+		if v.value < 0 {
+			return fmt.Errorf("%s must be >= 0, got %d", v.name, v.value)
+		}
+	}
 	if c.RequestTimeout < 0 {
 		return fmt.Errorf("MEMINI_REQUEST_TIMEOUT must be >= 0, got %v", c.RequestTimeout)
 	}

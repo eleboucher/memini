@@ -420,6 +420,15 @@ Before turning it on:
 - Writes are not restricted. A key that writes to a slot still supersedes the handoff another key left there, without being able to read it, and can delete it by id.
 - During a rolling upgrade a pod on the previous release neither records authors nor applies the restriction.
 
+### A token budget for MCP recall, briefing and list
+
+The REST API has honoured `max_tokens` for a while; the MCP tools never set it, so a `memory_recall`, `memory_briefing` or `memory_list` result was as large as its items happened to be. Two additions, both optional:
+
+- [`MEMINI_MCP_MAX_TOKENS`](../reference/configuration.md#memini_mcp_max_tokens) sets a budget those three tools apply to every call over `/mcp`. Items past the budget are dropped whole and counted in a new `omitted` field; the first item always ships and a briefing's handoff pointers are never dropped. The count is the word-based estimate REST uses, over memory content only, so it is approximate. `0`, the default, applies none. The stdio transport (`memini mcp`) does not read it.
+- The three tools accept an optional `max_tokens` argument, which replaces the server budget for that call, and `memory_briefing` and `memory_list` accept the `response_format` (`concise` or `detailed`) that `memory_recall` already had. An agent can use both whether or not the server setting is on.
+
+Nothing changes for a client that sends neither argument to a server with the setting unset. The tools' input and output schemas gain the optional fields.
+
 ## The admin UI now requires signing in
 
 Before this release, when `MEMINI_API_KEY` was set the server **injected** that key into the UI shell (a `<meta name="memini-token">` tag) so the same-origin browser authenticated with no interaction. That injection is **removed**. The served shell is now credential-free (it never contains `MEMINI_API_KEY`), and the UI is a real login: you paste an API key once per browser, it is verified against `GET /v1/self`, and it persists in that browser's `localStorage`.

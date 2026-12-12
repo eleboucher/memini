@@ -221,7 +221,7 @@ func newServer(
 	}).Mount(srv.Router())
 
 	mcpHandler := mcpapi.HTTPHandlerWithAuth(svc, config.DefaultNamespaceHeader, cfg.DefaultNamespace,
-		config.DefaultHomeHeader, keyAuth, mcpapi.WithToolTimeout(cfg.RequestTimeout))
+		config.DefaultHomeHeader, keyAuth, mcpServerOptions(cfg)...)
 	srv.Router().Handle("/mcp", mcpHandler)
 	srv.Router().Handle("/mcp/*", mcpHandler)
 
@@ -240,6 +240,15 @@ func newServer(
 	}
 
 	return srv, nil
+}
+
+// mcpServerOptions maps the MCP settings onto the options every MCP server is
+// built with.
+func mcpServerOptions(cfg *config.Config) []mcpapi.ServerOption {
+	return []mcpapi.ServerOption{
+		mcpapi.WithToolTimeout(cfg.RequestTimeout),
+		mcpapi.WithDefaultMaxTokens(cfg.MCPMaxTokens),
+	}
 }
 
 // buildServiceStack constructs the store, embedder, service, and starts

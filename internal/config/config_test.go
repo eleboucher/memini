@@ -582,6 +582,7 @@ var meminiEnvKeys = []string{
 	"MEMINI_GLOBAL_NAMESPACE", "MEMINI_TENANT_SHARED",
 	"MEMINI_HOME",
 	"MEMINI_CLIENT_DEFAULTS",
+	"MEMINI_HANDOFF_SAME_KEY_ONLY", "MEMINI_MCP_MAX_TOKENS",
 }
 
 func TestEmbedModelAliasList(t *testing.T) {
@@ -984,5 +985,37 @@ func TestTrustedOrigins(t *testing.T) {
 	t.Setenv("MEMINI_TRUSTED_ORIGINS", "https://ui.example/path")
 	if _, err := config.Load(); err == nil || !strings.Contains(err.Error(), "MEMINI_TRUSTED_ORIGINS") {
 		t.Errorf("Load with an origin carrying a path: err = %v, want a MEMINI_TRUSTED_ORIGINS error", err)
+	}
+}
+
+// TestLoadOptInOutputSettings pins that the opt-in MCP and handoff settings
+// are off when unset, load when set, and reject a negative value.
+func TestLoadOptInOutputSettings(t *testing.T) {
+	clearMeminiEnv(t)
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.HandoffSameKeyOnly || cfg.MCPMaxTokens != 0 {
+		t.Errorf("unset: HandoffSameKeyOnly=%v MCPMaxTokens=%d, want all off",
+			cfg.HandoffSameKeyOnly, cfg.MCPMaxTokens)
+	}
+
+	t.Setenv("MEMINI_HANDOFF_SAME_KEY_ONLY", "true")
+	t.Setenv("MEMINI_MCP_MAX_TOKENS", "1500")
+	if cfg, err = config.Load(); err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if !cfg.HandoffSameKeyOnly || cfg.MCPMaxTokens != 1500 {
+		t.Errorf("set: HandoffSameKeyOnly=%v MCPMaxTokens=%d", cfg.HandoffSameKeyOnly, cfg.MCPMaxTokens)
+	}
+
+	for _, name := range []string{"MEMINI_MCP_MAX_TOKENS"} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv(name, "-1")
+			if _, err := config.Load(); err == nil || !strings.Contains(err.Error(), name) {
+				t.Errorf("%s=-1: err = %v, want a rejection naming it", name, err)
+			}
+		})
 	}
 }

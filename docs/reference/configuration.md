@@ -137,6 +137,7 @@ server deployment. Treat the rest as tuning you reach for when you have a reason
 | [`MEMINI_API_KEY`](#memini_api_key) | none | [Authentication](#authentication) |
 | [`MEMINI_API_KEYS_FILE`](#memini_api_keys_file) | none | [Authentication](#authentication) |
 | [`MEMINI_HANDOFF_SAME_KEY_ONLY`](#memini_handoff_same_key_only) | `false` | [Authentication](#authentication) |
+| [`MEMINI_MCP_MAX_TOKENS`](#memini_mcp_max_tokens) | `0` | [MCP tool output](#mcp-tool-output) |
 | [`MEMINI_DEFAULT_NAMESPACE`](#memini_default_namespace) | `auto` | [Namespaces](#namespaces) |
 | [`MEMINI_NAMESPACE`](#memini_namespace) | none | [Namespaces](#namespaces) |
 | [`MEMINI_AGENT`](#memini_agent) | none | [Namespaces](#namespaces) |
@@ -906,6 +907,16 @@ Boot validation is fail-loud: malformed YAML, a missing name, both or neither of
 bool, default `false`. Set by `Config.HandoffSameKeyOnly`.
 
 `MEMINI_HANDOFF_SAME_KEY_ONLY` makes every handoff read (the briefing pointer, get, list, history, and search with include_handoffs) return only handoffs written by the credential that is reading, on REST and MCP alike. A handoff written by a named key is then readable with that key alone; one written with the admin key by the admin key; one written with no credential by callers with none. A handoff stored before authors were recorded is hidden from every API caller until it is written again. Writes are not restricted: a key can still supersede or delete a handoff it cannot read. Off by default: every key reads every handoff, and the briefing pointer's author_is_caller tells an agent whether to confirm with the user before acting on one.
+
+## MCP tool output
+
+How much the MCP tools return. All of these are off by default and none of them changes the REST API.
+
+### `MEMINI_MCP_MAX_TOKENS`
+
+int, default `0`. Set by `Config.MCPMaxTokens`.
+
+`MEMINI_MCP_MAX_TOKENS` is the token budget the MCP tools memory_recall, memory_briefing and memory_list apply when a call passes no max_tokens of its own. Once it is spent the remaining items are dropped whole and counted in the result's omitted field; the first item always ships, and a briefing's handoff pointers are never dropped. The count is the same word-based estimate the REST max_tokens uses, over memory content only, so treat it as approximate. A call's own positive max_tokens replaces it, upward or downward. 0 (the default) applies no budget. Read by /mcp over HTTP; the stdio transport (`memini mcp`) ignores it. REST is unaffected.
 
 ## Namespaces
 
