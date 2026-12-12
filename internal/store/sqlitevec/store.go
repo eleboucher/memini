@@ -871,25 +871,30 @@ func (s *Store) VectorSearch(ctx context.Context, namespace string, vec []float3
 	// The KNN window is filtered after the fact, so tombstoned or filtered-out
 	// neighbours can use it up and leave fewer than k live rows. When that
 	// happens and the window came back full, there may be live rows just past
-	// it: widen and retry. A window that was not full already saw the whole
-	// partition, so there is nothing more to find.
-	for window := min(k*overFetch, maxVecK); ; window = min(window*2, maxVecK) {
+	// it: retry once at the largest window sqlite-vec allows. A window that was
+	// not full already saw the whole partition, so there is nothing more to
+	// find. Each query is a full scan of the partition, so this is at most
+	// three scans rather than one per doubling.
+	search := func(window int) ([]store.Scored, error) {
 		callArgs := append([]any{namespace, blob, window}, args...)
 		callArgs = append(callArgs, k)
-		out, err := s.queryScored(ctx, q, callArgs, distanceToScore)
-		if err != nil || len(out) >= k || window >= maxVecK {
-			return out, err
-		}
-		var seen int
-		if err := s.db.QueryRowContext(ctx,
-			`SELECT count(*) FROM vec_memories WHERE namespace = ? AND embedding MATCH ? AND k = ?`,
-			namespace, blob, window).Scan(&seen); err != nil {
-			return nil, err
-		}
-		if seen < window {
-			return out, nil
-		}
+		return s.queryScored(ctx, q, callArgs, distanceToScore)
 	}
+	window := min(k*overFetch, maxVecK)
+	out, err := search(window)
+	if err != nil || len(out) >= k || window >= maxVecK {
+		return out, err
+	}
+	var seen int
+	if err := s.db.QueryRowContext(ctx,
+		`SELECT count(*) FROM vec_memories WHERE namespace = ? AND embedding MATCH ? AND k = ?`,
+		namespace, blob, window).Scan(&seen); err != nil {
+		return nil, err
+	}
+	if seen < window {
+		return out, nil
+	}
+	return search(maxVecK)
 }
 
 // KeywordSearch returns the k best BM25 full-text matches in the namespace.
