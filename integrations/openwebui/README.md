@@ -1,9 +1,9 @@
 # memini + Open WebUI
 
 [Open WebUI](https://openwebui.com) is extensible through
-[Functions](https://docs.openwebui.com/features/plugin/functions/) (Python
+[Functions](https://docs.openwebui.com/features/functions/) (Python
 modules that hook the request lifecycle) and
-[Tools](https://docs.openwebui.com/features/plugin/tools/) (Python functions the
+[Tools](https://docs.openwebui.com/features/tools/) (Python functions the
 model can call). memini ships both:
 
 - a **Filter function** ([`filter/memini_memory.py`](filter/memini_memory.py))
@@ -38,21 +38,29 @@ What it wires (two methods on the `Filter` class):
 Open WebUI functions are single Python files. Either import from the community
 library or paste the code in directly:
 
-1. **Admin Panel → Functions → `+` (New Function)**.
+1. **Settings → Functions** (admin section) → **`+`** → **Create**.
 2. Paste the contents of [`filter/memini_memory.py`](filter/memini_memory.py)
    and **Save**.
-3. Toggle the function **active**, then make it apply to chats:
-   - **Globally:** Functions → Filter Management → the three-dot menu on the
-     filter → click the **Globe** icon (highlighted = global, all models).
+3. Switch the function on (the switch on its row; a new function is off), then
+   make it apply to chats:
+   - **Globally:** the **⋯** menu on the function's row → turn on **Global**.
    - **Per model:** Workspace → Models → edit a model → select it under
      **Filters**.
 
 The API key (if memini needs auth) goes in the environment that launches Open
 WebUI — `MEMINI_API_KEY=…` — not in a Valve, so it stays out of the DB.
 
+> **Open WebUI has its own Memory feature**, on by default for the instance
+> (`ENABLE_MEMORIES`) and switched on per user under **Settings →
+> Personalization**. It keeps a separate store and adds its own memories to the
+> prompt, so a user with both active gets two sets of recalled context and two
+> places where facts are saved, with nothing keeping them in step. Pick one:
+> to use memini, turn **Memories** off in **Settings → Features** (admin
+> section) or set `ENABLE_MEMORIES=False`.
+
 ### Configure (Valves)
 
-Everything else is a [Valve](https://docs.openwebui.com/features/plugin/valves/)
+Everything else is a [Valve](https://docs.openwebui.com/reference/plugins/arguments-and-valves)
 you set in the function's settings (the gear on the function), no code edit
 needed:
 
@@ -124,35 +132,50 @@ Instead of (or alongside) the filter, expose memini's `recall_memory`,
 `remember_memory`, `forget_memory` and `memini_status` (read-only: which
 namespace is in force and why, secrets redacted) as tools the model calls itself.
 
-1. **Workspace → Tools → `+`**, paste
+1. **Workspace → Tools → `+` → Create**, paste
    [`tools/memini_tools.py`](tools/memini_tools.py), **Save**.
-2. Enable the tool for a model in **Workspace → Models** (the tool's checkbox),
-   and set the same Valves (`base_url`, `namespace`, `home`, …) in the tool's settings.
-3. For reliable tool use, set **Function Calling → Native** (Admin Panel →
-   Settings → Models, globally or per model); the default prompt-based mode works
-   too but is less consistent.
+2. Enable the tool for a model in **Workspace → Models** (the model's **Tools**
+   row), and set the same Valves (`base_url`, `namespace`, `home`, …) in the
+   tool's settings.
+3. Leave **Function Calling** on its default, **Native**. If a model was
+   switched to **Legacy** (Settings → Models, under **Advanced Params**), tool
+   use is less consistent.
 
 The filter is automatic and invisible; the tools give the model explicit control
 but depend on it choosing to call them. Pick one as your default — running both
 double-writes each turn.
 
-## Alternative: MCP via mcpo
+## Alternative: MCP
 
-To use memini's full MCP toolset instead of the REST wrappers, put memini behind
-[`mcpo`](https://github.com/open-webui/mcpo) (Open WebUI's MCP-to-OpenAPI proxy)
-and register it as an OpenAPI tool server:
+To use memini's full MCP toolset instead of the REST wrappers, connect Open
+WebUI to memini's MCP endpoint. Open WebUI speaks Streamable HTTP MCP natively,
+which is what memini serves at `/mcp`:
+
+1. **Settings → Integrations** (admin section) → **Tools** → **`+`** → **MCP**.
+2. **URL** `http://<memini-host>:8080/mcp`, reachable from the Open WebUI
+   backend (from a container, `localhost` is the container itself).
+3. **Auth**: **None**, or **Bearer** with the memini API key.
+4. Under **Advanced → Headers**, pin the namespace:
+   `{"X-Memini-Namespace": "openwebui"}`. Header values accept placeholders
+   such as `{{USER_ID}}` if you want one namespace per user.
+5. **Verify Connection**, **Save**, then switch the server on in a chat under
+   **+ → Tools**, or add it to a model's **Tools** row.
+
+Only administrators can add MCP servers. Mind the context budget: only register
+the MCP servers you actually use.
+
+[`mcpo`](https://github.com/open-webui/mcpo) (Open WebUI's MCP-to-OpenAPI
+proxy) is only needed for memini's stdio transport:
 
 ```bash
 # Expose memini's stdio MCP server as an OpenAPI tool server on :8000
 uvx mcpo --port 8000 -- memini mcp
 ```
 
-Then **Settings → Tools → Add Connection** (type `openapi`,
-url `http://localhost:8000`), or set `TOOL_SERVER_CONNECTIONS` in the Open WebUI
-environment. memini's MCP server can't infer the namespace the way the filter
-does — set `MEMINI_DEFAULT_NAMESPACE` on the `memini mcp` process (or pass
-`namespace` per tool call). Mind the context budget: only register the MCP
-servers you actually use.
+Add `http://localhost:8000` as an **OpenAPI** connection in the same **Tools**
+section (not as an MCP one). The stdio server can't take a namespace header —
+set `MEMINI_DEFAULT_NAMESPACE` on the `memini mcp` process (or pass `namespace`
+per tool call).
 
 ## Tests
 
