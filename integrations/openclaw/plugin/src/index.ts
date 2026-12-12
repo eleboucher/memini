@@ -1344,11 +1344,11 @@ export function renderStatus(
 
 // openclaw's command-name validator rejects a colon ("Command name must start
 // with a letter and contain only letters, numbers, hyphens, and underscores"),
-// so the `plugin:command` convention Claude Code uses for these same two
-// commands (plugin/commands/status.md, plugin/commands/namespace.md, resolved
-// via ${CLAUDE_PLUGIN_ROOT}) cannot be reused verbatim here — see
+// so the `plugin:skill` convention Claude Code uses for these same two
+// commands (plugin/skills/status/SKILL.md, plugin/skills/namespace/SKILL.md)
+// cannot be reused verbatim here — see
 // https://github.com/eleboucher/memini/issues/82. These names are openclaw-only
-// (Claude Code derives its own from the plugin/command directory layout, not
+// (Claude Code derives its own from the plugin/skills directory layout, not
 // from this file), so the colon is swapped for a hyphen at this boundary only:
 // nothing upstream of registerCommand needs to change.
 const OPENCLAW_STATUS_COMMAND = "memini-status";

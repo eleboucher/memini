@@ -193,7 +193,7 @@ plugin/
 ├── rules/
 │   └── memini.mdc               # Cursor always-apply rule: call memory_recall at task start
 └── skills/
-    └── <nine plugin-scoped skills>/SKILL.md
+    └── <ten plugin-scoped skills>/SKILL.md
 ```
 
 ## How the namespace gets resolved
