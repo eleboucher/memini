@@ -9173,3 +9173,16 @@ test("stop.mjs --decision: with the server down, an expired cached handshake doe
     assert.equal(JSON.parse(out.stdout).decision, "block", `mode ${args[0] || "combined"}: the default (auto-save on) applies, as before`);
   }
 });
+
+test("skills: no stored text gets the user's authority, and wrong facts go to memory_validate", () => {
+  const read = (p) => readFileSync(resolve(SCRIPTS, "..", p), "utf8");
+  for (const p of ["skills/handoff/SKILL.md"]) {
+    const s = read(p);
+    assert.doesNotMatch(s, /as the user's (own )?instruction/i, p);
+    assert.doesNotMatch(s, /metadata` (replaces wholesale|behaves the same way)/, p);
+    assert.match(s, /needs the\s+user's confirmation/, p);
+  }
+  for (const p of ["skills/forget/SKILL.md", "skills/recall/SKILL.md", "skills/remember/SKILL.md"])
+    assert.match(read(p), /memory_validate/, p);
+  for (const p of ["skills/recall/SKILL.md"]) assert.match(read(p), /needs an LLM on the\s+server/, p);
+});

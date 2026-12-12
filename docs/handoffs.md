@@ -59,9 +59,9 @@ Handoff waiting (not loaded — fetch to resume):
 - [main] (2026-09-09, from claude-code, 212 lines): "execute stage 4" — memory_get 1a2b3c4d5e6f7a8b
 ```
 
-Fetch it with `memory_get` on that id. After acting on it, stamp `consumed_at` and `consumed_by` through `memory_update`.
+When you want that work continued, the agent fetches it with `memory_get` on that id and works from it as its brief. The prompt is stored text written by an earlier session, so what you ask in the current session overrides it, the agent confirms with you first unless you wrote it (see [Who wrote it](#who-wrote-it)), and it asks before a step that deletes data or uses credentials. After acting on it, the agent records `consumed_at` and `consumed_by` through `memory_update`.
 
-Mind how that update handles lists. `tags` and `metadata` each **replace** the stored value wholesale when you pass them, and are left untouched when you omit them. So omit `tags`, and send the full existing `metadata` plus the two new keys — a partial list would strip the `handoff` tag or the slot, and orphan the record.
+Mind how that update handles the two fields. `tags` **replaces** the stored list when passed and is left untouched when omitted, so omit it: a partial list would strip the `handoff` tag and orphan the record. `metadata` merges key by key, so pass only `consumed_at` and `consumed_by`.
 
 A consumed handoff keeps being listed, annotated with who resumed it and when. Hiding it would strand a session that was interrupted part-way through a resume, and a resumed prompt is still the truth about where the work stands. The annotation is a prompt to check before redoing the work, not a lock.
 

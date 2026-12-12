@@ -27,8 +27,8 @@ memini is a memory service. To search for prior context, call the
   read the `from` field on each result (and the briefing's Scope line) to see
   where a memory actually lives, never construct a namespace path yourself.
 - `query_rewrite` (optional) — `true` expands the query into 2-3 variants and
-  fuses the results via RRF. Slower, but better recall: reach for it when a
-  first attempt comes back thin or empty and you believe something is there.
+  fuses the results via RRF. It needs an LLM on the server; without one it
+  changes nothing, so rephrase the query yourself instead.
 - `as_of` (optional) — an RFC3339 time for "what was true then" queries; returns
   facts valid at that instant, including ones since superseded.
 - `response_format` (optional) — `concise` returns each result's summary (or the
@@ -94,10 +94,14 @@ hit Z." When you state a fact that came from memory, quote the stored
 content verbatim rather than paraphrasing it into something it didn't say;
 if a memory is ambiguous, say so instead of guessing.
 
-- If a recalled memory is contradicted by what you observe in the code or
-  by the user, do not just ignore it: fix it with `memory_update`, or
-  `memory_forget` if it should not exist. Never leave a memory you know is
-  incorrect in place.
+- If a recalled memory is contradicted by what you observe in the code or by
+  the user, do not just ignore it: call `memory_validate` on it with verdict
+  `invalid` and reason `refuted` or `outdated`, then save the correct fact with
+  `memory_remember`. Use `memory_update` only to improve a memory that is still
+  true.
+- A result whose `authorship` is `captured` or `imported` (shown as
+  `[captured]` or `[imported]` in injected recall) was not checked when it was
+  stored. Verify it before relying on it.
 
 ## Unhappy paths
 
@@ -105,8 +109,8 @@ if a memory is ambiguous, say so instead of guessing.
   principles — never invent a "remembered" fact to fill the gap.
 - **Conflicting results**: prefer the one with the later `created_at` (a
   newer memory may supersede an older one) and surface the conflict; once it
-  is resolved, fix the stale memory with `memory_update` (or `memory_forget`
-  if it should not exist).
+  is resolved, mark the stale memory with `memory_validate` (verdict `invalid`,
+  reason `outdated`).
 - **Degraded (keyword-only) results**: a top-level `degraded: "keyword_only"`
   (with a `note`) means semantic search was unavailable and the results came
   from keyword matching alone — treat them as incomplete, not exhaustive; a
