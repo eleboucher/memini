@@ -37,7 +37,8 @@ skips a symlink in that folder whose target lies outside it).
 
 **opencode:** install the native [opencode plugin](opencode/) for the
 same auto-capture + recall loop (it hooks `chat.message` and
-`session.idle`), or wire the MCP server from the recipe below to expose
+`session.idle` on opencode 1.x, the `context` hook and session events on
+2.x), or wire the MCP server from the recipe below to expose
 the tools on demand.
 
 **Others:** wire the MCP server from the recipes below; the Claude

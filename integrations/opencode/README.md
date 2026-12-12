@@ -8,7 +8,8 @@ required from the model.
 
 ## Recommended: the memory plugin
 
-What it wires (two hooks):
+What it wires (two hooks; these are the opencode 1.x names, see
+[How the 2.x module differs](#how-the-2x-module-differs)):
 
 - **`chat.message`** — searches memini for the incoming user message and
   prepends the matches as a synthetic context part before the turn runs. It
