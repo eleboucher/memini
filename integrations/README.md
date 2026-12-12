@@ -29,8 +29,9 @@ makes memory actually useful.
 
 **Claude Code / Codex / Cursor:** install via the host's plugin manager
 (`/plugin marketplace add eleboucher/memini` then
-`/plugin install memini` for Claude Code; mount the directory as a Codex
-plugin for Codex CLI; symlink `plugin/` into `~/.cursor/plugins/local/` or
+`/plugin install memini` for Claude Code;
+`codex plugin marketplace add eleboucher/memini` then
+`codex plugin add memini@memini` for Codex CLI; symlink `plugin/` into `~/.cursor/plugins/local/` or
 import the repo as a team marketplace for Cursor).
 
 **opencode:** install the native [opencode plugin](opencode/) for the
@@ -129,7 +130,7 @@ header explicitly) instead of relying on the server-side resolve.
 | ----------- | -------------------------- | --------------------------------------- |
 | Claude Code | [`../plugin/`](../plugin/) | HTTP (plugin)                           |
 | Cursor      | [`../plugin/`](../plugin/) | HTTP (plugin)                           |
-| Codex CLI   | [`codex/`](codex/)         | stdio (plugin) or HTTP                  |
+| Codex CLI   | [`codex/`](codex/)         | HTTP (plugin) or stdio                  |
 | opencode    | [`opencode/`](opencode/)   | native plugin (or HTTP / stdio MCP)     |
 | Pi          | [`pi/`](pi/)               | native extension (or built-in MCP)      |
 | Hermes      | [`hermes/`](hermes/)       | native MemoryProvider plugin (or MCP)   |
