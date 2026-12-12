@@ -81,6 +81,8 @@ export {
   DEFAULT_TIMEOUT_MS,
   MIN_TIMEOUT_MS,
   type Bootstrap,
+  DEFAULT_RECALL_BUDGET_MS,
+  envRecallBudgetMs,
 } from "./bootstrap.js";
 
 export {

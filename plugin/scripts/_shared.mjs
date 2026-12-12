@@ -42,6 +42,7 @@ import {
   writeSessionCwd,
   deleteSessionCwd,
   buildTurnCapture,
+  envRecallBudgetMs,
   // enforce/ — identity
   isContentHash,
   injectedIdentity,
@@ -362,6 +363,10 @@ export async function postJSON(path, body, namespace, timeoutMs = requestTimeout
  * its own fitByTokens trim as the old-server fallback and render-skeleton
  * guard — same knob, two layers.
  *
+ * `deadline` (epoch ms, see recallDeadline) bounds the whole call including
+ * the retry chain; once it passes the search is aborted and the result is
+ * empty. Unset means only the request timeout applies.
+ *
  * Old servers reject unknown body fields with a 400. The fallback chain
  * strips ONE field per retry, newest field first — min_rank_score, then
  * max_tokens, then exclude_ids, then response_format — degrading a search
@@ -369,7 +374,7 @@ export async function postJSON(path, body, namespace, timeoutMs = requestTimeout
  * stripped min_rank_score falls back to the client-side composite floor
  * below.
  */
-export async function postSearch(query, namespace, { limit = 5, tiers, exclude, minRankScore, source, excludeIds, maxTokens } = {}) {
+export async function postSearch(query, namespace, { limit = 5, tiers, exclude, minRankScore, source, excludeIds, maxTokens, deadline } = {}) {
   const body = { query, limit, response_format: "concise" };
   if (tiers) body.tiers = tiers;
   // min_rank_score floors the FINAL composite score server-side. The server
@@ -388,7 +393,17 @@ export async function postSearch(query, namespace, { limit = 5, tiers, exclude, 
   if (exclude && Object.keys(exclude).length) body.exclude_metadata = exclude;
   if (Array.isArray(excludeIds) && excludeIds.length) body.exclude_ids = excludeIds.slice(-MAX_RECALL_EXCLUDE_IDS);
   if (Number.isFinite(maxTokens) && maxTokens > 0) body.max_tokens = maxTokens;
-  let res = await postJSONStatus("/v1/search", body, namespace);
+  // One attempt of the chain below, bounded by what is left of `deadline`: the
+  // budget covers the whole chain, and aborts the request rather than racing
+  // it — a hook is a one-shot process, so a fetch left pending would keep it
+  // (and the agent waiting on it) alive until the request timeout anyway.
+  const search = () => {
+    if (deadline === undefined) return postJSONStatus("/v1/search", body, namespace);
+    const left = deadline - Date.now();
+    if (left <= 0) return { status: 0, json: null };
+    return postJSONStatus("/v1/search", body, namespace, Math.min(left, requestTimeoutMs));
+  };
+  let res = await search();
   // Newer-than-server optional fields: an older server's DisallowUnknownFields
   // decoder 400s any request carrying one, so the chain above (doc comment)
   // strips one field per retry. A stripped min_rank_score is remembered so the
@@ -397,19 +412,19 @@ export async function postSearch(query, namespace, { limit = 5, tiers, exclude, 
   if (res.status === 400 && body.min_rank_score !== undefined) {
     rankFloorStripped = true;
     delete body.min_rank_score;
-    res = await postJSONStatus("/v1/search", body, namespace);
+    res = await search();
   }
   if (res.status === 400 && body.max_tokens) {
     delete body.max_tokens;
-    res = await postJSONStatus("/v1/search", body, namespace);
+    res = await search();
   }
   if (res.status === 400 && body.exclude_ids) {
     delete body.exclude_ids;
-    res = await postJSONStatus("/v1/search", body, namespace);
+    res = await search();
   }
   if (res.status === 400 && body.response_format) {
     delete body.response_format;
-    res = await postJSONStatus("/v1/search", body, namespace);
+    res = await search();
   }
   if (!res.json || !Array.isArray(res.json.results)) return { hits: [], degraded: "", note: "", omitted: 0 };
   const resBody = res.json;
@@ -443,6 +458,18 @@ export async function postSearch(query, namespace, { limit = 5, tiers, exclude, 
     // everything fit.
     omitted: Number.isInteger(resBody.omitted) && resBody.omitted > 0 ? resBody.omitted : 0,
   };
+}
+
+/**
+ * When a recall that blocks the agent must give up: now + the recall budget
+ * (MEMINI_RECALL_BUDGET_MS, default 2 s). Undefined when the budget is 0
+ * (disabled). The prompt and pre-tool hooks take it once at startup and pass
+ * it to every search, so a slow or unreachable server costs a turn at most
+ * the budget instead of the request timeout.
+ */
+export function recallDeadline(env = process.env, now = Date.now()) {
+  const budget = envRecallBudgetMs(env["MEMINI_RECALL_BUDGET_MS"]);
+  return budget > 0 ? now + budget : undefined;
 }
 
 // Server-side cap on exclude_ids per search; a longer list is rejected, so

@@ -9,6 +9,8 @@ import {
   envTimeoutMs,
   DEFAULT_TIMEOUT_MS,
   MIN_TIMEOUT_MS,
+  DEFAULT_RECALL_BUDGET_MS,
+  envRecallBudgetMs,
 } from "../src/bootstrap.js";
 
 // ─── envEnabled ─────────────────────────────────────────────────────
@@ -162,4 +164,15 @@ test("DEFAULT_TIMEOUT_MS clears the server's 10s default rerank budget", () => {
     DEFAULT_TIMEOUT_MS > SERVER_RERANK_TIMEOUT_MS,
     `client default ${DEFAULT_TIMEOUT_MS}ms must exceed the server's ${SERVER_RERANK_TIMEOUT_MS}ms rerank budget`,
   );
+});
+
+// ─── envRecallBudgetMs ──────────────────────────────────────────────
+
+test("envRecallBudgetMs: 2s by default, 0 disables, junk falls back", () => {
+  assert.equal(DEFAULT_RECALL_BUDGET_MS, 2000);
+  for (const v of [undefined, "", "  ", "abc", "-5"]) {
+    assert.equal(envRecallBudgetMs(v), DEFAULT_RECALL_BUDGET_MS, `${v} -> default`);
+  }
+  assert.equal(envRecallBudgetMs("0"), 0, "0 means no budget");
+  assert.equal(envRecallBudgetMs(" 750.9 "), 750);
 });

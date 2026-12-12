@@ -81,6 +81,27 @@ export const DEFAULT_TIMEOUT_MS = 30000;
  */
 export const MIN_TIMEOUT_MS = 100;
 
+/**
+ * How long a recall that blocks the agent (per-prompt and pre-tool) may take
+ * before the turn proceeds without it. Separate from the request timeout on
+ * purpose: that one is a ceiling for a slow reranker, this one bounds what a
+ * slow or unreachable server can cost every prompt. The opencode plugin has
+ * used the same number and env var since it shipped.
+ */
+export const DEFAULT_RECALL_BUDGET_MS = 2000;
+
+/**
+ * MEMINI_RECALL_BUDGET_MS. Unset/empty/unparseable/negative falls back to
+ * DEFAULT_RECALL_BUDGET_MS; 0 means no budget (recall blocks for as long as
+ * the request timeout allows).
+ */
+export function envRecallBudgetMs(raw: string | undefined): number {
+  if (raw == null || raw.trim() === "") return DEFAULT_RECALL_BUDGET_MS;
+  const n = Number(raw.trim());
+  if (!Number.isFinite(n) || n < 0) return DEFAULT_RECALL_BUDGET_MS;
+  return Math.trunc(n);
+}
+
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "::1"]);
 
 /**

@@ -25,6 +25,7 @@ import {
   payloadSessionId,
   payloadCwd,
   postSearch,
+  recallDeadline,
   fitByTokens,
   escapeMeminiTags,
   filterFreshTurnEchoes,
@@ -61,6 +62,7 @@ const COMMAND_PREFIXES = ["/", "!", "#"];
 
 async function main() {
   const payload = parseJSON(await readStdin()) || {};
+  const deadline = recallDeadline();
   const host = hostKind(payload);
   const prompt = typeof payload.prompt === "string" ? payload.prompt : "";
   const sessionId = payloadSessionId(payload) || "";
@@ -152,6 +154,7 @@ async function main() {
       source: "prompt",
       excludeIds: cooldownIds(injectedState, { now, cooldownMs, cooldownPrompts }),
       maxTokens,
+      deadline,
     },
   );
 

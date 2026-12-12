@@ -395,7 +395,9 @@ async function main() {
   // (whole items, pinned fills first, recent starves first, drop count in
   // b.omitted) and the client-side block trim below, which guards old servers
   // and the render skeleton the server can't see.
-  const b = await getBriefing(project, { ...opts, max_tokens: maxTokens });
+  // Degraded means the handshake just failed against this same server, so the
+  // briefing fetch would only wait out the request timeout to learn it again.
+  const b = ctx.degraded ? null : await getBriefing(project, { ...opts, max_tokens: maxTokens });
 
   // No briefing (a brand-new project with no memories yet, or an unreachable
   // server) still needs the memory directive. Returning early here used to drop

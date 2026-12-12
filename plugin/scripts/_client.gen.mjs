@@ -207,6 +207,13 @@ function resolveHarnessCwd(env = process.env, ppid = process.ppid) {
 // src/bootstrap.ts
 var DEFAULT_TIMEOUT_MS = 3e4;
 var MIN_TIMEOUT_MS = 100;
+var DEFAULT_RECALL_BUDGET_MS = 2e3;
+function envRecallBudgetMs(raw) {
+  if (raw == null || raw.trim() === "") return DEFAULT_RECALL_BUDGET_MS;
+  const n = Number(raw.trim());
+  if (!Number.isFinite(n) || n < 0) return DEFAULT_RECALL_BUDGET_MS;
+  return Math.trunc(n);
+}
 var LOOPBACK_HOSTS = /* @__PURE__ */ new Set(["localhost", "127.0.0.1", "::1"]);
 function envTimeoutMs(raw, fallback = DEFAULT_TIMEOUT_MS) {
   if (raw == null || raw.trim() === "") return fallback;
@@ -848,6 +855,7 @@ function injectedReport({
 export {
   BEHAVIOR_KNOBS,
   CREDENTIALS_VERSION,
+  DEFAULT_RECALL_BUDGET_MS,
   DEFAULT_TIMEOUT_MS,
   HANDSHAKE_TTL_MS,
   MAX_INJECTED_IDS,
@@ -873,6 +881,7 @@ export {
   deriveLocalNamespace,
   effectiveSetting,
   envEnabled,
+  envRecallBudgetMs,
   envTimeoutMs,
   escapeMeminiTags,
   factsFingerprint,

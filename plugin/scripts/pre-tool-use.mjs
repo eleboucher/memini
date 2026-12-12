@@ -22,6 +22,7 @@ import {
   hostKind,
   hookCacheKey,
   postSearch,
+  recallDeadline,
   readToolCall,
   filesFromApplyPatch,
   fitByTokens,
@@ -65,6 +66,7 @@ function toolAllowed(toolName, allow) {
 
 async function main() {
   const payload = parseJSON(await readStdin()) || {};
+  const deadline = recallDeadline();
   const { toolName, cwd, sessionId } = readToolCall(payload);
   if (!toolName) return;
 
@@ -201,6 +203,10 @@ async function main() {
       continue;
     }
 
+    // Out of recall budget: the tool call has waited long enough. The files
+    // not reached keep their gate clock, so their next touch recalls.
+    if (deadline !== undefined && Date.now() >= deadline) break;
+
     const q = `${toolName} on ${f}`;
     // Exclude this session's own captured digests (Stop checkpoint / SessionEnd
     // digest, both tagged session_id): they're still in the live context, so
@@ -221,6 +227,7 @@ async function main() {
       // have latched an id the loop then excludes for file 2. On an old server
       // postSearch strips this on a 400 and the client filter still covers it.
       excludeIds: pretoolExcludeIds(injectedState, { now, cooldownMs, cooldownPrompts }),
+      deadline,
     });
     // An actual server call just happened for this file: refresh `at` (the
     // gate's clock) NOW, before any early-out. It refreshes on EVERY real call

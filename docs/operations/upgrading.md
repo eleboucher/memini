@@ -407,3 +407,11 @@ The hook plugin used to gate per-turn capture on `capture_turns` alone. The `cap
 Both are now honoured: turn capture runs only when `capture` and `capture_turns` are both on, and a turn whose user message is shorter than `min_capture_chars` is skipped. The defaults are `true` and `0`, so nothing changes unless you set them. If you already run with `capture=false`, Claude Code sessions stop writing turn captures after the plugin update, which is what the setting says. Session digests (`session_digest`) are a separate switch and are unaffected.
 
 Two related changes in the Stop hook: it no longer writes anything when the session has no server handshake (server unreachable), and a legacy inline `<memory>` block is stored once per session instead of once per turn.
+
+### Recall that blocks the agent now has a 2 second budget
+
+Per-prompt recall (`UserPromptSubmit`) and pre-tool recall (`PreToolUse`) used to wait up to the request timeout (`MEMINI_TIMEOUT_MS`, 30 s by default) on every prompt and tool call, so an unreachable or wedged server stalled the agent. They now give up after `MEMINI_RECALL_BUDGET_MS` (default `2000`, the same variable and default the opencode plugin already uses) and the turn proceeds without recalled memories.
+
+If your server legitimately takes longer than 2 seconds to answer a search (a cross-encoder reranker, a cold model), hook recall will come back empty after this update. Set `MEMINI_RECALL_BUDGET_MS` in the agent's environment to a value above your search latency, or to `0` to restore the old behaviour where only `MEMINI_TIMEOUT_MS` applies. The budget is a client environment variable, not a server-pushed setting. Explicit `memory_recall` tool calls are not affected.
+
+Also in this update: when the session handshake fails, `SessionStart` no longer attempts the briefing fetch and `Stop` no longer attempts its writes, since both would only wait out the same unreachable server. The Claude Code `UserPromptSubmit` hook declares a 10 second timeout.

@@ -7871,3 +7871,83 @@ test("stop.mjs: a legacy <memory> block is stored once per session, not on every
     await close();
   }
 });
+
+// A server that accepts every request and never answers it — what a hook sees
+// from a wedged or black-holed remote, without depending on a non-routable
+// address timing out the same way on every network.
+function startHangingServer(hs) {
+  return startMockServer((req, res) => {
+    if (hs && req.url === "/v1/handshake") {
+      res.setHeader("Content-Type", "application/json");
+      res.end(JSON.stringify(hs));
+    }
+  });
+}
+
+test("recall budget: prompt and pre-tool hooks give up on a hung server within MEMINI_RECALL_BUDGET_MS", async () => {
+  const cache = freshCache();
+  await primeCache(cache, __dirname, mkHS({ namespace: "memini" }));
+  const { url, close } = await startHangingServer();
+  try {
+    const env = { MEMINI_BASE_URL: url, XDG_CACHE_HOME: cache, MEMINI_RECALL_BUDGET_MS: "300" };
+    for (const [script, payload] of [
+      ["user-prompt-submit.mjs", { session_id: "b1", cwd: __dirname, prompt: "what did we decide about auth tokens" }],
+      [
+        "pre-tool-use.mjs",
+        { session_id: "b1", cwd: __dirname, tool_name: "Read", tool_input: { file_path: "a.go", path: "b.go" } },
+      ],
+    ]) {
+      const start = Date.now();
+      const { stdout } = await runHook(script, JSON.stringify(payload), env);
+      const took = Date.now() - start;
+      assert.equal(stdout, "", `${script} injects nothing`);
+      assert.ok(took < 2500, `${script} took ${took}ms against a hung server with a 300ms budget`);
+    }
+  } finally {
+    await close();
+  }
+});
+
+test("recall budget: 0 disables it and the request timeout applies", async () => {
+  const cache = freshCache();
+  await primeCache(cache, __dirname, mkHS({ namespace: "memini" }));
+  const { url, close } = await startHangingServer();
+  try {
+    const start = Date.now();
+    await runHook(
+      "user-prompt-submit.mjs",
+      JSON.stringify({ session_id: "b2", cwd: __dirname, prompt: "what did we decide about auth tokens" }),
+      { MEMINI_BASE_URL: url, XDG_CACHE_HOME: cache, MEMINI_RECALL_BUDGET_MS: "0", MEMINI_TIMEOUT_MS: "1200" },
+    );
+    assert.ok(Date.now() - start >= 1100, "with no budget the hook waits for the request timeout");
+  } finally {
+    await close();
+  }
+});
+
+test("session-start.mjs: a failed handshake skips the briefing fetch", async () => {
+  const cache = freshCache();
+  const hits = [];
+  const { url, close } = await startMockServer((req, res) => {
+    hits.push(req.url);
+    res.statusCode = 503;
+    res.end("{}");
+  });
+  try {
+    const { stdout } = await runHook(
+      "session-start.mjs",
+      JSON.stringify({ session_id: "ss-deg", cwd: __dirname, source: "startup" }),
+      { MEMINI_BASE_URL: url, XDG_CACHE_HOME: cache },
+    );
+    assert.ok(!hits.some((u) => u.startsWith("/v1/namespaces/briefing")), `briefing fetched while degraded: ${hits}`);
+    assert.match(stdout, /memini-memory-directive/);
+  } finally {
+    await close();
+  }
+});
+
+test("hooks.claude.json: UserPromptSubmit declares a timeout under the host's 30s limit", () => {
+  const claude = JSON.parse(readFileSync(resolve(SCRIPTS, "..", "hooks", "hooks.claude.json"), "utf8"));
+  const t = claude.hooks.UserPromptSubmit[0].hooks[0].timeout;
+  assert.ok(Number.isInteger(t) && t > 0 && t < 30, `timeout ${t}`);
+});
