@@ -190,3 +190,17 @@ test("Codex hook entries set explicit timeouts and PreToolUse does not spawn on 
     assert.ok(Number.isInteger(handler.timeout) && handler.timeout > 0, `no timeout on ${handler.command}`);
   assert.equal(codex.hooks.PreToolUse[0].matcher, "apply_patch|Edit|Write");
 });
+
+test("the slash commands are skills: no commands directory, and each name resolves to a skill", () => {
+  // Claude Code exposes plugin skills as /memini:<name>, so a commands/ copy of
+  // the same nine names only duplicated them.
+  const claude = JSON.parse(fs.readFileSync(path.join(root, ".claude-plugin", "plugin.json")));
+  assert.equal(claude.commands, undefined);
+  assert.equal(claude.skills, "./skills/");
+  assert.equal(fs.existsSync(path.join(root, "commands")), false);
+  for (const name of ["backfill", "doctor", "forget", "handoff", "namespace", "pin", "recall", "remember", "status"]) {
+    const skill = fs.readFileSync(path.join(root, "skills", name, "SKILL.md"), "utf8");
+    assert.match(skill, new RegExp(`^name: ${name}$`, "m"), `skills/${name} must keep the command's name`);
+    assert.doesNotMatch(skill, /CLAUDE_PLUGIN_ROOT|\$ARGUMENTS/, `skills/${name} must stay host-neutral`);
+  }
+});

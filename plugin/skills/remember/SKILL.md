@@ -129,6 +129,18 @@ instruction to your future self:
   auth/refresh_test.go; the fix pattern is deadline-based waiting"
 - Bad: "Fixed a flaky test today" (not self-contained, no future value)
 
+Write each fact so it reads correctly in six months to someone who was never in
+this conversation: resolve pronouns and turn relative dates ("yesterday") into
+the actual date. If the fact contradicts or updates something already stored,
+call `memory_update` on the existing memory instead of saving a duplicate;
+recall first when unsure.
+
+After an explicit save request, tell the user in one line what was saved, in
+which tier and namespace — after reading the result fields above, so a
+reinforced or dropped write is not reported as a new save. If the write fails,
+say so and report the error: a silently dropped memory is worse than none,
+because the user will believe it is there.
+
 If a stored memory turns out to be wrong or outdated, fix it immediately:
 correct it in place with `memory_update`, or delete it with `memory_forget`
 if it should not exist. Never leave a memory you know is incorrect in place.

@@ -99,4 +99,4 @@ What does not travel is harness-specific instruction. A prompt that tells the ne
 | Demotion exemption                           | `internal/maintenance/demote.go` — `HandoffTag`                           |
 | Wire shape                                   | `api/openapi.yaml` — `HandoffPointer`, `Briefing.handoffs`                |
 | Briefing render                              | `plugin/scripts/session-start.mjs` — `formatHandoffs`                     |
-| Agent-facing workflow                        | `plugin/skills/handoff/SKILL.md`, `plugin/commands/handoff.md`            |
+| Agent-facing workflow                        | `plugin/skills/handoff/SKILL.md`                                          |

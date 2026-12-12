@@ -65,6 +65,8 @@ Turning digests off leaves the other two alone, so the agent keeps saving decisi
 
 ## Slash commands
 
+Each of these is a plugin skill; Claude Code exposes plugin skills as `/memini:<name>`, and the agent can also invoke them on its own. (The plugin used to ship a `commands/` directory with a second copy of each; it is gone, and the names are unchanged.)
+
 | Command             | What it does                                                                        |
 | ------------------- | ----------------------------------------------------------------------------------- |
 | `/memini:status`    | Effective settings, resolved namespace **with provenance**, read set, server health |
@@ -108,7 +110,7 @@ Because pins are server-side, setting or clearing one needs the server reachable
 
 ```
 Install the memini plugin for persistent memory: run `/plugin marketplace add eleboucher/memini`
-then `/plugin install memini`. The plugin registers 7 hooks + 8 commands + 9 skills + the memini MCP server
+then `/plugin install memini`. The plugin registers 7 hooks + 10 skills + the memini MCP server
 so the agent has memory_remember / memory_recall / memory_get / memory_update / memory_forget /
 memory_list / memory_briefing (plus memory_answer, when an LLM is configured) without extra
 config. Verify with `curl http://localhost:8080/healthz`.
@@ -161,7 +163,7 @@ Cursor uses `hooks/hooks.cursor.json` — six of the seven events under Cursor's
 
 The hooks read `MEMINI_BASE_URL` / `MEMINI_API_KEY` from the environment as usual; a Cursor launched from a shell that exports them uses the same remote server for recall and capture.
 
-Behavior differences from Claude (mechanism and rationale in [docs/how-it-works](../../docs/how-it-works/plugin.md#known-limitations)): `beforeSubmitPrompt` can only return `continue` and `user_message`, so there is no per-prompt recall: the hook just counts the prompt, and the bundled always-apply rule (`rules/memini.mdc`) tells the agent to call `memory_recall` at the start of a task instead; `preToolUse` has no output that reaches the model when the tool is allowed, so per-file recall runs from `postToolUse` and arrives as `additional_context` after the tool result; transcript-dependent features — turn capture, inline `<memory>` extraction, the auto-save nudge — stay Claude-only; `sessionEnd` fires on window close, so the final digest can be skipped (rolling Stop checkpoints bound the loss). The plugin's `commands/` are not registered — they invoke scripts via `${CLAUDE_PLUGIN_ROOT}`, which Cursor does not expand; use the identically named skills instead.
+Behavior differences from Claude (mechanism and rationale in [docs/how-it-works](../../docs/how-it-works/plugin.md#known-limitations)): `beforeSubmitPrompt` can only return `continue` and `user_message`, so there is no per-prompt recall: the hook just counts the prompt, and the bundled always-apply rule (`rules/memini.mdc`) tells the agent to call `memory_recall` at the start of a task instead; `preToolUse` has no output that reaches the model when the tool is allowed, so per-file recall runs from `postToolUse` and arrives as `additional_context` after the tool result; transcript-dependent features — turn capture, inline `<memory>` extraction, the auto-save nudge — stay Claude-only; `sessionEnd` fires on window close, so the final digest can be skipped (rolling Stop checkpoints bound the loss).
 
 ### opencode
 

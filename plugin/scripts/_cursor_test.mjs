@@ -352,8 +352,6 @@ test("Cursor manifest and marketplace are complete and version-aligned", () => {
   assert.equal(cursor.name, "memini");
   assert.equal(cursor.version, claude.version, "manifest versions drift (bump.yml syncs them)");
   assert.equal(cursor.skills, "./skills/");
-  // commands/ are Claude-only: they invoke scripts via ${CLAUDE_PLUGIN_ROOT},
-  // which Cursor does not expand. The skills cover the same surface.
   assert.equal(cursor.commands, undefined);
   assert.equal(cursor.mcpServers, "./.mcp.cursor.json");
 
