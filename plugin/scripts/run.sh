@@ -18,7 +18,7 @@ find_node() {
 
   # fnm
   if [ -d "$HOME/.local/share/fnm" ]; then
-    eval "$(HOME/.local/share/fnm/fnm env 2>/dev/null)" && command -v node >/dev/null 2>&1 && return 0
+    eval "$("$HOME/.local/share/fnm/fnm" env 2>/dev/null)" && command -v node >/dev/null 2>&1 && return 0
   fi
   if [ -d "$HOME/Library/Application Support/fnm" ]; then
     eval "$("$HOME/Library/Application Support/fnm/fnm" env 2>/dev/null)" && command -v node >/dev/null 2>&1 && return 0

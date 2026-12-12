@@ -7708,3 +7708,26 @@ test("VS Code user blocks: extract typed text and count only real turns", async 
   assert.deepEqual(extractLastTurn(transcript), { userText: "first question\nsecond line", assistantText: "answer", assistantId: "reply" });
   assert.deepEqual(scanTranscriptStats(transcript), { userMessages: 1, memorySaves: 0 });
 });
+
+test("run.sh: finds node through fnm installed under ~/.local/share/fnm", async () => {
+  const home = tmpDir("runsh-home");
+  const fnmDir = join(home, ".local", "share", "fnm");
+  const nodeDir = join(home, "fnm-node");
+  mkdirSync(fnmDir, { recursive: true });
+  mkdirSync(nodeDir, { recursive: true });
+  writeFileSync(join(fnmDir, "fnm"), `#!/bin/sh\necho 'PATH="${nodeDir}:$PATH"'\n`);
+  chmodSync(join(fnmDir, "fnm"), 0o755);
+  writeFileSync(join(nodeDir, "node"), `#!/bin/sh\necho "fnm-node $*"\n`);
+  chmodSync(join(nodeDir, "node"), 0o755);
+  const r = await new Promise((done) => {
+    const child = spawn("/bin/sh", [resolve(SCRIPTS, "run.sh"), "hook.mjs"], {
+      env: { HOME: home, PATH: tmpDir("runsh-empty-path") },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let stdout = "";
+    child.stdout.on("data", (c) => (stdout += c));
+    child.on("close", (code) => done({ code, stdout }));
+  });
+  assert.equal(r.stdout.trim(), "fnm-node hook.mjs");
+  assert.equal(r.code, 0);
+});
