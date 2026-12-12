@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -73,4 +74,27 @@ test("checkHitCitations: at most 8 citations per budget", () => {
   assert.equal(checkHitCitations(hit(nine), root, budget), null);
   assert.equal(budget.remaining, 0);
   assert.equal(checkHitCitations(hit([{ path: "src/a.go", symbol: "SaveConfig" }]), root, budget), null);
+});
+
+test("checkHitCitations: a symlink out of the repository is not checked, one inside it is", () => {
+  const outside = mkdtempSync(join(tmpdir(), "memini-cite-out-"));
+  writeFileSync(join(outside, "secret.txt"), "hunter2\n");
+  symlinkSync(join(outside, "secret.txt"), join(root, "src/out.txt"));
+  symlinkSync(join(root, "src/a.go"), join(root, "src/in.go"));
+  // Neither found nor missing may be reported for a file outside the root.
+  assert.equal(checkHitCitations(hit([{ path: "src/out.txt", symbol: "hunter2" }]), root, newCitationBudget()), null);
+  assert.equal(checkHitCitations(hit([{ path: "src/out.txt", symbol: "nothere" }]), root, newCitationBudget()), null);
+  assert.equal(checkHitCitations(hit([{ path: "src/in.go", symbol: "LoadConfig" }]), root, newCitationBudget()), null);
+  assert.equal(checkHitCitations(hit([{ path: "src/in.go", symbol: "SaveConfig" }]), root, newCitationBudget()), "src/in.go");
+  // A repository root reached through a symlink still works.
+  const linkedRoot = join(outside, "repo-link");
+  symlinkSync(root, linkedRoot);
+  assert.equal(checkHitCitations(hit([{ path: "src/a.go", symbol: "SaveConfig" }]), linkedRoot, newCitationBudget()), "src/a.go");
+});
+
+test("checkHitCitations: a FIFO is not checked and does not block", { skip: process.platform === "win32" }, () => {
+  execFileSync("mkfifo", [join(root, "src/pipe")]);
+  const budget = newCitationBudget();
+  assert.equal(checkHitCitations(hit([{ path: "src/pipe", symbol: "X" }]), root, budget), null);
+  assert.equal(budget.remaining, 7);
 });

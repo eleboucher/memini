@@ -929,7 +929,7 @@ function injectedReport({
 }
 
 // src/citations.ts
-import { readFileSync, statSync } from "node:fs";
+import { closeSync, constants, fstatSync, openSync, readSync, realpathSync } from "node:fs";
 import { performance } from "node:perf_hooks";
 import { resolve, sep } from "node:path";
 var CITE_MAX_PER_INVOCATION = 8;
@@ -961,6 +961,42 @@ function safeRelativePath(p) {
   return !p.split(/[\\/]/).includes("..");
 }
 var hasText = (v) => typeof v === "string" && v.trim() !== "";
+var isGone = (err) => err?.code === "ENOENT" || err?.code === "ENOTDIR";
+function readCited(abs, realBase) {
+  let real;
+  try {
+    real = realpathSync(abs);
+  } catch (err) {
+    return isGone(err) ? { kind: "missing" } : { kind: "skip" };
+  }
+  if (!real.startsWith(realBase + sep)) return { kind: "skip" };
+  let fd;
+  try {
+    fd = openSync(real, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
+    const st = fstatSync(fd);
+    if (st.isDirectory()) return { kind: "missing" };
+    if (!st.isFile() || st.size >= CITE_MAX_FILE_BYTES) return { kind: "skip" };
+    const buf = Buffer.alloc(CITE_MAX_FILE_BYTES);
+    let n = 0;
+    for (; ; ) {
+      const got = readSync(fd, buf, n, buf.length - n, null);
+      if (got === 0) break;
+      n += got;
+      if (n >= buf.length) return { kind: "skip" };
+    }
+    return { kind: "text", text: buf.toString("utf8", 0, n) };
+  } catch (err) {
+    if (err?.code === "EISDIR" || isGone(err)) return { kind: "missing" };
+    return { kind: "skip" };
+  } finally {
+    if (fd !== void 0) {
+      try {
+        closeSync(fd);
+      } catch {
+      }
+    }
+  }
+}
 function checkHitCitations(h, root, budget) {
   try {
     if (!root || !h || typeof h !== "object") return null;
@@ -968,6 +1004,7 @@ function checkHitCitations(h, root, budget) {
     const citations = h.memory?.citations;
     if (!Array.isArray(citations)) return null;
     const base = resolve(root);
+    let realBase;
     for (const c of citations) {
       if (!c || typeof c !== "object") continue;
       if (!safeRelativePath(c.path)) continue;
@@ -975,22 +1012,24 @@ function checkHitCitations(h, root, budget) {
       const abs = resolve(base, c.path);
       if (!abs.startsWith(base + sep)) continue;
       if (budget.remaining <= 0 || budget.msLeft <= 0) return null;
+      if (realBase === void 0) {
+        try {
+          realBase = realpathSync(base);
+        } catch {
+          return null;
+        }
+      }
       budget.remaining--;
       const started = performance.now();
-      let text;
-      let missing = false;
+      let r;
       try {
-        const st = statSync(abs);
-        if (st.isDirectory()) missing = true;
-        else if (st.size < CITE_MAX_FILE_BYTES) text = readFileSync(abs, "utf8");
-      } catch (err) {
-        if (err?.code === "ENOENT" || err?.code === "ENOTDIR") missing = true;
+        r = readCited(abs, realBase);
       } finally {
         budget.msLeft -= performance.now() - started;
       }
-      if (missing) return c.path;
-      if (text === void 0) continue;
-      if (!citationTextFound(text, c)) return c.path;
+      if (r.kind === "missing") return c.path;
+      if (r.kind === "skip") continue;
+      if (!citationTextFound(r.text, c)) return c.path;
     }
     return null;
   } catch {

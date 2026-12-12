@@ -13,7 +13,7 @@
  * Never reads outside the repository root.
  */
 
-import { readFileSync, statSync } from "node:fs";
+import { closeSync, constants, fstatSync, openSync, readSync, realpathSync } from "node:fs";
 import { performance } from "node:perf_hooks";
 import { resolve, sep } from "node:path";
 import { escapeMeminiTags } from "./enforce/render.js";
@@ -69,6 +69,56 @@ function safeRelativePath(p: unknown): p is string {
 
 const hasText = (v: unknown) => typeof v === "string" && v.trim() !== "";
 
+type ReadResult = { kind: "missing" } | { kind: "skip" } | { kind: "text"; text: string };
+
+const isGone = (err: any) => err?.code === "ENOENT" || err?.code === "ENOTDIR";
+
+/**
+ * Reads one cited file. The real path (symlinks followed) must stay under
+ * realBase, or the file is not checked: a found/missing answer would otherwise
+ * reveal whether text exists in a file outside the repository. Opened
+ * non-blocking and type-checked on the open descriptor, so a FIFO or device
+ * cannot hang the hook and the file cannot be swapped between check and read;
+ * at most CITE_MAX_FILE_BYTES are read, so a file that grew is not checked.
+ */
+function readCited(abs: string, realBase: string): ReadResult {
+  let real: string;
+  try {
+    real = realpathSync(abs);
+  } catch (err) {
+    return isGone(err) ? { kind: "missing" } : { kind: "skip" };
+  }
+  if (!real.startsWith(realBase + sep)) return { kind: "skip" };
+  let fd: number | undefined;
+  try {
+    fd = openSync(real, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
+    const st = fstatSync(fd);
+    if (st.isDirectory()) return { kind: "missing" };
+    if (!st.isFile() || st.size >= CITE_MAX_FILE_BYTES) return { kind: "skip" };
+    const buf = Buffer.alloc(CITE_MAX_FILE_BYTES);
+    let n = 0;
+    for (;;) {
+      const got = readSync(fd, buf, n, buf.length - n, null);
+      if (got === 0) break;
+      n += got;
+      if (n >= buf.length) return { kind: "skip" }; // grew past the limit since the stat
+    }
+    return { kind: "text", text: buf.toString("utf8", 0, n) };
+  } catch (err: any) {
+    // A directory can fail to open on some platforms (EISDIR): still a miss.
+    if (err?.code === "EISDIR" || isGone(err)) return { kind: "missing" };
+    return { kind: "skip" };
+  } finally {
+    if (fd !== undefined) {
+      try {
+        closeSync(fd);
+      } catch {
+        // nothing to do
+      }
+    }
+  }
+}
+
 /**
  * Checks one hit's citations against files under root. Returns the path of the
  * first citation whose text is missing, or null. Mutates budget. Never throws.
@@ -80,6 +130,7 @@ export function checkHitCitations(h: any, root: string | undefined, budget: Cita
     const citations = h.memory?.citations;
     if (!Array.isArray(citations)) return null;
     const base = resolve(root);
+    let realBase: string | undefined;
     for (const c of citations) {
       if (!c || typeof c !== "object") continue;
       if (!safeRelativePath(c.path)) continue;
@@ -88,22 +139,24 @@ export function checkHitCitations(h: any, root: string | undefined, budget: Cita
       if (!abs.startsWith(base + sep)) continue;
 
       if (budget.remaining <= 0 || budget.msLeft <= 0) return null;
+      if (realBase === undefined) {
+        try {
+          realBase = realpathSync(base);
+        } catch {
+          return null; // the root itself cannot be resolved: check nothing
+        }
+      }
       budget.remaining--;
       const started = performance.now();
-      let text: string | undefined;
-      let missing = false;
+      let r: ReadResult;
       try {
-        const st = statSync(abs);
-        if (st.isDirectory()) missing = true;
-        else if (st.size < CITE_MAX_FILE_BYTES) text = readFileSync(abs, "utf8");
-      } catch (err: any) {
-        if (err?.code === "ENOENT" || err?.code === "ENOTDIR") missing = true;
+        r = readCited(abs, realBase);
       } finally {
         budget.msLeft -= performance.now() - started;
       }
-      if (missing) return c.path;
-      if (text === undefined) continue; // too large or unreadable: not checked
-      if (!citationTextFound(text, c)) return c.path;
+      if (r.kind === "missing") return c.path;
+      if (r.kind === "skip") continue; // outside the root, not a regular file, too large, unreadable
+      if (!citationTextFound(r.text, c)) return c.path;
     }
     return null;
   } catch {
