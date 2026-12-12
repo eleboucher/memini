@@ -10,6 +10,7 @@
  *         inject them as a persistent context message before the agent runs.
  *       - agent_settled: capture the final completed user/assistant turn into
  *         memini as episodic memory after retries and continuations settle.
+ *         oh-my-pi has no agent_settled; there the terminal agent_end does it.
  *   - Explicit tools (the model calls them on demand), modeled on memini's MCP
  *     contract: briefing, recall, list, remember, get, history, update, forget,
  *     plus grounded answer only when the server safely advertises LLM support.
@@ -70,6 +71,8 @@ const DEFAULT_RECALL_LIMIT = 3;
 const DEFAULT_TOOL_RECALL_LIMIT = 10;
 const DEFAULT_TOOL_LIST_LIMIT = 20;
 const LIFECYCLE_TIMEOUT_MS = 3000;
+// oh-my-pi stops waiting for session_shutdown handlers after 2 seconds.
+const OMP_SHUTDOWN_BUDGET_MS = 1500;
 const ANSWER_CAPABILITY_TIMEOUT_MS = 2000;
 const MAX_SERVER_EXCLUDE_IDS = 512;
 const MAX_RENDER_ITEMS = 8;
@@ -1825,12 +1828,22 @@ export default function meminiExtension(pi: ExtensionAPI): void {
     await injectBriefing(ctx);
   });
 
-  const writeDigest = async (entries: SessionEntry[], sid: string, kind: "precompact" | "session-end", reason: string) => {
+  const writeDigest = async (
+    entries: SessionEntry[],
+    sid: string,
+    kind: "precompact" | "session-end",
+    reason: string,
+    budgetMs = LIFECYCLE_TIMEOUT_MS,
+  ) => {
     if (!sid) return;
+    const deadline = Date.now() + budgetMs;
     const live = await authoritativeLive();
     if (!live.session_digest) return;
     const digest = buildActivityDigest(entries, live.namespace);
     if (!digest) return;
+    // The handshake above shares the budget; the write gets what is left.
+    const remaining = budgetMs === LIFECYCLE_TIMEOUT_MS ? budgetMs : deadline - Date.now();
+    if (remaining <= 0) return;
     await client.postJsonResult(
       "/v1/memories",
       {
@@ -1842,7 +1855,7 @@ export default function meminiExtension(pi: ExtensionAPI): void {
         metadata: { source: kind, session_id: sid, reason, files: digest.files, commands: digest.commands },
       },
       live.namespace,
-      LIFECYCLE_TIMEOUT_MS,
+      remaining,
     );
   };
 
@@ -1865,7 +1878,9 @@ export default function meminiExtension(pi: ExtensionAPI): void {
   pi.on("session_shutdown", async (event, ctx) => {
     if (event.reason === "reload") return;
     try {
-      await writeDigest(ctx.sessionManager.getBranch(), sessionIdOf(ctx), "session-end", event.reason);
+      // Pi's session_shutdown always carries a reason; oh-my-pi's has none.
+      const budgetMs = (event as any).reason === undefined ? OMP_SHUTDOWN_BUDGET_MS : LIFECYCLE_TIMEOUT_MS;
+      await writeDigest(ctx.sessionManager.getBranch(), sessionIdOf(ctx), "session-end", event.reason, budgetMs);
     } catch (error) {
       warn(`session digest skipped: ${String(error)}`);
     }
@@ -1913,10 +1928,17 @@ export default function meminiExtension(pi: ExtensionAPI): void {
     return { data: searchFailure(retry), rankFloorStripped: false };
   };
 
+  let agentEndSettles = false;
+  let settledSeen = false;
   pi.on("before_agent_start", async (event, ctx) => {
     // Pi 1.x also starts runs from custom messages, which have no user prompt.
     // Keep the property guard compatible with older hosts' prompt-only events.
     if (!("prompt" in event)) return;
+    // Only oh-my-pi's event carries a reason ("prompt" | "revive"). Reviving a
+    // parked subagent waits on this handler and discards its result.
+    const reason = (event as any).reason;
+    if (typeof reason === "string") agentEndSettles = true;
+    if (reason === "revive") return;
     const sid = sessionIdOf(ctx);
     const live = await sessionLive(sessionCtx);
     // Count literal prompts before every shape/recall gate. With dedupe disabled,
@@ -1995,9 +2017,7 @@ export default function meminiExtension(pi: ExtensionAPI): void {
     return { message: { customType: "memini-recall", content: lines.join("\n"), display: true, details } };
   });
 
-  // Pi may run agent_end multiple times for retries and queued continuations.
-  // Capture only when agent_settled guarantees that no automatic work remains.
-  pi.on("agent_settled", async (_event, ctx) => {
+  const captureSettledTurn = async (ctx: any) => {
     const live = await sessionLive(sessionCtx);
     if (!live.capture || live.degraded) return;
     const sid = sessionIdOf(ctx);
@@ -2015,6 +2035,23 @@ export default function meminiExtension(pi: ExtensionAPI): void {
       live.namespace,
     );
     if (stored !== null) rememberCaptured(turn.assistantId);
+  };
+
+  // Pi may run agent_end multiple times for retries and queued continuations.
+  // Capture only when agent_settled guarantees that no automatic work remains.
+  pi.on("agent_settled", async (_event, ctx) => {
+    settledSeen = true;
+    await captureSettledTurn(ctx);
+  });
+  // oh-my-pi has no agent_settled. Its agent_end carries willContinue while the
+  // run goes on and is plain at the end of the run, which is the same shape as
+  // Pi's non-final agent_end: so this path is off until before_agent_start has
+  // identified oh-my-pi, and off again for good if agent_settled ever fires.
+  // Subagent sessions (ctx.agent.kind "sub") run prompts the main agent wrote.
+  pi.on("agent_end", async (event, ctx) => {
+    if (!agentEndSettles || settledSeen) return;
+    if ((event as any)?.willContinue || (ctx as any)?.agent?.kind === "sub") return;
+    await captureSettledTurn(ctx);
   });
 
   // Full JSON remains model/session-facing; typed details are only for bounded TUI rendering.

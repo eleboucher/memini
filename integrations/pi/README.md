@@ -55,11 +55,15 @@ hot-reloaded with `/reload`.
 - **`agent_settled`** captures the final successful user/assistant turn only
   after retries, overflow compaction, and queued continuations have settled.
   Repeated settled events for the same assistant entry are idempotent.
+  [oh-my-pi](https://github.com/can1357/oh-my-pi) has no `agent_settled`; there
+  the turn is captured from the `agent_end` that ends the run (not the ones
+  marked `willContinue`), in the main session only, not in subagents.
 - **`session_before_compact` / `session_compact`** optionally checkpoint bounded
   state-changing activity, clear context-coupled suppression, and queue a fresh
   briefing without starting an extra turn.
 - **`session_shutdown`** optionally records a bounded activity digest for real
   shutdown/switch/fork events. Reload is skipped because the session continues.
+  On oh-my-pi the write is given 1.5 s, inside that host's 2 s shutdown budget.
 - **Branch-aware dedupe** persists in Pi custom entries only after the matching
   recall/tool-result message is finalized. Automatic briefing and prompt recall,
   plus explicit recall/briefing/list/get/history/answer results, share one cooldown

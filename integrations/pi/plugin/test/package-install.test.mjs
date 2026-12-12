@@ -91,7 +91,7 @@ export const Type = new Proxy({}, { get: (_target, kind) => (...args) => make(St
     ]);
     for (const event of [
       "session_start", "session_tree", "session_before_compact", "session_compact",
-      "session_shutdown", "before_agent_start", "agent_settled", "message_end",
+      "session_shutdown", "before_agent_start", "agent_settled", "agent_end", "message_end",
     ]) assert.ok(events.includes(event), `missing lifecycle handler ${event}`);
     assert.deepEqual(commands.sort(), ["memini:namespace", "memini:status"]);
   } finally {

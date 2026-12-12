@@ -2525,6 +2525,132 @@ test("MEMINI_FALLBACK=0 surfaces automatic recall failures while exclude_ids is 
   }
 });
 
+// oh-my-pi (can1357/oh-my-pi) has no agent_settled. Shapes below are its
+// v19.5.1 extension events: before_agent_start carries `reason`, agent_end is
+// `{ messages }` at the end of a run and adds `willContinue: true` when the loop
+// stops but the run goes on, ctx.agent names the session's agent.
+function settledBranch(h: any, assistantId: string) {
+  h.branch.push(
+    { type: "message", id: `user-${assistantId}`, message: { role: "user", content: "what did we decide about the cache" } },
+    { type: "message", id: assistantId, message: { role: "assistant", content: [{ type: "text", text: "we keep it" }], stopReason: "stop" } },
+  );
+}
+const turnWrites = (h: any) =>
+  h.calls.filter((call: any) => call.url.endsWith("/v1/memories") && call.body?.metadata?.format === "turn");
+
+test("oh-my-pi: a settled turn is captured from agent_end, once", async () => {
+  const realFetch = globalThis.fetch;
+  try {
+    const h = await lifecycleHarness({ recall: false });
+    const ctx = { ...h.ctx, agent: { kind: "main", id: "main", name: "main", depth: 0 } };
+    await h.hooks.before_agent_start({ reason: "prompt", prompt: "what did we decide about the cache", systemPrompt: [] }, ctx);
+    settledBranch(h, "assistant-1");
+    await h.hooks.agent_end({ messages: [], willContinue: true }, ctx);
+    assert.equal(turnWrites(h).length, 0, "a loop stop inside a run is not a settled turn");
+    await h.hooks.agent_end({ messages: [] }, ctx);
+    assert.equal(turnWrites(h).length, 1);
+    assert.match(turnWrites(h)[0].body.content, /we keep it/);
+    await h.hooks.agent_end({ messages: [] }, ctx);
+    assert.equal(turnWrites(h).length, 1, "a repeated agent_end must not capture the same turn twice");
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test("oh-my-pi: subagent sessions are not captured", async () => {
+  const realFetch = globalThis.fetch;
+  try {
+    const h = await lifecycleHarness({ recall: false });
+    const ctx = { ...h.ctx, agent: { kind: "sub", id: "t1", name: "explore", depth: 1, parentId: "main" } };
+    await h.hooks.before_agent_start({ reason: "prompt", prompt: "what did we decide about the cache", systemPrompt: [] }, ctx);
+    settledBranch(h, "assistant-1");
+    await h.hooks.agent_end({ messages: [] }, ctx);
+    assert.equal(turnWrites(h).length, 0);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test("Pi: agent_end never captures, agent_settled captures once", async () => {
+  const realFetch = globalThis.fetch;
+  try {
+    const h = await lifecycleHarness({ recall: false });
+    // Pi's before_agent_start has messageType and no reason.
+    await h.hooks.before_agent_start({ messageType: "user", prompt: "what did we decide about the cache", systemPrompt: "" }, h.ctx);
+    settledBranch(h, "assistant-1");
+    await h.hooks.agent_end({ messages: [] }, h.ctx);
+    assert.equal(turnWrites(h).length, 0, "Pi may still retry or continue after agent_end");
+    await h.hooks.agent_settled({ aborted: false }, h.ctx);
+    await h.hooks.agent_end({ messages: [] }, h.ctx);
+    assert.equal(turnWrites(h).length, 1);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test("a host that sends both reason and agent_settled stops capturing from agent_end", async () => {
+  const realFetch = globalThis.fetch;
+  try {
+    const h = await lifecycleHarness({ recall: false });
+    await h.hooks.before_agent_start({ reason: "prompt", prompt: "what did we decide about the cache", systemPrompt: [] }, h.ctx);
+    settledBranch(h, "assistant-1");
+    await h.hooks.agent_end({ messages: [] }, h.ctx);
+    await h.hooks.agent_settled({ aborted: false }, h.ctx);
+    assert.equal(turnWrites(h).length, 1, "the same turn is captured once across both events");
+    settledBranch(h, "assistant-2");
+    await h.hooks.agent_end({ messages: [] }, h.ctx);
+    assert.equal(turnWrites(h).length, 1, "agent_settled is authoritative once seen");
+    await h.hooks.agent_settled({ aborted: false }, h.ctx);
+    assert.equal(turnWrites(h).length, 2);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test("oh-my-pi: reviving a parked subagent does no recall and counts no prompt", async () => {
+  const realFetch = globalThis.fetch;
+  try {
+    const h = await lifecycleHarness();
+    const before = h.calls.length;
+    const out = await h.hooks.before_agent_start({ reason: "revive", prompt: "", systemPrompt: [] }, h.ctx);
+    assert.equal(out, undefined);
+    assert.equal(h.calls.length, before, "revive waits on the handler; it must not touch the network");
+    assert.equal(h.branch.length, 0, "no prompt-counter entry is persisted for a revive");
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test("oh-my-pi: the session-end digest fits the host's 2s session_shutdown budget", async () => {
+  const realFetch = globalThis.fetch;
+  try {
+    const h = await lifecycleHarness();
+    h.branch.push({
+      type: "message",
+      id: "assistant-tools",
+      message: { role: "assistant", content: [{ type: "toolCall", name: "edit", arguments: { path: "src/a.ts" } }] },
+    });
+    await h.hooks.before_agent_start({ reason: "prompt", prompt: "warm the handshake for this session", systemPrompt: [] }, h.ctx);
+    const mockFetch = globalThis.fetch;
+    let digestSignal: AbortSignal | undefined;
+    globalThis.fetch = (async (url: any, init: any) => {
+      if (!String(url).endsWith("/v1/memories")) return mockFetch(url, init);
+      digestSignal = init.signal;
+      return new Promise((_resolve, reject) => {
+        init.signal.addEventListener("abort", () => reject(init.signal.reason));
+      });
+    }) as any;
+    const started = Date.now();
+    // oh-my-pi's session_shutdown event is `{ type }`: no reason.
+    await h.hooks.session_shutdown({ type: "session_shutdown" }, h.ctx);
+    const elapsed = Date.now() - started;
+    assert.ok(digestSignal, "the digest write was attempted");
+    assert.ok(elapsed < 2000, `shutdown handler took ${elapsed}ms against a hung server`);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
 test("precompact and shutdown checkpoints are bounded, gated, and skip reload/empty/unknown sessions", async () => {
   const realFetch = globalThis.fetch;
   try {
@@ -2572,12 +2698,16 @@ test("multiple low-level endings and overflow retries capture only the final set
   const realFetch = globalThis.fetch;
   try {
     const h = await lifecycleHarness();
-    assert.equal(h.hooks.agent_end, undefined, "capture must not run from agent_end");
     h.branch.push(
       { type: "message", id: "u1", message: { role: "user", content: "question" } },
       { type: "message", id: "a-abort", message: { role: "assistant", content: [{ type: "text", text: "partial" }], stopReason: "aborted" } },
       { type: "compaction", id: "compact", summary: "retry", firstKeptEntryId: "u1", tokensBefore: 100 },
       { type: "message", id: "a-final", message: { role: "assistant", content: [{ type: "text", text: "final" }], stopReason: "stop" } },
+    );
+    await h.hooks.agent_end({ messages: [] }, h.ctx);
+    assert.equal(
+      h.calls.filter((call) => call.url.endsWith("/v1/memories")).length, 0,
+      "capture must not run from agent_end on Pi",
     );
     await h.hooks.agent_settled({}, h.ctx);
     await h.hooks.agent_settled({}, h.ctx);
