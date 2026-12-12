@@ -412,6 +412,12 @@ func (s *Service) applyUpdate(ctx context.Context, m *memory.Memory, dec llm.Dec
 	if err != nil {
 		return nil, false, err
 	}
+	if invalidOrClosed(target, s.now()) {
+		// Closed while the LLM decided: store m as its own memory rather than
+		// rewrite a row a verdict took out of recall.
+		s.metrics.ConsolidateResult("new")
+		return nil, false, nil
+	}
 	if ranksBelow(m, target) {
 		// Less trusted text never rewrites a more trusted fact: store m as a
 		// new memory linked to the target, the same fall-through as ActionNew.
@@ -506,6 +512,9 @@ func (s *Service) consolidateOne(ctx context.Context, job consolidateJob) {
 	if m.SupersededBy != nil {
 		return // already tombstoned by another path
 	}
+	if invalidOrClosed(m, s.now()) {
+		return // closed after it was queued: never merge or link closed text
+	}
 	// Get omits the embedding; re-embed to search for candidates. The embedder
 	// cache makes this near-free (the vector was just computed on the write).
 	if m.Embedding, err = s.embedBounded(ctx, s.indexText(m.Content)); err != nil {
@@ -589,6 +598,13 @@ func (s *Service) asyncUpdate(ctx context.Context, m *memory.Memory, dec llm.Dec
 	if err != nil {
 		slog.WarnContext(ctx, "consolidate: get target", "err", err)
 		s.metrics.ConsolidateResult("error")
+		return
+	}
+	if invalidOrClosed(target, s.now()) {
+		// Closed while the LLM decided: rewriting it would put new text on a
+		// row a verdict took out of recall, and tombstoning m onto it would
+		// hide m too. Leave both as they are.
+		s.metrics.ConsolidateResult("noop")
 		return
 	}
 	if ranksBelow(m, target) {

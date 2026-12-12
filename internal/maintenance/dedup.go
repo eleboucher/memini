@@ -279,6 +279,13 @@ func dedupNamespace(ctx context.Context, st store.Store, emb embed.Embedder, ns 
 		if len(comp) < opts.MinClusterSize {
 			continue
 		}
+		comp, err = rereadLive(ctx, st, ns, comp, opts.Now)
+		if err != nil {
+			return res, err
+		}
+		if len(comp) < opts.MinClusterSize {
+			continue
+		}
 		// Highest-retention memory is the cluster representative.
 		sort.SliceStable(comp, func(i, j int) bool {
 			return betterRepresentative(comp[i], comp[j], opts.Now)
@@ -353,6 +360,36 @@ func anchorVectors(ctx context.Context, st store.Store, emb embed.Embedder, ns s
 		}
 	}
 	return vecs, len(missing), nil
+}
+
+// rereadLive re-reads each cluster member and keeps the ones still live: a row
+// deleted, superseded, invalidated or past its valid_to since the pass listed
+// the namespace is dropped, so a closed row neither absorbs live members as
+// the representative nor has merged text written onto it. The fresh copies
+// also keep a merge from writing back a stale snapshot.
+func rereadLive(ctx context.Context, st store.Store, ns string, comp []*memory.Memory, now time.Time) ([]*memory.Memory, error) {
+	live := make([]*memory.Memory, 0, len(comp))
+	for _, m := range comp {
+		cur, err := st.Get(ctx, ns, m.ID)
+		if errors.Is(err, store.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if cur.SupersededBy != nil || cur.Expired(now) || closedOrInvalid(cur, now) {
+			continue
+		}
+		live = append(live, cur)
+	}
+	return live, nil
+}
+
+// closedOrInvalid reports whether m carries an invalid verdict or a validity
+// window that has ended by now. The verdict is checked on its own because a
+// verdict given after the pass took now stamps a valid_to later than it.
+func closedOrInvalid(m *memory.Memory, now time.Time) bool {
+	return m.Validation == memory.ValidationInvalid || (m.ValidTo != nil && !m.ValidTo.After(now))
 }
 
 // mergeCluster merges a cluster's content into the representative via LLM when

@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"maps"
 	"strconv"
@@ -349,10 +350,31 @@ func failedEpisode(m *memory.Memory) bool {
 }
 
 // stampPromoted marks each source with metadata["promoted_at"] and returns the
-// ones it stamped. Best-effort: a per-source Upsert failure is logged and
-// skipped (that source stays eligible for the next tick). List omits
-// embeddings, so re-embed to satisfy Upsert's dim check.
-func (s *Service) stampPromoted(ctx context.Context, batch []*memory.Memory, now time.Time) []*memory.Memory {
+// ones it stamped. Each source is re-read first, and one that is gone,
+// superseded, invalidated, past its valid_to or already stamped since the
+// promoter listed it is dropped: the listing's filter alone would let a row
+// closed mid-tick be promoted back into a new fact. Stamping the re-read row also keeps a stale
+// listing copy from being written back. Best-effort: a per-source Upsert
+// failure is logged and skipped (that source stays eligible for the next
+// tick). Get omits embeddings, so re-embed to satisfy Upsert's dim check.
+func (s *Service) stampPromoted(ctx context.Context, listed []*memory.Memory, now time.Time) []*memory.Memory {
+	batch := make([]*memory.Memory, 0, len(listed))
+	for _, m := range listed {
+		cur, err := s.store.Get(ctx, m.Namespace, m.ID)
+		if err != nil {
+			if !errors.Is(err, store.ErrNotFound) {
+				slog.WarnContext(ctx, "promote: re-read source", "id", m.ID, "err", err)
+			}
+			continue
+		}
+		if cur.SupersededBy != nil || invalidOrClosed(cur, now) || alreadyPromoted(cur) {
+			continue
+		}
+		batch = append(batch, cur)
+	}
+	if len(batch) == 0 {
+		return nil
+	}
 	texts := make([]string, len(batch))
 	for i, m := range batch {
 		texts[i] = s.indexText(m.Content)

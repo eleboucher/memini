@@ -129,6 +129,13 @@ func closedAt(m *memory.Memory, now time.Time) bool {
 	return m.ValidTo != nil && !m.ValidTo.After(now)
 }
 
+// invalidOrClosed reports whether m is out of live recall by an invalid
+// verdict or a validity window that has ended by now. Background paths check
+// it on a fresh read before acting on a row they selected earlier.
+func invalidOrClosed(m *memory.Memory, now time.Time) bool {
+	return m.Validation == memory.ValidationInvalid || closedAt(m, now)
+}
+
 // validateDetail is the validate event's detail: verdict always, reason for an
 // invalid verdict, evidence when given, and reopened when a confirmation
 // reopened a closed row.

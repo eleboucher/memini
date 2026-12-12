@@ -980,3 +980,96 @@ func TestDedupLLMMergeStaysWithinRank(t *testing.T) {
 		t.Fatalf("agent row rewritten: %q", m.Content)
 	}
 }
+
+// verdictOnSearchStore invalidates one row on the first VectorSearch, after
+// Dedup has listed the namespace: the row was live when selected and closed
+// before the pass acts on its cluster.
+type verdictOnSearchStore struct {
+	store.Store
+	id   string
+	at   time.Time
+	done bool
+}
+
+func (s *verdictOnSearchStore) VectorSearch(ctx context.Context, ns string, vec []float32, f store.Filter, k int) ([]store.Scored, error) {
+	if !s.done {
+		s.done = true
+		if err := s.ApplyVerdict(ctx, ns, s.id, store.Verdict{
+			State: memory.ValidationInvalid, Reason: "refuted", At: s.at,
+		}); err != nil {
+			return nil, err
+		}
+	}
+	return s.Store.VectorSearch(ctx, ns, vec, f, k)
+}
+
+func TestDedupDropsMemberInvalidatedMidPass(t *testing.T) {
+	ctx := context.Background()
+	st, emb := openStoreAndFake(t)
+	putContent(t, st, emb, "x", "the sky is blue", 0.9) // the representative until it is invalidated
+	putContent(t, st, emb, "y", "the sky is blue", 0.5)
+	wrapped := &verdictOnSearchStore{Store: st, id: "x", at: nowFixed(t)}
+
+	rep, err := maintenance.Dedup(ctx, wrapped, emb, maintenance.DedupOptions{
+		Namespaces: []string{dedupTestNS}, Similarity: 0.9, Now: nowFixed(t),
+	})
+	if err != nil {
+		t.Fatalf("dedup: %v", err)
+	}
+	if rep.Tombstoned != 0 {
+		t.Fatalf("tombstoned %d rows into a cluster whose keep was invalidated: %+v", rep.Tombstoned, rep)
+	}
+	for _, id := range []string{"x", "y"} {
+		m, err := st.Get(ctx, dedupTestNS, id)
+		if err != nil {
+			t.Fatalf("get %s: %v", id, err)
+		}
+		if m.SupersededBy != nil {
+			t.Fatalf("%s superseded by %s", id, *m.SupersededBy)
+		}
+	}
+}
+
+func TestDedupMergeSkipsKeepInvalidatedMidPass(t *testing.T) {
+	ctx := context.Background()
+	st, emb := openStoreAndFake(t)
+	putContent(t, st, emb, "x", "the sky is blue", 0.9)
+	putContent(t, st, emb, "y", "the sky is blue", 0.5)
+	putContent(t, st, emb, "z", "the sky is blue", 0.3)
+	wrapped := &verdictOnSearchStore{Store: st, id: "x", at: nowFixed(t)}
+	merger := &mockMerger{merged: "the sky is blue on a clear day"}
+
+	rep, err := maintenance.Dedup(ctx, wrapped, emb, maintenance.DedupOptions{
+		Namespaces: []string{dedupTestNS}, Similarity: 0.9, Now: nowFixed(t), Merger: merger,
+	})
+	if err != nil {
+		t.Fatalf("dedup: %v", err)
+	}
+	if rep.Tombstoned != 1 || len(rep.Actions) != 1 || rep.Actions[0].RepresentativeID != "y" {
+		t.Fatalf("report = %+v, want y kept and z tombstoned", rep)
+	}
+	x, err := st.Get(ctx, dedupTestNS, "x")
+	if err != nil {
+		t.Fatalf("get x: %v", err)
+	}
+	if x.Content != "the sky is blue" || x.SupersededBy != nil {
+		t.Fatalf("invalidated row touched: content %q, superseded_by %v", x.Content, x.SupersededBy)
+	}
+	if x.Validation != memory.ValidationInvalid || x.ValidTo == nil {
+		t.Fatalf("invalidated row reopened: validation %q, valid_to %v", x.Validation, x.ValidTo)
+	}
+	y, err := st.Get(ctx, dedupTestNS, "y")
+	if err != nil {
+		t.Fatalf("get y: %v", err)
+	}
+	if y.Content != merger.merged {
+		t.Fatalf("live keep content = %q, want the merge %q", y.Content, merger.merged)
+	}
+	z, err := st.Get(ctx, dedupTestNS, "z")
+	if err != nil {
+		t.Fatalf("get z: %v", err)
+	}
+	if z.SupersededBy == nil || *z.SupersededBy != "y" {
+		t.Fatalf("z superseded_by = %v, want y", z.SupersededBy)
+	}
+}
