@@ -21,6 +21,7 @@ const storePingTimeout = 2 * time.Second
 type depBlock struct {
 	OK          bool   `json:"ok"`
 	LastError   string `json:"last_error,omitempty"`
+	LastErrorAt string `json:"last_error_at,omitempty"`
 	LastSuccess string `json:"last_success,omitempty"`
 }
 
@@ -35,6 +36,7 @@ type optionalDepBlock struct {
 	Configured  bool   `json:"configured"`
 	OK          bool   `json:"ok"`
 	LastError   string `json:"last_error,omitempty"`
+	LastErrorAt string `json:"last_error_at,omitempty"`
 	LastSuccess string `json:"last_success,omitempty"`
 }
 
@@ -108,6 +110,7 @@ func (s *Server) verboseHealthz(ctx context.Context) verboseHealth {
 		b := s.depBlockFor("llm")
 		resp.Deps.LLM.OK = b.OK
 		resp.Deps.LLM.LastError = b.LastError
+		resp.Deps.LLM.LastErrorAt = b.LastErrorAt
 		resp.Deps.LLM.LastSuccess = b.LastSuccess
 	}
 
@@ -116,6 +119,7 @@ func (s *Server) verboseHealthz(ctx context.Context) verboseHealth {
 		b := s.depBlockFor("reranker")
 		resp.Deps.Reranker.OK = b.OK
 		resp.Deps.Reranker.LastError = b.LastError
+		resp.Deps.Reranker.LastErrorAt = b.LastErrorAt
 		resp.Deps.Reranker.LastSuccess = b.LastSuccess
 	}
 	resp.Repair = s.repairBlock(ctx)
@@ -192,6 +196,9 @@ func (s *Server) depBlockFor(dep string) depBlock {
 		return depBlock{OK: true}
 	}
 	b := depBlock{OK: snap.ok, LastError: snap.lastErr}
+	if !snap.lastErrAt.IsZero() {
+		b.LastErrorAt = snap.lastErrAt.UTC().Format(time.RFC3339)
+	}
 	if !snap.lastSuccess.IsZero() {
 		b.LastSuccess = snap.lastSuccess.UTC().Format(time.RFC3339)
 	}

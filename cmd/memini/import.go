@@ -251,7 +251,7 @@ func buildImporter(
 	if err != nil {
 		return nil, "", nil, nil, nil, err
 	}
-	embedder, err := buildEmbedder(cfg, log, nil)
+	embedder, err := buildEmbedder(cfg, log, nil, nil)
 	if err != nil {
 		_ = st.Close()
 		return nil, "", nil, nil, nil, err

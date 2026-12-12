@@ -264,7 +264,7 @@ func buildServiceStack(
 
 	metricsImpl := newConsolidateMetrics(reg)
 
-	embedder, err := buildEmbedder(cfg, log, metricsImpl.EmbedInFlight)
+	embedder, err := buildEmbedder(cfg, log, metricsImpl.EmbedInFlight, metricsImpl)
 	if err != nil {
 		_ = st.Close()
 		return nil, nil, nil, nil, nil, err
@@ -416,6 +416,7 @@ func buildServiceStack(
 			"min_content", cfg.ChunkMinContent, "score_weight", cfg.ChunkScoreWeight)
 	}
 	svc := service.New(st, embedder, svcOpts...)
+	metricsImpl.SetBreakerState(svc.RecallBreakerState)
 
 	workerCtx, stopWorkers := context.WithCancel(ctx)
 	var workers sync.WaitGroup
@@ -665,7 +666,9 @@ func reconcileEmbedModel(
 	return nil
 }
 
-func buildEmbedder(cfg *config.Config, log *slog.Logger, onInFlight func(n int64)) (embed.Embedder, error) {
+func buildEmbedder(
+	cfg *config.Config, log *slog.Logger, onInFlight func(n int64), calls embed.CallMetrics,
+) (embed.Embedder, error) {
 	if cfg.EmbedBaseURL == "" {
 		log.Warn("no embeddings endpoint configured; writes are stored keyword-searchable only " +
 			"and recall degrades to keyword-only search until MEMINI_EMBED_BASE_URL is set")
@@ -685,7 +688,9 @@ func buildEmbedder(cfg *config.Config, log *slog.Logger, onInFlight func(n int64
 	if cfg.EmbedMaxConcurrency > 0 {
 		log.Info("embed concurrency cap", "max_in_flight", cfg.EmbedMaxConcurrency)
 	}
-	batched := embed.NewBatched(limited, cfg.EmbedMaxBatch, cfg.EmbedMaxBatchChars, cfg.EmbedMaxItemChars)
+	// The gate wraps the limiter so its timings include time spent queued.
+	gate := embed.NewGate(limited, embed.GateConfig{Metrics: calls})
+	batched := embed.NewBatched(gate, cfg.EmbedMaxBatch, cfg.EmbedMaxBatchChars, cfg.EmbedMaxItemChars)
 	cached, err := embed.NewCached(batched, 4096)
 	if err != nil {
 		return nil, err

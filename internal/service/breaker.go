@@ -68,3 +68,45 @@ func (b *breaker) abandon() {
 	defer b.mu.Unlock()
 	b.probing = false
 }
+
+// Breaker states reported by state, for the metrics gauge.
+const (
+	breakerClosed   = 0
+	breakerOpen     = 1
+	breakerHalfOpen = 2
+)
+
+// state reports where the breaker stands at now without changing it. Half-open
+// covers both a cool-off that has run out and a probe in flight.
+func (b *breaker) state(now time.Time) int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	switch {
+	case b.failures < breakerThreshold:
+		return breakerClosed
+	case now.Before(b.openUntil):
+		return breakerOpen
+	default:
+		return breakerHalfOpen
+	}
+}
+
+// Dependencies RecallBreakerState reports on.
+const (
+	BreakerEmbedder = "embedder"
+	BreakerReranker = "reranker"
+)
+
+// RecallBreakerState returns the state of a recall-path breaker: 0 closed, 1
+// open (the dependency is being skipped), 2 half-open (the next recall probes
+// it). An unknown dependency reads as closed.
+func (s *Service) RecallBreakerState(dependency string) int {
+	switch dependency {
+	case BreakerEmbedder:
+		return s.recallEmbedBreaker.state(s.now())
+	case BreakerReranker:
+		return s.rerankBreaker.state(s.now())
+	default:
+		return breakerClosed
+	}
+}

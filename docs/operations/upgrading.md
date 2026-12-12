@@ -320,6 +320,10 @@ Nothing changes for `curl`, the SDKs, the plugins or any other non-browser clien
 
 You are affected only if a browser page served from a different origin writes to an instance that has no API key, or if a reverse proxy rewrites `Host` in front of such an instance and the browser sends no `Sec-Fetch-Site` header (browsers omit it over plain HTTP to any host but localhost). List those origins in [`MEMINI_TRUSTED_ORIGINS`](../reference/configuration.md#memini_trusted_origins), for example `MEMINI_TRUSTED_ORIGINS=https://ui.example.com`, or configure an API key. `MEMINI_CROSS_ORIGIN_PROTECTION=false` restores the old behaviour.
 
+### New embedder metrics and the time of the last dependency error
+
+Additive; no existing series or label changed. `memini_embed_call_duration_seconds{class,result}` and `memini_embed_call_errors_total{class,kind}` split embedding calls that reach the backend by who is waiting (`recall`, `write`, `background`) and by failure kind (`timeout`, `connect`, `rate_limit`, `http_status`, `dims`, `canceled`, `other`). `memini_recall_breaker_state{dependency}` reports the recall circuit breakers (0 closed, 1 open, 2 half-open). `GET /healthz?verbose=1` gains `last_error_at` beside each dependency's `last_error`. Alert recipes are in [production.md](production.md#embedder-health-metrics-and-alerts).
+
 ## The admin UI now requires signing in
 
 Before this release, when `MEMINI_API_KEY` was set the server **injected** that key into the UI shell (a `<meta name="memini-token">` tag) so the same-origin browser authenticated with no interaction. That injection is **removed**. The served shell is now credential-free (it never contains `MEMINI_API_KEY`), and the UI is a real login: you paste an API key once per browser, it is verified against `GET /v1/self`, and it persists in that browser's `localStorage`.

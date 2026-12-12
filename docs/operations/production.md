@@ -121,6 +121,60 @@ The `/metrics` semantics follow from where it is served:
 
 The chart's ServiceMonitor wiring for both cases is in [deployment.md](deployment.md#servicemonitor); the reasoning behind the metrics/healthz asymmetry is in [api-keys.md](../api-keys.md#the-metricshealthz-asymmetry).
 
+## Embedder health: metrics and alerts
+
+Embed timeouts have several causes that look the same from a client: a cold or overloaded local model, a dropped connection, a hosted API rate limit, background jobs crowding out recalls. These series tell them apart. All of them count only calls that reached the backend (cache hits are excluded) and include time spent waiting behind memini's own concurrency caps.
+
+| Series                               | Labels            | Meaning                                                                                                                                                                           |
+| ------------------------------------ | ----------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `memini_embed_call_duration_seconds` | `class`, `result` | Latency histogram. `class` is `recall` (a recall query), `write` (a caller is waiting) or `background` (repair, backfill, dedup, promotion, import). `result` is `ok` or `error`. |
+| `memini_embed_call_errors_total`     | `class`, `kind`   | Failures. `kind` is `timeout`, `connect`, `rate_limit`, `http_status`, `dims`, `canceled` (the caller went away) or `other`.                                                      |
+| `memini_recall_breaker_state`        | `dependency`      | Recall circuit breaker for `embedder` and `reranker`: `0` closed, `1` open (recalls skip the dependency), `2` half-open (the next recall probes it).                              |
+| `memini_recall_degraded_total`       | `reason`          | Recalls that fell back to keyword-only search.                                                                                                                                    |
+| `memini_remember_degraded_total`     | `reason`          | Writes stored without a vector, waiting for repair.                                                                                                                               |
+
+`GET /healthz?verbose=1` shows the last embedder error as `deps.embedder.last_error` with its time in `last_error_at`, next to `last_success`.
+
+Alert recipes (Prometheus rules; tune the thresholds to your traffic):
+
+```yaml
+groups:
+  - name: memini-embedder
+    rules:
+      # Recalls are running keyword-only because the embedder is being skipped.
+      - alert: MeminiEmbedBreakerOpen
+        expr: max_over_time(memini_recall_breaker_state{dependency="embedder"}[5m]) >= 1
+        for: 5m
+      # More than 5% of recall query embeds fail.
+      - alert: MeminiRecallEmbedErrors
+        expr: |
+          sum(rate(memini_embed_call_errors_total{class="recall",kind!="canceled"}[10m]))
+            / sum(rate(memini_embed_call_duration_seconds_count{class="recall"}[10m])) > 0.05
+        for: 10m
+      # p95 of a recall query embed is close to MEMINI_RECALL_EMBED_TIMEOUT (2s by default).
+      - alert: MeminiRecallEmbedSlow
+        expr: |
+          histogram_quantile(0.95,
+            sum by (le) (rate(memini_embed_call_duration_seconds_bucket{class="recall"}[10m]))) > 1
+        for: 10m
+      # The provider is rate limiting.
+      - alert: MeminiEmbedRateLimited
+        expr: sum(rate(memini_embed_call_errors_total{kind="rate_limit"}[10m])) > 0
+        for: 10m
+      # Vectorless writes are not being repaired.
+      - alert: MeminiRepairBacklog
+        expr: memini_repair_oldest_age_seconds{state="pending"} > 1800
+        for: 15m
+```
+
+Reading the `kind` label when a report of "embed timeouts after a while" comes in:
+
+- `timeout` on `recall` only, with `write` and `background` healthy: the model is slower than the 2 s recall budget, typically a cold start after idle or a queue behind background work.
+- `connect`: the endpoint is down, or connections are being dropped between memini and it.
+- `rate_limit`: a hosted API quota. Lower background pressure before raising timeouts.
+- `http_status`: the endpoint answers with an error; `last_error` in verbose health has the status.
+- `dims`: `MEMINI_EMBED_DIMS` does not match the model. Nothing else will fix it.
+
 ## Related
 
 - [backup-restore.md](backup-restore.md) — before it matters.

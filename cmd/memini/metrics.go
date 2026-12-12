@@ -1,6 +1,7 @@
 package main
 
 import (
+	"sync/atomic"
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -56,17 +57,25 @@ type consolidateMetrics struct {
 	dedupTombstoned prometheus.Counter
 
 	// embed-level
-	embedDuration  *prometheus.HistogramVec
-	embedTokens    *prometheus.CounterVec
-	embedItems     *prometheus.HistogramVec
-	embedErrors    *prometheus.CounterVec
-	embedInFlight  prometheus.Gauge
+	embedDuration *prometheus.HistogramVec
+	embedTokens   *prometheus.CounterVec
+	embedItems    *prometheus.HistogramVec
+	embedErrors   *prometheus.CounterVec
+	embedInFlight prometheus.Gauge
+	// Per caller class, measured at embed.Gate (real backend calls only).
+	embedCallDuration *prometheus.HistogramVec
+	embedCallErrors   *prometheus.CounterVec
+	// breakerState backs memini_recall_breaker_state, read at scrape time.
+	breakerState   atomic.Pointer[func(dependency string) int]
 	rerankInFlight prometheus.Gauge
 }
 
 const (
 	labelAction     = "action"
 	labelBackend    = "backend"
+	labelClass      = "class"
+	labelDependency = "dependency"
+	labelKind       = "kind"
 	labelHitsBucket = "hits_bucket"
 	labelMemoryType = "memory_type"
 	labelOp         = "op"
@@ -80,9 +89,10 @@ const (
 )
 
 var (
-	_ service.Metrics = (*consolidateMetrics)(nil)
-	_ store.Metrics   = (*consolidateMetrics)(nil)
-	_ embed.Metrics   = (*consolidateMetrics)(nil)
+	_ service.Metrics   = (*consolidateMetrics)(nil)
+	_ store.Metrics     = (*consolidateMetrics)(nil)
+	_ embed.Metrics     = (*consolidateMetrics)(nil)
+	_ embed.CallMetrics = (*consolidateMetrics)(nil)
 )
 
 func newConsolidateMetrics(reg prometheus.Registerer) *consolidateMetrics {
@@ -238,6 +248,17 @@ func newConsolidateMetrics(reg prometheus.Registerer) *consolidateMetrics {
 			Name: "memini_embed_in_flight",
 			Help: "Embeddings calls currently in flight against the backend (post-cap, not cache hits).",
 		}),
+		embedCallDuration: factory.NewHistogramVec(prometheus.HistogramOpts{
+			Name: "memini_embed_call_duration_seconds",
+			Help: "Latency of embedding calls that reached the backend (no cache hits), queueing included, " +
+				"by caller class (recall, write, background) and result (ok, error).",
+			Buckets: []float64{0.025, 0.05, 0.1, 0.25, 0.5, 1, 2, 3, 5, 10, 20, 30, 60},
+		}, []string{labelClass, labelResult}),
+		embedCallErrors: factory.NewCounterVec(prometheus.CounterOpts{
+			Name: "memini_embed_call_errors_total",
+			Help: "Failed embedding calls by caller class (recall, write, background) and kind " +
+				"(timeout, canceled, connect, rate_limit, http_status, dims, other).",
+		}, []string{labelClass, labelKind}),
 		rerankInFlight: factory.NewGauge(prometheus.GaugeOpts{
 			Name: "memini_rerank_in_flight",
 			Help: "Rerank calls currently in flight against the backend.",
@@ -262,6 +283,19 @@ func newConsolidateMetrics(reg prometheus.Registerer) *consolidateMetrics {
 			Help: "Age of the oldest memory in each repair state. Growing without bound means " +
 				"repairs are being queued faster than they drain.",
 		}, []string{labelState}),
+	}
+	for _, dep := range []string{service.BreakerEmbedder, service.BreakerReranker} {
+		factory.NewGaugeFunc(prometheus.GaugeOpts{
+			Name: "memini_recall_breaker_state",
+			Help: "State of the recall-path circuit breaker per dependency (embedder, reranker): " +
+				"0 closed, 1 open (the dependency is being skipped), 2 half-open (the next recall probes it).",
+			ConstLabels: prometheus.Labels{labelDependency: dep},
+		}, func() float64 {
+			if fn := m.breakerState.Load(); fn != nil {
+				return float64((*fn)(dep))
+			}
+			return 0
+		})
 	}
 	return m
 }
@@ -435,6 +469,23 @@ func (m *consolidateMetrics) Observe(backend string, items, tokens int, d time.D
 
 func (m *consolidateMetrics) Error(backend string) {
 	m.embedErrors.WithLabelValues(backend).Inc()
+}
+
+// embed.CallMetrics methods.
+
+func (m *consolidateMetrics) ObserveCall(class embed.Class, result string, d time.Duration) {
+	m.embedCallDuration.WithLabelValues(string(class), result).Observe(d.Seconds())
+}
+
+func (m *consolidateMetrics) CallError(class embed.Class, kind string) {
+	m.embedCallErrors.WithLabelValues(string(class), kind).Inc()
+}
+
+// SetBreakerState installs the source of memini_recall_breaker_state. The
+// gauge is read at scrape time because a breaker leaves its cool-off by the
+// clock, not by an event a counter could follow.
+func (m *consolidateMetrics) SetBreakerState(fn func(dependency string) int) {
+	m.breakerState.Store(&fn)
 }
 
 // In-flight hooks for the Limited wrappers. The wrapper accepts a func so

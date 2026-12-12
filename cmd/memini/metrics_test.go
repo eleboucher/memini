@@ -1,7 +1,16 @@
 package main
 
 import (
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
+	"time"
+
+	"github.com/prometheus/client_golang/prometheus/promhttp"
+
+	"github.com/eleboucher/memini/internal/embed"
+	"github.com/eleboucher/memini/internal/embed/embedtest"
 
 	"github.com/prometheus/client_golang/prometheus"
 )
@@ -83,5 +92,48 @@ func TestInjectedMetrics(t *testing.T) {
 	if got, ok := gatheredCounter(t, reg, "memini_injected_tokens_total",
 		map[string]string{"surface": "briefing"}); !ok || got != 150 {
 		t.Errorf("memini_injected_tokens_total{surface=briefing} = %v (found=%v), want 150", got, ok)
+	}
+}
+
+// TestEmbedCallMetricsExposed drives the embed gate the way buildEmbedder
+// wires it and reads the result back through the /metrics handler: the
+// per-class latency histogram, the per-kind error counter and the breaker
+// gauge must all be in the exposition, next to the unchanged backend series.
+func TestEmbedCallMetricsExposed(t *testing.T) {
+	reg := prometheus.NewRegistry()
+	m := newConsolidateMetrics(reg)
+	m.SetBreakerState(func(dependency string) int {
+		if dependency == "embedder" {
+			return 1
+		}
+		return 0
+	})
+
+	gate := embed.NewGate(embedtest.New(4), embed.GateConfig{Metrics: m})
+	if _, err := embed.EmbedQueryOne(t.Context(), gate, "q"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := gate.Embed(embed.WithBackground(t.Context()), []string{"doc"}); err != nil {
+		t.Fatal(err)
+	}
+	m.ObserveCall(embed.ClassWrite, "error", 5*time.Second)
+	m.CallError(embed.ClassWrite, embed.KindTimeout)
+	m.Observe("openai", 1, 3, time.Millisecond)
+
+	rec := httptest.NewRecorder()
+	promhttp.HandlerFor(reg, promhttp.HandlerOpts{}).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	body := rec.Body.String()
+	for _, want := range []string{
+		`memini_embed_call_duration_seconds_count{class="recall",result="ok"} 1`,
+		`memini_embed_call_duration_seconds_count{class="background",result="ok"} 1`,
+		`memini_embed_call_duration_seconds_count{class="write",result="error"} 1`,
+		`memini_embed_call_errors_total{class="write",kind="timeout"} 1`,
+		`memini_recall_breaker_state{dependency="embedder"} 1`,
+		`memini_recall_breaker_state{dependency="reranker"} 0`,
+		`memini_embed_duration_seconds_count{backend="openai"} 1`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("/metrics is missing %s", want)
+		}
 	}
 }

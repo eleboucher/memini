@@ -69,7 +69,7 @@ func runMigrateScopes(cmd *cobra.Command, _ []string) error {
 	return withLocalStore(cmd.Context(), func(st store.Store) error {
 		opts := maintenance.ScopesOptions{DryRun: dryRun}
 		if !dryRun {
-			embedder, err := buildEmbedder(cfg, log, nil)
+			embedder, err := buildEmbedder(cfg, log, nil, nil)
 			if err != nil {
 				return err
 			}

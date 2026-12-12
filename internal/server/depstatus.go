@@ -69,6 +69,7 @@ func (t *DepTracker) Record(dep string, err error) {
 type depSnapshot struct {
 	ok          bool
 	lastErr     string
+	lastErrAt   time.Time
 	lastSuccess time.Time
 }
 
@@ -83,5 +84,5 @@ func (t *DepTracker) snapshot(dep string) (depSnapshot, bool) {
 		return depSnapshot{}, false
 	}
 	ok2 := d.lastErrAt.IsZero() || d.lastSuccess.After(d.lastErrAt)
-	return depSnapshot{ok: ok2, lastErr: d.lastErr, lastSuccess: d.lastSuccess}, true
+	return depSnapshot{ok: ok2, lastErr: d.lastErr, lastErrAt: d.lastErrAt, lastSuccess: d.lastSuccess}, true
 }

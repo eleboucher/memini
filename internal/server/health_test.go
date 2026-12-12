@@ -86,6 +86,7 @@ type verboseHealthBody struct {
 		Embedder struct {
 			OK          bool   `json:"ok"`
 			LastError   string `json:"last_error"`
+			LastErrorAt string `json:"last_error_at"`
 			LastSuccess string `json:"last_success"`
 		} `json:"embedder"`
 		LLM struct {
@@ -173,6 +174,9 @@ func TestHealthzVerboseEmbedderFailing(t *testing.T) {
 	}
 	if body.Deps.Embedder.LastError == "" {
 		t.Errorf("embedder.last_error empty, want the recorded error")
+	}
+	if _, err := time.Parse(time.RFC3339, body.Deps.Embedder.LastErrorAt); err != nil {
+		t.Errorf("embedder.last_error_at = %q, want an RFC3339 timestamp: %v", body.Deps.Embedder.LastErrorAt, err)
 	}
 	if body.Deps.Embedder.LastSuccess != "" {
 		t.Errorf("embedder.last_success = %q, want empty (no success ever recorded)", body.Deps.Embedder.LastSuccess)
