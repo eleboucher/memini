@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/eleboucher/memini/internal/memory"
+	"github.com/eleboucher/memini/internal/search"
 	"github.com/eleboucher/memini/internal/store"
 )
 
@@ -219,9 +220,13 @@ func prefixed(columns, alias string) string {
 
 // ftsQuery turns a natural-language query into an FTS5 OR-query of quoted
 // terms, so recall matches rows containing ANY term (not all of them, which is
-// FTS5's default for a bare string). Returns "" when there are no usable terms.
-func ftsQuery(query string) string {
+// FTS5's default for a bare string). With dropStopwords, stopwords are left out
+// unless the query holds nothing else. Returns "" when there are no usable terms.
+func ftsQuery(query string, dropStopwords bool) string {
 	terms := tokenize(query)
+	if dropStopwords {
+		terms = search.ContentTerms(terms)
+	}
 	for i, t := range terms {
 		terms[i] = `"` + t + `"`
 	}

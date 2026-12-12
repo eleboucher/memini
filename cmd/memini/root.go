@@ -585,7 +585,11 @@ func injectMinScore(cfg *config.Config) *float64 {
 func openStore(ctx context.Context, cfg *config.Config) (store.Store, error) {
 	switch cfg.Backend {
 	case config.BackendSQLite:
-		return sqlitevec.Open(ctx, cfg.SQLitePath, cfg.EmbedDims)
+		var opts []sqlitevec.Option
+		if cfg.RankingMode == config.RankingAnchored {
+			opts = append(opts, sqlitevec.WithStopwordFilter())
+		}
+		return sqlitevec.Open(ctx, cfg.SQLitePath, cfg.EmbedDims, opts...)
 	case config.BackendPostgres:
 		return postgres.Open(ctx, cfg.PostgresDSN, cfg.EmbedDims)
 	default:

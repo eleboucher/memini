@@ -49,8 +49,26 @@ func TestFtsQuery(t *testing.T) {
 		{"東京タワー", ""}, // non-ASCII query yields no FTS terms
 	}
 	for _, tt := range tests {
-		if got := ftsQuery(tt.in); got != tt.want {
+		if got := ftsQuery(tt.in, false); got != tt.want {
 			t.Errorf("ftsQuery(%q) = %q, want %q", tt.in, got, tt.want)
 		}
+	}
+}
+
+func TestFTSQueryStopwordFilter(t *testing.T) {
+	tests := []struct{ in, want string }{
+		{"what is the retention policy for logs", `"retention" OR "policy" OR "logs"`},
+		{"what is it", `"what" OR "is" OR "it"`}, // only stopwords: search them all
+		{"deploy", `"deploy"`},
+		{"", ""},
+	}
+	for _, tt := range tests {
+		if got := ftsQuery(tt.in, true); got != tt.want {
+			t.Errorf("ftsQuery(%q, true) = %q, want %q", tt.in, got, tt.want)
+		}
+	}
+	// Without the filter every term is searched, stopwords included.
+	if got, want := ftsQuery("what is the policy", false), `"what" OR "is" OR "the" OR "policy"`; got != want {
+		t.Errorf("ftsQuery without the filter = %q, want %q", got, want)
 	}
 }

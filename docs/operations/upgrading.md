@@ -387,6 +387,8 @@ Plugins take their injection floor from the handshake and send it back with each
 
 The `0.05` default is derived from the scale, not measured.
 
+On SQLite, anchored mode also drops English stopwords from the keyword query, which Postgres' text search already does. Until now SQLite searched every word of the query, so "the" or "is" alone matched most rows. A query made only of stopwords is still searched as written. In legacy mode the SQLite keyword query is unchanged.
+
 ## The admin UI now requires signing in
 
 Before this release, when `MEMINI_API_KEY` was set the server **injected** that key into the UI shell (a `<meta name="memini-token">` tag) so the same-origin browser authenticated with no interaction. That injection is **removed**. The served shell is now credential-free (it never contains `MEMINI_API_KEY`), and the UI is a real login: you paste an API key once per browser, it is verified against `GET /v1/self`, and it persists in that browser's `localStorage`.

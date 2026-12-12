@@ -36,7 +36,18 @@ type Store struct {
 	db      *sql.DB
 	dims    int
 	metrics store.Metrics
+	// dropStopwords makes KeywordSearch leave stopwords out of its query.
+	dropStopwords bool
 }
+
+// Option configures a Store at Open.
+type Option func(*Store)
+
+// WithStopwordFilter makes KeywordSearch drop English stopwords from the query
+// before matching, as the Postgres backend's text search already does. Without
+// it every word of the query is searched, so "the" and "is" match most rows. A
+// query made only of stopwords is searched as it is.
+func WithStopwordFilter() Option { return func(s *Store) { s.dropStopwords = true } }
 
 var _ store.Store = (*Store)(nil)
 
@@ -51,7 +62,7 @@ func (s *Store) SetMetrics(m store.Metrics) {
 
 // Open opens (creating if needed) the sqlite database at path and ensures the
 // schema exists for the given embedding dimensionality.
-func Open(ctx context.Context, path string, dims int) (*Store, error) {
+func Open(ctx context.Context, path string, dims int, opts ...Option) (*Store, error) {
 	if dims <= 0 {
 		return nil, fmt.Errorf("sqlitevec: dims must be positive, got %d", dims)
 	}
@@ -66,6 +77,9 @@ func Open(ctx context.Context, path string, dims int) (*Store, error) {
 		return nil, fmt.Errorf("sqlitevec: open: %w", err)
 	}
 	s := &Store{db: db, dims: dims, metrics: store.NopMetrics()}
+	for _, opt := range opts {
+		opt(s)
+	}
 	if err := s.migrate(ctx); err != nil {
 		_ = db.Close()
 		return nil, err
@@ -905,7 +919,7 @@ func (s *Store) VectorSearch(ctx context.Context, namespace string, vec []float3
 
 // KeywordSearch returns the k best BM25 full-text matches in the namespace.
 func (s *Store) KeywordSearch(ctx context.Context, namespace, query string, f store.Filter, k int) ([]store.Scored, error) {
-	match := ftsQuery(query)
+	match := ftsQuery(query, s.dropStopwords)
 	if match == "" {
 		return nil, nil
 	}
