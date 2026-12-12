@@ -62,6 +62,8 @@ var groups = []group{
 			"MEMINI_METRICS_ADDR",
 			"MEMINI_UI_ADDR",
 			"MEMINI_UI_ENABLED",
+			"MEMINI_CROSS_ORIGIN_PROTECTION",
+			"MEMINI_TRUSTED_ORIGINS",
 		},
 	},
 	{

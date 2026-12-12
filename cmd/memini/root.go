@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"net/http"
 	"os"
 	"os/signal"
 	"slices"
@@ -195,6 +196,16 @@ func newServer(
 			"cross-namespace reads) is open to anyone who can reach the port")
 	}
 
+	var crossOrigin *http.CrossOriginProtection
+	if cfg.CrossOriginProtection {
+		crossOrigin = http.NewCrossOriginProtection()
+		for _, origin := range cfg.TrustedOriginList() {
+			if err := crossOrigin.AddTrustedOrigin(origin); err != nil {
+				return nil, fmt.Errorf("MEMINI_TRUSTED_ORIGINS: %w", err)
+			}
+		}
+	}
+
 	rest.New(svc, rest.AuthConfig{
 		APIKey:           cfg.APIKey,
 		APIKeyStore:      keyStore,
@@ -204,6 +215,7 @@ func newServer(
 		DefaultNamespace: cfg.DefaultNamespace,
 		HomeHeader:       config.DefaultHomeHeader,
 		RequestTimeout:   cfg.RequestTimeout,
+		CrossOrigin:      crossOrigin,
 		ClientDefaults:   cfg.ClientDefaults,
 	}).Mount(srv.Router())
 

@@ -935,3 +935,23 @@ func TestDistillModel(t *testing.T) {
 		})
 	}
 }
+
+func TestTrustedOrigins(t *testing.T) {
+	t.Setenv("MEMINI_TRUSTED_ORIGINS", " https://ui.example ,http://memini.lan:8081,")
+	c, err := config.Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if !c.CrossOriginProtection {
+		t.Error("CrossOriginProtection default = false, want true")
+	}
+	got := c.TrustedOriginList()
+	if len(got) != 2 || got[0] != "https://ui.example" || got[1] != "http://memini.lan:8081" {
+		t.Errorf("TrustedOriginList = %q", got)
+	}
+
+	t.Setenv("MEMINI_TRUSTED_ORIGINS", "https://ui.example/path")
+	if _, err := config.Load(); err == nil || !strings.Contains(err.Error(), "MEMINI_TRUSTED_ORIGINS") {
+		t.Errorf("Load with an origin carrying a path: err = %v, want a MEMINI_TRUSTED_ORIGINS error", err)
+	}
+}

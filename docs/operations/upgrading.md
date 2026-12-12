@@ -266,37 +266,13 @@ The embeddings client now retries a failing recall query once instead of six tim
 
 With `MEMINI_RERANK_MIN_SCORE` set, a reranker that fails or times out returns no results on purpose, so the gate is never bypassed. That empty result used to look exactly like "nothing matched". It now carries `degraded: "rerank_unavailable"` and a note, on REST and MCP, and the activity feed shows the recall as degraded. `memini_recall_degraded_total` gains the reasons `rerank_error` and `rerank_timeout`. A reranker that answers "nothing is relevant" is still a healthy empty result. Clients that only check for `keyword_only` should treat any `degraded` value as "incomplete".
 
-||||||| parent of 6fcf1fb (Redact JSON-shaped secrets and tags, spare token-count keys)
+### An instance with no API key refuses browser writes from other origins
 
-### Secret redaction catches JSON-shaped pairs and spares token counts
+With no credential configured (no `MEMINI_API_KEY`, keys file or named key), `/v1` accepts unauthenticated requests. Until now that included a `POST` sent by any web page open in a browser that could reach the port, so a page on another site could write to or delete from a local instance. Those requests are now answered `403`.
 
-The key/value redaction rule now matches a quoted key, so `"password":"..."` and `"api_key": "..."` are scrubbed the same way `password=...` always was. Stripe-style keys (`sk_live_`, `rk_live_`, `sk_test_`) are scrubbed wherever they appear, and tags are scrubbed along with content, summary and metadata.
+Nothing changes for `curl`, the SDKs, the plugins or any other non-browser client: they send neither `Origin` nor `Sec-Fetch-Site`, and such requests are always accepted, with or without a `Content-Type`. Reads (`GET`), the admin UI on the main port or on `MEMINI_UI_ADDR`, and every request carrying a valid API key are unaffected too. `/mcp` is unchanged.
 
-In the other direction, keys that only name a count or a component are no longer treated as secrets: `max_tokens: 4096`, `tokenizer=...`, and plural `tokens` / `secrets` keys keep their values. The exemption is by key name only — `password: 12345678` is still redacted.
-
-A local `memini import` now applies the same redaction before it embeds a record rather than only before it stores it, so a secret in an imported file no longer reaches the embedding endpoint. It also strips invalid UTF-8 and control bytes from imported text, as the write API always has; a record with nothing left after that is reported as an error instead of being stored.
-
-This applies to new writes. Text that was already stored with `[REDACTED]` in place of a harmless value cannot be restored, and rows written before the upgrade are not re-scanned.
-
-### LLM consolidation only acts on the memories it was shown
-
-A consolidation decision is now checked before it is applied. An `update` or `supersede` that names a memory the model was not offered as a candidate is discarded, as is a merged text far longer than the two memories it merges; linked IDs outside the offered set are dropped. A discarded decision stores the new memory unmerged and counts under the existing `error` consolidation result, with a warning in the log.
-
-The prompt itself is bounded too: at most 10 candidates are offered (the two search legs used to add up to as many as 20), drawn alternately from the vector and keyword legs, and each candidate's text is cut to 2000 characters. A candidate that was cut can still be superseded or linked, but an `update` into it is discarded, because the merge would have been written without seeing the whole memory.
-
-A consolidation `update` rewrites the target memory in place. It now also writes an `update` event to the activity log (when `MEMINI_ACTIVITY_LOG` is on, the default) whose detail carries `consolidated: true` and `prior_content`, the text that was replaced, so the earlier wording stays recoverable for as long as the event is retained. These merges did not appear in the activity feed before.
-
-### A failed distillation is retried instead of losing the captures
-
-When the distiller call failed (a timeout, a provider error, a reply cut off at the token limit), the captures in that batch used to stay marked as promoted and never produced facts. They are now released and picked up by the next promoter pass even if they were never recalled, up to three attempts in total; after the third failure they are left marked, with a warning in the log. The attempt count is kept on the capture as `metadata.distill_retry`. This covers the periodic promoter, distill-on-write and the per-session distill batcher alike. The retries run on the promoter's schedule, so they need `MEMINI_PROMOTE_INTERVAL` to be enabled.
-
-Each capture's text is cut to 8000 characters in the distill prompt, and a reply that hit the model's max-tokens limit is reported as `response truncated at the max-tokens limit` rather than as a JSON decode error. If you see that message, raise the LLM max-tokens setting.
-
-### Fewer importance-assessment calls, and one bad batch no longer blocks the rest
-
-Async consolidation already asked the model for an importance score but kept it only when it merged two memories. It now keeps the score for memories it stores as new or as a replacement too, so the importance-assessment job (`MEMINI_ASSESS_INTERVAL`) has fewer rows left to rate and makes fewer LLM calls. Rows whose importance the writer chose are still never rated.
-
-The assessment job itself used to abandon the whole pass when its first batch failed. Because it works oldest-first, a batch the model could not answer was retried first on every pass and nothing behind it was ever rated. A failed batch is now skipped and the pass continues; it stops early only after three failed batches in a row, which is taken to mean the provider is down. The interval and batch sizes are unchanged.
+You are affected only if a browser page served from a different origin writes to an instance that has no API key, or if a reverse proxy rewrites `Host` in front of such an instance and the browser sends no `Sec-Fetch-Site` header (browsers omit it over plain HTTP to any host but localhost). List those origins in [`MEMINI_TRUSTED_ORIGINS`](../reference/configuration.md#memini_trusted_origins), for example `MEMINI_TRUSTED_ORIGINS=https://ui.example.com`, or configure an API key. `MEMINI_CROSS_ORIGIN_PROTECTION=false` restores the old behaviour.
 
 ## The admin UI now requires signing in
 

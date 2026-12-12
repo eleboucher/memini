@@ -34,6 +34,8 @@ server deployment. Treat the rest as tuning you reach for when you have a reason
 | [`MEMINI_METRICS_ADDR`](#memini_metrics_addr) | none | [HTTP server](#http-server) |
 | [`MEMINI_UI_ADDR`](#memini_ui_addr) | none | [HTTP server](#http-server) |
 | [`MEMINI_UI_ENABLED`](#memini_ui_enabled) | `true` | [HTTP server](#http-server) |
+| [`MEMINI_CROSS_ORIGIN_PROTECTION`](#memini_cross_origin_protection) | `true` | [HTTP server](#http-server) |
+| [`MEMINI_TRUSTED_ORIGINS`](#memini_trusted_origins) | none | [HTTP server](#http-server) |
 | [`MEMINI_LOG_LEVEL`](#memini_log_level) | `info` | [Logging](#logging) |
 | [`MEMINI_LOG_FORMAT`](#memini_log_format) | `json` | [Logging](#logging) |
 | [`MEMINI_BACKEND`](#memini_backend) | `sqlite` | [Storage](#storage) |
@@ -170,6 +172,18 @@ string, default none. Set by `Config.UIAddr`.
 bool, default `true`. Set by `Config.UIEnabled`.
 
 `MEMINI_UI_ENABLED` mounts the embedded admin UI at /. Enabled by default; set MEMINI_UI_ENABLED=false to run a headless API/MCP-only service.
+
+### `MEMINI_CROSS_ORIGIN_PROTECTION`
+
+bool, default `true`. Set by `Config.CrossOriginProtection`.
+
+`MEMINI_CROSS_ORIGIN_PROTECTION` refuses state-changing /v1 requests that a browser sends from another origin while the API accepts unauthenticated requests (no MEMINI_API_KEY, keys file or named key), so a web page open in a browser on the same machine or network cannot write to an open instance. Requests without Origin or Sec-Fetch-Site headers (curl, SDKs, the plugins), safe methods, same-origin requests such as the admin UI, and requests carrying a valid API key are never refused. Set it to false to switch the check off.
+
+### `MEMINI_TRUSTED_ORIGINS`
+
+string, default none. Set by `Config.TrustedOrigins`.
+
+`MEMINI_TRUSTED_ORIGINS` is a comma-separated list of origins ("scheme://host[:port]") exempt from `MEMINI_CROSS_ORIGIN_PROTECTION`. It is needed when a browser UI served from another origin writes to an instance with no API key, or when a reverse proxy rewrites Host and the browser sends no Sec-Fetch-Site header (browsers omit it over plain HTTP to any host but localhost).
 
 ## Logging
 

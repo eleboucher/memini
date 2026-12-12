@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -104,6 +105,22 @@ type Config struct {
 	// same-origin SPA can call /v1. Empty (the default) keeps the UI on the main
 	// port when MEMINI_UI_ENABLED is true.
 	UIAddr string `env:"MEMINI_UI_ADDR"`
+	// CrossOriginProtection refuses state-changing /v1 requests that a browser
+	// sends from another origin while the API accepts unauthenticated requests
+	// (no MEMINI_API_KEY, keys file or named key), so a web page open in a
+	// browser on the same machine or network cannot write to an open instance.
+	// Requests without Origin or Sec-Fetch-Site headers (curl, SDKs, the
+	// plugins), safe methods, same-origin requests such as the admin UI, and
+	// requests carrying a valid API key are never refused. Set it to false to
+	// switch the check off.
+	CrossOriginProtection bool `env:"MEMINI_CROSS_ORIGIN_PROTECTION" envDefault:"true"`
+	// TrustedOrigins is a comma-separated list of origins
+	// ("scheme://host[:port]") exempt from CrossOriginProtection. It is needed
+	// when a browser UI served from another origin writes to an instance with
+	// no API key, or when a reverse proxy rewrites Host and the browser sends
+	// no Sec-Fetch-Site header (browsers omit it over plain HTTP to any host
+	// but localhost).
+	TrustedOrigins string `env:"MEMINI_TRUSTED_ORIGINS"`
 
 	// Logging.
 
@@ -933,6 +950,18 @@ func (c *Config) EmbedModelAliasList() []string {
 	return aliases
 }
 
+// TrustedOriginList returns the non-empty, trimmed origins configured in
+// TrustedOrigins.
+func (c *Config) TrustedOriginList() []string {
+	var origins []string
+	for origin := range strings.SplitSeq(c.TrustedOrigins, ",") {
+		if origin = strings.TrimSpace(origin); origin != "" {
+			origins = append(origins, origin)
+		}
+	}
+	return origins
+}
+
 // Load reads configuration from the environment and validates it.
 func Load() (*Config, error) {
 	c := &Config{}
@@ -1212,6 +1241,20 @@ func (c *Config) validateBackend() error {
 	return nil
 }
 
+// validateHTTP checks the request-handling knobs. Split out of validate to keep
+// it under the cyclomatic budget.
+func (c *Config) validateHTTP() error {
+	if c.RequestTimeout < 0 {
+		return fmt.Errorf("MEMINI_REQUEST_TIMEOUT must be >= 0, got %v", c.RequestTimeout)
+	}
+	for _, origin := range c.TrustedOriginList() {
+		if err := http.NewCrossOriginProtection().AddTrustedOrigin(origin); err != nil {
+			return fmt.Errorf("MEMINI_TRUSTED_ORIGINS: %w", err)
+		}
+	}
+	return nil
+}
+
 func (c *Config) validate() error {
 	if err := c.validateBackend(); err != nil {
 		return err
@@ -1222,8 +1265,8 @@ func (c *Config) validate() error {
 	if err := c.validateLLM(); err != nil {
 		return err
 	}
-	if c.RequestTimeout < 0 {
-		return fmt.Errorf("MEMINI_REQUEST_TIMEOUT must be >= 0, got %v", c.RequestTimeout)
+	if err := c.validateHTTP(); err != nil {
+		return err
 	}
 	// The sweeper always runs (there is no "disabled" mode), and time.NewTicker
 	// panics on a non-positive duration, so a zero/negative interval must be

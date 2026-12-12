@@ -60,6 +60,10 @@ type AuthConfig struct {
 	// ctx.Done() are not forcibly aborted, they just run to completion as
 	// before (see chi's Timeout doc comment). 0 disables it.
 	RequestTimeout time.Duration
+	// CrossOrigin, when non-nil, refuses state-changing browser requests from
+	// another origin that authenticated with no credential (see
+	// authMiddleware). nil (the default) leaves the check off.
+	CrossOrigin *http.CrossOriginProtection
 
 	// ClientDefaults, when non-nil, is the env-managed global-defaults
 	// ClientSettings layer (config.Config.ClientDefaults, from
@@ -202,6 +206,16 @@ func (a AuthConfig) authMiddleware(next http.Handler) http.Handler {
 		if !ok {
 			httputil.Error(w, http.StatusUnauthorized, "missing or invalid bearer token")
 			return
+		}
+		// A request let in with no credential is the only kind another
+		// site's page can forge: a browser never attaches a bearer on its own.
+		if a.CrossOrigin != nil && p == nil && a.keyAuth.APIKey == "" {
+			if err := a.CrossOrigin.Check(r); err != nil {
+				httputil.Error(w, http.StatusForbidden, "cross-origin request refused: this server accepts "+
+					"unauthenticated requests, so browser writes from another origin are blocked; "+
+					"configure an API key or add the origin to MEMINI_TRUSTED_ORIGINS")
+				return
+			}
 		}
 		if p == nil {
 			next.ServeHTTP(w, r)
