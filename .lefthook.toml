@@ -48,6 +48,10 @@ stage_fixed = true
 glob = ["api/openapi.yaml", "ui/scripts/gen-catalog.mjs"]
 run = "mise run gen-api-check"
 
+[pre-commit.commands.bench-tables]
+glob = ["bench/**", "cmd/bench/**"]
+run = "mise run bench-tables-check"
+
 [pre-push.commands.test]
 run = "go test ./..."
 
