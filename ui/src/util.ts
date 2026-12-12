@@ -1,4 +1,4 @@
-import type { Memory, Tier } from './types'
+import type { Citation, Memory, Tier } from './types'
 
 const TIER_COLOR: Record<Tier, string> = {
   working: 'var(--tier-working)',
@@ -240,4 +240,28 @@ export function fromLabel(from: string, queriedNamespace: string): string {
   if (from.startsWith('call:')) return `call: ${from.slice(5)}`
   if (ancestorsOf(queriedNamespace).includes(from)) return from
   return 'personal'
+}
+
+// citationLabel renders a code citation as "path", "path:41" or "path:41-58".
+// A zero line is treated as absent.
+export function citationLabel(c: Citation): string {
+  if (!c.line_start) return c.path
+  if (!c.line_end || c.line_end === c.line_start) return `${c.path}:${c.line_start}`
+  return `${c.path}:${c.line_start}-${c.line_end}`
+}
+
+// authorshipLabel names who wrote the content (agent, imported, captured).
+export function authorshipLabel(m: Memory): string {
+  return m.authorship || 'not recorded'
+}
+
+// validationLabel renders the latest verdict. The server sends validated_at
+// only while the confirmed text is still the stored text, so a confirmed
+// memory without it was edited after the confirmation.
+export function validationLabel(m: Memory): string {
+  if (m.validation === 'invalid') return 'invalid'
+  if (m.validation === 'confirmed') {
+    return m.validated_at ? 'confirmed' : 'confirmed (text changed since)'
+  }
+  return 'none'
 }

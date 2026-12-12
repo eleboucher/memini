@@ -2,7 +2,7 @@
 // (openapi-typescript -> src/api-schema.gen.ts). Don't hand-edit shapes here;
 // change the spec and regenerate, so the UI can't drift from the server.
 
-import type { components, operations } from './api-schema.gen'
+import type { components, operations, paths } from './api-schema.gen'
 
 type Schemas = components['schemas']
 type Operations = operations
@@ -57,6 +57,16 @@ export const EVENT_KINDS: EventKind[] = [
 ]
 
 export type Memory = Schemas['Memory']
+export type Citation = NonNullable<Memory['citations']>[number]
+export type HistoryResponse =
+  paths['/v1/memories/{id}/history']['get']['responses']['200']['content']['application/json']
+export type Revision = NonNullable<HistoryResponse['revisions']>[number]
+export type ValidateBody = NonNullable<
+  paths['/v1/memories/{id}/validate']['post']['requestBody']
+>['content']['application/json']
+export type RevertBody = NonNullable<
+  paths['/v1/memories/{id}/revert']['post']['requestBody']
+>['content']['application/json']
 export type Scored = Schemas['ScoredMemory']
 export type SearchResponse = Schemas['SearchResponse']
 export type ListResponse = Schemas['ListResponse']

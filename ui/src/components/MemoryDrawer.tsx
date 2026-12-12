@@ -7,6 +7,8 @@ import { TierBadge } from './TierBadge'
 import { MemoryTypeBadge } from './MemoryTypeBadge'
 import {
   CONFIDENCE_SEED,
+  authorshipLabel,
+  citationLabel,
   confidenceState,
   fmtDate,
   fromLabel,
@@ -17,6 +19,7 @@ import {
   memoryType,
   promotedFrom,
   relTime,
+  validationLabel,
 } from '../util'
 import { IconClose, IconCopy, IconCheck, IconTrash } from '../icons'
 
@@ -34,7 +37,12 @@ interface Props {
   fromNs?: string
 }
 
-export function MemoryDrawer({ memory: m, onClose, wide, from, fromNs }: Props) {
+export function MemoryDrawer({ memory, onClose, wide, from, fromNs }: Props) {
+  // Local copy so a write (a verdict, a revert) can replace it with the stored
+  // row; a caller that swaps the prop while the drawer is open must not leave
+  // the old row showing.
+  const [m, setM] = useState(memory)
+  useEffect(() => setM(memory), [memory])
   const [copied, setCopied] = useState(false)
   const [armed, setArmed] = useState(false) // delete confirmation (two-click)
   const [deleting, setDeleting] = useState(false)
@@ -150,6 +158,26 @@ export function MemoryDrawer({ memory: m, onClose, wide, from, fromNs }: Props) 
               promoted
             </span>
           )}
+          {m.authorship === 'captured' && (
+            <span class="chip" title="Stored by an automatic capture, not saved deliberately">
+              captured
+            </span>
+          )}
+          {m.authorship === 'imported' && (
+            <span class="chip" title="Imported from another system">
+              imported
+            </span>
+          )}
+          {m.validation === 'invalid' && (
+            <span class="chip stuck" title="Marked invalid: left out of recall, kept for the record">
+              invalid
+            </span>
+          )}
+          {m.validated_at && (
+            <span class="chip" title="Confirmed against the current text">
+              confirmed
+            </span>
+          )}
           {isEmbedStuck(m) ? (
             <span class="chip stuck" title="The embedder repair gave up on this memory — it stays keyword-only until the repair sweeper re-arms it or an operator intervenes">
               embed stuck
@@ -207,12 +235,48 @@ export function MemoryDrawer({ memory: m, onClose, wide, from, fromNs }: Props) 
             </>
           )}
 
+          {m.citations && m.citations.length > 0 && (
+            <>
+              <h4>Citations</h4>
+              <div style={{ display: 'grid', gap: '10px' }}>
+                {m.citations.map((c, i) => (
+                  <div key={i}>
+                    <span class="mono">{citationLabel(c)}</span>
+                    {c.symbol && (
+                      <span class="mono" style={{ color: 'var(--muted)' }}>
+                        {' '}
+                        {c.symbol}
+                      </span>
+                    )}
+                    {c.quote && (
+                      <div class="prose mono" style={{ marginTop: '6px' }}>
+                        {c.quote}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </>
+          )}
+
           <h4>Attributes</h4>
           <div class="kv">
             <span class="key">id</span>
             <span class="val">{m.id}</span>
             <span class="key">namespace</span>
             <span class="val">{m.namespace}</span>
+            <span class="key">authorship</span>
+            <span class="val">{authorshipLabel(m)}</span>
+            <span class="key">validation</span>
+            <span class="val">{validationLabel(m)}</span>
+            {m.validated_at && (
+              <>
+                <span class="key">validated</span>
+                <span class="val">
+                  {fmtDate(m.validated_at)} · {relTime(m.validated_at)}
+                </span>
+              </>
+            )}
             {from && (
               <>
                 <span class="key">in scope via</span>

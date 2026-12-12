@@ -9,6 +9,7 @@ import type {
   DedupRequest,
   EventKind,
   FsckReport,
+  HistoryResponse,
   HandshakeRequest,
   HandshakeResponse,
   Level,
@@ -27,11 +28,13 @@ import type {
   NamespacesResponse,
   ReadSetResponse,
   RenamespaceReport,
+  RevertBody,
   Scored,
   SearchResponse,
   Stats,
   Tier,
   UpdateApiKeyBody,
+  ValidateBody,
   VerboseHealth,
 } from './types'
 
@@ -373,6 +376,18 @@ export const api = {
   // its default namespace and delete the wrong record (or 404).
   remove: (id: string, ns?: string) =>
     req<void>('DELETE', `/v1/memories/${encodeURIComponent(id)}`, undefined, ns),
+
+  // history returns the supersession chain (`memories`) and the stored prior
+  // versions of this memory's own text (`revisions`, newest first).
+  history: (id: string, ns?: string) =>
+    req<HistoryResponse>('GET', `/v1/memories/${encodeURIComponent(id)}/history`, undefined, ns),
+
+  // validate and revert return the stored memory after the write.
+  validate: (id: string, body: ValidateBody, ns?: string) =>
+    req<Memory>('POST', `/v1/memories/${encodeURIComponent(id)}/validate`, body, ns),
+
+  revert: (id: string, body: RevertBody, ns?: string) =>
+    req<Memory>('POST', `/v1/memories/${encodeURIComponent(id)}/revert`, body, ns),
 
   // readSet resolves the effective read-set (namespace/origin/tiers) for the
   // request namespace — header-scoped, like scopedStats. `ns` overrides the
