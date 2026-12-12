@@ -485,9 +485,23 @@ func TestRepairParksOnDimensionMismatch(t *testing.T) {
 		ids = append(ids, got.ID)
 	}
 
+	// One more pending row that already holds a vector: it needs no embedder
+	// call, so the mismatch must not park it.
+	healthy, err := service.New(st, embedtest.New(dims), service.WithSyncReinforce()).Remember(ctx,
+		service.RememberInput{Namespace: "alice", Content: "backups run nightly at 02:00", Tier: memory.TierSemantic})
+	if err != nil {
+		t.Fatalf("seed healthy row: %v", err)
+	}
+	if n, err := st.MarkRepairNeeded(ctx, "alice", []string{healthy.ID}, store.RepairPending); err != nil || n != 1 {
+		t.Fatalf("mark healthy row pending: n=%d err=%v", n, err)
+	}
+
 	calls.Store(0)
 	if _, err := svc.DrainRepairs(ctx); err != nil {
 		t.Fatalf("drain: %v", err)
+	}
+	if state, _, _, err := st.RepairStateOf(ctx, "alice", healthy.ID); err != nil || state == store.RepairFailed {
+		t.Errorf("row that already had a vector: state=%q err=%v, want it not parked", state, err)
 	}
 	if got := calls.Load(); got != 1 {
 		t.Errorf("embedder calls during the drain = %d, want 1 for %d rows", got, len(ids))

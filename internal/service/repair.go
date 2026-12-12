@@ -199,7 +199,7 @@ func (s *Service) runRepairBatch(
 			s.releaseUnrun(rs, rows[i:])
 			return len(rows), nil
 		}
-		if *mismatch != nil {
+		if *mismatch != nil && s.owesVector(ctx, row) {
 			s.parkRepair(context.WithoutCancel(ctx), rs, row, *mismatch)
 			continue
 		}
@@ -295,6 +295,17 @@ func (s *Service) parkRepair(ctx context.Context, rs store.RepairStore, row stor
 			"namespace", row.Namespace, "id", row.ID, "err", perr)
 	}
 	s.metrics.RepairResult(string(row.State), "parked")
+}
+
+// owesVector reports whether repairing row would call the embedder. A row that
+// already holds a vector, or is gone, completes without one and must not be
+// parked on the embedder's account.
+func (s *Service) owesVector(ctx context.Context, row store.RepairRow) bool {
+	if row.State != store.RepairPending {
+		return false
+	}
+	vec, err := s.store.GetEmbedding(ctx, row.Namespace, row.ID)
+	return err == nil && len(vec) == 0
 }
 
 func isDimensionMismatch(err error) bool {
