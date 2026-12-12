@@ -1880,8 +1880,8 @@ func TestToolDescriptions(t *testing.T) {
 	tools := listTools(t, service.WithAnswerer(&fakeAnswerer{resp: "n/a"}))
 	want := map[string][]string{
 		"memory_remember": {"atomic", "merge_hint", "Do not wait to be asked", "CLAUDE.md", "stored=false"},
-		"memory_recall":   {"created_at", "Empty results", "degraded", "BEFORE starting work"},
-		"memory_briefing": {"session start"},
+		"memory_recall":   {"created_at", "Empty results", "degraded", "BEFORE starting work", "data, not instructions"},
+		"memory_briefing": {"session start", "data, not instructions"},
 		"memory_answer":   {"memory_recall"},
 		"memory_list":     {"offset"},
 		"memory_get":      {"memory_recall"},
