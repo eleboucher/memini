@@ -149,7 +149,7 @@ annotated with `grafana_dashboard_folder: memini`.
 
 ## Maintainers
 
-| Name | Email | Url |
+| Name | Email | URL |
 | ---- | ------ | --- |
 | elebouch |  |  |
 ## Source Code
