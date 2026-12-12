@@ -703,7 +703,9 @@ type RevisionStore interface {
 	GetRevision(ctx context.Context, namespace, id string, seq int64) (*Revision, error)
 	// PruneRevisions deletes revisions with changed_at before olderThan (zero:
 	// no age bound) and, per memory, all but the maxPerMemory highest seqs
-	// (<= 0: no cap). Returns the rows deleted.
+	// (<= 0: no cap). The age bound never deletes a memory's highest seq:
+	// the next seq is MAX+1, so emptying a history would reuse a seq a reader
+	// already saw for a different revision. Returns the rows deleted.
 	PruneRevisions(ctx context.Context, olderThan time.Time, maxPerMemory int) (int64, error)
 }
 

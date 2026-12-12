@@ -139,6 +139,8 @@ server deployment. Treat the rest as tuning you reach for when you have a reason
 | [`MEMINI_SHORT_TERM_CAP`](#memini_short_term_cap) | `1000` | [Maintenance and decay](#maintenance-and-decay) |
 | [`MEMINI_DEMOTE_AFTER`](#memini_demote_after) | `168h` | [Maintenance and decay](#maintenance-and-decay) |
 | [`MEMINI_TOMBSTONE_TTL`](#memini_tombstone_ttl) | `0` | [Maintenance and decay](#maintenance-and-decay) |
+| [`MEMINI_REVISION_MAX_PER_MEMORY`](#memini_revision_max_per_memory) | `20` | [Maintenance and decay](#maintenance-and-decay) |
+| [`MEMINI_REVISION_MAX_AGE`](#memini_revision_max_age) | `4320h` | [Maintenance and decay](#maintenance-and-decay) |
 | [`MEMINI_DEDUP_INTERVAL`](#memini_dedup_interval) | `24h` | [Maintenance and decay](#maintenance-and-decay) |
 | [`MEMINI_DEDUP_SIMILARITY`](#memini_dedup_similarity) | `0.85` | [Maintenance and decay](#maintenance-and-decay) |
 | [`MEMINI_DEDUP_TIERS`](#memini_dedup_tiers) | none | [Maintenance and decay](#maintenance-and-decay) |
@@ -915,6 +917,18 @@ duration, default `168h`. Set by `Config.DemoteAfter`.
 duration, default `0`. Set by `Config.TombstoneTTL`.
 
 `MEMINI_TOMBSTONE_TTL` hard-deletes superseded (deduped/contradicted) memories last updated before now-TTL, reclaiming space. Off by default: tombstones are excluded from recall regardless, so GC is purely a space optimization and removing it is the only irreversible maintenance action. Set e.g. 720h (30d) to enable.
+
+### `MEMINI_REVISION_MAX_PER_MEMORY`
+
+int, default `20`. Set by `Config.RevisionMaxPerMemory`.
+
+`MEMINI_REVISION_MAX_PER_MEMORY` is how many prior versions of a memory's text are kept, newest first; each write that changes the text trims the oldest beyond it, and the sweeper trims again. Default 20; 0 keeps every revision.
+
+### `MEMINI_REVISION_MAX_AGE`
+
+duration, default `4320h`. Set by `Config.RevisionMaxAge`.
+
+`MEMINI_REVISION_MAX_AGE` drops prior versions recorded longer ago than this, on the sweeper's schedule. A memory's newest revision is always kept, so revision numbers already shown in its history are never reused. Default 4320h (180d); 0 keeps them forever (bounded only by `MEMINI_REVISION_MAX_PER_MEMORY`).
 
 ### `MEMINI_DEDUP_INTERVAL`
 

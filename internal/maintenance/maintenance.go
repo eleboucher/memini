@@ -191,6 +191,12 @@ type SweeperConfig struct {
 	// ActivityMaxRows caps the activity log, dropping the oldest rows beyond it.
 	// 0 disables the cap. With both bounds 0 the log grows without limit.
 	ActivityMaxRows int
+	// RevisionMaxPerMemory keeps, per memory, only this many of the newest
+	// revisions. 0 disables the cap.
+	RevisionMaxPerMemory int
+	// RevisionMaxAge drops revisions recorded before now-RevisionMaxAge, never
+	// a memory's newest one. 0 disables age-based pruning.
+	RevisionMaxAge time.Duration
 	// OnDemoted, when non-nil, is called once per memory the demote stage
 	// retiers, with the tier it was demoted from (feeds memini_demoted_total).
 	OnDemoted func(fromTier string)
@@ -260,5 +266,10 @@ func (s *Sweeper) sweep(ctx context.Context) {
 		s.log.Warn("activity log pruning failed", "error", err)
 	} else if n > 0 {
 		s.log.Info("pruned activity log", "count", n)
+	}
+	if n, err := PruneRevisions(ctx, s.store, now, s.cfg.RevisionMaxAge, s.cfg.RevisionMaxPerMemory); err != nil {
+		s.log.Warn("revision pruning failed", "error", err)
+	} else if n > 0 {
+		s.log.Info("pruned memory revisions", "count", n)
 	}
 }

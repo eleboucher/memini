@@ -250,4 +250,25 @@ func testRevisions(t *testing.T, st store.Store, dims int) { //nolint:gocyclo //
 			t.Fatalf("after cap prune: %+v, want seq 3 only", got)
 		}
 	})
+
+	// The age prune never takes a memory's highest seq: seq is MAX+1, so an
+	// emptied history would hand a seq the user already saw to a new revision.
+	t.Run("AgePruneKeepsNewest", func(t *testing.T) {
+		ns := freshNS(t, st)
+		now := time.Now().UTC().Truncate(time.Millisecond)
+		m := mem(ns, "a", "v0", vec(dims, 1))
+		mustUpsert(t, st, m)
+		edit(t, m, "v1", store.RevisionCause{At: now.Add(-200 * 24 * time.Hour)})
+		edit(t, m, "v2", store.RevisionCause{At: now.Add(-190 * 24 * time.Hour)})
+		if _, err := rs.PruneRevisions(ctx, now.Add(-4320*time.Hour), 0); err != nil {
+			t.Fatal(err)
+		}
+		if got := list(t, ns, m.ID); len(got) != 1 || got[0].Seq != 2 {
+			t.Fatalf("after age prune: %+v, want seq 2 only", got)
+		}
+		edit(t, m, "v3", store.RevisionCause{At: now})
+		if got := list(t, ns, m.ID); len(got) != 2 || got[0].Seq != 3 {
+			t.Fatalf("after next edit: %+v, want newest seq 3", got)
+		}
+	})
 }

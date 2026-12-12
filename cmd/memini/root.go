@@ -275,6 +275,17 @@ func mcpOutputOptions(cfg *config.Config) []mcpapi.ServerOption {
 	}
 }
 
+// configureStore installs the metrics sink and the per-memory revision cap
+// on a store that supports them.
+func configureStore(st store.Store, m store.Metrics, cfg *config.Config) {
+	if sm, ok := st.(interface{ SetMetrics(store.Metrics) }); ok {
+		sm.SetMetrics(m)
+	}
+	if rc, ok := st.(interface{ SetRevisionCap(int) }); ok {
+		rc.SetRevisionCap(cfg.RevisionMaxPerMemory)
+	}
+}
+
 // buildServiceStack constructs the store, embedder, service, and starts
 // background workers. Returns the service, the store, a dependency tracker
 // recording embedder/LLM call outcomes (feeds GET /healthz?verbose=1; wire
@@ -309,9 +320,7 @@ func buildServiceStack(
 		return nil, nil, nil, nil, nil, err
 	}
 
-	if sm, ok := st.(interface{ SetMetrics(store.Metrics) }); ok {
-		sm.SetMetrics(metricsImpl)
-	}
+	configureStore(st, metricsImpl, cfg)
 	if em, ok := embedder.(interface{ SetMetrics(embed.Metrics) }); ok {
 		em.SetMetrics(metricsImpl)
 	}
@@ -521,13 +530,15 @@ func buildServiceStack(
 	// reason for an operator to tune them apart. No-op unless MEMINI_CHUNK_EMBED.
 	workers.Go(func() { svc.RunChunkBackfill(workerCtx, cfg.BackfillInterval) })
 	sweeper := maintenance.NewSweeper(st, log, maintenance.SweeperConfig{
-		Interval:          cfg.SweepInterval,
-		ShortTermCap:      cfg.ShortTermCap,
-		TombstoneTTL:      cfg.TombstoneTTL,
-		DemoteAfter:       cfg.DemoteAfter,
-		ActivityRetention: cfg.ActivityRetention,
-		ActivityMaxRows:   cfg.ActivityMaxRows,
-		OnDemoted:         metricsImpl.Demoted,
+		Interval:             cfg.SweepInterval,
+		ShortTermCap:         cfg.ShortTermCap,
+		TombstoneTTL:         cfg.TombstoneTTL,
+		DemoteAfter:          cfg.DemoteAfter,
+		ActivityRetention:    cfg.ActivityRetention,
+		ActivityMaxRows:      cfg.ActivityMaxRows,
+		RevisionMaxPerMemory: cfg.RevisionMaxPerMemory,
+		RevisionMaxAge:       cfg.RevisionMaxAge,
+		OnDemoted:            metricsImpl.Demoted,
 	})
 	workers.Go(func() { sweeper.Run(workerCtx) })
 	if cfg.DedupInterval > 0 {

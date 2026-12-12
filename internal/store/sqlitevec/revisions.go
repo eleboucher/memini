@@ -108,7 +108,9 @@ func (s *Store) GetRevision(ctx context.Context, namespace, id string, seq int64
 func (s *Store) PruneRevisions(ctx context.Context, olderThan time.Time, maxPerMemory int) (int64, error) {
 	var n int64
 	if !olderThan.IsZero() {
-		res, err := s.db.ExecContext(ctx, `DELETE FROM memory_revisions WHERE changed_at < ?`, ms(olderThan))
+		res, err := s.db.ExecContext(ctx, `DELETE FROM memory_revisions WHERE changed_at < ?
+			AND seq < (SELECT MAX(r.seq) FROM memory_revisions r WHERE r.memory_id = memory_revisions.memory_id)`,
+			ms(olderThan))
 		if err != nil {
 			return n, fmt.Errorf("sqlitevec: prune revisions by age: %w", err)
 		}

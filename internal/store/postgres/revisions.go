@@ -101,7 +101,9 @@ func (s *Store) GetRevision(ctx context.Context, namespace, id string, seq int64
 func (s *Store) PruneRevisions(ctx context.Context, olderThan time.Time, maxPerMemory int) (int64, error) {
 	var n int64
 	if !olderThan.IsZero() {
-		tag, err := s.pool.Exec(ctx, `DELETE FROM memory_revisions WHERE changed_at < $1`, olderThan)
+		tag, err := s.pool.Exec(ctx, `DELETE FROM memory_revisions WHERE changed_at < $1
+			AND seq < (SELECT MAX(r.seq) FROM memory_revisions r WHERE r.memory_id = memory_revisions.memory_id)`,
+			olderThan)
 		if err != nil {
 			return n, fmt.Errorf("postgres: prune revisions by age: %w", err)
 		}

@@ -627,6 +627,7 @@ var meminiEnvKeys = []string{
 	"MEMINI_CONSOLIDATE_MODE", "MEMINI_CONSOLIDATE_MIN_SCORE",
 	"MEMINI_PROMOTE_INTERVAL", "MEMINI_PROMOTE_MIN_ACCESS", "MEMINI_BACKFILL_INTERVAL",
 	"MEMINI_SWEEP_INTERVAL", "MEMINI_SHORT_TERM_CAP", "MEMINI_UI_ENABLED",
+	"MEMINI_REVISION_MAX_PER_MEMORY", "MEMINI_REVISION_MAX_AGE",
 	"MEMINI_API_KEY", "MEMINI_API_KEYS_FILE",
 	"MEMINI_ADMIN_ONLY_MAINTENANCE", "MEMINI_READ_ONLY_DENY_ANSWER",
 	"MEMINI_KEY_MAX_IN_FLIGHT", "MEMINI_KEY_RATE_PER_MINUTE",
@@ -1185,5 +1186,37 @@ func TestRerankPoolDefaultIsZero(t *testing.T) {
 	}
 	if cfg.EmbedContextTokens != 0 || cfg.RerankContextTokens != 0 {
 		t.Errorf("context tokens = %d, %d; want both unset (0)", cfg.EmbedContextTokens, cfg.RerankContextTokens)
+	}
+}
+
+func TestRevisionRetentionDefaults(t *testing.T) {
+	clearMeminiEnv(t)
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.RevisionMaxPerMemory != 20 || cfg.RevisionMaxAge != 4320*time.Hour {
+		t.Errorf("revision retention = %d, %v; want 20, 4320h", cfg.RevisionMaxPerMemory, cfg.RevisionMaxAge)
+	}
+	for _, tc := range []struct{ env, value, want string }{
+		{"MEMINI_REVISION_MAX_PER_MEMORY", "-1", "MEMINI_REVISION_MAX_PER_MEMORY must be >= 0, got -1"},
+		{"MEMINI_REVISION_MAX_AGE", "-1h", "MEMINI_REVISION_MAX_AGE must be >= 0, got -1h0m0s"},
+	} {
+		t.Run(tc.env, func(t *testing.T) {
+			clearMeminiEnv(t)
+			t.Setenv(tc.env, tc.value)
+			if _, err := config.Load(); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("Load = %v, want error %q", err, tc.want)
+			}
+		})
+	}
+	for _, env := range []string{"MEMINI_REVISION_MAX_PER_MEMORY", "MEMINI_REVISION_MAX_AGE"} {
+		t.Run(env+"=0", func(t *testing.T) {
+			clearMeminiEnv(t)
+			t.Setenv(env, "0")
+			if _, err := config.Load(); err != nil {
+				t.Fatalf("Load with %s=0: %v", env, err)
+			}
+		})
 	}
 }

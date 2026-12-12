@@ -1,6 +1,7 @@
 package config
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"math"
@@ -893,6 +894,16 @@ type Config struct {
 	// removing it is the only irreversible maintenance action. Set e.g. 720h
 	// (30d) to enable.
 	TombstoneTTL time.Duration `env:"MEMINI_TOMBSTONE_TTL" envDefault:"0"`
+	// RevisionMaxPerMemory is how many prior versions of a memory's text are
+	// kept, newest first; each write that changes the text trims the oldest
+	// beyond it, and the sweeper trims again. Default 20; 0 keeps every
+	// revision.
+	RevisionMaxPerMemory int `env:"MEMINI_REVISION_MAX_PER_MEMORY" envDefault:"20"`
+	// RevisionMaxAge drops prior versions recorded longer ago than this, on the
+	// sweeper's schedule. A memory's newest revision is always kept, so revision
+	// numbers already shown in its history are never reused. Default 4320h
+	// (180d); 0 keeps them forever (bounded only by RevisionMaxPerMemory).
+	RevisionMaxAge time.Duration `env:"MEMINI_REVISION_MAX_AGE" envDefault:"4320h"`
 
 	// ActivityLog records reads (recall/get/briefing) and writes
 	// (remember/update/forget/supersede) to the activity log that backs the UI's
@@ -1701,6 +1712,18 @@ func positiveInts(name, raw string) ([]int, error) {
 // back to the job's own defaults, so only negatives are misconfigurations. The
 // batch size is the exception: it divides the work, and a zero would mean
 // "assess nothing, forever" rather than anything an operator could want.
+// validateRevisions checks the revision retention bounds. 0 is the documented
+// "no bound" for both, so only a negative value is a misconfiguration.
+func (c *Config) validateRevisions() error {
+	if c.RevisionMaxPerMemory < 0 {
+		return fmt.Errorf("MEMINI_REVISION_MAX_PER_MEMORY must be >= 0, got %d", c.RevisionMaxPerMemory)
+	}
+	if c.RevisionMaxAge < 0 {
+		return fmt.Errorf("MEMINI_REVISION_MAX_AGE must be >= 0, got %v", c.RevisionMaxAge)
+	}
+	return nil
+}
+
 func (c *Config) validateAssess() error {
 	if c.AssessInterval < 0 {
 		return fmt.Errorf("MEMINI_ASSESS_INTERVAL must be >= 0, got %v", c.AssessInterval)
@@ -1781,7 +1804,8 @@ func (c *Config) validate() error {
 	if c.SweepInterval <= 0 {
 		return fmt.Errorf("MEMINI_SWEEP_INTERVAL must be positive, got %v", c.SweepInterval)
 	}
-	if err := c.validateRepair(); err != nil {
+	// cmp.Or returns the first failure; one branch keeps validate in budget.
+	if err := cmp.Or(c.validateRepair(), c.validateRevisions()); err != nil {
 		return err
 	}
 	switch c.ConsolidateMode {
