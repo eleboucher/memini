@@ -125,3 +125,14 @@ func TestBackendTransportRetiresIdleConnections(t *testing.T) {
 	time.Sleep(3 * fastTimings.idleConn)
 	get(t, c, srv.URL) // would hang on the dead connection if it were still pooled
 }
+
+func TestSetBackendIdleConnTimeoutAppliesToNewTransports(t *testing.T) {
+	t.Cleanup(func() { SetBackendIdleConnTimeout(0) })
+	if got := NewBackendTransport().IdleConnTimeout; got != defaultTransportTimings.idleConn {
+		t.Fatalf("default idle timeout = %v, want %v", got, defaultTransportTimings.idleConn)
+	}
+	SetBackendIdleConnTimeout(30 * time.Second)
+	if got := NewBackendTransport().IdleConnTimeout; got != 30*time.Second {
+		t.Fatalf("idle timeout after override = %v, want 30s", got)
+	}
+}

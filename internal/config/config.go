@@ -13,6 +13,7 @@ import (
 	"github.com/caarlos0/env/v11"
 
 	"github.com/eleboucher/memini/internal/extract"
+	"github.com/eleboucher/memini/internal/httputil"
 	"github.com/eleboucher/memini/internal/memory"
 	"github.com/eleboucher/memini/internal/store"
 )
@@ -245,6 +246,15 @@ type Config struct {
 	// request is billed. The alternative is to turn idle unloading off in the
 	// model server itself (OLLAMA_KEEP_ALIVE=-1).
 	EmbedKeepWarmInterval time.Duration `env:"MEMINI_EMBED_KEEPWARM_INTERVAL" envDefault:"0"`
+	// BackendIdleConnTimeout is how long an idle connection to the embedder,
+	// reranker or LLM is kept for reuse. The default is short because local
+	// model servers close idle sockets after a few seconds (llama-server at
+	// about 5s), and reusing one the far side already dropped costs a whole
+	// request timeout. With a hosted API behind a load balancer that keeps
+	// connections for a minute or more, raise it (for example 30s) so requests
+	// spaced further apart than the default do not each pay a new TLS
+	// handshake inside the recall budget.
+	BackendIdleConnTimeout time.Duration `env:"MEMINI_BACKEND_IDLE_CONN_TIMEOUT" envDefault:"4s"`
 
 	// ChunkEmbed additionally embeds long memories in overlapping segments, so
 	// recall can match text past MEMINI_EMBED_MAX_ITEM_CHARS instead of only the
@@ -1005,6 +1015,9 @@ func Load() (*Config, error) {
 	if err := c.validate(); err != nil {
 		return nil, err
 	}
+	// The model clients are built in several commands; setting this where the
+	// config is loaded covers all of them.
+	httputil.SetBackendIdleConnTimeout(c.BackendIdleConnTimeout)
 	return c, nil
 }
 
@@ -1228,6 +1241,9 @@ func (c *Config) validateRepair() error {
 	}
 	if c.BackgroundEmbedTimeout < 0 {
 		return fmt.Errorf("MEMINI_BACKGROUND_EMBED_TIMEOUT must be >= 0, got %v", c.BackgroundEmbedTimeout)
+	}
+	if c.BackendIdleConnTimeout <= 0 {
+		return fmt.Errorf("MEMINI_BACKEND_IDLE_CONN_TIMEOUT must be > 0, got %v", c.BackendIdleConnTimeout)
 	}
 	if c.EmbedKeepWarmInterval < 0 {
 		return fmt.Errorf("MEMINI_EMBED_KEEPWARM_INTERVAL must be >= 0, got %v", c.EmbedKeepWarmInterval)

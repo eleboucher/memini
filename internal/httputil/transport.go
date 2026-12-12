@@ -3,6 +3,7 @@ package httputil
 import (
 	"net"
 	"net/http"
+	"sync/atomic"
 	"time"
 )
 
@@ -52,8 +53,21 @@ var defaultTransportTimings = transportTimings{
 // only once the work is done, so such a timeout cannot tell a dead connection
 // from a slow or cold model. The caller's context bounds the call.
 func NewBackendTransport() *http.Transport {
-	return newBackendTransport(defaultTransportTimings)
+	tt := defaultTransportTimings
+	if d := time.Duration(idleConnOverride.Load()); d > 0 {
+		tt.idleConn = d
+	}
+	return newBackendTransport(tt)
 }
+
+// idleConnOverride replaces the default idle-connection lifetime for
+// transports built after it is set; 0 keeps the default.
+var idleConnOverride atomic.Int64
+
+// SetBackendIdleConnTimeout sets how long transports built by
+// NewBackendTransport from now on keep an idle connection. Call it once at
+// startup, before the model clients are built.
+func SetBackendIdleConnTimeout(d time.Duration) { idleConnOverride.Store(int64(d)) }
 
 func newBackendTransport(tt transportTimings) *http.Transport {
 	t := http.DefaultTransport.(*http.Transport).Clone()
