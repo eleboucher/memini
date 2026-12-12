@@ -3,6 +3,7 @@ package maintenance_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -417,5 +418,142 @@ func TestSplitSkipsInvalidTargets(t *testing.T) {
 	}
 	if _, err := st.Get(ctx, "alice", "ok"); err != nil {
 		t.Errorf("normalized target should land in alice: %v", err)
+	}
+}
+
+// failNthReassignStore fails the Nth Reassign call (1-based) and passes the
+// rest through, simulating a move interrupted between batches.
+type failNthReassignStore struct {
+	store.Store
+	store.LinkStore
+	failOn int
+	calls  int
+	sizes  []int
+}
+
+func (f *failNthReassignStore) Reassign(ctx context.Context, fromNS string, ids []string, toNS string) (int64, error) {
+	f.calls++
+	f.sizes = append(f.sizes, len(ids))
+	if f.calls == f.failOn {
+		return 0, errors.New("simulated interruption")
+	}
+	return f.Store.Reassign(ctx, fromNS, ids, toNS)
+}
+
+// TestMoveBatchesAndResumes pins that a move commits in bounded batches rather
+// than one transaction, that an interruption keeps the batches already moved,
+// and that re-running the same move finishes the job, including the link
+// rename the interrupted run never reached.
+func TestMoveBatchesAndResumes(t *testing.T) {
+	ctx := context.Background()
+	st, err := sqlitevec.Open(ctx, filepath.Join(t.TempDir(), "m.db"), 4)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+
+	const total = 1200
+	seed := make(map[string]string, total)
+	for i := range total {
+		seed[fmt.Sprintf("m%04d", i)] = ""
+	}
+	seedPooled(t, st, "old", seed)
+	if err := st.PutLink(ctx, store.NamespaceLink{Src: "reader", Dst: "old"}); err != nil {
+		t.Fatalf("put link: %v", err)
+	}
+
+	fs := &failNthReassignStore{Store: st, LinkStore: st, failOn: 2}
+	rep, err := maintenance.Move(ctx, fs, "old", "new", false)
+	if err == nil {
+		t.Fatal("interrupted move should return the error")
+	}
+	if rep.Moved != 500 || rep.Targets["new"] != 500 {
+		t.Fatalf("interrupted report = %+v, want the first batch of 500 recorded", rep)
+	}
+	for _, n := range fs.sizes {
+		if n > 500 {
+			t.Fatalf("Reassign batch sizes = %v, want none above 500", fs.sizes)
+		}
+	}
+	if links, _ := st.ListLinks(ctx, "reader"); len(links) != 1 || links[0].Dst != "old" {
+		t.Fatalf("links after interruption = %+v, want reader->old untouched", links)
+	}
+
+	rep, err = maintenance.Move(ctx, st, "old", "new", false)
+	if err != nil {
+		t.Fatalf("resumed move: %v", err)
+	}
+	if rep.Moved != total-500 {
+		t.Fatalf("resumed report = %+v, want the remaining %d moved", rep, total-500)
+	}
+	all := store.Filter{IncludeSuperseded: true, IncludeExpired: true}
+	if left, _ := st.List(ctx, "old", all, 0); len(left) != 0 {
+		t.Errorf("old namespace still holds %d memories", len(left))
+	}
+	if got, _ := st.List(ctx, "new", all, 0); len(got) != total {
+		t.Errorf("new namespace holds %d memories, want %d", len(got), total)
+	}
+	if links, _ := st.ListLinks(ctx, "reader"); len(links) != 1 || links[0].Dst != "new" {
+		t.Fatalf("links after resume = %+v, want reader->new", links)
+	}
+}
+
+// TestMoveResumesRenamesAfterMemoriesMoved covers an interruption after the
+// last batch: every memory has moved but the link rename failed. Re-running
+// must still rewrite the link even though no memory is left to move.
+func TestMoveResumesRenamesAfterMemoriesMoved(t *testing.T) {
+	ctx := context.Background()
+	st, err := sqlitevec.Open(ctx, filepath.Join(t.TempDir(), "m.db"), 4)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+
+	seedPooled(t, st, "old", map[string]string{"x": "", "y": ""})
+	if err := st.PutLink(ctx, store.NamespaceLink{Src: "reader", Dst: "old"}); err != nil {
+		t.Fatalf("put link: %v", err)
+	}
+	if _, err := maintenance.Move(ctx, &failRenameStore{Store: st, LinkStore: st}, "old", "new", false); err == nil {
+		t.Fatal("move with a failing link rename should return the error")
+	}
+
+	rep, err := maintenance.Move(ctx, st, "old", "new", false)
+	if err != nil {
+		t.Fatalf("resumed move: %v", err)
+	}
+	if rep.Moved != 0 {
+		t.Fatalf("resumed report = %+v, want nothing left to move", rep)
+	}
+	if links, _ := st.ListLinks(ctx, "reader"); len(links) != 1 || links[0].Dst != "new" {
+		t.Fatalf("links after resume = %+v, want reader->new", links)
+	}
+}
+
+// TestSplitBatchesReassign pins that a split also commits in bounded batches.
+func TestSplitBatchesReassign(t *testing.T) {
+	ctx := context.Background()
+	st, err := sqlitevec.Open(ctx, filepath.Join(t.TempDir(), "m.db"), 4)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+
+	const total = 700
+	seed := make(map[string]string, total)
+	for i := range total {
+		seed[fmt.Sprintf("m%04d", i)] = "alice"
+	}
+	seedPooled(t, st, "pool", seed)
+
+	fs := &failNthReassignStore{Store: st, LinkStore: st}
+	rep, err := maintenance.Split(ctx, fs, "pool", nil, false)
+	if err != nil {
+		t.Fatalf("split: %v", err)
+	}
+	if rep.Moved != total || rep.Targets["alice"] != total {
+		t.Fatalf("split report = %+v, want %d moved to alice", rep, total)
+	}
+	if len(fs.sizes) != 2 || fs.sizes[0] != 500 || fs.sizes[1] != 200 {
+		t.Fatalf("Reassign batch sizes = %v, want [500 200]", fs.sizes)
 	}
 }

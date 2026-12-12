@@ -220,6 +220,12 @@ The background dedup job (`MEMINI_DEDUP_INTERVAL`, daily by default) used to run
 
 Nothing to configure. If you restart the server and look for the `dedup pass complete` log line straight away, it now appears 10 minutes later. `POST /v1/dedup` and `memini migrate scopes` still run immediately.
 
+### Namespace moves commit in batches and can be re-run
+
+`memini namespace move` and `POST /v1/namespaces/move` used to relocate a whole namespace in one transaction, which held the write lock for the entire move on a large namespace. They now move 500 memories per transaction, so other writes get through while a big move runs. `namespace split` batches the same way.
+
+The trade is that a move is no longer all-or-nothing. If it fails or is interrupted partway, the batches already committed stay in the target namespace and the rest stay in the source; while it runs, a recall can see the namespace half moved. To finish an interrupted move, run the same command again: it moves whatever is left, then rewrites the namespace links, API-key bindings and pins that still name the source. That rewrite now also runs when the source holds no memories, which is what lets a re-run complete a move that was interrupted after its last batch.
+
 ### MCP is stateless now, and reads its headers per request
 
 Two changes to how `/mcp` is served. Both take effect the moment you restart into the new version; neither has a variable to turn it off.

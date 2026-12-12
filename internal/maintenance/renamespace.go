@@ -40,33 +40,56 @@ func listAll(ctx context.Context, st store.Store, ns string) ([]string, []map[st
 	return ids, metas, nil
 }
 
+// reassignBatch bounds how many memories one Reassign transaction moves, so a
+// large move never holds the write lock for the whole namespace.
+const reassignBatch = 500
+
 // Move relocates every memory in fromNS to toNS. A no-op when fromNS == toNS.
+//
+// The memories move in batches of reassignBatch, each its own transaction, so
+// a move is not all-or-nothing: an error or interruption leaves the batches
+// already committed in toNS and the rest in fromNS. Running the same move
+// again finishes it. The link, API-key and pin renames run on every call, even
+// when no memory is left to move, so a move interrupted after its last batch
+// is completed by a re-run too.
 func Move(ctx context.Context, st store.Store, fromNS, toNS string, dryRun bool) (RenamespaceReport, error) {
 	rep := RenamespaceReport{DryRun: dryRun, Targets: map[string]int{}}
 	if fromNS == toNS {
 		return rep, nil
 	}
-	ids, _, err := listAll(ctx, st, fromNS)
-	if err != nil {
-		return rep, err
-	}
-	if len(ids) == 0 {
-		return rep, nil
-	}
 	if dryRun {
-		rep.Moved = len(ids)
-		rep.Targets[toNS] = len(ids)
+		ids, _, err := listAll(ctx, st, fromNS)
+		if err != nil {
+			return rep, err
+		}
+		if len(ids) > 0 {
+			rep.Moved = len(ids)
+			rep.Targets[toNS] = len(ids)
+		}
 		return rep, nil
 	}
-	n, err := st.Reassign(ctx, fromNS, ids, toNS)
-	if err != nil {
-		return rep, err
+	all := store.Filter{IncludeSuperseded: true, IncludeExpired: true}
+	for {
+		mems, err := st.List(ctx, fromNS, all, reassignBatch)
+		if err != nil {
+			return rep, err
+		}
+		if len(mems) == 0 {
+			break
+		}
+		n, err := st.Reassign(ctx, fromNS, idsOf(mems), toNS)
+		if err != nil {
+			return rep, err
+		}
+		// Record each batch as it commits, so an error in a later batch or in
+		// the renames below still reports what actually moved rather than a
+		// misleading zero.
+		rep.Moved += int(n)
+		rep.Targets[toNS] += int(n)
+		if n == 0 {
+			break // the batch vanished under us; nothing left that can move
+		}
 	}
-	// Record the move immediately: Reassign has committed, so if the link
-	// rename below fails the report must still say what actually moved rather
-	// than a misleading zero.
-	rep.Moved = int(n)
-	rep.Targets[toNS] = int(n)
 	// Namespace links are keyed by namespace, not by memory ID, so Reassign
 	// never touches them: rewrite any link endpoint pointing at fromNS to
 	// toNS too, on stores that support links at all (gap G5).
@@ -139,12 +162,14 @@ func Split(ctx context.Context, st store.Store, fromNS string, byKeys []string, 
 			rep.Moved += len(gids)
 			continue
 		}
-		n, err := st.Reassign(ctx, fromNS, gids, target)
-		if err != nil {
-			return rep, err
+		for start := 0; start < len(gids); start += reassignBatch {
+			n, err := st.Reassign(ctx, fromNS, gids[start:min(start+reassignBatch, len(gids))], target)
+			if err != nil {
+				return rep, err
+			}
+			rep.Targets[target] += int(n)
+			rep.Moved += int(n)
 		}
-		rep.Targets[target] = int(n)
-		rep.Moved += int(n)
 	}
 	return rep, nil
 }
