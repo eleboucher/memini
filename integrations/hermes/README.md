@@ -13,13 +13,23 @@ What it wires:
 - **`prefetch`** — recalls relevant memories from memini before each turn and
   injects them into context. It excludes this session's own captured turns
   (already in the live transcript), so they aren't echoed back as memory a turn
-  behind; past sessions still recall.
+  behind; past sessions still recall. Hermes waits 8 s for a provider's
+  prefetch and then injects nothing, so the search (and its one retry against
+  an older server) is capped at 6 s in total; a lower `MEMINI_TIMEOUT_MS` still
+  applies.
+- **`queue_prefetch`** — only after a prefetch that got no answer in time:
+  searches in the background at the end of the turn, and the next prefetch
+  uses that result if it also gets no answer. Recall is then one turn behind
+  rather than absent. A server that answers in time sees no extra search.
 - **`sync_turn`** — captures each user/assistant exchange into memini (episodic,
   tagged with the session id).
 - **`on_pre_compress`** — re-injects recalled context before history compaction
   (also excluding this session's own captures).
 - **`on_memory_write`** — mirrors Hermes `MEMORY.md` / `USER.md` edits into
-  memini as durable (semantic) facts.
+  memini; the server picks the tier. A replace or remove also deletes the
+  mirror of the entry it replaced or removed, when that entry was mirrored by
+  this version or later (the id is derived from the entry text; nothing is
+  deleted by similarity).
 - **tools** — `memory_recall` (with optional `tags` / `metadata` filters),
   `memory_list` (query-less browse by tier / tags / metadata category),
   `memory_remember` (with optional `tags` and a `category`), `memory_forget`

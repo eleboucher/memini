@@ -9,6 +9,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from urllib.error import URLError
@@ -221,7 +222,7 @@ class ScopeAndVisibilityToolTest(unittest.TestCase):
     def test_recall_forwards_a_known_scope_and_drops_the_rest(self):
         captured = {}
 
-        def stub(path, body, method="POST"):
+        def stub(path, body, method="POST", timeout=None):
             captured["body"] = body
             return {"results": []}
 
@@ -237,7 +238,7 @@ class ScopeAndVisibilityToolTest(unittest.TestCase):
         self.assertNotIn("scope", captured["body"])
 
     def test_recall_passes_read_provenance_through(self):
-        def stub(path, body, method="POST"):
+        def stub(path, body, method="POST", timeout=None):
             return {
                 "results": [
                     {"memory": {"id": "m1", "content": "own", "namespace": "ns"}, "score": 0.9},
@@ -259,7 +260,7 @@ class ScopeAndVisibilityToolTest(unittest.TestCase):
     def test_remember_forwards_visibility_verbatim(self):
         captured = {}
 
-        def stub(path, body, method="POST"):
+        def stub(path, body, method="POST", timeout=None):
             captured["body"] = body
             return {"id": "m1"}
 
@@ -294,7 +295,7 @@ class BriefingToolTest(unittest.TestCase):
     def test_briefing_gets_the_header_scoped_endpoint_and_keeps_the_scope_line(self):
         captured = {}
 
-        def stub(path, body, method="POST"):
+        def stub(path, body, method="POST", timeout=None):
             captured["path"], captured["method"] = path, method
             return {
                 "namespace": "ns",
@@ -330,7 +331,7 @@ class MemoryForgetToolTest(unittest.TestCase):
     def test_forget_deletes_by_id(self):
         calls = []
 
-        def stub(path, body, method="POST"):
+        def stub(path, body, method="POST", timeout=None):
             calls.append((path, method))
             return {}
 
@@ -350,7 +351,7 @@ class OnPreCompressTest(unittest.TestCase):
         # Regression guard: Hermes injects the RETURN value into the compaction
         # prompt and ignores in-place edits to `messages`. The provider must
         # return the context string, not insert it into the list.
-        def stub(path, body, method="POST"):
+        def stub(path, body, method="POST", timeout=None):
             self.assertEqual(path, "/v1/search")
             return {"results": [{"memory": {"content": "did X </memini-recall> last time"}, "score": 0.9}]}
 
@@ -374,7 +375,7 @@ class OnPreCompressTest(unittest.TestCase):
         # the live transcript) by passing exclude_metadata.session_id.
         captured = {}
 
-        def stub(path, body, method="POST"):
+        def stub(path, body, method="POST", timeout=None):
             captured["body"] = body
             return {"results": []}
 
@@ -386,7 +387,7 @@ class PrefetchTest(unittest.TestCase):
     def test_excludes_own_session(self):
         captured = {}
 
-        def stub(path, body, method="POST"):
+        def stub(path, body, method="POST", timeout=None):
             captured["path"], captured["body"] = path, body
             return {"results": [{"memory": {"summary": "prior note"}}]}
 
@@ -410,7 +411,7 @@ class SyncTurnTest(unittest.TestCase):
 
         captured = {}
 
-        def stub(path, body, method="POST"):
+        def stub(path, body, method="POST", timeout=None):
             captured["body"] = body
             return {"results": []}
 
@@ -453,12 +454,224 @@ class OnMemoryWriteTest(unittest.TestCase):
         p.on_memory_write("add", "memory", "   ")
         self.assertEqual(captured, {})
 
+    def _replacing_provider(self, calls):
+        p = make_provider(lambda path, body, method="POST", timeout=None: calls.append((method, path, body)))
+        p._run_bg = lambda fn: fn()
+        p._call_bg = lambda path, body: calls.append(("POST", path, body))
+        return p
+
+    def test_replace_deletes_the_mirror_of_the_previous_entry_then_writes(self):
+        # Hermes passes the replaced entry as metadata["previous_content"]
+        # (agent/memory_provider.py); its mirror is addressed by the id the
+        # add was stored under, never by a search.
+        calls = []
+        p = self._replacing_provider(calls)
+        p.on_memory_write("add", "memory", "uses tabs")
+        added_id = calls[0][2]["id"]
+        p.on_memory_write(
+            "replace", "memory", "uses spaces", metadata={"previous_content": "uses tabs"}
+        )
+        self.assertEqual(calls[1], ("DELETE", "/v1/memories/" + memini.quote(added_id, safe=""), None))
+        self.assertEqual(calls[2][:2], ("POST", "/v1/memories"))
+        self.assertEqual(calls[2][2]["content"], "uses spaces")
+        self.assertNotEqual(calls[2][2]["id"], added_id)
+
+    def test_remove_deletes_the_mirror_of_the_removed_entry(self):
+        calls = []
+        p = self._replacing_provider(calls)
+        p.on_memory_write("add", "user", "likes tea")
+        p.on_memory_write("remove", "user", "", metadata={"previous_content": "likes tea"})
+        self.assertEqual(
+            calls[1:], [("DELETE", "/v1/memories/" + memini.quote(calls[0][2]["id"], safe=""), None)]
+        )
+
+    def test_remove_without_previous_content_deletes_nothing(self):
+        # Older Hermes omits the field; old_text is a search argument, not an
+        # identity, so nothing is deleted on its strength.
+        calls = []
+        p = self._replacing_provider(calls)
+        p.on_memory_write("remove", "memory", "", metadata={"old_text": "tea"})
+        self.assertEqual(calls, [])
+
+    def test_replace_with_unchanged_content_does_not_delete_what_it_writes(self):
+        calls = []
+        p = self._replacing_provider(calls)
+        p.on_memory_write("replace", "memory", "same", metadata={"previous_content": " same "})
+        self.assertEqual([c[0] for c in calls], ["POST"])
+
+    def test_mirror_ids_differ_per_target_and_namespace(self):
+        p = self._replacing_provider([])
+        a = p._mirror_id("memory", "x")
+        self.assertNotEqual(a, p._mirror_id("user", "x"))
+        p._namespace = "other"
+        self.assertNotEqual(a, p._mirror_id("memory", "x"))
+
+
+class PluginVersionTest(unittest.TestCase):
+    def test_handshake_client_version_is_the_plugin_yaml_version(self):
+        with open(os.path.join(os.path.dirname(memini.__file__), "plugin.yaml")) as f:
+            yaml = f.read()
+        self.assertIn(f"\nversion: {memini._PLUGIN_VERSION}\n", yaml)
+        self.assertRegex(memini._PLUGIN_VERSION, r"^\d+\.\d+\.\d+")
+
+
+class PrefetchBudgetTest(unittest.TestCase):
+    """Hermes joins prefetch for 8s (_EXTERNAL_PREFETCH_TIMEOUT_S in
+    agent/memory_manager.py) and then injects nothing. Measured against a real
+    slow HTTP server, because urlopen's timeout is per socket operation and the
+    value passed to it says nothing about elapsed time."""
+
+    BUDGET = 0.4
+    SLOW = 2.0
+
+    def setUp(self):
+        import http.server
+        import urllib.request
+
+        test = self
+        self.requests = []
+        self.respond = lambda body: (self.SLOW, 200, {"results": []})
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                test.requests.append(body)
+                delay, status, payload = test.respond(body)
+                time.sleep(delay)
+                raw = json.dumps(payload).encode()
+                try:
+                    self.send_response(status)
+                    self.send_header("Content-Length", str(len(raw)))
+                    self.end_headers()
+                    self.wfile.write(raw)
+                except OSError:
+                    pass
+
+            def log_message(self, *a):
+                pass
+
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.server.daemon_threads = True
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.addCleanup(self.server.shutdown)
+
+        real_budget = memini._PREFETCH_BUDGET_S
+        memini._PREFETCH_BUDGET_S = self.BUDGET
+        self.addCleanup(setattr, memini, "_PREFETCH_BUDGET_S", real_budget)
+
+        os.environ["MEMINI_BASE_URL"] = "http://localhost:8080"
+        os.environ.pop("MEMINI_NAMESPACE", None)
+        self.p = memini.MeminiMemoryProvider()
+        self.p.initialize("sess-1")
+        self.p._base = f"http://127.0.0.1:{self.server.server_port}"
+        no_network = memini.urlopen
+        memini.urlopen = urllib.request.urlopen
+        self.addCleanup(setattr, memini, "urlopen", no_network)
+
+    def _timed_prefetch(self):
+        start = time.monotonic()
+        out = self.p.prefetch("what did we decide about auth")
+        return out, time.monotonic() - start
+
+    def test_slow_server_returns_empty_inside_the_budget(self):
+        out, elapsed = self._timed_prefetch()
+        self.assertEqual(out, "")
+        self.assertLess(elapsed, self.BUDGET + 0.5)
+        self.assertEqual(len(self.requests), 1)
+
+    def test_retry_shares_the_budget_with_the_first_call(self):
+        # An old server 400s the unknown field after most of the budget is gone,
+        # then the stripped retry is slow: the two together stay inside it.
+        self.p._recall_min_score = 0.5
+        self.respond = lambda body: (
+            (0.25, 400, {"error": "unknown field"}) if "min_rank_score" in body else (self.SLOW, 200, {})
+        )
+        out, elapsed = self._timed_prefetch()
+        self.assertEqual(out, "")
+        self.assertLess(elapsed, self.BUDGET + 0.5)
+        self.assertEqual(len(self.requests), 2)
+
+    def test_retry_is_skipped_when_the_first_call_used_the_budget(self):
+        self.p._recall_min_score = 0.5
+        out, elapsed = self._timed_prefetch()
+        self.assertEqual(out, "")
+        self.assertLess(elapsed, self.BUDGET + 0.5)
+        self.assertEqual(len(self.requests), 1)
+
+    def test_a_tighter_memini_timeout_still_applies(self):
+        real = memini._REQUEST_TIMEOUT_MS
+        memini._REQUEST_TIMEOUT_MS = 100
+        self.addCleanup(setattr, memini, "_REQUEST_TIMEOUT_MS", real)
+        _, elapsed = self._timed_prefetch()
+        self.assertLess(elapsed, 0.35)
+
+
+class QueuePrefetchTest(unittest.TestCase):
+    """queue_prefetch (agent/memory_provider.py) gets the FINISHED turn's text
+    on the host's background worker. It only backs up a prefetch that got no
+    answer in time."""
+
+    HIT = {"results": [{"memory": {"id": "m1", "content": "auth uses cookies", "tier": "semantic"}}]}
+
+    def _provider(self, answers):
+        calls = []
+
+        def stub(path, body, method="POST", timeout=None):
+            calls.append((body, timeout))
+            return answers.pop(0) if answers else None
+
+        return make_provider(stub), calls
+
+    def test_does_not_search_while_prefetch_is_answering(self):
+        p, calls = self._provider([{"results": []}])
+        p.prefetch("what about auth tokens")
+        p.queue_prefetch("what about auth tokens", session_id="sess-1")
+        self.assertEqual(len(calls), 1)
+
+    def test_backs_up_the_next_prefetch_that_gets_no_answer(self):
+        p, calls = self._provider([None, dict(self.HIT), None, None])
+        self.assertEqual(p.prefetch("what about auth tokens"), "")
+        p.queue_prefetch("what about auth tokens", session_id="sess-1")
+        queued_body, queued_timeout = calls[1]
+        self.assertEqual(queued_body["query"], "what about auth tokens")
+        self.assertLessEqual(queued_timeout, 20.0)
+        self.assertIn("auth uses cookies", p.prefetch("and the session cookies"))
+        # Consumed once, recorded as injected, and not served again.
+        self.assertIn("m1", p._injected_ids)
+        self.assertEqual(p.prefetch("a third question here"), "")
+
+    def test_a_live_answer_wins_and_discards_the_queued_one(self):
+        p, _ = self._provider([None, dict(self.HIT), {"results": []}, None])
+        p.prefetch("what about auth tokens")
+        p.queue_prefetch("what about auth tokens", session_id="sess-1")
+        self.assertEqual(p.prefetch("and the session cookies"), "")
+        self.assertEqual(p.prefetch("a third question here"), "")
+
+    def test_queued_result_is_not_served_to_another_session(self):
+        p, _ = self._provider([None, dict(self.HIT), None])
+        p.prefetch("what about auth tokens")
+        p.queue_prefetch("what about auth tokens", session_id="other-session")
+        self.assertEqual(p.prefetch("and the session cookies"), "")
+
+    def test_pre_compress_clears_the_queued_result(self):
+        p, _ = self._provider([None, dict(self.HIT), {"results": []}, None])
+        p.prefetch("what about auth tokens")
+        p.queue_prefetch("what about auth tokens", session_id="sess-1")
+        p.on_pre_compress([{"role": "user", "content": "what about auth tokens"}])
+        self.assertEqual(p.prefetch("and the session cookies"), "")
+
+    def test_queued_search_does_not_count_as_a_turn(self):
+        p, _ = self._provider([None, dict(self.HIT)])
+        p.prefetch("what about auth tokens")
+        p.queue_prefetch("what about auth tokens", session_id="sess-1")
+        self.assertEqual(p._prefetch_n, 1)
+
 
 class HandleToolCallTest(unittest.TestCase):
     def test_remember_maps_category_and_omits_tier(self):
         captured = {}
 
-        def stub(path, body, method="POST"):
+        def stub(path, body, method="POST", timeout=None):
             captured["path"], captured["body"] = path, body
             return {"id": "m1"}
 
@@ -476,7 +689,7 @@ class HandleToolCallTest(unittest.TestCase):
     def test_remember_drops_unknown_tier(self):
         captured = {}
 
-        def stub(path, body, method="POST"):
+        def stub(path, body, method="POST", timeout=None):
             captured["body"] = body
             return {"id": "m2"}
 
@@ -488,7 +701,7 @@ class HandleToolCallTest(unittest.TestCase):
     def test_list_issues_a_get(self):
         captured = {}
 
-        def stub(path, body, method="POST"):
+        def stub(path, body, method="POST", timeout=None):
             captured["path"], captured["method"] = path, method
             return {"memories": [{"id": "m1", "tier": "procedural", "metadata": {"category": "bug_fixes"}}]}
 
@@ -519,7 +732,7 @@ class RecallShapingTest(unittest.TestCase):
 
     @staticmethod
     def _hits(*hits):
-        def stub(path, body, method="POST"):
+        def stub(path, body, method="POST", timeout=None):
             stub.body = body
             return {"results": list(hits)}
 
@@ -595,7 +808,7 @@ class RecallShapingTest(unittest.TestCase):
         ]
         bodies = []
 
-        def stub(path, body, method="POST"):
+        def stub(path, body, method="POST", timeout=None):
             bodies.append(body)
             if body is not None and "min_rank_score" in body:
                 return None  # an old server 400s the unknown field
@@ -1026,7 +1239,7 @@ class InjectedDedupeTest(unittest.TestCase):
         bodies = []
         hits = [[self._hit("m1", "fact one")], [self._hit("m2", "fact two")]]
 
-        def stub(path, body, method="POST"):
+        def stub(path, body, method="POST", timeout=None):
             bodies.append(body)
             return {"results": hits[len(bodies) - 1]}
 
@@ -1042,7 +1255,7 @@ class InjectedDedupeTest(unittest.TestCase):
         # A server that ignores exclude_ids (or the old-server fallback that
         # dropped the field) still must not produce repeats: the client-side
         # filter is the belt-and-braces layer.
-        def stub(path, body, method="POST"):
+        def stub(path, body, method="POST", timeout=None):
             return {"results": [self._hit("m1", "fact one")]}
 
         p = make_provider(stub)
@@ -1052,7 +1265,7 @@ class InjectedDedupeTest(unittest.TestCase):
     def test_prefetch_400_fallback_retries_once_and_latches(self):
         bodies = []
 
-        def stub(path, body, method="POST"):
+        def stub(path, body, method="POST", timeout=None):
             bodies.append(body)
             if body is not None and "exclude_ids" in body:
                 return None  # an old server 400s the unknown field; _call degrades to None
@@ -1075,7 +1288,7 @@ class InjectedDedupeTest(unittest.TestCase):
         self.addCleanup(lambda: os.environ.pop("MEMINI_INJECT_RECALL_MIN_SCORE", None))
         bodies = []
 
-        def stub(path, body, method="POST"):
+        def stub(path, body, method="POST", timeout=None):
             bodies.append(body)
             if body is not None and "min_rank_score" in body:
                 return None  # an old server 400s the unknown field
@@ -1099,7 +1312,7 @@ class InjectedDedupeTest(unittest.TestCase):
         # -- otherwise a single flake kills dedupe for the whole conversation.
         bodies = []
 
-        def stub(path, body, method="POST"):
+        def stub(path, body, method="POST", timeout=None):
             bodies.append(body)
             if len(bodies) == 2:  # the failing call, after m1 has lapsed
                 return None  # transient/dead server -- not a 400 on exclude_ids
@@ -1118,7 +1331,7 @@ class InjectedDedupeTest(unittest.TestCase):
     def test_pre_compress_bypasses_exclusion_and_resets(self):
         bodies = []
 
-        def stub(path, body, method="POST"):
+        def stub(path, body, method="POST", timeout=None):
             bodies.append(body)
             return {"results": [self._hit("m1", "fact one")]}
 
@@ -1131,7 +1344,7 @@ class InjectedDedupeTest(unittest.TestCase):
     def test_recall_tool_results_are_recorded(self):
         bodies = []
 
-        def stub(path, body, method="POST"):
+        def stub(path, body, method="POST", timeout=None):
             bodies.append(body)
             return {"results": [self._hit("t1", "tool-fetched fact")]}
 
@@ -1144,7 +1357,7 @@ class InjectedDedupeTest(unittest.TestCase):
     def test_briefing_tool_results_are_recorded(self):
         calls = []
 
-        def stub(path, body, method="POST"):
+        def stub(path, body, method="POST", timeout=None):
             calls.append((path, body))
             if path.startswith("/v1/namespaces/briefing"):
                 return {
@@ -1174,7 +1387,7 @@ class InjectedCooldownTest(unittest.TestCase):
 
     def test_cooldown_knobs_default_when_unset(self):
         # 30-min / 3-prompt defaults when neither env nor handshake resolves.
-        p = make_provider(lambda path, body, method="POST": {"results": []})
+        p = make_provider(lambda path, body, method="POST", timeout=None: {"results": []})
         self.assertEqual(p._inject_cooldown_ms, 1800000)
         self.assertEqual(p._inject_cooldown_prompts, 3)
 
@@ -1182,7 +1395,7 @@ class InjectedCooldownTest(unittest.TestCase):
         os.environ["MEMINI_INJECT_COOLDOWN_MS"] = "5000"
         os.environ["MEMINI_INJECT_COOLDOWN_PROMPTS"] = "0"
         try:
-            p = make_provider(lambda path, body, method="POST": {"results": []})
+            p = make_provider(lambda path, body, method="POST", timeout=None: {"results": []})
             self.assertEqual(p._inject_cooldown_ms, 5000)
             self.assertEqual(p._inject_cooldown_prompts, 0)  # explicit 0 respected
         finally:
@@ -1192,7 +1405,7 @@ class InjectedCooldownTest(unittest.TestCase):
     def test_prefetch_bumps_counter_before_gates(self):
         # The per-user-turn counter advances on every prefetch, including turns
         # gated out (empty query) -- it measures turns, not injections.
-        p = make_provider(lambda path, body, method="POST": {"results": []})
+        p = make_provider(lambda path, body, method="POST", timeout=None: {"results": []})
         self.assertEqual(p._prefetch_n, 0)
         p.prefetch("   ")  # gated: empty query, still a turn
         self.assertEqual(p._prefetch_n, 1)
@@ -1202,7 +1415,7 @@ class InjectedCooldownTest(unittest.TestCase):
     def test_in_cooldown_entry_excluded_and_dropped(self):
         # Freshly injected under the defaults -> in cooldown on both windows:
         # excluded from the next recall and dropped from any server echo.
-        def stub(path, body, method="POST"):
+        def stub(path, body, method="POST", timeout=None):
             return {"results": [self._hit("m1", "fact one")]}
 
         p = make_provider(stub)
@@ -1215,7 +1428,7 @@ class InjectedCooldownTest(unittest.TestCase):
         # Both windows lapsed (patched at/n, counter advanced far past): the id
         # leaves exclude_ids, passes _drop_injected, and a real prefetch
         # re-serves and re-records it with a fresh stamp (Gap-5).
-        def stub(path, body, method="POST"):
+        def stub(path, body, method="POST", timeout=None):
             return {"results": [self._hit("m1", "fact one")]}
 
         p = make_provider(stub)
@@ -1233,7 +1446,7 @@ class InjectedCooldownTest(unittest.TestCase):
     def test_both_zero_knobs_suppress_forever(self):
         # 0ms + 0prompts == legacy #134 forever: even a wildly lapsed entry
         # stays excluded and dropped.
-        def stub(path, body, method="POST"):
+        def stub(path, body, method="POST", timeout=None):
             return {"results": [self._hit("m1", "fact one")]}
 
         p = make_provider(stub)
@@ -1251,7 +1464,7 @@ class InjectedCooldownTest(unittest.TestCase):
         # promptDim-inert case, exercised via a live time window instead since
         # prefetch always bumps the counter before the predicate runs): only
         # the time window governs.
-        def stub(path, body, method="POST"):
+        def stub(path, body, method="POST", timeout=None):
             return {"results": [self._hit("m1", "fact one")]}
 
         p = make_provider(stub)
@@ -1280,7 +1493,7 @@ class InjectedIdentityTest(unittest.TestCase):
 
     def test_recorded_entry_prefers_the_servers_content_hash(self):
         p = make_provider(
-            lambda path, body, method="POST": {
+            lambda path, body, method="POST", timeout=None: {
                 "results": [self._hit("m1", "x", content_hash="aaaabbbbccccdddd")]
             }
         )
@@ -1291,7 +1504,7 @@ class InjectedIdentityTest(unittest.TestCase):
         import hashlib
 
         p = make_provider(
-            lambda path, body, method="POST": {"results": [self._hit("m1", "the fact")]}
+            lambda path, body, method="POST", timeout=None: {"results": [self._hit("m1", "the fact")]}
         )
         p.prefetch("query one long enough")
         self.assertEqual(
@@ -1307,7 +1520,7 @@ class InjectedIdentityTest(unittest.TestCase):
         # anyway, e.g. one without exclude_ids support.)
         calls = []
 
-        def stub(path, body, method="POST"):
+        def stub(path, body, method="POST", timeout=None):
             calls.append(body)
             content = "version one" if len(calls) == 1 else "version two -- updated"
             return {"results": [self._hit("m1", content)]}
@@ -1321,7 +1534,7 @@ class InjectedIdentityTest(unittest.TestCase):
 
     def test_unchanged_content_stays_suppressed(self):
         p = make_provider(
-            lambda path, body, method="POST": {"results": [self._hit("m1", "same fact")]}
+            lambda path, body, method="POST", timeout=None: {"results": [self._hit("m1", "same fact")]}
         )
         self.assertIn("same fact", p.prefetch("query one long enough"))
         self.assertEqual(p.prefetch("query two long enough"), "")
@@ -1331,7 +1544,7 @@ class InjectedIdentityTest(unittest.TestCase):
         # so an in-window id stays in exclude_ids even though its content may
         # have changed server-side (core cooldownIds doctrine: identity=null).
         p = make_provider(
-            lambda path, body, method="POST": {"results": [self._hit("m1", "v1")]}
+            lambda path, body, method="POST", timeout=None: {"results": [self._hit("m1", "v1")]}
         )
         p.prefetch("query one long enough")
         self.assertEqual(p._recall_body("q").get("exclude_ids"), ["m1"])
@@ -1341,7 +1554,7 @@ class InjectedIdentityTest(unittest.TestCase):
         # their real content hash -- NOT a sentinel: hermes tool results carry
         # full content, so identity is knowable and the entry stays windowed.
         p = make_provider(
-            lambda path, body, method="POST": {
+            lambda path, body, method="POST", timeout=None: {
                 "results": [self._hit("t1", "tool fact", content_hash="aaaabbbbccccdddd")]
             }
         )

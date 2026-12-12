@@ -5,7 +5,7 @@ Native MemoryProvider: Hermes drives it directly, no MCP server.
     prefetch         recall relevant memories before each turn
     sync_turn        capture each exchange (episodic)
     on_pre_compress  re-inject recalled context before compaction
-    on_memory_write  mirror MEMORY.md/USER.md edits into memini (semantic)
+    on_memory_write  mirror MEMORY.md/USER.md edits into memini (server-classified tier)
     tools            memory_recall / memory_briefing / memory_list /
                      memory_remember / memory_forget / memory_status
 
@@ -34,6 +34,8 @@ Environment:
     MEMINI_TIMEOUT_MS               per-request timeout in ms (default 30000; beneath the server's setting).
                                     Must exceed the server's MEMINI_RERANK_TIMEOUT, or a slow reranker
                                     returns nothing instead of degrading to composite order.
+                                    Automatic recall (prefetch) is further capped at 6s in total:
+                                    Hermes drops a provider's prefetch after 8s.
 
 Each env var above beats the server's handshake-resolved settings, which beat
 the built-in default (recall_limit=3, no score floor, unbounded tokens).
@@ -94,7 +96,7 @@ except ImportError:  # allow import/testing outside a Hermes install
             return ""
 
         def on_memory_write(
-            self, action: str, target: str, content: str, **kwargs: Any
+            self, action: str, target: str, content: str, metadata: dict | None = None, **kwargs: Any
         ) -> None:
             pass
 
@@ -110,11 +112,31 @@ DEFAULT_BASE_URL = "http://localhost:8080"
 # at all rather than an unranked result.
 DEFAULT_TIMEOUT_MS = 30000
 MIN_TIMEOUT_MS = 100
+# Hermes joins an external provider's prefetch for 8s
+# (_EXTERNAL_PREFETCH_TIMEOUT_S in agent/memory_manager.py), then injects
+# nothing and counts the still-running call as stuck. The whole prefetch, its
+# strip-and-retry included, has to finish under that.
+_PREFETCH_BUDGET_S = 6.0
+# queue_prefetch runs on the host's background worker, which treats a call
+# longer than 30s (_BACKGROUND_CALL_STALL_S) as stuck.
+_QUEUED_PREFETCH_TIMEOUT_S = 20.0
+
+
+def _plugin_version() -> str:
+    """The version line of the plugin.yaml shipped next to this file -- the one
+    the release tooling bumps. Read with a regex: this plugin is stdlib-only and
+    has no YAML parser."""
+    try:
+        text = (Path(__file__).parent / "plugin.yaml").read_text(encoding="utf-8")
+    except OSError:
+        return "unknown"
+    m = re.search(r"^version:\s*[\"']?([^\s\"'#]+)", text, re.MULTILINE)
+    return m.group(1) if m else "unknown"
+
+
 # The client identifies itself to /v1/handshake for logging/diagnostics only
-# (api/openapi.yaml's HandshakeRequest.client) -- a plain literal, mirroring
-# plugin.yaml's manually-maintained version rather than parsing YAML with no
-# dependency to do it with.
-_PLUGIN_VERSION = "0.6.9"
+# (api/openapi.yaml's HandshakeRequest.client).
+_PLUGIN_VERSION = _plugin_version()
 # How long a memoized handshake stays trustworthy, and how long a single
 # handshake call may block before falling back. Mirrors
 # packages/memini-client's HANDSHAKE_TTL_MS / default timeout; this plugin
@@ -947,6 +969,12 @@ class MeminiMemoryProvider(MemoryProvider):
         # too, so once a retry-without-it lands, apply the floor client-side for
         # the rest of the conversation ("no server floor" beats "no recall").
         self._min_rank_score_unsupported = False
+        # Set when a prefetch got no answer inside its budget; while it is set,
+        # queue_prefetch searches in the background and parks the result here
+        # for the next prefetch that also gets no answer. (session id, result).
+        self._prefetch_missed = False
+        self._queued_prefetch: tuple[str, dict] | None = None
+        self._queued_prefetch_lock = threading.Lock()
         # Hermes' initialize kwargs carry no project path (agent_workspace is a
         # label, not a dir), so the working directory is the only signal for the
         # default namespace; set MEMINI_NAMESPACE to scope explicitly. Order:
@@ -1053,8 +1081,10 @@ class MeminiMemoryProvider(MemoryProvider):
 
         self._labels = _labels_env()
 
-    def _call(self, path: str, body: dict | None, method: str = "POST") -> dict | None:
-        return _api(self._base, path, body, self._namespace, self._secret, method)
+    def _call(
+        self, path: str, body: dict | None, method: str = "POST", timeout: float | None = None
+    ) -> dict | None:
+        return _api(self._base, path, body, self._namespace, self._secret, method, timeout)
 
     def _call_result(
         self, path: str, body: dict | None, method: str = "POST"
@@ -1066,6 +1096,9 @@ class MeminiMemoryProvider(MemoryProvider):
 
     def _call_bg(self, path: str, body: dict) -> None:
         threading.Thread(target=self._call, args=(path, body), daemon=True).start()
+
+    def _run_bg(self, fn: Any) -> None:
+        threading.Thread(target=fn, daemon=True).start()
 
     def get_config_schema(self) -> list[dict]:
         return [
@@ -1268,7 +1301,11 @@ class MeminiMemoryProvider(MemoryProvider):
             return ""
         body = self._recall_body(query)
         body["source"] = "prompt"
-        result = self._call("/v1/search", body)
+        # One deadline for the first call and the retry below; MEMINI_TIMEOUT_MS
+        # still applies when it is tighter than the host's budget.
+        budget = min(_PREFETCH_BUDGET_S, _request_timeout())
+        deadline = time.monotonic() + budget
+        result = self._call("/v1/search", body, timeout=budget)
         # Newer-than-server optional fields (min_rank_score, exclude_ids): an
         # older server 400s the whole request on the unknown field, and _call
         # degrades that to None — indistinguishable from a dead server here, so
@@ -1282,19 +1319,47 @@ class MeminiMemoryProvider(MemoryProvider):
         # byte-identical retry would latch spuriously and forever.
         sent_exclude_ids = "exclude_ids" in body
         sent_rank_floor = "min_rank_score" in body
-        if result is None and (sent_exclude_ids or sent_rank_floor):
+        remaining = deadline - time.monotonic()
+        if result is None and (sent_exclude_ids or sent_rank_floor) and remaining > MIN_TIMEOUT_MS / 1000.0:
             retry_body = {k: v for k, v in body.items() if k not in ("min_rank_score", "exclude_ids")}
-            result = self._call("/v1/search", retry_body)
+            result = self._call("/v1/search", retry_body, timeout=remaining)
             if result is not None:
                 if sent_exclude_ids:
                     self._exclude_ids_unsupported = True
                 if sent_rank_floor:
                     self._min_rank_score_unsupported = True
+        sid = kwargs.get("session_id") or self._session_id
+        with self._queued_prefetch_lock:
+            queued, self._queued_prefetch = self._queued_prefetch, None
+        self._prefetch_missed = result is None
+        if result is None and queued and queued[0] == sid:
+            result = queued[1]
         result = self._drop_injected(result)
         block = self._recall_block(result)
         if block:
             self._record_injected(r.get("memory") or {} for r in (result or {}).get("results") or [])
         return block
+
+    def queue_prefetch(self, query: str, **kwargs: Any) -> None:
+        """Hermes calls this after each turn, on its background worker, with the
+        finished turn's text. Recall belongs to the prompt it answers, so this
+        searches only after a prefetch that got no answer in time: a server too
+        slow for the prefetch budget then still yields recall, one turn behind,
+        and a healthy server sees no extra search."""
+        if not self._prefetch_missed or not self._recall_enabled or not query.strip():
+            return
+        # exclude_injected=False: _injected_ids belongs to the turn thread, and
+        # prefetch drops what the conversation already carries when it consumes
+        # this result.
+        body = self._recall_body(query, exclude_injected=False)
+        body["source"] = "prompt"
+        result = self._call(
+            "/v1/search", body, timeout=min(_QUEUED_PREFETCH_TIMEOUT_S, _request_timeout())
+        )
+        if result is not None:
+            sid = kwargs.get("session_id") or self._session_id
+            with self._queued_prefetch_lock:
+                self._queued_prefetch = (sid, result)
 
     def on_pre_compress(self, messages: list, **kwargs: Any) -> str:
         """Re-inject recalled context before history compaction."""
@@ -1320,6 +1385,8 @@ class MeminiMemoryProvider(MemoryProvider):
         # stamped against) resets with the context it described.
         self._injected_ids.clear()
         self._prefetch_n = 0
+        with self._queued_prefetch_lock:
+            self._queued_prefetch = None
         result = self._call("/v1/search", self._recall_body(query, exclude_injected=False))
         block = self._recall_block(result)
         if block:
@@ -1355,22 +1422,50 @@ class MeminiMemoryProvider(MemoryProvider):
             },
         )
 
+    def _mirror_id(self, target: str, content: str) -> str:
+        """Stable id for a mirrored MEMORY.md/USER.md entry, so a later replace
+        or remove can address exactly the memory this entry was stored as."""
+        digest = hashlib.sha256(f"{self._namespace}\0{target}\0{content}".encode()).hexdigest()
+        return f"hermes-mirror:{digest[:32]}"
+
     def on_memory_write(
-        self, action: str, target: str, content: str, **kwargs: Any
+        self, action: str, target: str, content: str, metadata: dict | None = None, **kwargs: Any
     ) -> None:
-        # Hermes emits action ∈ {add, replace, remove}; mirror those that add
-        # content. Tier is omitted so the server classifies it (a decision or
+        # Hermes emits action ∈ {add, replace, remove} (a patch arrives as a
+        # replace). Tier is omitted so the server classifies it (a decision or
         # preference lands durable, chatter stays episodic) rather than forcing
         # everything to semantic.
         if not self._capture_enabled:
             return
-        if action in ("add", "replace") and content.strip():
-            # Sent whole. This used to cut at 4000 characters, which had no
-            # counterpart anywhere: the server stores content as unbounded text,
-            # and the only real ceiling is its 4MB request body. Silently losing
-            # the tail of a memory the caller asked to store is worse than a
-            # large write.
-            self._call_bg("/v1/memories", {"content": content.strip()})
+        content = (content or "").strip()
+        # For replace/remove Hermes passes the entry it replaced or removed as
+        # metadata["previous_content"]. Its mirror is addressed by id only,
+        # never by searching for similar text: an entry mirrored before ids
+        # existed, or one the server folded into an existing memory, is a 404
+        # and stays.
+        previous = (metadata or {}).get("previous_content")
+        previous = previous.strip() if isinstance(previous, str) else ""
+        new_id = self._mirror_id(target, content) if content and action in ("add", "replace") else ""
+        old_id = self._mirror_id(target, previous) if previous and action in ("replace", "remove") else ""
+        if old_id == new_id:
+            old_id = ""
+        # Sent whole. This used to cut at 4000 characters, which had no
+        # counterpart anywhere: the server stores content as unbounded text,
+        # and the only real ceiling is its 4MB request body. Silently losing
+        # the tail of a memory the caller asked to store is worse than a
+        # large write.
+        body = {"id": new_id, "content": content}
+        if not old_id:
+            if new_id:
+                self._call_bg("/v1/memories", body)
+            return
+
+        def replace() -> None:
+            self._call(f"/v1/memories/{quote(old_id, safe='')}", None, "DELETE")
+            if new_id:
+                self._call("/v1/memories", body)
+
+        self._run_bg(replace)
 
     def get_tool_schemas(self) -> list[dict]:
         return [

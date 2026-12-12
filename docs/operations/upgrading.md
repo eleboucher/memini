@@ -198,6 +198,12 @@ Official plugin installs are unaffected: the plugin resolves namespaces through 
 
 Not every breaking change shows up as a removed variable. These change what the server does without changing what you configure.
 
+### Hermes: removing or replacing a MEMORY.md / USER.md entry now deletes its mirror
+
+The Hermes provider used to mirror only additions: an entry you later replaced or removed in Hermes stayed in memini. It now stores each mirrored entry under an id derived from its text, and on a replace or remove deletes the memory stored for the previous text. Entries mirrored by an earlier plugin version have server-generated ids, are not found, and stay as they are; delete those with `memory_forget` if you want them gone.
+
+The same release caps the provider's automatic recall at 6 s per turn (Hermes drops a provider's prefetch after 8 s anyway). Tool calls keep `MEMINI_TIMEOUT_MS`.
+
 ### Durable memories now demote after 7 days
 
 `MEMINI_DEMOTE_AFTER` shipped opt-in, defaulting to `0` (disabled). **Its default is now `168h` (7 days).** Older documentation, including the README, said `0`. It does not.
