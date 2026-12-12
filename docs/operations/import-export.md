@@ -24,7 +24,7 @@ memini import --source agentmemory ./agentmemory-export.json
 | `memini` (default) | memini's own portable JSON, from `memini export`. |
 | `agentmemory`      | `rohitg00/agentmemory` export bundle.             |
 | `mem0`             | `mem0ai/mem0` `get_all` / export output.          |
-| `mnemory`          | `fpytloun/mnemory` export output.                 |
+| `mnemory`          | `cognisrun/mnemory` export output.                |
 | `claude-code`      | Your Claude Code session transcripts.             |
 
 Each source's fields map onto memini's tiers (agentmemory `workflow` becomes
