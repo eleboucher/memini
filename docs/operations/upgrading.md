@@ -274,6 +274,8 @@ The key/value redaction rule now matches a quoted key, so `"password":"..."` and
 
 In the other direction, keys that only name a count or a component are no longer treated as secrets: `max_tokens: 4096`, `tokenizer=...`, and plural `tokens` / `secrets` keys keep their values. The exemption is by key name only — `password: 12345678` is still redacted.
 
+A local `memini import` now applies the same redaction before it embeds a record rather than only before it stores it, so a secret in an imported file no longer reaches the embedding endpoint. It also strips invalid UTF-8 and control bytes from imported text, as the write API always has; a record with nothing left after that is reported as an error instead of being stored.
+
 This applies to new writes. Text that was already stored with `[REDACTED]` in place of a harmless value cannot be restored, and rows written before the upgrade are not re-scanned.
 
 ## The admin UI now requires signing in

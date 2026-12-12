@@ -361,3 +361,47 @@ func TestImportUntypedDefaultsToEpisodic(t *testing.T) {
 		t.Fatal("episodic import should carry a TTL, got none")
 	}
 }
+
+// recordingEmbedder captures every text sent for embedding.
+type recordingEmbedder struct {
+	*embedtest.Fake
+	texts []string
+}
+
+func (e *recordingEmbedder) Embed(ctx context.Context, texts []string) ([][]float32, error) {
+	e.texts = append(e.texts, texts...)
+	return e.Fake.Embed(ctx, texts)
+}
+
+func TestImportScrubsBeforeEmbedding(t *testing.T) {
+	ctx := context.Background()
+	st, err := sqlitevec.Open(ctx, filepath.Join(t.TempDir(), "import.db"), 32)
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer func() { _ = st.Close() }()
+
+	emb := &recordingEmbedder{Fake: embedtest.New(32)}
+	recs := []importer.Record{
+		{Namespace: "p", ID: "a", Content: "deploy with DEPLOY_TOKEN=s3cr3t-value\x00 on fridays"},
+		{Namespace: "p", ID: "b", Content: "\x00\x01\x02"},
+	}
+	rep, err := importer.NewLocal(st, emb).Import(ctx, recs, importer.Options{})
+	if err != nil {
+		t.Fatalf("Import: %v", err)
+	}
+	if rep.Imported != 1 || len(rep.Errors) != 1 {
+		t.Fatalf("report = %+v, want imported=1 and one error for the record that is empty once cleaned", rep)
+	}
+	const want = "deploy with DEPLOY_TOKEN=[REDACTED] on fridays"
+	if len(emb.texts) != 1 || emb.texts[0] != want {
+		t.Errorf("embedder saw %q, want only %q", emb.texts, want)
+	}
+	got, err := st.Get(ctx, "p", "a")
+	if err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+	if got.Content != want {
+		t.Errorf("stored content = %q, want %q", got.Content, want)
+	}
+}

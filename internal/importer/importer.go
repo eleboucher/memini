@@ -17,6 +17,7 @@ import (
 	"github.com/eleboucher/memini/internal/embed"
 	"github.com/eleboucher/memini/internal/memory"
 	"github.com/eleboucher/memini/internal/redact"
+	"github.com/eleboucher/memini/internal/sanitize"
 	"github.com/eleboucher/memini/internal/store"
 )
 
@@ -256,6 +257,19 @@ type localWriter struct {
 
 func (lw *localWriter) write(ctx context.Context, recs []Record, opts Options) (writeResult, error) {
 	var res writeResult
+	// Scrub before anything reads the text: the embedder is often a remote
+	// service, so a secret must be gone before the embed call, not just before
+	// the row is stored.
+	scrubbed := make([]Record, 0, len(recs))
+	for _, r := range recs {
+		r = scrubRecord(r)
+		if r.Content == "" {
+			res.errs = append(res.errs, fmt.Sprintf("%s: content is empty after sanitization", r.ID))
+			continue
+		}
+		scrubbed = append(scrubbed, r)
+	}
+	recs = scrubbed
 	// Filter before the (expensive) embed call: a re-import of an already-stored
 	// record (by id, SkipExisting) or an exact-content repeat (by fingerprint,
 	// DedupContent) costs a lookup, not an embed plus upsert the post-import
@@ -283,7 +297,7 @@ func (lw *localWriter) write(ctx context.Context, recs []Record, opts Options) (
 			}
 			if opts.DedupContent {
 				tier := effectiveTier(r)
-				fp := memory.Fingerprint(redact.Secrets(r.Content))
+				fp := memory.Fingerprint(r.Content)
 				key := r.Namespace + "\x00" + string(tier) + "\x00" + fp
 				if _, dup := seen[key]; dup {
 					res.duplicates++
@@ -327,6 +341,22 @@ func (lw *localWriter) write(ctx context.Context, recs []Record, opts Options) (
 	return res, nil
 }
 
+// scrubRecord redacts credentials from a record and strips corrupted bytes from
+// its text, in the order the service write path applies them.
+func scrubRecord(r Record) Record {
+	r.Content = sanitize.Clean(redact.Secrets(r.Content))
+	r.Summary = sanitize.Clean(redact.Secrets(r.Summary))
+	r.Metadata = redact.Metadata(r.Metadata)
+	if len(r.Tags) > 0 {
+		tags := make([]string, len(r.Tags))
+		for i, t := range r.Tags {
+			tags[i] = redact.Secrets(t)
+		}
+		r.Tags = tags
+	}
+	return r
+}
+
 // effectiveTier is the tier a record is stored under. Untyped imports default
 // to episodic (90d TTL) rather than durable semantic: bulk imports of unknown
 // quality should age out unless recall reinforces them, not live forever. Used
@@ -339,8 +369,8 @@ func effectiveTier(r Record) memory.Tier {
 	return memory.TierEpisodic
 }
 
-// toMemory maps a finalized Record (namespace, ID, importance already resolved
-// by finalizeRecords) to a stored memory, applying tier and timestamp defaults.
+// toMemory maps a finalized, scrubbed Record (namespace, ID, importance already
+// resolved by finalizeRecords) to a stored memory, applying tier and timestamp defaults.
 func (lw *localWriter) toMemory(r Record, opts Options) *memory.Memory {
 	now := lw.now().UTC()
 	created := r.CreatedAt
@@ -357,10 +387,10 @@ func (lw *localWriter) toMemory(r Record, opts Options) *memory.Memory {
 		ID:             r.ID,
 		Namespace:      r.Namespace,
 		Tier:           tier,
-		Content:        redact.Secrets(r.Content),
-		Summary:        redact.Secrets(r.Summary),
+		Content:        r.Content,
+		Summary:        r.Summary,
 		Tags:           r.Tags,
-		Metadata:       redact.Metadata(r.Metadata),
+		Metadata:       r.Metadata,
 		Importance:     min(max(r.Importance, 0), 1),
 		CreatedAt:      created,
 		UpdatedAt:      updated,
