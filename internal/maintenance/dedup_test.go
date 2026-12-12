@@ -905,3 +905,78 @@ func BenchmarkDedup(b *testing.B) {
 		}
 	}
 }
+
+func putAuthored(t *testing.T, st *sqlitevec.Store, emb *embedtest.Fake, id, content string, importance float64, a memory.Authorship) {
+	t.Helper()
+	putContent(t, st, emb, id, content, importance)
+	m, err := st.Get(context.Background(), dedupTestNS, id)
+	if err != nil {
+		t.Fatalf("get %s: %v", id, err)
+	}
+	vec, _ := emb.Embed(context.Background(), []string{content})
+	m.Authorship, m.Embedding = a, vec[0]
+	if err := st.Upsert(context.Background(), m); err != nil {
+		t.Fatalf("upsert %s: %v", id, err)
+	}
+}
+
+func TestDedupLeavesCrossRankPairAlone(t *testing.T) {
+	ctx := context.Background()
+	st, emb := openStoreAndFake(t)
+	putAuthored(t, st, emb, "agent-1", "the sky is blue", 0.9, memory.AuthorshipAgent)
+	putAuthored(t, st, emb, "captured-1", "the sky is blue", 0.1, memory.AuthorshipCaptured)
+	putAuthored(t, st, emb, "imported-1", "the sky is blue", 0.5, memory.AuthorshipImported)
+	putAuthored(t, st, emb, "unrelated", "ferns reproduce via spores", 0.5, memory.AuthorshipAgent)
+	rep, err := maintenance.Dedup(ctx, st, emb, maintenance.DedupOptions{Similarity: 0.5, Now: nowFixed(t)})
+	if err != nil {
+		t.Fatalf("dedup: %v", err)
+	}
+	if rep.ClustersFound != 0 || rep.Tombstoned != 0 {
+		t.Fatalf("cross-rank rows were clustered: %+v", rep)
+	}
+	for _, id := range []string{"agent-1", "captured-1", "imported-1", "unrelated"} {
+		if m, _ := st.Get(ctx, dedupTestNS, id); m.SupersededBy != nil {
+			t.Errorf("%s was tombstoned", id)
+		}
+	}
+}
+
+func TestDedupMergesWithinOneRank(t *testing.T) {
+	ctx := context.Background()
+	st, emb := openStoreAndFake(t)
+	putAuthored(t, st, emb, "agent-1", "the sky is blue", 0.9, memory.AuthorshipAgent)
+	putContent(t, st, emb, "legacy-1", "the sky is blue", 0.2) // empty authorship reads as agent
+	putAuthored(t, st, emb, "cap-hi", "the sky is blue", 0.6, memory.AuthorshipCaptured)
+	putAuthored(t, st, emb, "cap-lo", "the sky is blue", 0.1, memory.AuthorshipCaptured)
+	rep, err := maintenance.Dedup(ctx, st, emb, maintenance.DedupOptions{Similarity: 0.5, Now: nowFixed(t)})
+	if err != nil {
+		t.Fatalf("dedup: %v", err)
+	}
+	if rep.ClustersFound != 2 || rep.Tombstoned != 2 {
+		t.Fatalf("want 2 clusters and 2 tombstones, got %+v", rep)
+	}
+	for id, by := range map[string]string{"legacy-1": "agent-1", "cap-lo": "cap-hi"} {
+		m, _ := st.Get(ctx, dedupTestNS, id)
+		if m.SupersededBy == nil || *m.SupersededBy != by {
+			t.Errorf("%s superseded by %v, want %s", id, m.SupersededBy, by)
+		}
+	}
+}
+
+// The LLM merger must never see text from two ranks.
+func TestDedupLLMMergeStaysWithinRank(t *testing.T) {
+	ctx := context.Background()
+	st, emb := openStoreAndFake(t)
+	putAuthored(t, st, emb, "agent-1", "the sky is blue", 0.9, memory.AuthorshipAgent)
+	putAuthored(t, st, emb, "captured-1", "the sky is blue", 0.1, memory.AuthorshipCaptured)
+	merger := &mockMerger{merged: "the sky is blue and wide"}
+	if _, err := maintenance.Dedup(ctx, st, emb, maintenance.DedupOptions{Similarity: 0.5, Now: nowFixed(t), Merger: merger}); err != nil {
+		t.Fatalf("dedup: %v", err)
+	}
+	if merger.called != 0 {
+		t.Fatalf("merger called %d times across ranks, want 0", merger.called)
+	}
+	if m, _ := st.Get(ctx, dedupTestNS, "agent-1"); m.Content != "the sky is blue" {
+		t.Fatalf("agent row rewritten: %q", m.Content)
+	}
+}

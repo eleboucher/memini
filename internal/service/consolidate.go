@@ -412,6 +412,13 @@ func (s *Service) applyUpdate(ctx context.Context, m *memory.Memory, dec llm.Dec
 	if err != nil {
 		return nil, false, err
 	}
+	if ranksBelow(m, target) {
+		// Less trusted text never rewrites a more trusted fact: store m as a
+		// new memory linked to the target, the same fall-through as ActionNew.
+		linkTo(m, target.ID)
+		s.metrics.ConsolidateResult("new")
+		return nil, false, nil
+	}
 	prior := target.Content
 	target.Content = content
 	if dec.Summary != "" {
@@ -582,6 +589,17 @@ func (s *Service) asyncUpdate(ctx context.Context, m *memory.Memory, dec llm.Dec
 	if err != nil {
 		slog.WarnContext(ctx, "consolidate: get target", "err", err)
 		s.metrics.ConsolidateResult("error")
+		return
+	}
+	if ranksBelow(m, target) {
+		// Less trusted text never rewrites a more trusted fact: keep m as its
+		// own memory linked to the target, as the ActionNew branch does.
+		m.LinkedMemoryIDs = dec.LinkedIDs
+		linkTo(m, target.ID)
+		if err := s.store.Upsert(ctx, m); err != nil {
+			slog.WarnContext(ctx, "consolidate: link stored memory", "id", m.ID, "err", err)
+		}
+		s.metrics.ConsolidateResult("new")
 		return
 	}
 

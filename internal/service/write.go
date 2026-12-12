@@ -702,6 +702,11 @@ func (s *Service) dedupCheck(ctx context.Context, m *memory.Memory) (hit *memory
 		return nil, nil, ""
 	}
 	existing := above[0].Memory
+	if dedupOutranked(m, existing, s.writeDedupAction) {
+		// A less trusted write never tombstones, overwrites or reinforces a more
+		// trusted row: it is stored as its own row, as when nothing matched.
+		return nil, nil, ""
+	}
 
 	// C2: opt-in LLM merge when ≥2 close candidates indicate genuine ambiguity.
 	if s.splitDedupLLMMerge && s.consolidator != nil && len(above) >= 2 &&
@@ -783,9 +788,17 @@ func (s *Service) dedupLLMMerge(
 	case llm.ActionNew:
 		return nil, ""
 	case llm.ActionSupersede:
-		if dec.Target != "" {
-			return nil, dec.Target
+		if dec.Target == "" {
+			return nil, ""
 		}
+		// The model may name any close candidate, not just the nearest one the
+		// caller already checked against the write's rank.
+		for _, c := range above {
+			if c.Memory.ID == dec.Target && dedupOutranked(m, c.Memory, s.writeDedupAction) {
+				return nil, ""
+			}
+		}
+		return nil, dec.Target
 	case llm.ActionUpdate:
 		// Merge content into target: rewrite the target's content with the
 		// merged text and re-embed. Falls through to store on error.
@@ -797,7 +810,7 @@ func (s *Service) dedupLLMMerge(
 			content = m.Content
 		}
 		target, err := s.store.Get(ctx, m.Namespace, dec.Target)
-		if err != nil {
+		if err != nil || ranksBelow(m, target) {
 			return nil, ""
 		}
 		vec, err := s.embedBounded(ctx, s.indexText(content))

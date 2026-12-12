@@ -4,6 +4,7 @@ import (
 	"context"
 	"math"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -613,5 +614,63 @@ func TestDefaultGateIsBelowTheUnitNormFloor(t *testing.T) {
 	}
 	if svc.gated(got[1:]) {
 		t.Fatal("the default gate skipped the farthest possible neighbour")
+	}
+}
+
+func putAuthoredFact(t *testing.T, st store.Store, e embed.Embedder, id, content string, a memory.Authorship) *memory.Memory {
+	t.Helper()
+	m := put(t, st, e, id, content)
+	m.Authorship = a
+	if err := st.Upsert(context.Background(), m); err != nil {
+		t.Fatalf("upsert %s: %v", id, err)
+	}
+	return m
+}
+
+func TestAsyncUpdateFromLowerRankLinksInsteadOfRewriting(t *testing.T) {
+	fc := &recordingConsolidator{}
+	mx := newCountingMetrics()
+	svc, st := newAsyncSvc(t, fc, 0.5, mx)
+	e := embedtest.New(testDims)
+	target := putAuthoredFact(t, st, e, "a", "the sky is blue", memory.AuthorshipAgent)
+	incoming := putAuthoredFact(t, st, e, "b", "the sky is blue and wide", memory.AuthorshipCaptured)
+	// A linked id must be a candidate the consolidator was shown.
+	putAuthoredFact(t, st, e, "z", "the sky is blue and clear", memory.AuthorshipAgent)
+	fc.dec = llm.Decision{Action: llm.ActionUpdate, Target: target.ID, Content: "the sky is azure", LinkedIDs: []string{"z"}}
+
+	svc.consolidateOne(context.Background(), consolidateJob{namespace: "ns", id: incoming.ID})
+
+	a, _ := st.Get(context.Background(), "ns", "a")
+	if a.Content != "the sky is blue" {
+		t.Fatalf("target text was rewritten: %q", a.Content)
+	}
+	b, _ := st.Get(context.Background(), "ns", "b")
+	if b.SupersededBy != nil {
+		t.Fatalf("incoming memory was tombstoned onto %s", *b.SupersededBy)
+	}
+	if !slices.Equal(b.LinkedMemoryIDs, []string{"z", "a"}) {
+		t.Fatalf("links = %v, want [z a]", b.LinkedMemoryIDs)
+	}
+	if mx.results["new"] != 1 || mx.results["update"] != 0 {
+		t.Fatalf("metrics = %v", mx.results)
+	}
+}
+
+func TestAsyncUpdateWithinOrAboveRankStillMerges(t *testing.T) {
+	for _, c := range []struct{ target, incoming memory.Authorship }{
+		{memory.AuthorshipCaptured, memory.AuthorshipCaptured},
+		{memory.AuthorshipCaptured, memory.AuthorshipAgent},
+		{"", memory.AuthorshipAgent}, // a legacy target reads as agent
+	} {
+		fc := &recordingConsolidator{}
+		svc, st := newAsyncSvc(t, fc, 0.5, nil)
+		e := embedtest.New(testDims)
+		putAuthoredFact(t, st, e, "a", "the sky is blue", c.target)
+		putAuthoredFact(t, st, e, "b", "the sky is blue and wide", c.incoming)
+		fc.dec = llm.Decision{Action: llm.ActionUpdate, Target: "a", Content: "the sky is azure"}
+		svc.consolidateOne(context.Background(), consolidateJob{namespace: "ns", id: "b"})
+		if a, _ := st.Get(context.Background(), "ns", "a"); a.Content != "the sky is azure" {
+			t.Errorf("%q into %q: target = %q, want merged", c.incoming, c.target, a.Content)
+		}
 	}
 }

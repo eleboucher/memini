@@ -258,6 +258,13 @@ func dedupNamespace(ctx context.Context, st store.Store, emb embed.Embedder, ns 
 				// DSU with an unknown id.
 				continue
 			}
+			if anchor.EffectiveAuthorship().Rank() != c.Memory.EffectiveAuthorship().Rank() {
+				// A merge keeps one row's text and tombstones the rest, so a
+				// cluster never spans two authorship ranks: a captured or
+				// imported row neither replaces nor is folded into a more
+				// trusted one.
+				continue
+			}
 			u.union(anchor.ID, c.Memory.ID)
 		}
 	}

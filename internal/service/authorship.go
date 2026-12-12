@@ -2,6 +2,7 @@ package service
 
 import (
 	"maps"
+	"slices"
 
 	"github.com/eleboucher/memini/internal/maintenance"
 	"github.com/eleboucher/memini/internal/memory"
@@ -89,4 +90,24 @@ func leastTrustedOf(sources []*memory.Memory) memory.Authorship {
 		out = memory.LeastTrusted(out, m.EffectiveAuthorship())
 	}
 	return out
+}
+
+// ranksBelow reports whether incoming is less trusted than target.
+func ranksBelow(incoming, target *memory.Memory) bool {
+	return incoming.EffectiveAuthorship().Rank() < target.EffectiveAuthorship().Rank()
+}
+
+// linkTo appends id to m.LinkedMemoryIDs unless it is already there.
+func linkTo(m *memory.Memory, id string) {
+	if !slices.Contains(m.LinkedMemoryIDs, id) {
+		m.LinkedMemoryIDs = append(m.LinkedMemoryIDs, id)
+	}
+}
+
+// dedupOutranked reports whether write-time dedup must leave existing alone:
+// action is WriteDedupSupersede or WriteDedupCoalesce and ranksBelow(incoming, existing).
+// Both modes tombstone or fold into the stored row, which a less trusted write
+// may not do; the hint mode only suggests a merge and is not gated.
+func dedupOutranked(incoming, existing *memory.Memory, action WriteDedupAction) bool {
+	return (action == WriteDedupSupersede || action == WriteDedupCoalesce) && ranksBelow(incoming, existing)
 }
