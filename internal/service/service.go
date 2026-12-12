@@ -1155,6 +1155,13 @@ func (s *Service) scrubInput(in RememberInput) RememberInput {
 	in.Content = redact.Secrets(in.Content)
 	in.Summary = redact.Secrets(in.Summary)
 	in.Metadata = redact.Metadata(in.Metadata)
+	if len(in.Tags) > 0 {
+		tags := make([]string, len(in.Tags))
+		for i, t := range in.Tags {
+			tags[i] = redact.Secrets(t)
+		}
+		in.Tags = tags
+	}
 	return in
 }
 

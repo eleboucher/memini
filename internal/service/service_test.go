@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -1144,5 +1145,22 @@ func TestHomeSkippedForEpisodicOnlyFilter(t *testing.T) {
 		if r.Memory.Namespace == "personal/kit" {
 			t.Fatal("episodic-only tier filter must skip the home namespace entirely")
 		}
+	}
+}
+
+func TestRememberScrubsSecretsFromTags(t *testing.T) {
+	svc := newService(t)
+	tags := []string{"deploy", "api_key=abcd1234efgh"}
+	m, err := svc.Remember(context.Background(), service.RememberInput{
+		Namespace: "alice", Content: "rotated the deploy credentials", Tier: memory.TierSemantic, Tags: tags,
+	})
+	if err != nil {
+		t.Fatalf("remember: %v", err)
+	}
+	if want := []string{"deploy", "api_key=[REDACTED]"}; !slices.Equal(m.Tags, want) {
+		t.Errorf("stored tags = %q, want %q", m.Tags, want)
+	}
+	if tags[1] != "api_key=abcd1234efgh" {
+		t.Errorf("caller's tag slice was mutated: %q", tags)
 	}
 }

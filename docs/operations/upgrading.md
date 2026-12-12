@@ -266,6 +266,16 @@ The embeddings client now retries a failing recall query once instead of six tim
 
 With `MEMINI_RERANK_MIN_SCORE` set, a reranker that fails or times out returns no results on purpose, so the gate is never bypassed. That empty result used to look exactly like "nothing matched". It now carries `degraded: "rerank_unavailable"` and a note, on REST and MCP, and the activity feed shows the recall as degraded. `memini_recall_degraded_total` gains the reasons `rerank_error` and `rerank_timeout`. A reranker that answers "nothing is relevant" is still a healthy empty result. Clients that only check for `keyword_only` should treat any `degraded` value as "incomplete".
 
+||||||| parent of 6fcf1fb (Redact JSON-shaped secrets and tags, spare token-count keys)
+
+### Secret redaction catches JSON-shaped pairs and spares token counts
+
+The key/value redaction rule now matches a quoted key, so `"password":"..."` and `"api_key": "..."` are scrubbed the same way `password=...` always was. Stripe-style keys (`sk_live_`, `rk_live_`, `sk_test_`) are scrubbed wherever they appear, and tags are scrubbed along with content, summary and metadata.
+
+In the other direction, keys that only name a count or a component are no longer treated as secrets: `max_tokens: 4096`, `tokenizer=...`, and plural `tokens` / `secrets` keys keep their values. The exemption is by key name only — `password: 12345678` is still redacted.
+
+This applies to new writes. Text that was already stored with `[REDACTED]` in place of a harmless value cannot be restored, and rows written before the upgrade are not re-scanned.
+
 ## The admin UI now requires signing in
 
 Before this release, when `MEMINI_API_KEY` was set the server **injected** that key into the UI shell (a `<meta name="memini-token">` tag) so the same-origin browser authenticated with no interaction. That injection is **removed**. The served shell is now credential-free (it never contains `MEMINI_API_KEY`), and the UI is a real login: you paste an API key once per browser, it is verified against `GET /v1/self`, and it persists in that browser's `localStorage`.

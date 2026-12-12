@@ -18,14 +18,40 @@ const marker = "[REDACTED]"
 
 // keyValRe matches key=value / key: value where the key name implies a secret.
 // Keeps the key and separator, redacts the value (up to the next space/quote).
+// A closing quote may sit between the key and the separator, so JSON-shaped
+// pairs ("password":"...") match too. Group 1 is the key name.
 // Split across the join rune so the combined string is the original regex.
-const keyValRe = "(?i)([A-Za-z0-9_.-]*" +
-	"(?:secret|password|passwd|token|api[_-]?key|" +
-	"access[_-]?key|client[_-]?secret|auth[_-]?token)" +
-	"[A-Za-z0-9_.-]*\\s*[=:]\\s*)(['\"]?)[^\\s\"']{4,}"
+const keyValRe = "(?i)(([A-Za-z0-9_.-]*" +
+	"(?:" + secretWords + ")" +
+	"[A-Za-z0-9_.-]*)['\"]?\\s*[=:]\\s*)(['\"]?)[^\\s\"']{4,}"
+
+const secretWords = "secret|password|passwd|token|api[_-]?key|" +
+	"access[_-]?key|client[_-]?secret|auth[_-]?token"
+
+var (
+	keyValPattern = regexp.MustCompile(keyValRe)
+	secretWordRe  = regexp.MustCompile("(?i)" + secretWords)
+	// benignWordRe matches the forms of a secret word that name a count or a
+	// component rather than a credential: max_tokens, tokenizer, secrets.
+	benignWordRe = regexp.MustCompile("(?i)tokeniz|tokens|secrets")
+)
+
+// redactKeyVal redacts the value of every key=value pair whose key names a
+// secret. The exemption is by key name only, never by the shape of the value:
+// a key is spared only when every secret word in it is a benign form.
+func redactKeyVal(s string) string {
+	return keyValPattern.ReplaceAllStringFunc(s, func(match string) string {
+		g := keyValPattern.FindStringSubmatch(match)
+		if !secretWordRe.MatchString(benignWordRe.ReplaceAllString(g[2], "")) {
+			return match
+		}
+		return g[1] + g[3] + marker
+	})
+}
 
 // rule pairs a pattern with its replacement template. Templates use ${n} group
-// references (RE2 has no backreferences).
+// references (RE2 has no backreferences). A rule with a nil pattern stands for
+// redactKeyVal, which needs a per-match decision a template cannot express.
 type rule struct {
 	re   *regexp.Regexp
 	repl string
@@ -41,11 +67,12 @@ var rules = []rule{
 	{regexp.MustCompile(`\bgh[pousr]_[A-Za-z0-9]{20,}\b`), marker},                                    // GitHub tokens
 	{regexp.MustCompile(`\bxox[baprs]-[A-Za-z0-9-]{10,}\b`), marker},                                  // Slack tokens
 	{regexp.MustCompile(`\bsk-[A-Za-z0-9_-]{16,}\b`), marker},                                         // OpenAI / Anthropic (sk-, sk-ant-)
+	{regexp.MustCompile(`\b[sr]k_(?:live|test)_[A-Za-z0-9]{16,}\b`), marker},                          // Stripe (sk_live_, rk_live_, sk_test_)
 	{regexp.MustCompile(`\bAIza[0-9A-Za-z_-]{35}\b`), marker},                                         // Google API key
 	{regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b`), marker}, // JWTs
 	// key=value / key: value where the key name implies a secret. Keeps the key
 	// and separator, redacts the value (up to the next space/quote).
-	{regexp.MustCompile(keyValRe), `${1}${2}` + marker},
+	{nil, ""},
 	// HTTP "Authorization: Bearer <token>" — the space-separated form. Only
 	// "bearer" (high-signal); the "token=" form is covered by the key=value rule
 	// above, which avoids mangling prose like "token required".
@@ -61,6 +88,10 @@ func Secrets(s string) string {
 		return s
 	}
 	for _, r := range rules {
+		if r.re == nil {
+			s = redactKeyVal(s)
+			continue
+		}
 		s = r.re.ReplaceAllString(s, r.repl)
 	}
 	return s
