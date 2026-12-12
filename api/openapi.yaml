@@ -604,8 +604,9 @@ paths:
         memory in the request namespace resolves to it, no match is a 404,
         and more than one match is a 409 whose error lists the colliding full
         ids (retry with a longer prefix). Prefixes shorter than 8 hex chars
-        are never resolved (404, same as any unknown id). GET only —
-        mutations (PATCH/DELETE/supersede) require the verbatim full id.
+        are never resolved (404, same as any unknown id). GET and POST
+        .../validate only — other mutations (PATCH/DELETE/supersede) require
+        the verbatim full id.
       responses:
         "200":
           description: OK
@@ -697,6 +698,39 @@ paths:
         "204": { description: Superseded }
         "400": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
+  /v1/memories/{id}/validate:
+    parameters:
+      - { $ref: "#/components/parameters/Namespace" }
+      - name: id
+        in: path
+        required: true
+        schema: { type: string }
+    post:
+      operationId: validateMemory
+      tags: [memory]
+      summary: Confirm or invalidate a memory
+      description: >
+        Records a verdict on a memory. `confirmed` stamps it as verified now
+        and reopens it if a verdict or a contradiction had closed it;
+        `invalid` closes its validity so recall stops returning it, without
+        deleting it. The id may be a unique prefix of at least 8 hex chars,
+        resolved as on GET /v1/memories/{id}: no match is a 404 and more than
+        one match is a 409 listing the colliding full ids.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ValidateRequest" }
+      responses:
+        "200":
+          description: The memory after the verdict, under its full id.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Memory" }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        # Ambiguous id prefix — the error message lists the colliding full ids.
+        "409": { $ref: "#/components/responses/Error" }
   /v1/search:
     post:
       operationId: searchMemories
@@ -1275,6 +1309,13 @@ components:
             Who wrote this content. Omit it for an ordinary save. It can only
             lower trust: imported or captured is honoured, and a value above
             what the server infers is ignored.
+        citations:
+          type: array
+          maxItems: 8
+          items: { $ref: "#/components/schemas/Citation" }
+          description: >-
+            Code citations backing the fact. On an upsert by id they replace
+            the stored citations.
     UpdateMemoryRequest:
       type: object
       description: >
@@ -1322,6 +1363,13 @@ components:
           maximum: 1
           description: >
             Omit to keep the stored confidence; ignored for short-term tiers.
+        citations:
+          type: array
+          maxItems: 8
+          items: { $ref: "#/components/schemas/Citation" }
+          description: >-
+            Replaces the stored citations wholesale. Omit to keep them; send
+            an empty array to clear them.
     SupersedeRequest:
       type: object
       required: [by]
@@ -1329,6 +1377,20 @@ components:
         by:
           type: string
           description: ID of the memory that replaces the target.
+    ValidateRequest:
+      type: object
+      required: [verdict]
+      properties:
+        verdict:
+          type: string
+          enum: [confirmed, invalid]
+        reason:
+          type: string
+          enum: [refuted, outdated]
+          description: Required when verdict is invalid; not allowed otherwise.
+        evidence:
+          type: string
+          maxLength: 1000
     MergeHint:
       type: object
       description: >
@@ -2195,6 +2257,17 @@ components:
           type: array
           items: { type: string }
         size: { type: integer }
+    Citation:
+      type: object
+      required: [path]
+      properties:
+        path:
+          type: string
+          description: Repository-relative path. No leading slash, no '..' segment.
+        line_start: { type: integer, minimum: 1 }
+        line_end: { type: integer, minimum: 1 }
+        symbol: { type: string, maxLength: 200 }
+        quote: { type: string, maxLength: 200 }
     Memory:
       type: object
       required:
@@ -2299,6 +2372,27 @@ components:
             in from another system) or captured (recorded automatically from a
             conversation). Rows written before this field existed report the
             value the server infers.
+        citations:
+          type: array
+          items: { $ref: "#/components/schemas/Citation" }
+          description: Code citations backing the fact. Omitted when there are none.
+        validation:
+          type: string
+          enum: [confirmed, invalid]
+          readOnly: true
+          description: >-
+            The latest verdict recorded with POST /v1/memories/{id}/validate.
+            Omitted when the memory has never been validated.
+        validated_at:
+          type: string
+          format: date-time
+          readOnly: true
+          description: >-
+            When the memory was last confirmed. Present only while the
+            confirmed text is still the stored content and summary;
+            `validation: confirmed` without it means the text changed
+            afterwards. It appears again if the text is restored to what was
+            confirmed.
         merge_hint:
           $ref: "#/components/schemas/MergeHint"
           description: >

@@ -155,9 +155,11 @@ type Memory struct {
 	Citations []Citation `json:"citations,omitempty"`
 	// ValidatedAt, ValidatedHash and Validation hold the latest verdict. The
 	// hash is ValidationHash of the text the verdict was given on, so a later
-	// edit is detectable by comparing it with the current text.
+	// edit is detectable by comparing it with the current text. The hash is
+	// internal bookkeeping and never serialized; the export format carries it
+	// in its own record type.
 	ValidatedAt   *time.Time      `json:"validated_at,omitempty"`
-	ValidatedHash string          `json:"validated_hash,omitempty"`
+	ValidatedHash string          `json:"-"`
 	Validation    ValidationState `json:"validation,omitempty"`
 
 	// Embedding is the dense vector for similarity search. It is required when

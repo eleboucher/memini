@@ -224,6 +224,7 @@ var allowlistRouteGuard = map[string]string{
 	"DELETE /v1/memories/{id}":         "header",
 	"GET /v1/memories/{id}/history":    "header",
 	"POST /v1/memories/{id}/supersede": "header",
+	"POST /v1/memories/{id}/validate":  "header",
 	"POST /v1/search":                  "header; namespaces checked",
 	"POST /v1/answer":                  "header",
 	"GET /v1/keys":                     "header (admin only, and an admin key cannot have an allowlist)",
@@ -495,6 +496,7 @@ func TestAllowlistMemoryIDsStayNamespaced(t *testing.T) {
 		{http.MethodPatch, "/v1/memories/" + id, map[string]any{"content": "overwritten"}},
 		{http.MethodDelete, "/v1/memories/" + id, nil},
 		{http.MethodPost, "/v1/memories/" + id + "/supersede", map[string]any{"by": id}},
+		{http.MethodPost, "/v1/memories/" + id + "/validate", map[string]any{"verdict": "invalid", "reason": "refuted"}},
 		{http.MethodPost, "/v1/memories/" + id + "/reassign", map[string]any{"to": "acme/team/stolen"}},
 	} {
 		wantCode(t, do(t, h, tc.method, tc.path, "acme/team/app", teamTok, tc.body), http.StatusNotFound, tc.method+" "+tc.path)

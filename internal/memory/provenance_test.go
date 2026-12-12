@@ -75,6 +75,16 @@ func TestCitationJSON(t *testing.T) {
 	}
 }
 
+func TestMemoryJSONNeverCarriesValidatedHash(t *testing.T) {
+	b, err := json.Marshal(Memory{ID: "x", ValidatedHash: "abc123", Validation: ValidationConfirmed})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(b), "validated_hash") || strings.Contains(string(b), "abc123") {
+		t.Errorf("Memory JSON carries the validated hash: %s", b)
+	}
+}
+
 func TestMemoryJSONOmitsEmptyProvenance(t *testing.T) {
 	b, _ := json.Marshal(Memory{ID: "x"})
 	for _, k := range []string{"authorship", "citations", "validated_at", "validated_hash", `"validation"`} {

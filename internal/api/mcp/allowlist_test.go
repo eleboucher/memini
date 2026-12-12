@@ -199,6 +199,8 @@ func nsArgs(tool, ns, id string) map[string]any {
 		return map[string]any{"namespace": ns}
 	case "memory_update":
 		return map[string]any{"namespace": ns, "id": id, "content": "overwritten"}
+	case "memory_validate":
+		return map[string]any{"namespace": ns, "id": id, "verdict": "confirmed"}
 	default:
 		return map[string]any{"namespace": ns, "id": id}
 	}

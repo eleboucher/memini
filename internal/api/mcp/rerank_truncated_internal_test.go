@@ -71,3 +71,51 @@ func TestCompactListAuthorship(t *testing.T) {
 		}
 	}
 }
+
+// TestCompactVerdictAndCitations pins that compact recall and list text carry
+// the verdict on the first line and the citations on an indented line, since a
+// host may show the model only the text block.
+func TestCompactVerdictAndCitations(t *testing.T) {
+	cites := []memory.Citation{
+		{Path: "internal/a.go", LineStart: 10, LineEnd: 20, Symbol: "Run", Quote: "not rendered"},
+		{Path: "b.md", LineStart: 3},
+		{Path: "c.go"},
+	}
+	const wantCites = "  cites: internal/a.go:10-20 (Run); b.md:3; c.go"
+	check := func(name, out, wantFirst string) {
+		t.Helper()
+		lines := strings.Split(out, "\n")
+		i := 0
+		for i < len(lines) && !strings.HasPrefix(lines[i], "- id=") {
+			i++
+		}
+		if i+1 >= len(lines) {
+			t.Fatalf("%s: output %q", name, out)
+		}
+		if !strings.Contains(lines[i], wantFirst) {
+			t.Errorf("%s: first line %q, want %q", name, lines[i], wantFirst)
+		}
+		if lines[i+1] != wantCites {
+			t.Errorf("%s: citation line %q, want %q", name, lines[i+1], wantCites)
+		}
+		if strings.Contains(out, "not rendered") {
+			t.Errorf("%s: a citation quote reached the text: %q", name, out)
+		}
+	}
+	var b strings.Builder
+	writeRecallItem(&b, recallItem{ID: "a", Tier: "semantic", Content: "c", Validation: "confirmed",
+		ValidatedAt: "2026-01-02T03:04:05Z", Citations: cites}, true)
+	check("recall", b.String(), " validation=confirmed validated=2026-01-02")
+	b.Reset()
+	compactList(&b, listResult{Memories: []memoryItem{{ID: "a", Tier: "semantic", Content: "c",
+		Authorship: "agent", Validation: "invalid", Citations: cites}}}, "ns", "")
+	check("list", b.String(), " validation=invalid")
+	if strings.Contains(b.String(), "validated=") {
+		t.Errorf("list: an invalid row shows a confirmation date: %q", b.String())
+	}
+	b.Reset()
+	writeRecallItem(&b, recallItem{ID: "a", Tier: "semantic", Content: "c"}, true)
+	if strings.Contains(b.String(), "validation=") || strings.Contains(b.String(), "cites:") {
+		t.Errorf("no verdict or citations: %q", b.String())
+	}
+}

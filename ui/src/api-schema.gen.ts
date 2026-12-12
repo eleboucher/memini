@@ -304,7 +304,7 @@ export interface paths {
         };
         /**
          * Fetch a memory by ID (or unique id prefix)
-         * @description The id may be a prefix of at least 8 hex chars instead of the full id: an exact match always wins; otherwise a prefix matching exactly one memory in the request namespace resolves to it, no match is a 404, and more than one match is a 409 whose error lists the colliding full ids (retry with a longer prefix). Prefixes shorter than 8 hex chars are never resolved (404, same as any unknown id). GET only — mutations (PATCH/DELETE/supersede) require the verbatim full id.
+         * @description The id may be a prefix of at least 8 hex chars instead of the full id: an exact match always wins; otherwise a prefix matching exactly one memory in the request namespace resolves to it, no match is a 404, and more than one match is a 409 whose error lists the colliding full ids (retry with a longer prefix). Prefixes shorter than 8 hex chars are never resolved (404, same as any unknown id). GET and POST .../validate only — other mutations (PATCH/DELETE/supersede) require the verbatim full id.
          */
         get: operations["getMemory"];
         put?: never;
@@ -366,6 +366,31 @@ export interface paths {
          * @description Stamps `superseded_by` and `valid_to` on the target. The row stays in the store for audit/time-travel and is hard-deleted by the maintenance sweeper after `TombstoneTTL`.
          */
         post: operations["supersedeMemory"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/memories/{id}/validate": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Namespace for this request; falls back to the server default. */
+                "X-Memini-Namespace"?: components["parameters"]["Namespace"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Confirm or invalidate a memory
+         * @description Records a verdict on a memory. `confirmed` stamps it as verified now and reopens it if a verdict or a contradiction had closed it; `invalid` closes its validity so recall stops returning it, without deleting it. The id may be a unique prefix of at least 8 hex chars, resolved as on GET /v1/memories/{id}: no match is a 404 and more than one match is a 409 listing the colliding full ids.
+         */
+        post: operations["validateMemory"];
         delete?: never;
         options?: never;
         head?: never;
@@ -681,6 +706,8 @@ export interface components {
             skip_distill?: boolean;
             /** @description Who wrote this content. Omit it for an ordinary save. It can only lower trust: imported or captured is honoured, and a value above what the server infers is ignored. */
             authorship?: components["schemas"]["Authorship"];
+            /** @description Code citations backing the fact. On an upsert by id they replace the stored citations. */
+            citations?: components["schemas"]["Citation"][];
         };
         /** @description A partial edit: every property is optional and anything omitted keeps its stored value. Sending an explicit value writes it, so summary: "" clears the summary rather than being ignored. */
         UpdateMemoryRequest: {
@@ -706,10 +733,22 @@ export interface components {
              * @description Omit to keep the stored confidence; ignored for short-term tiers.
              */
             confidence?: number;
+            /** @description Replaces the stored citations wholesale. Omit to keep them; send an empty array to clear them. */
+            citations?: components["schemas"]["Citation"][];
         };
         SupersedeRequest: {
             /** @description ID of the memory that replaces the target. */
             by: string;
+        };
+        ValidateRequest: {
+            /** @enum {string} */
+            verdict: "confirmed" | "invalid";
+            /**
+             * @description Required when verdict is invalid; not allowed otherwise.
+             * @enum {string}
+             */
+            reason?: "refuted" | "outdated";
+            evidence?: string;
         };
         /** @description Optional. Returned on POST /v1/memories when the write's nearest same-tier candidate scored at/above MEMINI_WRITE_DEDUP_SCORE and MEMINI_WRITE_DEDUP_ACTION is "hint". The caller can decide whether to merge into the near-duplicate via memory_update. */
         MergeHint: {
@@ -1139,6 +1178,14 @@ export interface components {
             tombstoned_ids: string[];
             size: number;
         };
+        Citation: {
+            /** @description Repository-relative path. No leading slash, no '..' segment. */
+            path: string;
+            line_start?: number;
+            line_end?: number;
+            symbol?: string;
+            quote?: string;
+        };
         Memory: {
             id: string;
             /**
@@ -1194,6 +1241,18 @@ export interface components {
             readonly assessed_importance?: number | null;
             /** @description Who wrote the content: agent (a deliberate save), imported (brought in from another system) or captured (recorded automatically from a conversation). Rows written before this field existed report the value the server infers. */
             readonly authorship: components["schemas"]["Authorship"];
+            /** @description Code citations backing the fact. Omitted when there are none. */
+            citations?: components["schemas"]["Citation"][];
+            /**
+             * @description The latest verdict recorded with POST /v1/memories/{id}/validate. Omitted when the memory has never been validated.
+             * @enum {string}
+             */
+            readonly validation?: "confirmed" | "invalid";
+            /**
+             * Format: date-time
+             * @description When the memory was last confirmed. Present only while the confirmed text is still the stored content and summary; `validation: confirmed` without it means the text changed afterwards. It appears again if the text is restored to what was confirmed.
+             */
+            readonly validated_at?: string;
             /** @description Optional. Present only on POST /v1/memories responses when the write's nearest same-tier candidate scored at/above MEMINI_WRITE_DEDUP_SCORE and MEMINI_WRITE_DEDUP_ACTION is "hint". */
             merge_hint?: components["schemas"]["MergeHint"];
             /** @description Optional. Present only on POST /v1/memories responses when the write's nearest same-tier candidate scored at/above MEMINI_WRITE_DEDUP_SCORE with MEMINI_WRITE_DEDUP_ACTION="supersede" and the old memory was tombstoned in the background. The caller still receives the new memory. */
@@ -2309,6 +2368,38 @@ export interface operations {
             };
             400: components["responses"]["Error"];
             404: components["responses"]["Error"];
+        };
+    };
+    validateMemory: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Namespace for this request; falls back to the server default. */
+                "X-Memini-Namespace"?: components["parameters"]["Namespace"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ValidateRequest"];
+            };
+        };
+        responses: {
+            /** @description The memory after the verdict, under its full id. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Memory"];
+                };
+            };
+            400: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
         };
     };
     searchMemories: {

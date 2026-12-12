@@ -104,7 +104,10 @@ var (
 	listSchema = enumSchema[listArgs](map[string][]any{
 		propTiers: tierEnum, propLevels: levelEnum, propResponseFormat: formatEnum,
 	})
-	updateSchema = enumSchema[updateArgs](map[string][]any{"tier": tierEnum})
+	updateSchema   = enumSchema[updateArgs](map[string][]any{"tier": tierEnum})
+	validateSchema = enumSchema[validateArgs](map[string][]any{
+		"verdict": {"confirmed", "invalid"}, "reason": {"refuted", "outdated"},
+	})
 )
 
 // serverInstructions is sent to clients in the initialize response. It is the
@@ -370,6 +373,20 @@ func NewServer(svc *service.Service, defaultNS, home, author, authorKind string,
 		InputSchema: updateSchema,
 		Annotations: additive,
 	}, h.update)
+	mcpsdk.AddTool(s, &mcpsdk.Tool{
+		Name:  "memory_validate",
+		Title: "Confirm or invalidate a memory",
+		Description: "Record a verdict on an existing memory after checking it against the code or the " +
+			"user. verdict \"confirmed\" stamps it as verified now (and reopens it if it had been " +
+			"invalidated). verdict \"invalid\" takes it out of recall without deleting it — give reason " +
+			"\"refuted\" (it was never true) or \"outdated\" (it was true and has changed); it stays " +
+			"reachable by ID, in history and with as_of. Prefer this over memory_forget for a fact that " +
+			"turned out wrong, and save the corrected fact separately with memory_remember. The id may be " +
+			"a unique prefix of at least 8 hex chars (the id in an [m:…] handle); an ambiguous prefix " +
+			"errors listing the colliding full ids.",
+		InputSchema: validateSchema,
+		Annotations: additive,
+	}, h.validate)
 	mcpsdk.AddTool(s, &mcpsdk.Tool{
 		Name:  "memory_forget",
 		Title: "Forget a memory",
@@ -698,10 +715,18 @@ func parseOptionalTime(s, field string) (*time.Time, error) {
 	return &u, nil
 }
 
+// formatOptionalTime renders t as RFC3339, or "" for nil.
+func formatOptionalTime(t *time.Time) string {
+	if t == nil {
+		return ""
+	}
+	return t.Format(time.RFC3339)
+}
+
 // ns resolves a tool call's namespace argument: empty falls back to the server
 // default, an invalid value is an error (never silently rerouted to the
 // default namespace, which would mix data across namespaces). Used only by the
-// addressing tools — memory_get/memory_update/memory_forget/memory_list —
+// addressing tools — memory_get/memory_update/memory_validate/memory_forget/memory_list —
 // where namespace identifies an existing memory the caller already knows
 // about (copied verbatim from a prior recall/list result), never a value the
 // LLM chooses. memory_remember/memory_recall/memory_briefing/memory_answer
@@ -747,6 +772,8 @@ type rememberArgs struct {
 	Visibility string `json:"visibility,omitempty" jsonschema:"who should remember this: 'project' (default, this project only), 'personal' (about the user, follows them everywhere), or an ancestor namespace name read off the briefing Scope line (e.g. the team or org level); for durable writes an unrecognized name errors listing the valid options. Episodic/working writes always stay in project regardless of this value (clamped silently, before name validation)."`
 	//nolint:lll // the jsonschema description is agent-facing documentation and cannot be wrapped
 	Authorship string `json:"authorship,omitempty" jsonschema:"who wrote this content: agent (the default), imported or captured. It can only lower trust; a value above what the server infers is ignored. Omit it for an ordinary save"`
+	//nolint:lll // the jsonschema description is agent-facing documentation and cannot be wrapped
+	Citations []memory.Citation `json:"citations,omitempty" jsonschema:"up to 8 code citations backing this fact: repository-relative path, optional line_start/line_end, symbol, and a short quote (max 200 chars)"`
 }
 
 type rememberResult struct {
@@ -815,6 +842,7 @@ func (t *tools) remember(ctx context.Context, _ *mcpsdk.CallToolRequest, in reme
 		ID:          in.ID,
 		Confidence:  in.Confidence,
 		Authorship:  memory.Authorship(in.Authorship),
+		Citations:   in.Citations,
 	}
 	if in.TTLSeconds != nil {
 		d := time.Duration(*in.TTLSeconds) * time.Second
@@ -933,6 +961,13 @@ type recallItem struct {
 	// its text, so its position may not reflect the whole memory. Omitted
 	// otherwise.
 	RerankTruncated bool `json:"rerank_truncated,omitempty"`
+	// Validation is the latest verdict (confirmed or invalid), omitted when
+	// none was recorded. ValidatedAt is when it was confirmed, shown only while
+	// the confirmed text is still current. Citations are carried in detailed
+	// responses only. Recall fills these three; the briefing leaves them out.
+	Validation  string            `json:"validation,omitempty"`
+	ValidatedAt string            `json:"validated_at,omitempty"`
+	Citations   []memory.Citation `json:"citations,omitempty"`
 }
 
 // readSetFrom and originMapFrom render read-set provenance into recallItem.From
@@ -953,20 +988,26 @@ var (
 func scoredItem(s store.Scored, responseFormat string, origins map[string]string) recallItem {
 	content := s.Memory.Content
 	truncated := false
-	if responseFormat == formatConcise {
+	concise := responseFormat == formatConcise
+	if concise {
 		content, truncated = render.Concise(s.Memory.Content, s.Memory.Summary, render.SearchMax)
 	}
 	if s.Excerpt != "" {
 		content, truncated = s.Excerpt, true
 	}
-	return recallItem{
+	item := recallItem{
 		ID: s.Memory.ID, Content: content, ContentHash: render.ContentHash(s.Memory.Content, s.Memory.Summary),
 		ContentTruncated: truncated, Tier: string(s.Memory.Tier),
 		Level: string(s.Memory.Level), Namespace: s.Memory.Namespace,
 		Score: s.Score, RawScore: s.RawScore, Confidence: s.Memory.Confidence,
 		CreatedAt: s.Memory.CreatedAt.Format(time.RFC3339), Tags: s.Memory.Tags,
 		From: readSetFrom(origins, s.Memory.Namespace), RerankTruncated: s.RerankTruncated,
+		Validation: string(s.Memory.Validation), ValidatedAt: formatOptionalTime(s.Memory.ShownValidatedAt()),
 	}
+	if !concise {
+		item.Citations = s.Memory.Citations
+	}
+	return item
 }
 
 type recallResult struct {
@@ -1303,6 +1344,13 @@ type memoryItem struct {
 	// Authorship is who wrote the content: agent, imported or captured. Rows
 	// written before it was recorded report the inferred value, never "".
 	Authorship string `json:"authorship"`
+	// Citations are the code locations backing the fact.
+	Citations []memory.Citation `json:"citations,omitempty"`
+	// Validation is the latest verdict, omitted when none was recorded.
+	Validation string `json:"validation,omitempty"`
+	// ValidatedAt is when the memory was confirmed (RFC 3339), present only
+	// while the confirmed text is still the stored content and summary.
+	ValidatedAt string `json:"validated_at,omitempty"`
 }
 
 func toMemoryItem(m *memory.Memory) memoryItem {
@@ -1312,6 +1360,8 @@ func toMemoryItem(m *memory.Memory) memoryItem {
 		AssessedImportance: m.AssessedImportance,
 		CreatedAt:          m.CreatedAt.Format(time.RFC3339), UpdatedAt: m.UpdatedAt.Format(time.RFC3339),
 		AccessCount: m.AccessCount, Authorship: string(m.EffectiveAuthorship()),
+		Citations: m.Citations, Validation: string(m.Validation),
+		ValidatedAt: formatOptionalTime(m.ShownValidatedAt()),
 	}
 	if m.ExpiresAt != nil {
 		out.ExpiresAt = m.ExpiresAt.Format(time.RFC3339)
@@ -1389,6 +1439,8 @@ type updateArgs struct {
 	Importance *float64       `json:"importance,omitempty" jsonschema:"0..1; omit to keep; an explicit value clears assessed_importance"`
 	Confidence *float64       `json:"confidence,omitempty" jsonschema:"0..1; omit to keep"`
 	Namespace  string         `json:"namespace,omitempty" jsonschema:"namespace; defaults to the server namespace"`
+	//nolint:lll // the jsonschema description is agent-facing documentation and cannot be wrapped
+	Citations []memory.Citation `json:"citations,omitempty" jsonschema:"up to 8 code citations backing this fact: repository-relative path, optional line_start/line_end, symbol, and a short quote (max 200 chars); omit to keep, [] to clear"`
 }
 
 // update edits an existing memory in place via service.Update, which REST's
@@ -1404,7 +1456,7 @@ func (t *tools) update(ctx context.Context, _ *mcpsdk.CallToolRequest, in update
 	upd := service.UpdateInput{
 		Namespace: ns, ID: in.ID, Home: t.defaultHome, Author: t.defaultAuthor, AuthorAdmin: t.authorAdmin,
 		Content: in.Content, Summary: in.Summary, Tags: in.Tags, Metadata: in.Metadata,
-		Importance: in.Importance, Confidence: in.Confidence,
+		Importance: in.Importance, Confidence: in.Confidence, Citations: in.Citations,
 	}
 	if in.Tier != nil {
 		upd.Tier = new(memory.Tier(*in.Tier))
@@ -1413,6 +1465,34 @@ func (t *tools) update(ctx context.Context, _ *mcpsdk.CallToolRequest, in update
 	if err != nil {
 		// notFoundErr passes anything else through untouched; it only enriches
 		// the ErrNotFound case with where a valid ID comes from.
+		return nil, memoryItem{}, notFoundErr(in.ID, ns, err)
+	}
+	return nil, toMemoryItem(m), nil
+}
+
+type validateArgs struct {
+	ID string `json:"id" jsonschema:"the memory ID, or a unique prefix of at least 8 hex chars such as the id inside an [m:…] handle"`
+	//nolint:lll // the jsonschema description is agent-facing documentation and cannot be wrapped
+	Verdict string `json:"verdict" jsonschema:"confirmed = you checked it and it is still true; invalid = it is wrong or no longer true"`
+	//nolint:lll // the jsonschema description is agent-facing documentation and cannot be wrapped
+	Reason    string `json:"reason,omitempty" jsonschema:"required when verdict is invalid: refuted = it was never true, outdated = it was true and has changed"`
+	Evidence  string `json:"evidence,omitempty" jsonschema:"what you checked, in one or two sentences (max 1000 chars)"`
+	Namespace string `json:"namespace,omitempty" jsonschema:"namespace; defaults to the server namespace"`
+}
+
+// validate records a verdict through service.Validate, which REST's POST
+// /v1/memories/{id}/validate shares. The id is passed as given: the service
+// resolves a unique prefix itself, so no Get runs first.
+func (t *tools) validate(ctx context.Context, _ *mcpsdk.CallToolRequest, in validateArgs) (*mcpsdk.CallToolResult, memoryItem, error) {
+	ns, err := t.ns(in.Namespace)
+	if err != nil {
+		return nil, memoryItem{}, err
+	}
+	m, err := t.svc.Validate(ctx, service.ValidateInput{
+		Namespace: ns, ID: in.ID, Verdict: memory.ValidationState(in.Verdict),
+		Reason: in.Reason, Evidence: in.Evidence,
+	})
+	if err != nil {
 		return nil, memoryItem{}, notFoundErr(in.ID, ns, err)
 	}
 	return nil, toMemoryItem(m), nil

@@ -10,10 +10,12 @@ from attrs import field as _attrs_field
 from ..models.authorship import Authorship
 from ..models.level import Level
 from ..models.memory_embed_state import MemoryEmbedState
+from ..models.memory_validation import MemoryValidation
 from ..models.tier import Tier
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
+    from ..models.citation import Citation
     from ..models.memory_metadata import MemoryMetadata
     from ..models.merge_hint import MergeHint
     from ..models.write_notice import WriteNotice
@@ -65,6 +67,12 @@ class Memory:
         assessed_importance (float | None | Unset): System-generated: how intrinsically important the LLM judged this
             content to be, in [0.1,0.9]. Null when never assessed. It refines a tier-seeded importance and is cleared
             whenever a caller supplies an explicit importance, so it never overrides what you asked for.
+        citations (list[Citation] | Unset): Code citations backing the fact. Omitted when there are none.
+        validation (MemoryValidation | Unset): The latest verdict recorded with POST /v1/memories/{id}/validate. Omitted
+            when the memory has never been validated.
+        validated_at (datetime.datetime | Unset): When the memory was last confirmed. Present only while the confirmed
+            text is still the stored content and summary; `validation: confirmed` without it means the text changed
+            afterwards. It appears again if the text is restored to what was confirmed.
         merge_hint (MergeHint | Unset): Optional. Returned on POST /v1/memories when the write's nearest same-tier
             candidate scored at/above MEMINI_WRITE_DEDUP_SCORE and MEMINI_WRITE_DEDUP_ACTION is "hint". The caller can
             decide whether to merge into the near-duplicate via memory_update.
@@ -106,6 +114,9 @@ class Memory:
     valid_to: datetime.datetime | None | Unset = UNSET
     confidence: float | None | Unset = UNSET
     assessed_importance: float | None | Unset = UNSET
+    citations: list[Citation] | Unset = UNSET
+    validation: MemoryValidation | Unset = UNSET
+    validated_at: datetime.datetime | Unset = UNSET
     merge_hint: MergeHint | Unset = UNSET
     auto_superseded: bool | Unset = UNSET
     reinforced: bool | Unset = UNSET
@@ -197,6 +208,21 @@ class Memory:
         else:
             assessed_importance = self.assessed_importance
 
+        citations: list[dict[str, Any]] | Unset = UNSET
+        if not isinstance(self.citations, Unset):
+            citations = []
+            for citations_item_data in self.citations:
+                citations_item = citations_item_data.to_dict()
+                citations.append(citations_item)
+
+        validation: str | Unset = UNSET
+        if not isinstance(self.validation, Unset):
+            validation = self.validation.value
+
+        validated_at: str | Unset = UNSET
+        if not isinstance(self.validated_at, Unset):
+            validated_at = self.validated_at.isoformat()
+
         merge_hint: dict[str, Any] | Unset = UNSET
         if not isinstance(self.merge_hint, Unset):
             merge_hint = self.merge_hint.to_dict()
@@ -254,6 +280,12 @@ class Memory:
             field_dict["confidence"] = confidence
         if assessed_importance is not UNSET:
             field_dict["assessed_importance"] = assessed_importance
+        if citations is not UNSET:
+            field_dict["citations"] = citations
+        if validation is not UNSET:
+            field_dict["validation"] = validation
+        if validated_at is not UNSET:
+            field_dict["validated_at"] = validated_at
         if merge_hint is not UNSET:
             field_dict["merge_hint"] = merge_hint
         if auto_superseded is not UNSET:
@@ -267,6 +299,7 @@ class Memory:
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.citation import Citation  # noqa: PLC0415
         from ..models.memory_metadata import MemoryMetadata  # noqa: PLC0415
         from ..models.merge_hint import MergeHint  # noqa: PLC0415
         from ..models.write_notice import WriteNotice  # noqa: PLC0415
@@ -399,6 +432,29 @@ class Memory:
 
         assessed_importance = _parse_assessed_importance(d.pop("assessed_importance", UNSET))
 
+        _citations = d.pop("citations", UNSET)
+        citations: list[Citation] | Unset = UNSET
+        if _citations is not UNSET:
+            citations = []
+            for citations_item_data in _citations:
+                citations_item = Citation.from_dict(citations_item_data)
+
+                citations.append(citations_item)
+
+        _validation = d.pop("validation", UNSET)
+        validation: MemoryValidation | Unset
+        if isinstance(_validation, Unset):
+            validation = UNSET
+        else:
+            validation = MemoryValidation(_validation)
+
+        _validated_at = d.pop("validated_at", UNSET)
+        validated_at: datetime.datetime | Unset
+        if isinstance(_validated_at, Unset):
+            validated_at = UNSET
+        else:
+            validated_at = datetime.datetime.fromisoformat(_validated_at)
+
         _merge_hint = d.pop("merge_hint", UNSET)
         merge_hint: MergeHint | Unset
         if isinstance(_merge_hint, Unset):
@@ -443,6 +499,9 @@ class Memory:
             valid_to=valid_to,
             confidence=confidence,
             assessed_importance=assessed_importance,
+            citations=citations,
+            validation=validation,
+            validated_at=validated_at,
             merge_hint=merge_hint,
             auto_superseded=auto_superseded,
             reinforced=reinforced,

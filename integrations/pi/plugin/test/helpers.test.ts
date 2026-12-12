@@ -695,6 +695,9 @@ const fullMemory = (overrides: Record<string, any> = {}) => ({
   content_truncated: false,
   embed_state: "",
   authorship: "agent",
+  citations: [{ path: "src/a.ts", symbol: "load" }],
+  validation: "confirmed",
+  validated_at: "2026-01-04T00:00:00Z",
   ...overrides,
 });
 
@@ -1590,11 +1593,15 @@ test("native tool schemas consume the complete generated MCP contract with expli
       generated.set(section[1], { properties, required, enums });
     }
 
+    // MCP tools Pi does not implement. Each must be absent from Pi; implementing one means deleting it here.
+    const notImplemented = new Set(["memory_validate"]);
     const intentional = {
       memory_answer: { omit: new Set(["reasoning_level"]), add: new Set<string>() },
+      // citations: MCP-only for now; Pi's write tools do not take them.
+      memory_remember: { omit: new Set(["citations"]), add: new Set<string>() },
       // The generated MCP surface currently omits this REST-supported field;
       // Pi deliberately exposes it because UpdateMemoryRequest carries it.
-      memory_update: { omit: new Set<string>(), add: new Set(["level"]) },
+      memory_update: { omit: new Set(["citations"]), add: new Set(["level"]) },
       // The MCP tools gained an optional per-call token budget (and a concise
       // format on briefing and list). Pi's native tools do not expose them yet.
       memory_recall: { omit: new Set(["max_tokens"]), add: new Set<string>() },
@@ -1602,6 +1609,10 @@ test("native tool schemas consume the complete generated MCP contract with expli
       memory_list: { omit: new Set(["max_tokens", "response_format"]), add: new Set<string>() },
     } as const;
     for (const [name, contract] of generated) {
+      if (notImplemented.has(name)) {
+        assert.equal(byName[name], undefined, `${name} is listed as not implemented by Pi but is registered`);
+        continue;
+      }
       const schema = byName[name]?.parameters;
       assert.ok(schema, `${name} from generated docs must be registered when capability permits`);
       const expected = new Set(contract.properties);

@@ -106,7 +106,7 @@ func TestToolsListed(t *testing.T) {
 	want := map[string]bool{
 		"memory_remember": false, "memory_recall": false, "memory_get": false,
 		"memory_forget": false, "memory_briefing": false, "memory_list": false,
-		"memory_history": false,
+		"memory_history": false, "memory_validate": false,
 	}
 	for _, tool := range res.Tools {
 		if _, ok := want[tool.Name]; ok {
@@ -1887,6 +1887,7 @@ func TestToolDescriptions(t *testing.T) {
 		"memory_get":      {"memory_recall"},
 		"memory_forget":   {"delete", "memory_update"},
 		"memory_update":   {"partial", "memory_forget"},
+		"memory_validate": {"confirmed", "refuted", "outdated", "memory_forget"},
 	}
 	for name, phrases := range want {
 		tool := tools[name]
@@ -1946,6 +1947,7 @@ func TestToolSchemaEnums(t *testing.T) {
 		"memory_answer":   {`"enum":["minimal","low","medium","high"]`, `"enum":["project","full","everywhere"]`},
 		"memory_list":     {`"enum":["working","episodic","semantic","procedural"]`},
 		"memory_update":   {`"enum":["working","episodic","semantic","procedural"]`},
+		"memory_validate": {`"enum":["confirmed","invalid"]`, `"enum":["refuted","outdated"]`},
 	}
 	for name, fragments := range want {
 		tool := tools[name]
@@ -1990,7 +1992,7 @@ func TestNamespaceArgAbsentFromChoiceTools(t *testing.T) {
 		}
 	}
 
-	addressing := []string{"memory_get", "memory_update", "memory_forget", "memory_list"}
+	addressing := []string{"memory_get", "memory_update", "memory_forget", "memory_list", "memory_validate"}
 	for _, name := range addressing {
 		tool := tools[name]
 		if tool == nil {
@@ -2053,6 +2055,7 @@ func TestToolAnnotations(t *testing.T) {
 		"memory_answer":   {readOnly: true},
 		"memory_remember": {readOnly: false, destructive: false},
 		"memory_update":   {readOnly: false, destructive: false},
+		"memory_validate": {readOnly: false, destructive: false},
 		"memory_forget":   {readOnly: false, destructive: true},
 	}
 	for name, w := range want {

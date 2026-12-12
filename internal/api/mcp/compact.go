@@ -78,11 +78,43 @@ func writeNotices(b *strings.Builder, omitted int, what, degraded, note string) 
 	}
 }
 
+// writeVerdict renders the latest validation verdict, and the day of a
+// confirmation while the confirmed text is still current. Both are server
+// values, so they belong with the vouched-for fields of an item's first line.
+func writeVerdict(b *strings.Builder, validation, validatedAt string) {
+	kv(b, "validation", validation)
+	kv(b, "validated", date(validatedAt))
+}
+
+// writeCitations renders the code locations a memory cites on an indented
+// line of their own: path, line range and symbol, without the quote.
+func writeCitations(b *strings.Builder, cs []memory.Citation) {
+	if len(cs) == 0 {
+		return
+	}
+	parts := make([]string, len(cs))
+	for i, c := range cs {
+		p := c.Path
+		switch {
+		case c.LineStart > 0 && c.LineEnd > c.LineStart:
+			p += fmt.Sprintf(":%d-%d", c.LineStart, c.LineEnd)
+		case c.LineStart > 0:
+			p += fmt.Sprintf(":%d", c.LineStart)
+		}
+		if c.Symbol != "" {
+			p += " (" + c.Symbol + ")"
+		}
+		parts[i] = p
+	}
+	fmt.Fprintf(b, "\n  cites: %s", oneLine(strings.Join(parts, "; ")))
+}
+
 func writeRecallItem(b *strings.Builder, it recallItem, withScore bool) {
 	fmt.Fprintf(b, "- id=%s tier=%s created=%s", oneLine(it.ID), it.Tier, date(it.CreatedAt))
 	if withScore {
 		fmt.Fprintf(b, " score=%.2f", it.Score)
 	}
+	writeVerdict(b, it.Validation, it.ValidatedAt)
 	if it.From != "" {
 		// Outside the session's namespace: the namespace is what
 		// memory_get/update/forget need to address it.
@@ -97,6 +129,7 @@ func writeRecallItem(b *strings.Builder, it recallItem, withScore bool) {
 		b.WriteString(" rerank_truncated")
 	}
 	kv(b, "tags", strings.Join(it.Tags, ",")) // caller-supplied, so last
+	writeCitations(b, it.Citations)
 	fmt.Fprintf(b, "\n%s\n", body(it.Content))
 }
 
@@ -182,6 +215,7 @@ func compactList(b *strings.Builder, out listResult, namespace, omittedWhat stri
 		kv(b, "valid_to", it.ValidTo)
 		kv(b, "superseded_by", it.SupersededBy)
 		kv(b, "expires_at", it.ExpiresAt)
+		writeVerdict(b, it.Validation, it.ValidatedAt)
 		if it.Authorship != string(memory.AuthorshipAgent) {
 			// Only the less-trusted values are worth the tokens: agent is the default.
 			kv(b, "authorship", it.Authorship)
@@ -193,6 +227,7 @@ func compactList(b *strings.Builder, out listResult, namespace, omittedWhat stri
 		if it.Summary != "" && it.Summary != it.Content {
 			fmt.Fprintf(b, "\n  summary: %s", oneLine(it.Summary))
 		}
+		writeCitations(b, it.Citations)
 		fmt.Fprintf(b, "\n%s\n", body(it.Content))
 	}
 }

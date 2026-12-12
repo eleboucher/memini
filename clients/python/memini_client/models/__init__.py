@@ -21,6 +21,7 @@ from .briefing import Briefing
 from .briefing_child import BriefingChild
 from .briefing_item import BriefingItem
 from .caller_identity import CallerIdentity
+from .citation import Citation
 from .client_settings import ClientSettings
 from .client_settings_inject_labels_item import ClientSettingsInjectLabelsItem
 from .client_settings_namespace_scope import ClientSettingsNamespaceScope
@@ -97,6 +98,7 @@ from .list_response import ListResponse
 from .memory import Memory
 from .memory_embed_state import MemoryEmbedState
 from .memory_metadata import MemoryMetadata
+from .memory_validation import MemoryValidation
 from .merge_hint import MergeHint
 from .metrics_response_401 import MetricsResponse401
 from .move_namespace_body import MoveNamespaceBody
@@ -178,6 +180,12 @@ from .update_memory_request_metadata import UpdateMemoryRequestMetadata
 from .update_memory_response_400 import UpdateMemoryResponse400
 from .update_memory_response_404 import UpdateMemoryResponse404
 from .update_memory_response_500 import UpdateMemoryResponse500
+from .validate_memory_response_400 import ValidateMemoryResponse400
+from .validate_memory_response_404 import ValidateMemoryResponse404
+from .validate_memory_response_409 import ValidateMemoryResponse409
+from .validate_request import ValidateRequest
+from .validate_request_reason import ValidateRequestReason
+from .validate_request_verdict import ValidateRequestVerdict
 from .write_notice import WriteNotice
 from .write_notice_code import WriteNoticeCode
 
@@ -203,6 +211,7 @@ __all__ = (
     "BriefingChild",
     "BriefingItem",
     "CallerIdentity",
+    "Citation",
     "ClientSettings",
     "ClientSettingsInjectLabelsItem",
     "ClientSettingsNamespaceScope",
@@ -279,6 +288,7 @@ __all__ = (
     "Memory",
     "MemoryEmbedState",
     "MemoryMetadata",
+    "MemoryValidation",
     "MergeHint",
     "MetricsResponse401",
     "MoveNamespaceBody",
@@ -360,6 +370,12 @@ __all__ = (
     "UpdateMemoryResponse400",
     "UpdateMemoryResponse404",
     "UpdateMemoryResponse500",
+    "ValidateMemoryResponse400",
+    "ValidateMemoryResponse404",
+    "ValidateMemoryResponse409",
+    "ValidateRequest",
+    "ValidateRequestReason",
+    "ValidateRequestVerdict",
     "WriteNotice",
     "WriteNoticeCode",
 )

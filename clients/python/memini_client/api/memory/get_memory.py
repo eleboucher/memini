@@ -79,7 +79,8 @@ def sync_detailed(
     otherwise a prefix matching exactly one memory in the request namespace resolves to it, no match is
     a 404, and more than one match is a 409 whose error lists the colliding full ids (retry with a
     longer prefix). Prefixes shorter than 8 hex chars are never resolved (404, same as any unknown id).
-    GET only — mutations (PATCH/DELETE/supersede) require the verbatim full id.
+    GET and POST .../validate only — other mutations (PATCH/DELETE/supersede) require the verbatim full
+    id.
 
     Args:
         id (str):
@@ -117,7 +118,8 @@ def sync(
     otherwise a prefix matching exactly one memory in the request namespace resolves to it, no match is
     a 404, and more than one match is a 409 whose error lists the colliding full ids (retry with a
     longer prefix). Prefixes shorter than 8 hex chars are never resolved (404, same as any unknown id).
-    GET only — mutations (PATCH/DELETE/supersede) require the verbatim full id.
+    GET and POST .../validate only — other mutations (PATCH/DELETE/supersede) require the verbatim full
+    id.
 
     Args:
         id (str):
@@ -150,7 +152,8 @@ async def asyncio_detailed(
     otherwise a prefix matching exactly one memory in the request namespace resolves to it, no match is
     a 404, and more than one match is a 409 whose error lists the colliding full ids (retry with a
     longer prefix). Prefixes shorter than 8 hex chars are never resolved (404, same as any unknown id).
-    GET only — mutations (PATCH/DELETE/supersede) require the verbatim full id.
+    GET and POST .../validate only — other mutations (PATCH/DELETE/supersede) require the verbatim full
+    id.
 
     Args:
         id (str):
@@ -186,7 +189,8 @@ async def asyncio(
     otherwise a prefix matching exactly one memory in the request namespace resolves to it, no match is
     a 404, and more than one match is a 409 whose error lists the colliding full ids (retry with a
     longer prefix). Prefixes shorter than 8 hex chars are never resolved (404, same as any unknown id).
-    GET only — mutations (PATCH/DELETE/supersede) require the verbatim full id.
+    GET and POST .../validate only — other mutations (PATCH/DELETE/supersede) require the verbatim full
+    id.
 
     Args:
         id (str):

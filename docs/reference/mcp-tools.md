@@ -25,6 +25,7 @@ See [integrations](../../integrations/) for ready-to-paste client configuration.
 | [`memory_get`](#memory_get) | Get a memory | always |
 | [`memory_history`](#memory_history) | Trace a memory's history | always |
 | [`memory_update`](#memory_update) | Update a memory | always |
+| [`memory_validate`](#memory_validate) | Confirm or invalidate a memory | always |
 | [`memory_forget`](#memory_forget) | Forget a memory | always |
 
 `memory_answer` is registered only when `MEMINI_LLM_BASE_URL` is set. Without an LLM the
@@ -105,6 +106,7 @@ Store a fact, decision, preference, or event for later recall. Do not wait to be
 | --- | --- | --- | --- |
 | `content` | string | yes | the fact to store — atomic and self-contained, readable without this conversation's context |
 | `authorship` | string |  | who wrote this content: agent (the default), imported or captured. It can only lower trust; a value above what the server infers is ignored. Omit it for an ordinary save |
+| `citations` | object[] |  | up to 8 code citations backing this fact: repository-relative path, optional line_start/line_end, symbol, and a short quote (max 200 chars) |
 | `confidence` | number |  | 0..1 seed corroboration for a durable fact; omit for default |
 | `id` | string |  | Deprecated here (use memory_update; still honoured). Upserts an existing memory when provided |
 | `importance` | number |  | 0..1 ranking/retention bias. Omit for ordinary facts: the tier seed (0.6 durable, 0.3 episodic) applies and the server may assess a value itself (assessed_importance). Set &gt;= 0.75 only for an unusually load-bearing fact (standing directive, hard constraint, bug root cause, user correction); that reserved band is small and fixed, so inflating it crowds out what genuinely matters. An explicit value always wins and permanently clears the assessment |
@@ -184,6 +186,7 @@ Update fields of an existing memory by ID (partial: only provided fields change;
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
 | `id` | string | yes | the memory ID to update (from memory_recall/memory_list) |
+| `citations` | object[] |  | up to 8 code citations backing this fact: repository-relative path, optional line_start/line_end, symbol, and a short quote (max 200 chars); omit to keep, [] to clear |
 | `confidence` | number |  | 0..1; omit to keep |
 | `content` | string |  | replacement content; omit to keep |
 | `importance` | number |  | 0..1; omit to keep; an explicit value clears assessed_importance |
@@ -192,6 +195,20 @@ Update fields of an existing memory by ID (partial: only provided fields change;
 | `summary` | string |  | replacement summary; omit to keep |
 | `tags` | string[] |  | replacement tag set; omit to keep |
 | `tier` | string |  | move to this tier; omit to keep. One of `working`, `episodic`, `semantic`, `procedural`. |
+
+## `memory_validate`
+
+*additive*
+
+Record a verdict on an existing memory after checking it against the code or the user. verdict "confirmed" stamps it as verified now (and reopens it if it had been invalidated). verdict "invalid" takes it out of recall without deleting it — give reason "refuted" (it was never true) or "outdated" (it was true and has changed); it stays reachable by ID, in history and with as_of. Prefer this over memory_forget for a fact that turned out wrong, and save the corrected fact separately with memory_remember. The id may be a unique prefix of at least 8 hex chars (the id in an [m:…] handle); an ambiguous prefix errors listing the colliding full ids.
+
+| Parameter | Type | Required | Description |
+| --- | --- | --- | --- |
+| `id` | string | yes | the memory ID, or a unique prefix of at least 8 hex chars such as the id inside an [m:…] handle |
+| `verdict` | string | yes | confirmed = you checked it and it is still true; invalid = it is wrong or no longer true. One of `confirmed`, `invalid`. |
+| `evidence` | string |  | what you checked, in one or two sentences (max 1000 chars) |
+| `namespace` | string |  | namespace; defaults to the server namespace |
+| `reason` | string |  | required when verdict is invalid: refuted = it was never true, outdated = it was true and has changed. One of `refuted`, `outdated`. |
 
 ## `memory_forget`
 

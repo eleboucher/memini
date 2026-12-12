@@ -13,6 +13,7 @@ from ..models.tier import Tier
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
+    from ..models.citation import Citation
     from ..models.remember_request_metadata import RememberRequestMetadata
 
 
@@ -52,6 +53,8 @@ class RememberRequest:
             distilled, so it changes nothing for other writes. Usage-driven promotion still applies later. Omit or false for
             the server's configured behaviour.
         authorship (Authorship | Unset):
+        citations (list[Citation] | Unset): Code citations backing the fact. On an upsert by id they replace the stored
+            citations.
     """
 
     content: str
@@ -69,6 +72,7 @@ class RememberRequest:
     visibility: str | Unset = UNSET
     skip_distill: bool | Unset = UNSET
     authorship: Authorship | Unset = UNSET
+    citations: list[Citation] | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -116,6 +120,13 @@ class RememberRequest:
         if not isinstance(self.authorship, Unset):
             authorship = self.authorship.value
 
+        citations: list[dict[str, Any]] | Unset = UNSET
+        if not isinstance(self.citations, Unset):
+            citations = []
+            for citations_item_data in self.citations:
+                citations_item = citations_item_data.to_dict()
+                citations.append(citations_item)
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -151,11 +162,14 @@ class RememberRequest:
             field_dict["skip_distill"] = skip_distill
         if authorship is not UNSET:
             field_dict["authorship"] = authorship
+        if citations is not UNSET:
+            field_dict["citations"] = citations
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.citation import Citation  # noqa: PLC0415
         from ..models.remember_request_metadata import RememberRequestMetadata  # noqa: PLC0415
 
         d = dict(src_dict)
@@ -219,6 +233,15 @@ class RememberRequest:
         else:
             authorship = Authorship(_authorship)
 
+        _citations = d.pop("citations", UNSET)
+        citations: list[Citation] | Unset = UNSET
+        if _citations is not UNSET:
+            citations = []
+            for citations_item_data in _citations:
+                citations_item = Citation.from_dict(citations_item_data)
+
+                citations.append(citations_item)
+
         remember_request = cls(
             content=content,
             tier=tier,
@@ -235,6 +258,7 @@ class RememberRequest:
             visibility=visibility,
             skip_distill=skip_distill,
             authorship=authorship,
+            citations=citations,
         )
 
         remember_request.additional_properties = d

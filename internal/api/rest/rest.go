@@ -253,6 +253,9 @@ func (h *Server) RememberMemory(w http.ResponseWriter, r *http.Request, _ Rememb
 
 	in.SkipDistill = deref(req.SkipDistill)
 	in.Authorship = memory.Authorship(deref(req.Authorship))
+	if req.Citations != nil {
+		in.Citations = domainCitations(*req.Citations)
+	}
 	if req.TtlSeconds != nil {
 		d := time.Duration(*req.TtlSeconds) * time.Second
 		in.TTL = &d
@@ -340,8 +343,9 @@ func unescapeID(bound string) (string, bool) {
 // GetMemory implements GET /v1/memories/{id}. The id may be a unique prefix
 // of at least 8 hex chars (service.Get resolves it; exact match wins); an
 // ambiguous prefix surfaces as a 409 whose error body lists the colliding
-// full ids via statusFor's ErrConflict mapping. Mutations
-// (PATCH/DELETE/supersede) never resolve prefixes.
+// full ids via statusFor's ErrConflict mapping. ValidateMemory resolves
+// prefixes the same way; the other mutations (PATCH/DELETE/supersede) never
+// do.
 func (h *Server) GetMemory(w http.ResponseWriter, r *http.Request, boundID string, _ GetMemoryParams) {
 	id, ok := unescapeID(boundID)
 	if !ok {
@@ -384,6 +388,10 @@ func (h *Server) UpdateMemory(w http.ResponseWriter, r *http.Request, boundID st
 		Confidence: req.Confidence,
 		Tags:       deref(req.Tags),
 		Metadata:   deref(req.Metadata),
+	}
+	// An empty array is an explicit clear, so it must stay non-nil.
+	if req.Citations != nil {
+		in.Citations = domainCitations(*req.Citations)
 	}
 	// Attribution mirrors RememberMemory: a named key stamps its name, the
 	// admin key stamps none.
@@ -473,6 +481,37 @@ func (h *Server) SupersedeMemory(w http.ResponseWriter, r *http.Request, boundID
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// ValidateMemory implements POST /v1/memories/{id}/validate. The id is passed
+// as given: service.Validate resolves a unique prefix itself, so an unknown id
+// or prefix is a 404 and an ambiguous prefix a 409 via statusFor.
+func (h *Server) ValidateMemory(w http.ResponseWriter, r *http.Request, boundID string, _ ValidateMemoryParams) {
+	id, ok := unescapeID(boundID)
+	if !ok {
+		httputil.Error(w, http.StatusNotFound, "memory not found")
+		return
+	}
+	var req ValidateRequest
+	if !decode(w, r, &req) {
+		return
+	}
+	m, err := h.svc.Validate(r.Context(), service.ValidateInput{
+		Namespace: namespaceFromContext(r.Context()),
+		ID:        id,
+		Verdict:   memory.ValidationState(req.Verdict),
+		Reason:    string(deref(req.Reason)),
+		Evidence:  deref(req.Evidence),
+	})
+	if errors.Is(err, store.ErrNotFound) {
+		httputil.Error(w, http.StatusNotFound, "memory not found")
+		return
+	}
+	if err != nil {
+		writeError(w, r, statusFor(err), err)
+		return
+	}
+	httputil.JSON(w, http.StatusOK, apiMemory(m))
 }
 
 // ForgetByTag implements DELETE /v1/memories?tag=... — bulk-delete every memory
@@ -1455,6 +1494,50 @@ func apiMemory(m *memory.Memory) Memory {
 	}
 	if len(m.Metadata) > 0 {
 		out.Metadata = &m.Metadata
+	}
+	if len(m.Citations) > 0 {
+		cs := apiCitations(m.Citations)
+		out.Citations = &cs
+	}
+	if m.Validation != memory.ValidationNone {
+		v := MemoryValidation(m.Validation)
+		out.Validation = &v
+	}
+	out.ValidatedAt = m.ShownValidatedAt()
+	return out
+}
+
+// apiCitations maps stored citations to the wire shape; a zero line or an
+// empty symbol/quote is absent on the wire.
+func apiCitations(cs []memory.Citation) []Citation {
+	out := make([]Citation, len(cs))
+	for i, c := range cs {
+		out[i] = Citation{Path: c.Path}
+		if c.LineStart != 0 {
+			out[i].LineStart = &c.LineStart
+		}
+		if c.LineEnd != 0 {
+			out[i].LineEnd = &c.LineEnd
+		}
+		if c.Symbol != "" {
+			out[i].Symbol = &c.Symbol
+		}
+		if c.Quote != "" {
+			out[i].Quote = &c.Quote
+		}
+	}
+	return out
+}
+
+// domainCitations maps wire citations to the stored shape, keeping a non-nil
+// empty slice non-nil (an explicit clear on update).
+func domainCitations(cs []Citation) []memory.Citation {
+	out := make([]memory.Citation, len(cs))
+	for i, c := range cs {
+		out[i] = memory.Citation{
+			Path: c.Path, LineStart: deref(c.LineStart), LineEnd: deref(c.LineEnd),
+			Symbol: deref(c.Symbol), Quote: deref(c.Quote),
+		}
 	}
 	return out
 }

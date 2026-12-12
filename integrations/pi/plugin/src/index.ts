@@ -580,6 +580,9 @@ const MEMORY_FIELDS = [
   // Who wrote the content: agent, imported or captured. Read-only; rows
   // written before it was recorded report the value the server infers.
   "authorship",
+  // Code citations backing the fact, and the latest verdict on it.
+  // validated_at is present only while the confirmed text is still current.
+  "citations", "validation", "validated_at",
 ] as const;
 
 /** Preserve the complete REST Memory DTO, including explicit null values. */
