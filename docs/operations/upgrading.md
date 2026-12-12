@@ -366,6 +366,18 @@ Each of these is off, or set to the value that was built in, until you change it
 
 Recall fuses its vector and keyword results with a fixed weight of 0.5 each. That weight is now [`MEMINI_RECALL_FUSION_WEIGHT`](../reference/configuration.md#memini_recall_fusion_weight), the vector leg's share, default `0.5`. Unset, recall ranks exactly as before. No other value has been benchmarked.
 
+### Anchored ranking mode
+
+[`MEMINI_RANKING_MODE`](../reference/configuration.md#memini_ranking_mode) defaults to `legacy`, which is the ranking of the previous release. `anchored` scores recall results on a fixed scale instead of relative to the other candidates; [How recall works](../how-it-works/recall.md#anchored-ranking-mode-opt-in) describes it. It has not been benchmarked, so treat it as experimental.
+
+Scores mean something different in anchored mode and are much lower, so thresholds do not carry over:
+
+| Threshold                                 | Legacy                                                     | Anchored                                                                                                                                   |
+| ----------------------------------------- | ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| Server fused-score floor                  | `MEMINI_RECALL_MIN_SCORE` (default `0.1`)                  | [`MEMINI_ANCHORED_MIN_SCORE`](../reference/configuration.md#memini_anchored_min_score) (default `0`); `MEMINI_RECALL_MIN_SCORE` is ignored |
+| Semantic floor                            | `MEMINI_RECALL_MIN_SEMANTIC_SCORE` gates raw vector scores | Unchanged, and it is also the zero of the score scale                                                                                      |
+| Per-call `min_score` and `min_rank_score` | Compared with the relative score                           | Compared with the anchored score as sent; the server does not translate them                                                               |
+
 ## The admin UI now requires signing in
 
 Before this release, when `MEMINI_API_KEY` was set the server **injected** that key into the UI shell (a `<meta name="memini-token">` tag) so the same-origin browser authenticated with no interaction. That injection is **removed**. The served shell is now credential-free (it never contains `MEMINI_API_KEY`), and the UI is a real login: you paste an API key once per browser, it is verified against `GET /v1/self`, and it persists in that browser's `localStorage`.

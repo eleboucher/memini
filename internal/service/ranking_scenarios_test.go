@@ -13,14 +13,12 @@ import (
 
 // Four ranking scenarios that share one cause: scores are min-max normalised
 // per result list and then compared against absolute thresholds. Each has a
-// test pinning today's behaviour and a skipped test asserting the behaviour
-// the anchored ranking mode (IMPROVEMENT_PLAN 2.1) is meant to give; each
-// skipped test fails today when its skip is removed.
+// test pinning the default behaviour and a test asserting what the anchored
+// ranking mode gives instead; the same recall runs in both, only the mode
+// differs.
 
-func skipKnownRankingIssue(t *testing.T) {
-	t.Helper()
-	t.Skip("known issue, fixed by anchored ranking mode (IMPROVEMENT_PLAN 2.1)")
-}
+// anchored turns the anchored ranking mode on with no fused-score floor.
+var anchored = service.WithAnchoredRanking(0)
 
 const rankingQuery = "zebra crossing rules"
 
@@ -62,11 +60,13 @@ func (e cosineEmbedder) Embed(_ context.Context, texts []string) ([][]float32, e
 
 // rankingService is a service tuned like the production server: score fusion
 // at 0.5, fused-score floor 0.1, raw semantic floor 0.46.
-func rankingService(t *testing.T, st store.Store, cos map[string]float64) *service.Service {
+func rankingService(t *testing.T, st store.Store, cos map[string]float64, mode ...service.Option) *service.Service {
 	t.Helper()
-	return service.New(st, cosineEmbedder{cos: cos}, service.WithSyncReinforce(),
+	return service.New(st, cosineEmbedder{cos: cos}, append([]service.Option{
+		service.WithSyncReinforce(),
 		service.WithClock(func() time.Time { return time.Unix(1_700_000_000, 0).UTC() }),
-		service.WithScoreFusion(0.5), service.WithRecallMinScore(0.1), service.WithRecallMinSemanticScore(0.46))
+		service.WithScoreFusion(0.5), service.WithRecallMinScore(0.1), service.WithRecallMinSemanticScore(0.46),
+	}, mode...)...)
 }
 
 func rememberSemantic(t *testing.T, svc *service.Service, namespace, content string) {
@@ -97,11 +97,11 @@ const (
 	ancestorMarginal = "the office kitchen is cleaned on fridays"
 )
 
-func recallAcrossNamespaces(t *testing.T) []store.Scored {
+func recallAcrossNamespaces(t *testing.T, mode ...service.Option) []store.Scored {
 	t.Helper()
 	svc := rankingService(t, openTestStore(t), map[string]float64{
 		primaryBest: cosStrong, primarySecond: cosRelevant, ancestorMarginal: cosMarginal,
-	})
+	}, mode...)
 	rememberSemantic(t, svc, "acme/api", primaryBest)
 	rememberSemantic(t, svc, "acme/api", primarySecond)
 	rememberSemantic(t, svc, "acme", ancestorMarginal)
@@ -125,8 +125,7 @@ func TestRankingTodayMarginalAncestorHitTiesPrimaryBest(t *testing.T) {
 }
 
 func TestRankingMarginalAncestorHitScoresBelowPrimaryBest(t *testing.T) {
-	skipKnownRankingIssue(t)
-	res := recallAcrossNamespaces(t)
+	res := recallAcrossNamespaces(t, anchored)
 	best, okBest := scoreOf(t, res, primaryBest)
 	if !okBest {
 		t.Fatal("the primary's best match was not served")
@@ -139,11 +138,11 @@ func TestRankingMarginalAncestorHitScoresBelowPrimaryBest(t *testing.T) {
 // Scenario (b): a small pool with two relevant vector-only memories. The lower
 // one is the list minimum, so it normalises to 0 and the 0.1 fused-score floor
 // drops it.
-func recallTwoRelevant(t *testing.T) []store.Scored {
+func recallTwoRelevant(t *testing.T, mode ...service.Option) []store.Scored {
 	t.Helper()
 	svc := rankingService(t, openTestStore(t), map[string]float64{
 		primaryBest: cosStrong, primarySecond: cosRelevant,
-	})
+	}, mode...)
 	rememberSemantic(t, svc, "acme/api", primaryBest)
 	rememberSemantic(t, svc, "acme/api", primarySecond)
 	res, err := svc.Recall(context.Background(), service.RecallInput{Namespace: "acme/api", Query: rankingQuery, Limit: 5})
@@ -161,8 +160,7 @@ func TestRankingTodaySecondRelevantMemoryIsDropped(t *testing.T) {
 }
 
 func TestRankingSecondRelevantMemoryIsServed(t *testing.T) {
-	skipKnownRankingIssue(t)
-	res := recallTwoRelevant(t)
+	res := recallTwoRelevant(t, anchored)
 	if _, ok := scoreOf(t, res, primarySecond); !ok {
 		t.Fatalf("the second relevant memory (raw vector score ~0.61) was dropped; got %d results", len(res))
 	}
@@ -171,9 +169,9 @@ func TestRankingSecondRelevantMemoryIsServed(t *testing.T) {
 // Scenario (c): the only hit is marginal. As the top of its list its relevance
 // normalises to 1, so its composite cannot fall below the relevance weight
 // (0.8) and a min_rank_score of 0.5 never rejects it.
-func recallMarginalOnly(t *testing.T) []store.Scored {
+func recallMarginalOnly(t *testing.T, mode ...service.Option) []store.Scored {
 	t.Helper()
-	svc := rankingService(t, openTestStore(t), map[string]float64{ancestorMarginal: cosMarginal})
+	svc := rankingService(t, openTestStore(t), map[string]float64{ancestorMarginal: cosMarginal}, mode...)
 	rememberSemantic(t, svc, "acme/api", ancestorMarginal)
 	res, err := svc.Recall(context.Background(), service.RecallInput{
 		Namespace: "acme/api", Query: rankingQuery, Limit: 5, MinRankScore: 0.5,
@@ -192,8 +190,7 @@ func TestRankingTodayTopHitAlwaysPassesRankFloor(t *testing.T) {
 }
 
 func TestRankingMarginalTopHitFailsRankFloor(t *testing.T) {
-	skipKnownRankingIssue(t)
-	if res := recallMarginalOnly(t); len(res) != 0 {
+	if res := recallMarginalOnly(t, anchored); len(res) != 0 {
 		t.Fatalf("a marginal hit (raw vector score ~0.467) passed min_rank_score 0.5 with score %v", res[0].Score)
 	}
 }
@@ -201,13 +198,15 @@ func TestRankingMarginalTopHitFailsRankFloor(t *testing.T) {
 // Scenario (d): keyword-only recall (the query embed failed). One incidental
 // shared word is enough: the hit tops its list, normalises to 1, and no
 // absolute gate applies.
-func recallKeywordOnly(t *testing.T) ([]store.Scored, string) {
+func recallKeywordOnly(t *testing.T, mode ...service.Option) ([]store.Scored, string) {
 	t.Helper()
 	st := openTestStore(t)
 	rememberSemantic(t, rankingService(t, st, map[string]float64{ancestorMarginal: cosMarginal}), "acme/api", ancestorMarginal)
-	svc := service.New(st, errEmbedder{dims: dims}, service.WithSyncReinforce(),
+	svc := service.New(st, errEmbedder{dims: dims}, append([]service.Option{
+		service.WithSyncReinforce(),
 		service.WithScoreFusion(0.5), service.WithRecallMinScore(0.1), service.WithRecallMinSemanticScore(0.46),
-		service.WithRecallEmbedTimeout(time.Second))
+		service.WithRecallEmbedTimeout(time.Second),
+	}, mode...)...)
 	var degraded string
 	res, err := svc.Recall(context.Background(), service.RecallInput{
 		Namespace: "acme/api", Query: "which office handles zebra crossing permits in town", Limit: 5,
@@ -230,8 +229,7 @@ func TestRankingTodayKeywordOnlyRecallHasNoAbsoluteGate(t *testing.T) {
 }
 
 func TestRankingKeywordOnlyRecallRejectsIncidentalMatch(t *testing.T) {
-	skipKnownRankingIssue(t)
-	if res, _ := recallKeywordOnly(t); len(res) != 0 {
+	if res, _ := recallKeywordOnly(t, anchored); len(res) != 0 {
 		t.Fatalf("keyword-only recall served a memory sharing one word with the query, score %v", res[0].Score)
 	}
 }
@@ -253,5 +251,41 @@ func TestRecallReportsRawVectorScore(t *testing.T) {
 	kw, _ := recallKeywordOnly(t)
 	if len(kw) != 1 || kw[0].RawScore != 0 {
 		t.Fatalf("keyword-only hit should carry no raw score, got %+v", kw)
+	}
+}
+
+// The anchored scale is absolute: a hit's score does not move when other
+// candidates join or leave the pool, and it is the fusion weight times the
+// distance from the semantic floor to a perfect match.
+func TestRankingAnchoredScoreDoesNotDependOnThePool(t *testing.T) {
+	alone, okAlone := scoreOf(t, recallAcrossNamespaces(t, anchored), primarySecond)
+	paired, okPaired := scoreOf(t, recallTwoRelevant(t, anchored), primarySecond)
+	if !okAlone || !okPaired {
+		t.Fatal("the second relevant memory was not served")
+	}
+	if math.Abs(alone-paired) > 1e-9 {
+		t.Fatalf("score %v with the ancestor hit in the pool, %v without", alone, paired)
+	}
+	// raw ~0.6126 -> (0.6126-0.46)/0.54 = ~0.283 anchored, x0.5 fused; the
+	// composite then scales by 0.8 + 0.2*quality.
+	if paired < 0.5*0.283*0.8-0.005 || paired > 0.5*0.283+0.005 {
+		t.Fatalf("score %v is outside the range the anchored scale gives a raw score of ~0.61", paired)
+	}
+}
+
+// A keyword-only recall still serves a memory that covers the query's words.
+func TestRankingAnchoredKeywordOnlyRecallServesAGoodMatch(t *testing.T) {
+	st := openTestStore(t)
+	rememberSemantic(t, rankingService(t, st, map[string]float64{ancestorMarginal: cosMarginal}), "acme/api", ancestorMarginal)
+	svc := service.New(st, errEmbedder{dims: dims}, service.WithSyncReinforce(), service.WithScoreFusion(0.5),
+		service.WithRecallEmbedTimeout(time.Second), anchored)
+	res, err := svc.Recall(context.Background(), service.RecallInput{
+		Namespace: "acme/api", Query: "when is the office kitchen cleaned", Limit: 5,
+	})
+	if err != nil {
+		t.Fatalf("recall: %v", err)
+	}
+	if len(res) != 1 || res[0].Score <= 0 || res[0].Score > 0.5 {
+		t.Fatalf("got %d results (%+v); want the one memory, scored within the keyword leg's 0.5 share", len(res), res)
 	}
 }

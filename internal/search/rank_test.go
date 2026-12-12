@@ -211,3 +211,20 @@ func TestDedupNoLimit(t *testing.T) {
 		t.Fatalf("limit 0 should keep all, got %d", len(got))
 	}
 }
+
+func TestRerankAnchoredUsesTheScoreAsRelevance(t *testing.T) {
+	now := time.Now().UTC()
+	lone := []store.Scored{scored("a", "weak", 0.05, 0.5, now)}
+	// Rerank divides by the best score in the set, so a lone hit has relevance 1.
+	if got := Rerank(lone, now)[0].Score; got < 0.8 {
+		t.Fatalf("legacy composite %v, want at least the relevance weight", got)
+	}
+	if got := RerankAnchored(lone, now)[0].Score; got > 0.05 || got < 0.05*0.8 {
+		t.Fatalf("anchored composite %v, want 0.05 scaled by 0.8..1.0", got)
+	}
+	// Adding a stronger hit does not change the weak one's score.
+	pair := RerankAnchored([]store.Scored{scored("b", "strong", 0.6, 0.5, now), lone[0]}, now)
+	if pair[1].Memory.ID != "a" || pair[1].Score != RerankAnchored(lone, now)[0].Score {
+		t.Fatalf("weak hit scored %v next to a strong one, %v alone", pair[1].Score, RerankAnchored(lone, now)[0].Score)
+	}
+}

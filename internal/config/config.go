@@ -558,6 +558,25 @@ type Config struct {
 	// trustworthy than word overlap on your content, lower it when exact terms
 	// (identifiers, error codes) matter more. No other value has been benchmarked.
 	RecallFusionWeight float64 `env:"MEMINI_RECALL_FUSION_WEIGHT" envDefault:"0.5"`
+	// RankingMode selects how recall turns raw search scores into the score it
+	// ranks and reports. "legacy" (the default) scales each result list between
+	// its own lowest and highest score, per namespace, so scores are relative to
+	// whatever else matched. "anchored" merges every namespace's results and
+	// scores them on a fixed scale: the vector score runs from the semantic
+	// floor (0) to an exact match (1), a keyword match counts by how much of the
+	// query it covers, and a match on keywords alone must cover at least half of
+	// the query's words. Scores are much lower in anchored mode (a strong
+	// vector-only match scores well under MEMINI_RECALL_FUSION_WEIGHT), so it
+	// uses MEMINI_ANCHORED_MIN_SCORE in place of MEMINI_RECALL_MIN_SCORE, and
+	// any `min_score` or `min_rank_score` a caller sends must be chosen for
+	// this scale. Anchored mode has not been benchmarked.
+	RankingMode string `env:"MEMINI_RANKING_MODE" envDefault:"legacy"`
+	// AnchoredMinScore is the fused-score floor in the anchored ranking mode,
+	// used in place of MEMINI_RECALL_MIN_SCORE (whose default is calibrated for
+	// the legacy scale). The default (0) adds no floor: the semantic floor and
+	// the keyword coverage rule already decide what is admitted. Ignored in
+	// legacy mode.
+	AnchoredMinScore float64 `env:"MEMINI_ANCHORED_MIN_SCORE" envDefault:"0"`
 	// RecallSemanticReserve reserves up to N of the recall slots for durable
 	// tiers (semantic/procedural) so consolidated knowledge is not crowded out by
 	// episodic chatter. Exposed because it changes recall composition per
@@ -1185,6 +1204,12 @@ func (c *Config) validateChunking() error {
 }
 
 // validateRecallScores checks the recall-path score floors and ranking weights.
+// Values of MEMINI_RANKING_MODE.
+const (
+	RankingLegacy   = "legacy"
+	RankingAnchored = "anchored"
+)
+
 // The fused floor and the salience blend weight are [0,1] range checks; the
 // rerank gate additionally requires an enabled cross-encoder. Other settings
 // would either leave the gate unwired or pair it with the LLM backend's ordinal
@@ -1199,6 +1224,12 @@ func (c *Config) validateRecallScores() error {
 	}
 	if math.IsNaN(c.RecallFusionWeight) || c.RecallFusionWeight < 0 || c.RecallFusionWeight > 1 {
 		return fmt.Errorf("MEMINI_RECALL_FUSION_WEIGHT must be in [0,1], got %v", c.RecallFusionWeight)
+	}
+	if c.RankingMode != RankingLegacy && c.RankingMode != RankingAnchored {
+		return fmt.Errorf("unknown MEMINI_RANKING_MODE %q (want legacy|anchored)", c.RankingMode)
+	}
+	if math.IsNaN(c.AnchoredMinScore) || c.AnchoredMinScore < 0 || c.AnchoredMinScore > 1 {
+		return fmt.Errorf("MEMINI_ANCHORED_MIN_SCORE must be in [0,1], got %v", c.AnchoredMinScore)
 	}
 	if math.IsNaN(c.RerankMinScore) || math.IsInf(c.RerankMinScore, 0) || c.RerankMinScore < 0 {
 		return fmt.Errorf("MEMINI_RERANK_MIN_SCORE must be finite and >= 0, got %v", c.RerankMinScore)

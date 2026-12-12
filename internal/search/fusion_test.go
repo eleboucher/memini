@@ -102,3 +102,68 @@ func TestFusionKeepsRawScoreFromEitherLeg(t *testing.T) {
 		}
 	}
 }
+
+func TestFuseAnchoredScoresAgainstFixedAnchors(t *testing.T) {
+	strong, marginal := sc("strong", 0.73), sc("marginal", 0.47)
+	got := FuseAnchored([]store.Scored{marginal}, nil, "anything", 0.5, 0.46)
+	// (0.47-0.46)/(1-0.46) = 0.0185, x0.5.
+	if len(got) != 1 || got[0].Score > 0.01 {
+		t.Fatalf("a lone marginal hit scored %v, want it near 0", got[0].Score)
+	}
+	got = FuseAnchored([]store.Scored{strong, marginal}, nil, "anything", 0.5, 0.46)
+	if want := 0.5 * (0.73 - 0.46) / 0.54; got[0].Memory.ID != "strong" || !approx(got[0].Score, want) {
+		t.Fatalf("strong hit: got %q at %v, want %v", got[0].Memory.ID, got[0].Score, want)
+	}
+}
+
+func TestFuseAnchoredAnchorEdges(t *testing.T) {
+	for _, c := range []struct{ raw, floor, want float64 }{
+		{0.6, 0, 0.6},  // no floor: the raw score is the scale
+		{0.3, 0.46, 0}, // below the floor clamps to 0
+		{1.2, 0.46, 1}, // above a perfect match clamps to 1
+		{0.9, 1, 0},    // a floor of 1 leaves no range
+		{1, 1, 1},
+	} {
+		if got := anchorVector(c.raw, c.floor); !approx(got, c.want) {
+			t.Errorf("anchorVector(%v, %v) = %v, want %v", c.raw, c.floor, got, c.want)
+		}
+	}
+}
+
+func TestFuseAnchoredKeywordLeg(t *testing.T) {
+	text := func(id, content string, score float64) store.Scored {
+		s := sc(id, score)
+		s.Memory.Content = content
+		return s
+	}
+	keyword := []store.Scored{
+		text("full", "deploy the billing service with helm", 8),
+		text("half", "billing invoices are deployed monthly", 4),
+		text("incidental", "the service desk closes at five", 6),
+	}
+	got := FuseAnchored(nil, keyword, "how to deploy the billing service with helm", 0.5, 0.46)
+	// Content terms: deploy billing service helm. "incidental" covers 1 of 4 and
+	// has no vector score, so it is gated out; "half" covers deploy(ed)+billing.
+	if order(got)[0] != "full" || len(got) != 2 || got[1].Memory.ID != "half" {
+		t.Fatalf("got %v, want [full half]", order(got))
+	}
+	if !approx(got[0].Score, 0.5) || !approx(got[1].Score, 0.5*0.5*0.5) {
+		t.Fatalf("scores %v and %v, want 0.5 and 0.125", got[0].Score, got[1].Score)
+	}
+
+	// The same incidental match is kept when the vector leg vouches for it, and
+	// a memory listed twice in a leg counts once at its best score.
+	vector := []store.Scored{sc("incidental", 0.73), sc("incidental", 0.5)}
+	got = FuseAnchored(vector, keyword, "how to deploy the billing service with helm", 0.5, 0.46)
+	var inc store.Scored
+	for _, r := range got {
+		if r.Memory.ID == "incidental" {
+			inc = r
+		}
+	}
+	if want := 0.5*(0.73-0.46)/0.54 + 0.5*(6.0/8)*0.25; len(got) != 3 || !approx(inc.Score, want) {
+		t.Fatalf("incidental scored %v among %d results, want %v among 3", inc.Score, len(got), want)
+	}
+}
+
+func approx(a, b float64) bool { return a-b < 1e-9 && b-a < 1e-9 }

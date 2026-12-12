@@ -180,7 +180,16 @@ func daysAgo(target, now time.Time) int {
 func RerankTemporal(
 	results []store.Scored, query string, now time.Time, w RerankWeights, ex AnchorExtractor, boost float64,
 ) []store.Scored {
-	base := RerankWith(results, now, w)
+	return boostTemporal(RerankWith(results, now, w), query, now, ex, boost)
+}
+
+// RerankTemporalAnchored is RerankTemporal over RerankAnchored's absolute
+// composite, with the default weights.
+func RerankTemporalAnchored(results []store.Scored, query string, now time.Time, ex AnchorExtractor, boost float64) []store.Scored {
+	return boostTemporal(RerankAnchored(results, now), query, now, ex, boost)
+}
+
+func boostTemporal(base []store.Scored, query string, now time.Time, ex AnchorExtractor, boost float64) []store.Scored {
 	if ex == nil || boost <= 0 || now.IsZero() {
 		return base
 	}

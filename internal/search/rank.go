@@ -45,6 +45,18 @@ func Rerank(results []store.Scored, now time.Time) []store.Scored {
 // normalized by the maximum in the set so it mixes sanely with the [0,1]
 // recency/importance factors. Order is stable for equal composite scores.
 func RerankWith(results []store.Scored, now time.Time, w RerankWeights) []store.Scored {
+	return rerank(results, now, w, false)
+}
+
+// RerankAnchored is Rerank for scores that are already absolute (FuseAnchored):
+// the input Score, clamped to [0,1], is the relevance as it stands rather than
+// its ratio to the best score in the set, so a weak hit stays weak even when it
+// is the only one.
+func RerankAnchored(results []store.Scored, now time.Time) []store.Scored {
+	return rerank(results, now, DefaultRerankWeights, true)
+}
+
+func rerank(results []store.Scored, now time.Time, w RerankWeights, absolute bool) []store.Scored {
 	if len(results) == 0 {
 		return results
 	}
@@ -70,7 +82,9 @@ func RerankWith(results []store.Scored, now time.Time, w RerankWeights) []store.
 	out := make([]ranked, len(results))
 	for i, r := range results {
 		relevance := 0.0
-		if maxRel > 0 {
+		if absolute {
+			relevance = min(max(r.Score, 0), 1)
+		} else if maxRel > 0 {
 			relevance = r.Score / maxRel
 		}
 		recency := r.Memory.Recency(now)

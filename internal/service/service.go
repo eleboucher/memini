@@ -420,6 +420,11 @@ type Service struct {
 	// convex-combination score fusion with this vector-vs-keyword weight; < 0
 	// falls back to rank fusion (RRF).
 	scoreFusionAlpha float64
+	// anchoredRanking selects the anchored ranking mode (see fuseAndRankAnchored);
+	// it only applies with score fusion. anchoredMinScore is that mode's
+	// fused-score floor, used in place of recallMinScore.
+	anchoredRanking  bool
+	anchoredMinScore float64
 	// poolFactor / poolFloor size the per-leg recall candidate pool as
 	// max(k*poolFactor, poolFloor); zero values use the package defaults.
 	poolFactor, poolFloor int
@@ -780,6 +785,15 @@ func WithQueryPrefix(p string) Option { return func(s *Service) { s.queryPrefix 
 // the keyword leg by 1-alpha (score fusion). alpha < 0 selects rank fusion
 // (RRF). The package default is score fusion at DefaultFusionAlpha.
 func WithScoreFusion(alpha float64) Option { return func(s *Service) { s.scoreFusionAlpha = alpha } }
+
+// WithAnchoredRanking turns on the anchored ranking mode: recall fuses all
+// namespaces' hits once on an absolute score scale instead of min-max
+// normalising each list, and the composite uses that absolute score as
+// relevance. minScore is the mode's fused-score floor (0 disables it), used in
+// place of WithRecallMinScore's. Ignored with RRF (a negative WithScoreFusion).
+func WithAnchoredRanking(minScore float64) Option {
+	return func(s *Service) { s.anchoredRanking, s.anchoredMinScore = true, minScore }
+}
 
 // WithRecallMinScore sets an absolute relevance floor on the fused score:
 // candidates below the threshold are dropped before composite re-ranking and
@@ -2550,41 +2564,7 @@ func (s *Service) Recall(ctx context.Context, in RecallInput) ([]store.Scored, e
 		gateSemantic(vres, kres, s.resolveSemanticFloor(in))
 	}
 
-	perNS := make([][]store.Scored, len(entries))
-	for i := range entries {
-		perNS[i] = s.fuseLegs(vres[i], kres[i])
-	}
-
-	// Merge the per-namespace lists so each namespace's hits rank by their own
-	// position rather than their offset in a concatenated slice. Honor the
-	// configured fusion mode: score fusion (alpha >= 0) keeps scores in [0,1]
-	// so the min-score gate below is meaningful; RRF preserves rank-only
-	// fusion and is paired with a skipped gate.
-	var fused []store.Scored
-	if len(perNS) == 1 {
-		fused = perNS[0]
-	} else if s.scoreFusionAlpha >= 0 {
-		fused = search.FuseScores(perNS, nil, 0)
-	} else {
-		fused = search.Fuse(perNS, 0, search.DefaultRRFK)
-	}
-	// Absolute relevance gate: drop candidates whose fused score is below the
-	// threshold, preventing the "poison" problem where irrelevant memories are
-	// min-max normalised into competitive values. Applied before composite
-	// re-ranking and before the reranker, so low-scoring candidates never
-	// consume the reranker's budget or pollute the result. Only meaningful for
-	// score fusion (RRF scores are not comparable to the [0,1] threshold).
-	// A per-call MinScore (set by the integration) overrides the server-wide
-	// default, so a hook can request a stricter floor without changing the
-	// global gate.
-	fused = applyRecallScoreFloor(fused, s.scoreFusionAlpha, s.recallMinScore, in.MinScore)
-	var ranked []store.Scored
-	if s.temporalBoost > 0 && s.temporalAnchor != nil {
-		ranked = search.RerankTemporal(fused, in.Query, s.now(),
-			search.DefaultRerankWeights, s.temporalAnchor, s.temporalBoost)
-	} else {
-		ranked = search.Rerank(fused, s.now())
-	}
+	ranked := s.fuseAndRank(in, vres, kres)
 	// Reserve slots for durable tiers so episodic chatter can't crowd out
 	// consolidated facts/rules; the pool is already relevance-filtered upstream.
 	ranked = reserveDurableTiers(ranked, k, s.resolveSemanticReserve(in), s.reservePromoteRatio, s.reserveTopAnchor, s.reserveGatePercentile)
@@ -2625,6 +2605,64 @@ func (s *Service) Recall(ctx context.Context, in RecallInput) ([]store.Scored, e
 	s.logRecallEvent(ctx, in, finalized, results, floored, budgetOmitted)
 	s.metrics.RecallResult("ok", tf, hitsBucket(len(results)))
 	return results, nil
+}
+
+// fuseAndRank turns the per-namespace vector and keyword legs (index-aligned,
+// already through the semantic gate) into one composite-ranked list.
+func (s *Service) fuseAndRank(in RecallInput, vres, kres [][]store.Scored) []store.Scored {
+	if s.anchoredRanking && s.scoreFusionAlpha >= 0 {
+		return s.fuseAndRankAnchored(in, vres, kres)
+	}
+	perNS := make([][]store.Scored, len(vres))
+	for i := range vres {
+		perNS[i] = s.fuseLegs(vres[i], kres[i])
+	}
+
+	// Merge the per-namespace lists so each namespace's hits rank by their own
+	// position rather than their offset in a concatenated slice. Honor the
+	// configured fusion mode: score fusion (alpha >= 0) keeps scores in [0,1]
+	// so the min-score gate below is meaningful; RRF preserves rank-only
+	// fusion and is paired with a skipped gate.
+	var fused []store.Scored
+	if len(perNS) == 1 {
+		fused = perNS[0]
+	} else if s.scoreFusionAlpha >= 0 {
+		fused = search.FuseScores(perNS, nil, 0)
+	} else {
+		fused = search.Fuse(perNS, 0, search.DefaultRRFK)
+	}
+	// Absolute relevance gate: drop candidates whose fused score is below the
+	// threshold, preventing the "poison" problem where irrelevant memories are
+	// min-max normalised into competitive values. Applied before composite
+	// re-ranking and before the reranker, so low-scoring candidates never
+	// consume the reranker's budget or pollute the result. Only meaningful for
+	// score fusion (RRF scores are not comparable to the [0,1] threshold).
+	// A per-call MinScore (set by the integration) overrides the server-wide
+	// default, so a hook can request a stricter floor without changing the
+	// global gate.
+	fused = applyRecallScoreFloor(fused, s.scoreFusionAlpha, s.recallMinScore, in.MinScore)
+	if s.temporalBoost > 0 && s.temporalAnchor != nil {
+		return search.RerankTemporal(fused, in.Query, s.now(),
+			search.DefaultRerankWeights, s.temporalAnchor, s.temporalBoost)
+	}
+	return search.Rerank(fused, s.now())
+}
+
+// fuseAndRankAnchored is fuseAndRank for the anchored ranking mode: every
+// namespace's hits go into one vector list and one keyword list, fused once on
+// an absolute scale (search.FuseAnchored), so a namespace with a single
+// marginal hit cannot have it stretched to the top score. The scale's zero is
+// the server-wide semantic floor, not a per-call override, so a score means the
+// same thing on every call. The fused floor is the mode's own
+// (anchoredMinScore): the legacy floor is calibrated against min-max scores.
+func (s *Service) fuseAndRankAnchored(in RecallInput, vres, kres [][]store.Scored) []store.Scored {
+	fused := search.FuseAnchored(slices.Concat(vres...), slices.Concat(kres...),
+		in.Query, s.scoreFusionAlpha, s.recallMinSemanticScore)
+	fused = applyRecallScoreFloor(fused, s.scoreFusionAlpha, s.anchoredMinScore, in.MinScore)
+	if s.temporalBoost > 0 && s.temporalAnchor != nil {
+		return search.RerankTemporalAnchored(fused, in.Query, s.now(), s.temporalAnchor, s.temporalBoost)
+	}
+	return search.RerankAnchored(fused, s.now())
 }
 
 // applyRecallScoreFloor applies the fused-score floor only for score fusion.

@@ -90,6 +90,8 @@ server deployment. Treat the rest as tuning you reach for when you have a reason
 | [`MEMINI_RECALL_MIN_SCORE`](#memini_recall_min_score) | `0.1` | [Recall tuning](#recall-tuning) |
 | [`MEMINI_RECALL_MIN_SEMANTIC_SCORE`](#memini_recall_min_semantic_score) | `0.46` | [Recall tuning](#recall-tuning) |
 | [`MEMINI_RECALL_FUSION_WEIGHT`](#memini_recall_fusion_weight) | `0.5` | [Recall tuning](#recall-tuning) |
+| [`MEMINI_RANKING_MODE`](#memini_ranking_mode) | `legacy` | [Recall tuning](#recall-tuning) |
+| [`MEMINI_ANCHORED_MIN_SCORE`](#memini_anchored_min_score) | `0` | [Recall tuning](#recall-tuning) |
 | [`MEMINI_RECALL_SEMANTIC_RESERVE`](#memini_recall_semantic_reserve) | `2` | [Recall tuning](#recall-tuning) |
 | [`MEMINI_RECALL_IMPORTANCE_RESERVE`](#memini_recall_importance_reserve) | `2` | [Recall tuning](#recall-tuning) |
 | [`MEMINI_RECALL_IMPORTANCE_MIN`](#memini_recall_importance_min) | `0.75` | [Recall tuning](#recall-tuning) |
@@ -561,6 +563,18 @@ float64, default `0.46`. Set by `Config.RecallMinSemanticScore`.
 float64, default `0.5`. Set by `Config.RecallFusionWeight`.
 
 `MEMINI_RECALL_FUSION_WEIGHT` is the vector leg's share when recall fuses the vector and keyword results; the keyword leg gets the rest. The default (0.5) weights both equally, which is the value that was built in before this became a setting. Raise it for an embedder whose similarity is more trustworthy than word overlap on your content, lower it when exact terms (identifiers, error codes) matter more. No other value has been benchmarked.
+
+### `MEMINI_RANKING_MODE`
+
+string, default `legacy`. Set by `Config.RankingMode`.
+
+`MEMINI_RANKING_MODE` selects how recall turns raw search scores into the score it ranks and reports. "legacy" (the default) scales each result list between its own lowest and highest score, per namespace, so scores are relative to whatever else matched. "anchored" merges every namespace's results and scores them on a fixed scale: the vector score runs from the semantic floor (0) to an exact match (1), a keyword match counts by how much of the query it covers, and a match on keywords alone must cover at least half of the query's words. Scores are much lower in anchored mode (a strong vector-only match scores well under MEMINI_RECALL_FUSION_WEIGHT), so it uses MEMINI_ANCHORED_MIN_SCORE in place of MEMINI_RECALL_MIN_SCORE, and any `min_score` or `min_rank_score` a caller sends must be chosen for this scale. Anchored mode has not been benchmarked.
+
+### `MEMINI_ANCHORED_MIN_SCORE`
+
+float64, default `0`. Set by `Config.AnchoredMinScore`.
+
+`MEMINI_ANCHORED_MIN_SCORE` is the fused-score floor in the anchored ranking mode, used in place of MEMINI_RECALL_MIN_SCORE (whose default is calibrated for the legacy scale). The default (0) adds no floor: the semantic floor and the keyword coverage rule already decide what is admitted. Ignored in legacy mode.
 
 ### `MEMINI_RECALL_SEMANTIC_RESERVE`
 

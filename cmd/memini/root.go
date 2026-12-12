@@ -363,6 +363,9 @@ func buildServiceStack(
 			}
 		}
 	}
+	if cfg.RankingMode == config.RankingAnchored {
+		svcOpts = append(svcOpts, service.WithAnchoredRanking(cfg.AnchoredMinScore))
+	}
 	svcOpts = append(svcOpts,
 		service.WithShortTermCap(cfg.ShortTermCap),
 		service.WithConsolidateMode(service.ConsolidateMode(cfg.ConsolidateMode)),
