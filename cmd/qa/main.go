@@ -74,7 +74,16 @@ type result struct {
 	Index    int    `json:"i"`
 	Category string `json:"category"`
 	Correct  bool   `json:"correct"`
+	// InjTokens estimates the memory text handed to the reader for this
+	// question; CorpusTokens the question's whole namespace. Rows written
+	// before these fields existed carry zeros and are left out of the token
+	// columns.
+	InjTokens    int `json:"inj_tokens,omitempty"`
+	CorpusTokens int `json:"corpus_tokens,omitempty"`
 }
+
+// answerFunc answers and grades one question for the selected arm.
+type answerFunc func(ctx context.Context, q bench.Question) (bench.QAOutcome, error)
 
 func run() error {
 	suite := flag.String("suite", "locomo", "locomo | longmemeval | codingagent")
@@ -91,6 +100,10 @@ func run() error {
 	temporalBoost := flag.Float64("temporal-boost", 0.40, "temporal targeting boost (0 disables)")
 	reasoning := flag.String("reasoning", "",
 		"answer reasoning level: empty/minimal (single-shot) | expand (multi-query rewrite) | low | medium | high (agentic tool loop)")
+	arm := flag.String("arm", bench.ArmMemini,
+		"what answers: memini (service.Answer over hybrid recall) | full-context (the whole namespace, "+
+			"no retrieval) | bm25 (top-k lines of a flat file by BM25). The baselines need no embedder "+
+			"and ignore -ingest, -reasoning and -distill")
 	distill := flag.Bool("distill", false,
 		"with -ingest=write: distill each episodic capture into durable facts at write time "+
 			"via the MEMINI_LLM_* chat backend (supersedes the heuristic extractor, as in production)")
@@ -100,24 +113,9 @@ func run() error {
 		return fmt.Errorf("-distill requires -ingest=write")
 	}
 	if *ckptPath == "" {
-		*ckptPath = defaultCheckpoint(*suite, *ingestMode, *reasoning, *distill)
+		*ckptPath = defaultCheckpoint(*suite, *ingestMode, *reasoning, *distill, *arm)
 	}
 
-	dims := envInt("MEMINI_EMBED_DIMS", 4096)
-	client, err := embed.NewOpenAI(embed.OpenAIConfig{
-		BaseURL: os.Getenv("MEMINI_EMBED_BASE_URL"), APIKey: os.Getenv("MEMINI_EMBED_API_KEY"),
-		Model: os.Getenv("MEMINI_EMBED_MODEL"), Dims: dims,
-		HTTPClient: qaHTTPWithHeaders(),
-	})
-	if err != nil {
-		return err
-	}
-	batched := embed.NewBatched(client, config.DefaultEmbedMaxBatch,
-		config.DefaultEmbedMaxBatchChars, config.DefaultEmbedMaxItemChars)
-	embedder, err := embed.NewCached(batched, 16384)
-	if err != nil {
-		return err
-	}
 	chat, err := llm.New(llm.API(os.Getenv("MEMINI_LLM_API")), llm.Config{
 		BaseURL: os.Getenv("MEMINI_LLM_BASE_URL"), APIKey: os.Getenv("MEMINI_LLM_API_KEY"),
 		Model:        os.Getenv("MEMINI_LLM_MODEL"),
@@ -135,68 +133,23 @@ func run() error {
 	if *limit > 0 && *limit < len(ds.Questions) {
 		subsetQuestions(ds, *limit)
 	}
-	fmt.Fprintf(os.Stderr, "suite %s (%s ingest): %d items, %d questions, model %s\n",
-		ds.Name, *ingestMode, len(ds.Items), len(ds.Questions), os.Getenv("MEMINI_LLM_MODEL"))
+	fmt.Fprintf(os.Stderr, "suite %s (arm %s, %s ingest): %d items, %d questions, model %s\n",
+		ds.Name, *arm, *ingestMode, len(ds.Items), len(ds.Questions), os.Getenv("MEMINI_LLM_MODEL"))
 
 	ctx := context.Background()
-	dbPath := filepath.Join(os.TempDir(), fmt.Sprintf("memini-qa-%s-%s.db", *suite, *ingestMode))
-	_ = os.Remove(dbPath)
-	st, err := sqlitevec.Open(ctx, dbPath, dims)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = st.Close() }()
-
-	// One answering service per conversation, clocked at that conversation's
-	// question date: "last year" in a 2023 conversation must resolve against
-	// 2023, not the machine clock. Falls back to a shared unclocked service.
-	// The recall stack mirrors the shipped server (temporal targeting, fused
-	// min-score, durable reserve).
-	answerOpts := []service.Option{
-		service.WithSyncReinforce(),
-		service.WithAnswerer(chat),
-		service.WithTemporalTargeting(*temporalBoost, search.RegexAnchorExtractor{}),
-		service.WithRecallMinScore(0.1),
-		service.WithRecallSemanticReserve(2),
-	}
-	base := service.New(st, embedder, answerOpts...)
-	svcByGroup := map[string]*service.Service{}
-	for _, q := range ds.Questions {
-		if q.Now.IsZero() || svcByGroup[q.Group] != nil {
-			continue
+	var answer answerFunc
+	if *arm == bench.ArmMemini {
+		var closeStore func()
+		answer, closeStore, err = meminiAnswerer(ctx, chat, ds, *suite, *ingestMode, *reasoning, *k, *temporalBoost, *distill)
+		if err != nil {
+			return err
 		}
-		qNow := q.Now
-		svcByGroup[q.Group] = service.New(st, embedder,
-			append([]service.Option{service.WithClock(func() time.Time { return qNow })}, answerOpts...)...)
-	}
-	svcFor := func(group string) *service.Service {
-		if s, ok := svcByGroup[group]; ok {
-			return s
+		defer closeStore()
+	} else {
+		answer, err = baselineAnswerer(*arm, chat, ds, *k)
+		if err != nil {
+			return err
 		}
-		return base
-	}
-
-	fmt.Fprintf(os.Stderr, "ingesting %d items (%s)...\n", len(ds.Items), *ingestMode)
-	var distiller llm.Distiller
-	var consolidator llm.Consolidator
-	if *distill {
-		distiller = chat
-	}
-	// Wire consolidation independently of distill when LLM is available and
-	// the write path is active — it's async and doesn't block ingestion.
-	if *ingestMode == "write" {
-		consolidator = chat
-	}
-	switch *ingestMode {
-	case "upsert":
-		err = bench.IngestQAUpsert(ctx, st, embedder, ds.Items)
-	case "write":
-		err = bench.IngestQAWrite(ctx, st, embedder, ds.Items, distiller, consolidator)
-	default:
-		err = fmt.Errorf("unknown -ingest %q (want upsert|write)", *ingestMode)
-	}
-	if err != nil {
-		return err
 	}
 
 	done, err := loadCheckpoint(*ckptPath)
@@ -219,17 +172,21 @@ func run() error {
 		wg.Go(func() {
 			for i := range jobs {
 				q := ds.Questions[i]
-				correct, ans, err := bench.AnswerAndJudge(ctx, svcFor(q.Group), chat, q, *k, service.ReasoningLevel(*reasoning))
+				out, err := answer(ctx, q)
 				if err != nil {
 					fmt.Fprintf(os.Stderr, "q%d error: %v\n", i, err)
 					continue
 				}
 				if debug {
 					fmt.Fprintf(os.Stderr, "\n[Q] %s\n[group=%s cat=%s]\n[gold] %s\n[answer] %s\n[correct] %v\n",
-						q.Query, q.Group, q.Category, q.Answer, ans, correct)
+						q.Query, q.Group, q.Category, q.Answer, out.Answer, out.Correct)
 				}
 				mu.Lock()
-				if err := json.NewEncoder(ckpt).Encode(result{Index: i, Category: q.Category, Correct: correct}); err != nil {
+				row := result{
+					Index: i, Category: q.Category, Correct: out.Correct,
+					InjTokens: out.InjectedTokens, CorpusTokens: out.CorpusTokens,
+				}
+				if err := json.NewEncoder(ckpt).Encode(row); err != nil {
 					// A checkpoint that can't be trusted is worse than none:
 					// a torn line breaks resume and silently re-bills questions.
 					fmt.Fprintf(os.Stderr, "q%d: checkpoint write failed: %v\n", i, err)
@@ -250,12 +207,126 @@ func run() error {
 	close(jobs)
 	wg.Wait()
 
-	return report(*ckptPath, len(ds.Questions))
+	if err := report(*ckptPath, len(ds.Questions)); err != nil {
+		return err
+	}
+	armTable(*suite, *ingestMode, *reasoning, *distill, *arm, *ckptPath)
+	return nil
+}
+
+// baselineAnswerer answers from a context built straight from the corpus:
+// no store, no embedder, the same reader prompt and judge as the memini arm.
+func baselineAnswerer(arm string, chat llm.Client, ds *bench.Dataset, k int) (answerFunc, error) {
+	dir, err := os.MkdirTemp("", "memini-qa-baseline-")
+	if err != nil {
+		return nil, err
+	}
+	b, err := bench.NewBaseline(arm, ds, dir)
+	if err != nil {
+		return nil, err
+	}
+	return func(ctx context.Context, q bench.Question) (bench.QAOutcome, error) {
+		return bench.BaselineAnswerAndJudge(ctx, b, chat, chat, q, k)
+	}, nil
+}
+
+// meminiAnswerer ingests the corpus into a fresh store and answers with the
+// shipped service.Answer.
+func meminiAnswerer(
+	ctx context.Context, chat llm.Client, ds *bench.Dataset,
+	suite, ingestMode, reasoning string, k int, temporalBoost float64, distill bool,
+) (answerFunc, func(), error) {
+	dims := envInt("MEMINI_EMBED_DIMS", 4096)
+	client, err := embed.NewOpenAI(embed.OpenAIConfig{
+		BaseURL: os.Getenv("MEMINI_EMBED_BASE_URL"), APIKey: os.Getenv("MEMINI_EMBED_API_KEY"),
+		Model: os.Getenv("MEMINI_EMBED_MODEL"), Dims: dims,
+		HTTPClient: qaHTTPWithHeaders(),
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	batched := embed.NewBatched(client, config.DefaultEmbedMaxBatch,
+		config.DefaultEmbedMaxBatchChars, config.DefaultEmbedMaxItemChars)
+	embedder, err := embed.NewCached(batched, 16384)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	dbPath := filepath.Join(os.TempDir(), fmt.Sprintf("memini-qa-%s-%s.db", suite, ingestMode))
+	_ = os.Remove(dbPath)
+	st, err := sqlitevec.Open(ctx, dbPath, dims)
+	if err != nil {
+		return nil, nil, err
+	}
+	closeStore := func() { _ = st.Close() }
+
+	// One answering service per conversation, clocked at that conversation's
+	// question date: "last year" in a 2023 conversation must resolve against
+	// 2023, not the machine clock. Falls back to a shared unclocked service.
+	// The recall stack mirrors the shipped server (temporal targeting, fused
+	// min-score, durable reserve).
+	answerOpts := []service.Option{
+		service.WithSyncReinforce(),
+		service.WithAnswerer(chat),
+		service.WithTemporalTargeting(temporalBoost, search.RegexAnchorExtractor{}),
+		service.WithRecallMinScore(0.1),
+		service.WithRecallSemanticReserve(2),
+	}
+	base := service.New(st, embedder, answerOpts...)
+	svcByGroup := map[string]*service.Service{}
+	for _, q := range ds.Questions {
+		if q.Now.IsZero() || svcByGroup[q.Group] != nil {
+			continue
+		}
+		qNow := q.Now
+		svcByGroup[q.Group] = service.New(st, embedder,
+			append([]service.Option{service.WithClock(func() time.Time { return qNow })}, answerOpts...)...)
+	}
+	svcFor := func(group string) *service.Service {
+		if s, ok := svcByGroup[group]; ok {
+			return s
+		}
+		return base
+	}
+
+	fmt.Fprintf(os.Stderr, "ingesting %d items (%s)...\n", len(ds.Items), ingestMode)
+	var distiller llm.Distiller
+	var consolidator llm.Consolidator
+	if distill {
+		distiller = chat
+	}
+	// Wire consolidation independently of distill when LLM is available and
+	// the write path is active — it's async and doesn't block ingestion.
+	if ingestMode == "write" {
+		consolidator = chat
+	}
+	switch ingestMode {
+	case "upsert":
+		err = bench.IngestQAUpsert(ctx, st, embedder, ds.Items)
+	case "write":
+		err = bench.IngestQAWrite(ctx, st, embedder, ds.Items, distiller, consolidator)
+	default:
+		err = fmt.Errorf("unknown -ingest %q (want upsert|write)", ingestMode)
+	}
+	if err != nil {
+		closeStore()
+		return nil, nil, err
+	}
+
+	corpusTokens := bench.GroupTokens(ds.Items)
+	return func(ctx context.Context, q bench.Question) (bench.QAOutcome, error) {
+		out, err := bench.AnswerAndJudgeOutcome(ctx, svcFor(q.Group), chat, q, k, service.ReasoningLevel(reasoning))
+		out.CorpusTokens = corpusTokens[q.Group]
+		return out, err
+	}, closeStore, nil
 }
 
 // defaultCheckpoint names the resume checkpoint after everything that shapes
 // the answers, so differently-configured runs never share one.
-func defaultCheckpoint(suite, ingestMode, reasoning string, distill bool) string {
+func defaultCheckpoint(suite, ingestMode, reasoning string, distill bool, arm string) string {
+	if arm != bench.ArmMemini {
+		return fmt.Sprintf("bench/results/qa_%s_%s.jsonl", suite, arm)
+	}
 	suffix := ""
 	if distill {
 		suffix = "_distill"
@@ -345,16 +416,45 @@ func loadCheckpoint(path string) (map[int]bool, error) {
 	return done, sc.Err()
 }
 
-func report(path string, total int) error {
+const notAvailable = "n/a"
+
+// armStats aggregates one arm's checkpoint.
+type armStats struct {
+	n, correct    int
+	perCatCorrect map[string]int
+	perCatTotal   map[string]int
+	costed        int // rows carrying token counts
+	injTokens     int
+	corpusTokens  int
+}
+
+func (a armStats) accuracy() float64 {
+	if a.n == 0 {
+		return 0
+	}
+	return float64(a.correct) / float64(a.n) * 100
+}
+
+// tokenCells renders mean injected tokens and token efficiency (injected over
+// the question's whole namespace), or n/a for a checkpoint without token rows.
+func (a armStats) tokenCells() (inj, eff string) {
+	if a.costed == 0 {
+		return notAvailable, notAvailable
+	}
+	inj = fmt.Sprintf("%.0f", float64(a.injTokens)/float64(a.costed))
+	if a.corpusTokens == 0 {
+		return inj, notAvailable
+	}
+	return inj, fmt.Sprintf("%.2f%%", float64(a.injTokens)/float64(a.corpusTokens)*100)
+}
+
+func readArmStats(path string) (armStats, error) {
+	st := armStats{perCatCorrect: map[string]int{}, perCatTotal: map[string]int{}}
 	f, err := os.Open(path)
 	if err != nil {
-		return err
+		return st, err
 	}
 	defer func() { _ = f.Close() }()
-
-	var correct, n int
-	perCatCorrect := map[string]int{}
-	perCatTotal := map[string]int{}
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 1<<20), 1<<20)
 	for sc.Scan() {
@@ -362,24 +462,55 @@ func report(path string, total int) error {
 		if json.Unmarshal(sc.Bytes(), &r) != nil {
 			continue
 		}
-		n++
-		perCatTotal[r.Category]++
+		st.n++
+		st.perCatTotal[r.Category]++
 		if r.Correct {
-			correct++
-			perCatCorrect[r.Category]++
+			st.correct++
+			st.perCatCorrect[r.Category]++
+		}
+		if r.CorpusTokens > 0 {
+			st.costed++
+			st.injTokens += r.InjTokens
+			st.corpusTokens += r.CorpusTokens
 		}
 	}
-	acc := 0.0
-	if n > 0 {
-		acc = float64(correct) / float64(n) * 100
+	return st, sc.Err()
+}
+
+func report(path string, total int) error {
+	st, err := readArmStats(path)
+	if err != nil {
+		return err
 	}
 	fmt.Printf("\nQA accuracy (LLM-judge): %.1f%%  (%d/%d answered; %d total questions)\n",
-		acc, correct, n, total)
+		st.accuracy(), st.correct, st.n, total)
+	inj, eff := st.tokenCells()
+	fmt.Printf("injected tokens per question (mean, est.): %s; token efficiency (injected / namespace corpus): %s\n", inj, eff)
 	fmt.Println("by category:")
-	for cat, tot := range perCatTotal {
-		fmt.Printf("  category %s: %.1f%% (%d/%d)\n", cat, float64(perCatCorrect[cat])/float64(tot)*100, perCatCorrect[cat], tot)
+	for cat, tot := range st.perCatTotal {
+		fmt.Printf("  category %s: %.1f%% (%d/%d)\n", cat, float64(st.perCatCorrect[cat])/float64(tot)*100, st.perCatCorrect[cat], tot)
 	}
 	return nil
+}
+
+// armTable prints one row per arm, read from this run's checkpoint for the arm
+// just run and from the default checkpoints for the others, so running the
+// three arms in turn ends with the memini-vs-baselines comparison.
+func armTable(suite, ingestMode, reasoning string, distill bool, ranArm, ranPath string) {
+	fmt.Printf("\n| Arm | Accuracy | Answered | Inj tokens / question | Token efficiency |\n|---|--:|--:|--:|--:|\n")
+	for _, arm := range []string{bench.ArmMemini, bench.ArmFullContext, bench.ArmBM25} {
+		path := defaultCheckpoint(suite, ingestMode, reasoning, distill, arm)
+		if arm == ranArm {
+			path = ranPath
+		}
+		st, err := readArmStats(path)
+		if err != nil || st.n == 0 {
+			fmt.Printf("| %s | pending | 0 | pending | pending |\n", arm)
+			continue
+		}
+		inj, eff := st.tokenCells()
+		fmt.Printf("| %s | %.1f%% | %d | %s | %s |\n", arm, st.accuracy(), st.n, inj, eff)
+	}
 }
 
 func envInt(key string, def int) int {

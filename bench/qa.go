@@ -62,22 +62,41 @@ func JudgeSystemFor(category string) string {
 func AnswerAndJudge(
 	ctx context.Context, svc *service.Service, judge llm.Completer, q Question, k int, level service.ReasoningLevel,
 ) (correct bool, answer string, err error) {
+	out, err := AnswerAndJudgeOutcome(ctx, svc, judge, q, k, level)
+	return out.Correct, out.Answer, err
+}
+
+// AnswerAndJudgeOutcome is AnswerAndJudge plus the reader-context cost: the
+// estimated tokens of the memories service.Answer grounded on. CorpusTokens is
+// left zero (the caller knows the corpus; the service does not).
+func AnswerAndJudgeOutcome(
+	ctx context.Context, svc *service.Service, judge llm.Completer, q Question, k int, level service.ReasoningLevel,
+) (QAOutcome, error) {
 	res, err := svc.Answer(ctx, service.AnswerInput{Namespace: nsOf(q.Group), Query: q.Query, Limit: k, Reasoning: level})
 	if err != nil {
-		return false, "", err
+		return QAOutcome{}, err
 	}
+	out := QAOutcome{Answer: res.Answer}
+	for _, src := range res.Sources {
+		out.InjectedTokens += estimateTokens(src.Memory.Content)
+	}
+	out.Correct, err = judgeAnswer(ctx, judge, q, res.Answer)
+	return out, err
+}
+
+// judgeAnswer grades answer against q's reference with the per-category rubric.
+func judgeAnswer(ctx context.Context, judge llm.Completer, q Question, answer string) (bool, error) {
 	ref := q.Answer
 	if ref == "" {
 		ref = "(no reference; unanswerable)"
 	}
 	grade, err := judge.Complete(ctx, JudgeSystemFor(q.Category),
-		fmt.Sprintf("Question: %s\nReference: %s\nCandidate: %s\nGrade:", q.Query, ref, res.Answer))
+		fmt.Sprintf("Question: %s\nReference: %s\nCandidate: %s\nGrade:", q.Query, ref, answer))
 	if err != nil {
-		return false, res.Answer, err
+		return false, err
 	}
 	g := strings.ToUpper(grade)
-	correct = strings.Contains(g, "CORRECT") && !strings.Contains(g, "INCORRECT")
-	return correct, res.Answer, nil
+	return strings.Contains(g, "CORRECT") && !strings.Contains(g, "INCORRECT"), nil
 }
 
 // qaWriteOpts mirrors the shipped server's no-LLM write wiring (cmd/memini):

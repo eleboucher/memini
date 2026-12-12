@@ -191,6 +191,38 @@ go run ./cmd/qa -suite codingagent -data bench/data/codingagent_v1.json \
   -ingest write -reasoning [""|expand|medium] -k 10
 ```
 
+### 6.1 Baseline arms (`-arm`)
+
+A memory system has to beat doing nothing clever. `cmd/qa -arm` answers the same
+questions, with the same reader prompt and judge, from two contexts that involve
+no memini at all:
+
+- `full-context`: every item of the namespace dated up to the question date,
+  oldest first. No retrieval.
+- `bm25`: the corpus as one flat text file, a line per item; the reader gets the
+  top `-k` lines by Okapi BM25. No embeddings, tiers, or lifecycle.
+
+Each run reports accuracy, the mean memory tokens handed to the reader, and
+token efficiency (those tokens over the namespace's whole corpus), then a table
+across the arms run so far. The baselines need the LLM only, not the embedder.
+
+```sh
+export MEMINI_CODINGAGENT_DATA=data/codingagent_v1.json
+D=bench/$MEMINI_CODINGAGENT_DATA
+go run ./cmd/qa -suite codingagent -data $D -arm memini -ingest write -k 10
+go run ./cmd/qa -suite codingagent -data $D -arm full-context
+go run ./cmd/qa -suite codingagent -data $D -arm bm25 -k 10
+```
+
+Not run yet. Every cell is pending; the §7 numbers predate these arms and
+record no injected-token counts.
+
+| arm          | accuracy | inj tokens / question | token efficiency |
+| ------------ | -------: | --------------------: | ---------------: |
+| memini       |  pending |               pending |          pending |
+| full-context |  pending |               pending |          pending |
+| bm25         |  pending |               pending |          pending |
+
 ## 7. Results
 
 ### 7.0 Pilot (2026-07-06, qwen3.5-9b, 45 q, the retired 2×2)
