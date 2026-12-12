@@ -266,6 +266,14 @@ The embeddings client now retries a failing recall query once instead of six tim
 
 With `MEMINI_RERANK_MIN_SCORE` set, a reranker that fails or times out returns no results on purpose, so the gate is never bypassed. That empty result used to look exactly like "nothing matched". It now carries `degraded: "rerank_unavailable"` and a note, on REST and MCP, and the activity feed shows the recall as degraded. `memini_recall_degraded_total` gains the reasons `rerank_error` and `rerank_timeout`. A reranker that answers "nothing is relevant" is still a healthy empty result. Clients that only check for `keyword_only` should treat any `degraded` value as "incomplete".
 
+||||||| parent of 9a4e19b (Bound MCP tool calls over HTTP by the request timeout)
+
+### MCP tool calls now honour `MEMINI_REQUEST_TIMEOUT`
+
+A tool call over `/mcp` used to run with no deadline, so a hung embedder or LLM held the call open for as long as the client was willing to wait. Each call is now bounded by [`MEMINI_REQUEST_TIMEOUT`](../reference/configuration.md#memini_request_timeout) (default 60s), the same limit `/v1` requests already had, and a call that runs out of time returns a tool error naming the timeout.
+
+If `memory_answer` regularly rides a slow LLM past 60s over MCP, raise `MEMINI_REQUEST_TIMEOUT`; `0` removes the limit on both surfaces. The stdio transport (`memini mcp`) is not affected.
+
 ### An instance with no API key refuses browser writes from other origins
 
 With no credential configured (no `MEMINI_API_KEY`, keys file or named key), `/v1` accepts unauthenticated requests. Until now that included a `POST` sent by any web page open in a browser that could reach the port, so a page on another site could write to or delete from a local instance. Those requests are now answered `403`.

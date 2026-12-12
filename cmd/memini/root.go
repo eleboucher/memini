@@ -220,7 +220,7 @@ func newServer(
 	}).Mount(srv.Router())
 
 	mcpHandler := mcpapi.HTTPHandlerWithAuth(svc, config.DefaultNamespaceHeader, cfg.DefaultNamespace,
-		config.DefaultHomeHeader, keyAuth)
+		config.DefaultHomeHeader, keyAuth, mcpapi.WithToolTimeout(cfg.RequestTimeout))
 	srv.Router().Handle("/mcp", mcpHandler)
 	srv.Router().Handle("/mcp/*", mcpHandler)
 

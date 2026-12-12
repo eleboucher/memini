@@ -153,7 +153,7 @@ duration, default `15s`. Set by `Config.ShutdownTimeout`.
 
 duration, default `60s`. Set by `Config.RequestTimeout`.
 
-`MEMINI_REQUEST_TIMEOUT` bounds how long a single /v1 REST request may run before chi's Timeout middleware cancels its context (internal/api/rest.Mount). It never applies to /mcp (long-lived SSE), /healthz, /readyz, or /metrics. Default 60s rather than a more conservative 30s: the LLM HTTP client's own timeout defaults to 120s (MEMINI_LLM_TIMEOUT), and POST /v1/answer can ride that full call chain (e.g. a reasoning_level=high rewrite/answer). A 30s default would systematically cut off those legitimate long-running answer calls; 60s cuts that risk roughly in half without going as high as the LLM client's own ceiling. It still doesn't fully cover a 120s LLM call — deployments that regularly hit that ceiling should raise this explicitly. 0 disables it.
+`MEMINI_REQUEST_TIMEOUT` bounds how long a single /v1 REST request may run before chi's Timeout middleware cancels its context (internal/api/rest.Mount), and how long a single tool call over /mcp may run. It never applies to the rest of /mcp (long-lived SSE), /healthz, /readyz, or /metrics. Default 60s rather than a more conservative 30s: the LLM HTTP client's own timeout defaults to 120s (MEMINI_LLM_TIMEOUT), and POST /v1/answer (memory_answer over MCP) can ride that full call chain (e.g. a reasoning_level=high rewrite/answer). A 30s default would systematically cut off those legitimate long-running answer calls; 60s cuts that risk roughly in half without going as high as the LLM client's own ceiling. It still doesn't fully cover a 120s LLM call — deployments that regularly hit that ceiling should raise this explicitly. 0 disables it.
 
 ### `MEMINI_METRICS_ADDR`
 

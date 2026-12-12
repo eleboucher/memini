@@ -2,7 +2,9 @@ package mcp
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"time"
 
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -37,7 +39,46 @@ func IsReadTool(name string) bool { return readTools[name] }
 type ServerOption func(*serverOpts)
 
 type serverOpts struct {
-	readOnly bool
+	readOnly    bool
+	toolTimeout time.Duration
+}
+
+// WithToolTimeout bounds every tool call at d. 0 (the default) leaves calls
+// unbounded, which is what a stdio session wants.
+func WithToolTimeout(d time.Duration) ServerOption {
+	return func(o *serverOpts) { o.toolTimeout = d }
+}
+
+// toolTimeoutMiddleware puts a deadline on tools/call, the MCP counterpart of
+// the REST request timeout. Like that one it cancels the call's context and
+// does not abort a handler that ignores it. Other methods pass through
+// untouched.
+//
+// A call cut short is reported as an error tool RESULT, for the reason given on
+// readOnlyMiddleware.
+func toolTimeoutMiddleware(d time.Duration) mcpsdk.Middleware {
+	return func(next mcpsdk.MethodHandler) mcpsdk.MethodHandler {
+		return func(ctx context.Context, method string, req mcpsdk.Request) (mcpsdk.Result, error) {
+			call, ok := req.(*mcpsdk.CallToolRequest)
+			if !ok || call.Params == nil {
+				return next(ctx, method, req)
+			}
+			ctx, cancel := context.WithTimeout(ctx, d)
+			defer cancel()
+			res, err := next(ctx, method, req)
+			if !errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				return res, err
+			}
+			if r, ok := res.(*mcpsdk.CallToolResult); ok && err == nil && !r.IsError {
+				return res, nil
+			}
+			return &mcpsdk.CallToolResult{
+				IsError: true,
+				Content: []mcpsdk.Content{&mcpsdk.TextContent{Text: fmt.Sprintf(
+					"%s timed out after %s (MEMINI_REQUEST_TIMEOUT)", call.Params.Name, d)}},
+			}, nil
+		}
+	}
 }
 
 // WithReadOnly marks the session as authenticated by a read-only credential, so

@@ -222,6 +222,9 @@ func NewServer(svc *service.Service, defaultNS, home, author, authorKind string,
 	if cfg.readOnly {
 		s.AddReceivingMiddleware(readOnlyMiddleware)
 	}
+	if cfg.toolTimeout > 0 {
+		s.AddReceivingMiddleware(toolTimeoutMiddleware(cfg.toolTimeout))
+	}
 
 	h := &tools{svc: svc, defaultNS: defaultNS, defaultHome: home, defaultAuthor: author}
 
@@ -424,8 +427,11 @@ func HTTPHandler(svc *service.Service, nsHeader, defaultNS, homeHeader, apiKey s
 // both this function and rest.AuthConfig.KeyAuth — Config is a value type but
 // its cache field is a shared pointer (see apiauth.Config's doc), so a copy
 // still shares the cache and a REST-side Invalidate() reaches MCP immediately.
+//
+// opts apply to the server built for every request, after the per-request
+// read-only flag.
 func HTTPHandlerWithAuth(svc *service.Service, nsHeader, defaultNS, homeHeader string,
-	keyAuth apiauth.Config,
+	keyAuth apiauth.Config, opts ...ServerOption,
 ) http.Handler {
 	// Stateless: the handler keeps no session map, so a client whose session ID
 	// predates a server restart is served normally instead of being 404'd into
@@ -479,7 +485,7 @@ func HTTPHandlerWithAuth(svc *service.Service, nsHeader, defaultNS, homeHeader s
 		} else if strings.TrimSpace(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")) != "" {
 			kind = "env"
 		}
-		return NewServer(svc, ns, home, p.Name, kind, WithReadOnly(p.ReadOnly))
+		return NewServer(svc, ns, home, p.Name, kind, append([]ServerOption{WithReadOnly(p.ReadOnly)}, opts...)...)
 	}, &mcpsdk.StreamableHTTPOptions{Stateless: true})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")

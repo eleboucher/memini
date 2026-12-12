@@ -38,7 +38,7 @@ server {
 }
 ```
 
-Align timeouts while you are here: the server bounds a single `/v1` REST request at `MEMINI_REQUEST_TIMEOUT` (default 60s; it never applies to `/mcp`, `/healthz`, `/readyz`, or `/metrics`). A proxy timeout below it turns slow but legitimate requests — `POST /v1/answer` riding a long LLM call — into proxy 502s that the server-side logs will not explain. See [`MEMINI_REQUEST_TIMEOUT`](../reference/configuration.md#memini_request_timeout).
+Align timeouts while you are here: the server bounds a single `/v1` REST request, and a single tool call over `/mcp`, at `MEMINI_REQUEST_TIMEOUT` (default 60s; it never applies to `/healthz`, `/readyz`, or `/metrics`). A proxy timeout below it turns slow but legitimate requests — `POST /v1/answer` riding a long LLM call — into proxy 502s that the server-side logs will not explain. See [`MEMINI_REQUEST_TIMEOUT`](../reference/configuration.md#memini_request_timeout).
 
 If you route the admin UI, keep it on a trusted (internal) hostname even though the shell is credential-free — the signed-in SPA keeps its token in `localStorage`. See [web-ui.md](web-ui.md).
 
