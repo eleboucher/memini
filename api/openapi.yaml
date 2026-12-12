@@ -1563,6 +1563,12 @@ components:
             ("link:shared/golang", "call:acme/other"). Only populated when the
             read drew from a resolved read set (recall/answer); omitted
             otherwise.
+        rerank_truncated:
+          type: boolean
+          description: >
+            Present (true) only when a reranker judged this hit on a truncated
+            prefix of its text, so its position may not reflect the whole
+            memory. Omitted otherwise.
     SearchResponse:
       type: object
       required: [results]

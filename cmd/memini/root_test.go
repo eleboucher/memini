@@ -434,3 +434,22 @@ func TestNoticeEmbedCapDeductsDocumentPrefix(t *testing.T) {
 		})
 	}
 }
+
+func TestRerankTruncates(t *testing.T) {
+	ce := rerankTruncates(&config.Config{Rerank: "http://r/v1", RerankMaxDocChars: 2048})
+	if ce(strings.Repeat("é", 2048)) || !ce(strings.Repeat("é", 2049)) {
+		t.Error("cross-encoder limit counts runes")
+	}
+	batch := rerankTruncates(&config.Config{Rerank: "http://r/v1", RerankMaxDocChars: 2048, RerankMaxBatchChars: 1000})
+	if !batch(strings.Repeat("a", 1001)) || batch(strings.Repeat("a", 1000)) {
+		t.Error("batch budget tightens the doc limit")
+	}
+	llmCut := rerankTruncates(&config.Config{Rerank: "llm", RerankLLMMaxDocChars: 300})
+	if llmCut(strings.Repeat("a", 300)) || !llmCut(strings.Repeat("a", 301)) || !llmCut(strings.Repeat("é", 151)) {
+		t.Error("llm limit counts bytes")
+	}
+	off := rerankTruncates(&config.Config{Rerank: "http://r/v1"})
+	if off(strings.Repeat("a", 100000)) {
+		t.Error("a zero limit never truncates")
+	}
+}

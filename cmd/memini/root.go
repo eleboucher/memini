@@ -407,6 +407,7 @@ func buildServiceStack(
 				service.WithRerankTimeout(cfg.RerankTimeout),
 				service.WithRerankPool(cfg.RerankPool),
 				service.WithPromptRerank(cfg.RerankPrompt),
+				service.WithRerankTruncation(rerankTruncates(cfg)),
 			)
 			// With the score gate on, an empty rerank result is the gate's
 			// verdict ("nothing relevant"), not a backend pathology — recall
@@ -575,6 +576,21 @@ func loopbackAddr(addr string) bool {
 	}
 	ip := net.ParseIP(host)
 	return ip != nil && ip.IsLoopback()
+}
+
+// rerankTruncates mirrors what the configured reranker actually cuts: bytes
+// for the LLM backend, runes for the cross-encoder (whose per-document limit is
+// tightened by the batch budget). A limit of 0 means nothing is ever cut.
+func rerankTruncates(cfg *config.Config) func(string) bool {
+	if cfg.RerankIsLLM() {
+		limit := cfg.RerankLLMMaxDocChars
+		return func(s string) bool { return limit > 0 && len(s) > limit }
+	}
+	limit := cfg.RerankMaxDocChars
+	if b := cfg.RerankMaxBatchChars; b > 0 && (limit <= 0 || limit > b) {
+		limit = b
+	}
+	return func(s string) bool { return limit > 0 && utf8.RuneCountInString(s) > limit }
 }
 
 func buildReranker(cfg *config.Config, chat llm.Client, log *slog.Logger, onInFlight func(n int64)) (rerank.Reranker, string, error) {

@@ -820,6 +820,8 @@ export interface components {
             raw_score?: number;
             /** @description Read-set provenance beyond memory.namespace: omitted for a hit from the request (primary) namespace — the common case, no annotation needed — the ancestor/home namespace name itself for those two origins ("acme", "personal/kit"), and a prefixed form for a stored link or an explicit per-call namespace ("link:shared/golang", "call:acme/other"). Only populated when the read drew from a resolved read set (recall/answer); omitted otherwise. */
             from?: string;
+            /** @description Present (true) only when a reranker judged this hit on a truncated prefix of its text, so its position may not reflect the whole memory. Omitted otherwise. */
+            rerank_truncated?: boolean;
         };
         SearchResponse: {
             results: components["schemas"]["ScoredMemory"][];

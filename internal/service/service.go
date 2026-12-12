@@ -294,6 +294,9 @@ type Service struct {
 	// limit itself, which reorders the result set but cannot rescue a candidate
 	// from below it. See WithRerankPool.
 	rerankPool int
+	// rerankTruncation reports whether the reranker cuts a candidate's text
+	// to its own budget. nil (the default) never flags a hit.
+	rerankTruncation func(text string) bool
 	// importancePoolReserve reserves up to N rerank-pool slots for candidates
 	// whose effective importance clears importancePoolMin, so a high-importance
 	// memory the composite score buried below the pool cut still reaches the
@@ -581,6 +584,19 @@ func WithReranker(r rerank.Reranker, name string) Option {
 		s.reranker = r
 		s.rerankName = name
 	}
+}
+
+// WithRerankTruncation sets the predicate that reports whether the reranker
+// cuts the given candidate text to its own budget. Recall hits the reranker
+// judged on such text are flagged RerankTruncated. nil (the default) never
+// flags.
+func WithRerankTruncation(truncates func(text string) bool) Option {
+	return func(s *Service) { s.rerankTruncation = truncates }
+}
+
+// rerankTruncated reports whether the reranker would cut content.
+func (s *Service) rerankTruncated(content string) bool {
+	return s.rerankTruncation != nil && s.rerankTruncation(content)
 }
 
 // WithRerankPool sets how many composite-ranked candidates are handed to the

@@ -90,6 +90,10 @@ func writeRecallItem(b *strings.Builder, it recallItem, withScore bool) {
 	if it.ContentTruncated {
 		b.WriteString(" truncated")
 	}
+	if it.RerankTruncated {
+		// The reranker judged a prefix, so the rank may not reflect the whole text.
+		b.WriteString(" rerank_truncated")
+	}
 	kv(b, "tags", strings.Join(it.Tags, ",")) // caller-supplied, so last
 	fmt.Fprintf(b, "\n%s\n", body(it.Content))
 }

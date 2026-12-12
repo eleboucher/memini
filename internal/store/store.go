@@ -45,6 +45,10 @@ type Scored struct {
 	// the matched chunk) did. The memory itself is untouched, so identity
 	// (the content hash) is still computed over the full content.
 	Excerpt string
+	// RerankTruncated is set by the service only, never by a store: a reranker
+	// judged this hit on a prefix of its text, so its position may not reflect
+	// the whole memory. False for every hit a reranker did not judge.
+	RerankTruncated bool
 }
 
 // WithScore returns the hit with only its score changed. Score adjusters must

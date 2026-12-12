@@ -1481,6 +1481,9 @@ func apiScored(res []store.Scored, origins map[string]string, format contentForm
 		if from := service.ReadSetFrom(origins, s.Memory.Namespace); from != "" {
 			sm.From = &from
 		}
+		if s.RerankTruncated {
+			sm.RerankTruncated = &s.RerankTruncated
+		}
 		out[i] = sm
 	}
 	return out

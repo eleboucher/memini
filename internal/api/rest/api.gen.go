@@ -1420,7 +1420,10 @@ type ScoredMemory struct {
 
 	// RawScore The memory's vector similarity to the query as the store reported it, before normalisation, fusion and re-ranking. Unlike `score` it does not depend on the other candidates. Omitted when the hit has no vector score: a keyword-only match, or a result added by include_linked.
 	RawScore *float64 `json:"raw_score,omitempty"`
-	Score    float64  `json:"score"`
+
+	// RerankTruncated Present (true) only when a reranker judged this hit on a truncated prefix of its text, so its position may not reflect the whole memory. Omitted otherwise.
+	RerankTruncated *bool   `json:"rerank_truncated,omitempty"`
+	Score           float64 `json:"score"`
 }
 
 // SearchRequest defines model for SearchRequest.

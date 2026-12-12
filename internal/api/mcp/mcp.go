@@ -921,6 +921,10 @@ type recallItem struct {
 	// readSetFrom. Omitted (not just empty) so a primary-only recall/briefing
 	// produces no "from" noise at all.
 	From string `json:"from,omitempty"`
+	// RerankTruncated marks a hit a reranker judged on a truncated prefix of
+	// its text, so its position may not reflect the whole memory. Omitted
+	// otherwise.
+	RerankTruncated bool `json:"rerank_truncated,omitempty"`
 }
 
 // readSetFrom and originMapFrom render read-set provenance into recallItem.From
@@ -953,7 +957,7 @@ func scoredItem(s store.Scored, responseFormat string, origins map[string]string
 		Level: string(s.Memory.Level), Namespace: s.Memory.Namespace,
 		Score: s.Score, RawScore: s.RawScore, Confidence: s.Memory.Confidence,
 		CreatedAt: s.Memory.CreatedAt.Format(time.RFC3339), Tags: s.Memory.Tags,
-		From: readSetFrom(origins, s.Memory.Namespace),
+		From: readSetFrom(origins, s.Memory.Namespace), RerankTruncated: s.RerankTruncated,
 	}
 }
 

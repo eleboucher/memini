@@ -29,12 +29,15 @@ class ScoredMemory:
             origins ("acme", "personal/kit"), and a prefixed form for a stored link or an explicit per-call namespace
             ("link:shared/golang", "call:acme/other"). Only populated when the read drew from a resolved read set
             (recall/answer); omitted otherwise.
+        rerank_truncated (bool | Unset): Present (true) only when a reranker judged this hit on a truncated prefix of
+            its text, so its position may not reflect the whole memory. Omitted otherwise.
     """
 
     memory: Memory
     score: float
     raw_score: float | Unset = UNSET
     from_: str | Unset = UNSET
+    rerank_truncated: bool | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -45,6 +48,8 @@ class ScoredMemory:
         raw_score = self.raw_score
 
         from_ = self.from_
+
+        rerank_truncated = self.rerank_truncated
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -58,6 +63,8 @@ class ScoredMemory:
             field_dict["raw_score"] = raw_score
         if from_ is not UNSET:
             field_dict["from"] = from_
+        if rerank_truncated is not UNSET:
+            field_dict["rerank_truncated"] = rerank_truncated
 
         return field_dict
 
@@ -74,11 +81,14 @@ class ScoredMemory:
 
         from_ = d.pop("from", UNSET)
 
+        rerank_truncated = d.pop("rerank_truncated", UNSET)
+
         scored_memory = cls(
             memory=memory,
             score=score,
             raw_score=raw_score,
             from_=from_,
+            rerank_truncated=rerank_truncated,
         )
 
         scored_memory.additional_properties = d
