@@ -7951,3 +7951,31 @@ test("hooks.claude.json: UserPromptSubmit declares a timeout under the host's 30
   const t = claude.hooks.UserPromptSubmit[0].hooks[0].timeout;
   assert.ok(Number.isInteger(t) && t > 0 && t < 30, `timeout ${t}`);
 });
+
+test("session-end.mjs: local cleanup is done before the network, so a killed hook leaves nothing behind", async () => {
+  const cache = freshCache();
+  await primeCache(cache, __dirname, mkHS({ namespace: "memini" }));
+  const { url, close } = await startHangingServer();
+  const env = { MEMINI_BASE_URL: url, XDG_CACHE_HOME: cache };
+  try {
+    await runHook(
+      "post-tool-use.mjs",
+      JSON.stringify({ session_id: "kill1", cwd: __dirname, tool_name: "Edit", tool_input: { file_path: "x.go" } }),
+      env,
+    );
+    const sessions = join(cache, "memini", "sessions");
+    assert.ok(existsSync(join(sessions, "kill1.jsonl")), "the buffer exists before SessionEnd");
+    const base = { ...process.env };
+    for (const k of Object.keys(base)) if (k.startsWith("CURSOR_")) delete base[k];
+    const child = spawn("node", [resolve(SCRIPTS, "session-end.mjs")], { env: { ...base, ...env }, stdio: ["pipe", "ignore", "ignore"] });
+    child.stdin.end(JSON.stringify({ session_id: "kill1", cwd: __dirname, reason: "exit" }));
+    // The host's SessionEnd budget: the digest POST is still hanging when it runs out.
+    await new Promise((r) => setTimeout(r, 1000));
+    assert.equal(child.exitCode, null, "the hook is still waiting on the server");
+    child.kill("SIGKILL");
+    await new Promise((r) => child.on("close", r));
+    assert.deepEqual(readdirSync(sessions), [], "buffer, state files and the handshake cache are already gone");
+  } finally {
+    await close();
+  }
+});
