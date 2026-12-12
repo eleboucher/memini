@@ -83,7 +83,13 @@ func run() error {
 	rewrite := flag.Bool("rewrite", false,
 		"enable LLM query expansion on the hybrid recall path (needs MEMINI_LLM_*); "+
 			"rewrites the query into 2-3 variants and fuses via RRF")
+	tables := flag.String("tables", "",
+		"regenerate the generated tables in this README from the result JSON under -out, then exit")
 	flag.Parse()
+
+	if *tables != "" {
+		return renderTables(*tables, *outDir)
+	}
 
 	ingestMode, err := parseIngestMode(*ingest)
 	if err != nil {
@@ -241,10 +247,7 @@ func writeReport(outDir, name string, cfg runConfig, results []bench.Result) err
 		return err
 	}
 	outPath := filepath.Join(outDir, name+".json")
-	report := struct {
-		Config  runConfig      `json:"config"`
-		Results []bench.Result `json:"results"`
-	}{Config: cfg, Results: results}
+	report := resultFile{Config: cfg, Results: results}
 	buf, _ := json.MarshalIndent(report, "", "  ")
 	if err := os.WriteFile(outPath, append(buf, '\n'), 0o644); err != nil {
 		return err
@@ -276,10 +279,17 @@ type runConfig struct {
 	GitCommit    string  `json:"git_commit,omitempty"`
 }
 
+// suiteLongMemEval names the LongMemEval suite and its result file.
+const suiteLongMemEval = "longmemeval"
+
+// localEmbedModel is the embed_model recorded for a run on the deterministic
+// local embedder: a smoke run, never a measurement.
+const localEmbedModel = "embedtest"
+
 // embedModel mirrors buildEmbedder's model resolution for the config snapshot.
 func embedModel() string {
 	if os.Getenv("MEMINI_EMBED_BASE_URL") == "" {
-		return "embedtest"
+		return localEmbedModel
 	}
 	if m := os.Getenv("MEMINI_EMBED_MODEL"); m != "" {
 		return m
@@ -330,7 +340,7 @@ func prepareDataset(suite, data, sessionDoc, holdout string, limit int, distill 
 	if err != nil {
 		return nil, err
 	}
-	if suite == "longmemeval" && sessionDoc != "" && sessionDoc != string(bench.DocFull) {
+	if suite == suiteLongMemEval && sessionDoc != "" && sessionDoc != string(bench.DocFull) {
 		ds.Name += "-" + sessionDoc
 	}
 	ds, err = bench.SplitHoldout(ds, holdout)
@@ -478,7 +488,7 @@ func loadDataset(suite, path string, docMode bench.DocMode) (*bench.Dataset, err
 		return bench.Sample()
 	case "file":
 		return bench.LoadFile(requirePath(path))
-	case "longmemeval":
+	case suiteLongMemEval:
 		return bench.LoadLongMemEval(requirePath(path), docMode)
 	case "locomo":
 		return bench.LoadLoCoMo(requirePath(path))

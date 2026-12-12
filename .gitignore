@@ -20,8 +20,11 @@ memini.db*
 cover.out
 coverage.out
 .env
-# Benchmark run outputs (generated; not part of the repo).
-/bench/results/
+# Benchmark result JSON under bench/results/ is committed (bench/README.md
+# tables are generated from it); resume checkpoints and offline fake-embedder
+# sample output are not.
+/bench/results/*.jsonl
+/bench/results/memini-sample*.json
 # Local agent session notes.
 /.remember/
 

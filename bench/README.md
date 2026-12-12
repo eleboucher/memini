@@ -40,13 +40,31 @@ Postgres + VectorChord. Cells are `recall_any@5 / @10 / MRR` (%); `p50` is in-pr
 latency (rerank rows show the added cost). The detailed per-dataset sections
 below explain the methodology, sweeps, and caveats behind each column.
 
-| Strategy                                | LongMemEval · session  | LoCoMo · turn-level    | LoCoMo · session-level | p50         |
-| --------------------------------------- | ---------------------- | ---------------------- | ---------------------- | ----------- |
-| vector                                  | 92.6 / 95.4 / 80.7     | 41.3 / 51.8 / 28.1     | 64.1 / 79.8 / 45.2     | <1 ms       |
-| keyword (Porter BM25)                   | 97.6 / 99.0 / 92.2     | 58.7 / 67.1 / 44.8     | 92.6 / 96.8 / 79.4     | ~3 ms       |
-| **hybrid** (default, production path)   | **98.4 / 99.2 / 93.0** | **59.7 / 69.9 / 42.4** | **90.9 / 96.6 / 74.3** | ~5 ms       |
-| + cross-encoder (`MEMINI_RERANK=<url>`) | 98.4 / 99.2 / 93.1     | **70.9 / 75.0 / 59.8** | 90.9 / 96.6 / 74.3     | +20–230 ms  |
-| + LLM rerank (`MEMINI_RERANK=llm`)      | 98.4 / 99.2 / 93.0     | **74.4 / 76.5 / 67.4** | —                      | +350–420 ms |
+<!-- bench:full-results:start -->
+
+| Strategy                              | LongMemEval · session  | LoCoMo · turn-level    | LoCoMo · session-level | p50   |
+| ------------------------------------- | ---------------------- | ---------------------- | ---------------------- | ----- |
+| vector                                | 92.6 / 95.4 / 80.7     | 41.3 / 51.8 / 28.1     | 64.1 / 79.8 / 45.2     | <1 ms |
+| keyword (Porter BM25)                 | 97.6 / 99.0 / 92.2     | 58.7 / 67.1 / 44.8     | 92.6 / 96.8 / 79.4     | ~3 ms |
+| **hybrid** (default, production path) | **98.4 / 99.2 / 93.0** | **59.7 / 69.9 / 42.4** | **90.9 / 96.6 / 74.3** | ~5 ms |
+
+<!-- bench:full-results:end -->
+
+The table between the markers is generated: `mise run bench-tables` rewrites it
+from the result JSON under [`results/`](results/) (`longmemeval.json`,
+`locomo.json`, `locomo-sessions.json`, each written by a `-k 5,10` run). No
+result JSON is committed yet, so the rows above are still the hand-entered
+numbers of the original runs; the generator leaves them alone until a real run
+lands, and renders a dataset with no result file as "pending". Runs on the
+offline fake embedder are never rendered.
+
+The rerank comparisons print a table but write no result JSON, so these rows
+stay hand-maintained:
+
+| Rerank tier (on top of hybrid)          | LongMemEval · session | LoCoMo · turn-level    | LoCoMo · session-level | added p50   |
+| --------------------------------------- | --------------------- | ---------------------- | ---------------------- | ----------- |
+| + cross-encoder (`MEMINI_RERANK=<url>`) | 98.4 / 99.2 / 93.1    | **70.9 / 75.0 / 59.8** | 90.9 / 96.6 / 74.3     | +20–230 ms  |
+| + LLM rerank (`MEMINI_RERANK=llm`)      | 98.4 / 99.2 / 93.0    | **74.4 / 76.5 / 67.4** | —                      | +350–420 ms |
 
 Questions per dataset: **LongMemEval** 500 (session granularity), **LoCoMo
 turn-level** 1,982 (gold = exact evidence turns), **LoCoMo session-level** 1,981
@@ -385,7 +403,10 @@ go run ./cmd/qa -suite longmemeval -data bench/data/longmemeval_s.json \
 - **MRR** — mean reciprocal rank of the first gold hit.
 - **p50/p95** — recall latency; **ingest** — total ingest time.
 
-Output is a Markdown table (stdout) plus JSON under `bench/results/`.
+Output is a Markdown table (stdout) plus JSON under `bench/results/`
+(`<dataset>.json`: the run's config snapshot and one result per system and K).
+Result JSON from real-embedder runs is meant to be committed; resume
+checkpoints (`*.jsonl`) and offline-sample output stay ignored.
 
 ## What it compares today
 
