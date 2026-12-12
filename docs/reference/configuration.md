@@ -228,7 +228,7 @@ string, default none. Set by `Config.PostgresDSN`.
 
 An OpenAI-compatible `/embeddings` endpoint, which you deploy. This is the one thing memini needs from you: without it, recall falls back to keyword-only search.
 
-`MEMINI_EMBED_DIMS` must match the model you point at. A mismatch is the single most common setup failure, and it corrupts the store rather than erroring cleanly.
+`MEMINI_EMBED_DIMS` must match the model you point at. A mismatch is the single most common setup failure. Vectors of the wrong width are rejected, so nothing is corrupted, but every write is stored without a vector and recall is keyword-only until the two match; the boot log and verbose healthz name the mismatch.
 
 ### `MEMINI_EMBED_BASE_URL`
 

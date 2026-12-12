@@ -26,11 +26,13 @@ export MEMINI_METRICS_ADDR=:9090
 
 memini refuses to start with `MEMINI_BACKEND=postgres` and no DSN, so that pair
 is hard to get half-right. The dimensionality is not: `MEMINI_EMBED_DIMS` must
-equal what the model at `MEMINI_EMBED_BASE_URL` actually serves, and a mismatch
-corrupts the store instead of erroring (see
+equal what the model at `MEMINI_EMBED_BASE_URL` actually serves. A mismatch
+does not corrupt the store, but vectors of the wrong width are rejected, so
+every write is stored without a vector and recall is keyword-only; the boot log
+and `GET /healthz?verbose=1` say so (see
 [`MEMINI_EMBED_DIMS`](../reference/configuration.md#memini_embed_dims)). It is
-worth double-checking before the first write, because a fix afterwards means a
-fresh store.
+worth double-checking before the first boot, because the store is created at
+the configured width and changing it afterwards means a fresh store.
 
 [`compose.yaml`](../../compose.yaml) in the repo root brings the whole stack up
 locally: `vchord-postgres`, a CPU `text-embeddings-inference` server, and memini

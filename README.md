@@ -55,7 +55,7 @@ mise run run
 curl -s localhost:8080/healthz
 ```
 
-`MEMINI_EMBED_DIMS` has to match the model you point at. That is the most common setup mistake, and it corrupts the store rather than failing cleanly.
+`MEMINI_EMBED_DIMS` has to match the model you point at. That is the most common setup mistake. It does not corrupt anything: vectors of the wrong width are rejected, so every write is stored without a vector and recall is keyword-only until the two match. The boot log and `GET /healthz?verbose=1` name the mismatch, and `MEMINI_EMBED_DIMS_STRICT=true` makes the server refuse to start instead.
 
 For the full walk-through, including wiring it into an agent, see [Solo laptop](docs/guides/solo-laptop.md). For Docker, Compose and Kubernetes, see [Deployment](docs/operations/deployment.md).
 

@@ -28,12 +28,16 @@ Three things about that block deserve more than a glance.
 
 **`MEMINI_EMBED_DIMS` must match the model, exactly.** The default (`1536`) suits
 `text-embedding-3-small`. If you point at a 768- or 1024-dimension model and
-leave the default in place, memini does not fail: it writes vectors that mean
-nothing into a store shaped for a different model, and recall silently gets
-worse. There is no error to catch, and unlike the model name, dimensionality
-cannot be migrated in place afterwards (see
-[`MEMINI_EMBED_DIMS`](../reference/configuration.md#memini_embed_dims)). Check the
-model card, set the number, and only then start writing memories.
+leave the default in place, memini still starts, but nothing gets a vector:
+vectors of the wrong width are rejected, so every memory is stored
+keyword-searchable only and recall is keyword-only. Nothing is corrupted. The
+boot log names the mismatch with both widths, `GET /healthz?verbose=1` shows it
+as the embedder's `last_error`, and
+[`MEMINI_EMBED_DIMS_STRICT=true`](../reference/configuration.md#memini_embed_dims_strict)
+turns it into a refusal to start. The store itself is created at the configured
+width, and unlike the model name that cannot be migrated in place afterwards
+(see [`MEMINI_EMBED_DIMS`](../reference/configuration.md#memini_embed_dims)).
+Check the model card, set the number, and only then start writing memories.
 
 **`MEMINI_SQLITE_PATH` defaults to `memini.db` relative to the working
 directory.** For a long-lived laptop install that is a trap: launch memini from a
