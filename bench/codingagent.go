@@ -109,3 +109,15 @@ func LoadCodingAgent(path string) (*Dataset, *CodingAgentMeta, error) {
 	})
 	return d, meta, nil
 }
+
+// LatestNow is the latest question reference time in ds: the clock a dated
+// run recalls under once ingest completes. Zero when ds has no questions.
+func LatestNow(ds *Dataset) time.Time {
+	var latest time.Time
+	for _, q := range ds.Questions {
+		if q.Now.After(latest) {
+			latest = q.Now
+		}
+	}
+	return latest
+}

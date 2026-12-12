@@ -8,8 +8,11 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/eleboucher/memini/internal/api/render"
 	"github.com/eleboucher/memini/internal/chunk"
+	"github.com/eleboucher/memini/internal/config"
 	"github.com/eleboucher/memini/internal/embed"
+	"github.com/eleboucher/memini/internal/embed/embedtest"
 	"github.com/eleboucher/memini/internal/extract"
 	"github.com/eleboucher/memini/internal/llm"
 	"github.com/eleboucher/memini/internal/memory"
@@ -59,9 +62,13 @@ const (
 // landed on it. Rows the write path derived itself (extract-on-write) map to
 // no item and keep their memory ID, which never matches gold — write-mode
 // recall is conservative by construction.
+//
+// BudgetTokens is the hit's cost against a server-enforced token budget for a
+// concise response, the projection the plugin asks for.
 type RecallHit struct {
-	IDs     []string
-	Content string
+	IDs          []string
+	Content      string
+	BudgetTokens int
 }
 
 // System is a memory system under test.
@@ -511,9 +518,25 @@ func (b *meminiBackend) hits(res []store.Scored) []RecallHit {
 		if a, ok := b.alias[r.Memory.ID]; ok {
 			ids = a
 		}
-		out[i] = RecallHit{IDs: ids, Content: r.Memory.Content}
+		out[i] = RecallHit{IDs: ids, Content: r.Memory.Content, BudgetTokens: conciseBudgetTokens(r.Memory)}
 	}
 	return out
+}
+
+// conciseBudgetTokens mirrors budgetItemCost in internal/service/budget.go for
+// a concise response: the estimate the server charges one item against a
+// recall's MaxTokens when EstimateConcise is set. Keep the two in step.
+func conciseBudgetTokens(m *memory.Memory) int {
+	text, _ := render.Concise(m.Content, m.Summary, render.SearchMax)
+	return render.ApproxTokens(text) + render.ItemOverheadTokens
+}
+
+// OfflineEmbedder is the deterministic bag-of-words embedder behind the same
+// batching wrapper the server uses, so the server's per-item character cap
+// applies to offline runs too.
+func OfflineEmbedder(dims int) embed.Embedder {
+	return embed.NewBatched(embedtest.New(dims),
+		config.DefaultEmbedMaxBatch, config.DefaultEmbedMaxBatchChars, config.DefaultEmbedMaxItemChars)
 }
 
 // MeminiSystems returns the hybrid, vector-only, and keyword-only retrieval
@@ -558,6 +581,19 @@ func (s *hybridSystem) Name() string {
 func (s *hybridSystem) Ingest(ctx context.Context, it []Item) error { return s.b.ingest(ctx, it) }
 func (s *hybridSystem) Recall(ctx context.Context, group, q string, k int) ([]RecallHit, error) {
 	res, err := s.b.svc.Recall(ctx, service.RecallInput{Namespace: nsOf(group), Query: q, Limit: k, QueryRewrite: s.b.queryRewrite})
+	if err != nil {
+		return nil, err
+	}
+	return s.b.hits(res), nil
+}
+
+// RecallPlugin recalls the way the plugin's prompt hook does. NoReinforce
+// keeps repeated passes over one store independent of each other.
+func (s *hybridSystem) RecallPlugin(ctx context.Context, group, q string, req PluginRequest) ([]RecallHit, error) {
+	res, err := s.b.svc.Recall(ctx, service.RecallInput{
+		Namespace: nsOf(group), Query: q, Limit: req.Limit, MaxTokens: req.MaxTokens,
+		EstimateConcise: true, MinRankScore: req.MinRankScore, Source: "prompt", NoReinforce: true,
+	})
 	if err != nil {
 		return nil, err
 	}

@@ -42,7 +42,7 @@ func TestCodingAgentSynthesis(t *testing.T) {
 	if err := os.MkdirAll("results", 0o755); err != nil {
 		t.Fatalf("mkdir results: %v", err)
 	}
-	synthNow := latestNow(ds)
+	synthNow := bench.LatestNow(ds)
 
 	arms := []struct {
 		name       string
