@@ -27,21 +27,21 @@ Everything is indexed in [`docs/`](docs/README.md).
 memini draws on three earlier projects:
 
 - A curated, deduplicated artifact rather than a pile of chunks (after Karpathy's "LLM wiki").
-- Tiered memory (working, episodic, semantic, procedural) with decay and hybrid (vector + keyword) retrieval fused with Reciprocal Rank Fusion (after `agentmemory`). See [docs/tiers.md](docs/tiers.md) for what each tier means and how memories move between them.
+- Tiered memory (working, episodic, semantic, procedural) with decay and hybrid (vector + keyword) retrieval that fuses the two legs' normalized scores. See [docs/tiers.md](docs/tiers.md) for what each tier means and how memories move between them.
 - A stateless, K8s-native HTTP service with an opt-in LLM consolidation pipeline, per-memory TTLs, per-namespace isolation, Prometheus metrics, and an `fsck` consistency checker (after `mnemory`).
 
 Hybrid results are re-ranked by a composite of relevance, access recency, and importance rather than similarity alone, and near-duplicates are collapsed at recall time.
 
 An LLM is optional. With one configured, writes are stored immediately and then deduplicated and contradiction-resolved in the background, and each fresh episodic capture is distilled into durable semantic facts at write time, so a fact stated once is durable immediately. Without one, marker heuristics run the same lifecycle, so durable knowledge still accumulates in an embedder-only deployment.
 
-| Concern    | Choice                                                                                     |
-| ---------- | ------------------------------------------------------------------------------------------ |
-| Language   | Go: single static binary, tiny image, low memory                                           |
-| Storage    | Pluggable: **sqlite-vec** (embedded, default) or **Postgres + VectorChord** (scale)        |
-| Embeddings | External OpenAI-compatible endpoint (you deploy the model)                                 |
-| LLM        | **Opt-in**: runs headless without one                                                      |
-| Ranking    | Hybrid (vector + keyword) RRF, re-ranked by relevance + recency + importance, deduplicated |
-| Interfaces | REST + MCP (stdio and Streamable HTTP) + embedded web UI, sharing one service layer        |
+| Concern    | Choice                                                                                          |
+| ---------- | ----------------------------------------------------------------------------------------------- |
+| Language   | Go: single static binary, tiny image, low memory                                                |
+| Storage    | Pluggable: **sqlite-vec** (embedded, default) or **Postgres + VectorChord** (scale)             |
+| Embeddings | External OpenAI-compatible endpoint (you deploy the model)                                      |
+| LLM        | **Opt-in**: runs headless without one                                                           |
+| Ranking    | Hybrid (vector + keyword) score fusion, re-ranked by relevance and memory quality, deduplicated |
+| Interfaces | REST + MCP (stdio and Streamable HTTP) + embedded web UI, sharing one service layer             |
 
 ## Quick start
 
@@ -120,7 +120,7 @@ memini's hybrid retrieval beats `agentmemory`'s published LongMemEval-S numbers 
 mise run bench
 ```
 
-Full tables, per-leg and per-category breakdowns, the tune and held-out split, parameter sweeps, methodology, caveats, and the LoCoMo comparison against mem0 and Letta are in [`bench/README.md`](bench/README.md).
+Full tables, per-leg and per-category breakdowns, the tune and held-out split, parameter sweeps, methodology, caveats, and the cited LoCoMo figures for mem0 and Letta (memini's own run on that benchmark is still pending) are in [`bench/README.md`](bench/README.md).
 
 ## Contributing
 

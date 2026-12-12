@@ -8,7 +8,7 @@ import (
 	"github.com/eleboucher/memini/internal/memory"
 )
 
-// mnemoryItem maps fpytloun/mnemory's stored memory (mnemory/api/schemas.py).
+// mnemoryItem maps cognisrun/mnemory's stored memory (mnemory/api/schemas.py).
 // mnemory is per-tenant; content may surface as "content" or "memory".
 type mnemoryItem struct {
 	ID         string         `json:"id"`

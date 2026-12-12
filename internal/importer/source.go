@@ -18,7 +18,7 @@ const (
 	SourceAgentMemory Source = "agentmemory"
 	// SourceMem0 is mem0ai/mem0's get_all / export output.
 	SourceMem0 Source = "mem0"
-	// SourceMnemory is fpytloun/mnemory's export output.
+	// SourceMnemory is cognisrun/mnemory's export output.
 	SourceMnemory Source = "mnemory"
 	// SourceClaudeCode is a Claude Code session transcript (JSONL), reconstructed
 	// into per-exchange episodic memories.
