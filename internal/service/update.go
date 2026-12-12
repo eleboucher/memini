@@ -21,6 +21,9 @@ type UpdateInput struct {
 	// behind the edit — both forwarded to RememberInput. See its docs.
 	Home   string
 	Author string
+	// AuthorAdmin: the named key behind Author is an admin key; see
+	// RememberInput.AuthorAdmin.
+	AuthorAdmin bool
 
 	Content *string
 	Summary *string
@@ -62,12 +65,21 @@ func (s *Service) Update(ctx context.Context, in UpdateInput) (*memory.Memory, e
 	if err != nil {
 		return nil, err
 	}
+	// A named non-admin key cannot rename an author: drop the key from the patch
+	// so the stored value is kept.
+	patch := in.Metadata
+	if in.Author != "" && !mayChooseAuthor(in.AuthorAdmin) {
+		if _, ok := patch["author"]; ok {
+			patch = maps.Clone(patch)
+			delete(patch, "author")
+		}
+	}
 	// Seed every field from the stored record so anything the caller omitted
 	// carries over untouched.
 	upd := RememberInput{
-		Namespace: in.Namespace, Home: in.Home, Author: in.Author, ID: cur.ID,
+		Namespace: in.Namespace, Home: in.Home, Author: in.Author, AuthorAdmin: in.AuthorAdmin, ID: cur.ID,
 		Content: cur.Content, Summary: cur.Summary, Tier: cur.Tier,
-		Tags: cur.Tags, Metadata: mergeMetadata(cur.Metadata, in.Metadata),
+		Tags: cur.Tags, Metadata: mergeMetadata(cur.Metadata, patch),
 		Importance: cur.Importance, Confidence: cur.Confidence,
 		Level: cur.Level, ValidFrom: cur.ValidFrom, ValidTo: cur.ValidTo,
 		viaUpdate: true,

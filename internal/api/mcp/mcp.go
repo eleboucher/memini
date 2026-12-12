@@ -248,6 +248,7 @@ func NewServer(svc *service.Service, defaultNS, home, author, authorKind string,
 		svc: svc, defaultNS: defaultNS, defaultHome: home, defaultAuthor: author,
 		maxTokens: cfg.maxTokens, listMax: cfg.listMax, historyMax: cfg.historyMax,
 		compactText: cfg.compactText, principal: cfg.principal,
+		authorAdmin: cfg.principal.Admin,
 	}
 
 	mcpsdk.AddTool(s, &mcpsdk.Tool{
@@ -641,6 +642,9 @@ type tools struct {
 	// principal is the key that authenticated the request, consulted for its
 	// namespace allowlist; the zero value is unrestricted.
 	principal apiauth.Principal
+	// authorAdmin: the key behind defaultAuthor is an admin key. See
+	// service.RememberInput.AuthorAdmin.
+	authorAdmin bool
 }
 
 // budget resolves a call's max_tokens argument: a positive value wins, anything
@@ -796,20 +800,21 @@ func (t *tools) remember(ctx context.Context, _ *mcpsdk.CallToolRequest, in reme
 			in.Visibility, strings.Join(t.principal.Namespaces, ", "))
 	}
 	input := service.RememberInput{
-		Namespace:  t.defaultNS,
-		Home:       t.defaultHome,
-		Author:     t.defaultAuthor,
-		Visibility: in.Visibility,
-		Content:    in.Content,
-		Tier:       memory.Tier(in.Tier),
-		Level:      memory.Level(in.Level),
-		Summary:    in.Summary,
-		Tags:       in.Tags,
-		Metadata:   in.Metadata,
-		Importance: in.Importance,
-		ID:         in.ID,
-		Confidence: in.Confidence,
-		Authorship: memory.Authorship(in.Authorship),
+		Namespace:   t.defaultNS,
+		Home:        t.defaultHome,
+		Author:      t.defaultAuthor,
+		AuthorAdmin: t.authorAdmin,
+		Visibility:  in.Visibility,
+		Content:     in.Content,
+		Tier:        memory.Tier(in.Tier),
+		Level:       memory.Level(in.Level),
+		Summary:     in.Summary,
+		Tags:        in.Tags,
+		Metadata:    in.Metadata,
+		Importance:  in.Importance,
+		ID:          in.ID,
+		Confidence:  in.Confidence,
+		Authorship:  memory.Authorship(in.Authorship),
 	}
 	if in.TTLSeconds != nil {
 		d := time.Duration(*in.TTLSeconds) * time.Second
@@ -1397,7 +1402,7 @@ func (t *tools) update(ctx context.Context, _ *mcpsdk.CallToolRequest, in update
 		return nil, memoryItem{}, err
 	}
 	upd := service.UpdateInput{
-		Namespace: ns, ID: in.ID, Home: t.defaultHome, Author: t.defaultAuthor,
+		Namespace: ns, ID: in.ID, Home: t.defaultHome, Author: t.defaultAuthor, AuthorAdmin: t.authorAdmin,
 		Content: in.Content, Summary: in.Summary, Tags: in.Tags, Metadata: in.Metadata,
 		Importance: in.Importance, Confidence: in.Confidence,
 	}

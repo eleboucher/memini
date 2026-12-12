@@ -293,3 +293,56 @@ func TestHTTPHandlerNamedKeyAttribution(t *testing.T) {
 		t.Fatalf("admin key write must carry no author stamp, got metadata=%v", mAdmin.Metadata)
 	}
 }
+
+// TestHTTPHandlerNonAdminKeyCannotSetAuthor: a non-admin named key's client
+// metadata.author is replaced by the key's name; an admin key (named or env)
+// may supply its own.
+func TestHTTPHandlerNonAdminKeyCannotSetAuthor(t *testing.T) {
+	ctx := context.Background()
+	st, err := sqlitevec.Open(ctx, filepath.Join(t.TempDir(), "mcp-apikey-author.db"), dims)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	var ks store.APIKeyStore = st
+	if err := ks.PutAPIKey(ctx, store.APIKey{Name: "author-bot", Hash: hashOf("tok-author")}); err != nil {
+		t.Fatalf("PutAPIKey: %v", err)
+	}
+	if err := ks.PutAPIKey(ctx, store.APIKey{Name: "ops-admin", Hash: hashOf("tok-admin"), Admin: true}); err != nil {
+		t.Fatalf("PutAPIKey: %v", err)
+	}
+	svc := service.New(st, embedtest.New(dims))
+	h := meminimcp.HTTPHandler(svc, "X-Memini-Namespace", "default", "X-Memini-Home", "admin-secret", ks, nil)
+
+	for _, tc := range []struct{ token, want string }{
+		{"tok-author", "author-bot"},
+		{"tok-admin", "someone-else"},
+		{"admin-secret", "someone-else"},
+	} {
+		cs, err := connectHTTP(t, h, "acme", "", tc.token)
+		if err != nil {
+			t.Fatalf("%s: connect: %v", tc.token, err)
+		}
+		res, err := cs.CallTool(ctx, &mcpsdk.CallToolParams{
+			Name: "memory_remember",
+			Arguments: map[string]any{
+				"content": "a fact written by " + tc.token, "tier": "semantic",
+				"metadata": map[string]any{"author": "someone-else"},
+			},
+		})
+		if err != nil || res.IsError {
+			t.Fatalf("%s: memory_remember: err=%v res=%+v", tc.token, err, res)
+		}
+		var rem struct {
+			ID string `json:"id"`
+		}
+		structured(t, res, &rem)
+		m, gerr := svc.Get(ctx, "acme", rem.ID)
+		if gerr != nil {
+			t.Fatalf("%s: get: %v", tc.token, gerr)
+		}
+		if m.Metadata["author"] != tc.want {
+			t.Fatalf("%s: metadata.author = %v, want %s", tc.token, m.Metadata["author"], tc.want)
+		}
+	}
+}

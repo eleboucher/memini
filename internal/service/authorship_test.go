@@ -229,3 +229,63 @@ func TestExactRestatementKeepsStoredAuthorship(t *testing.T) {
 		}
 	}
 }
+
+func TestMetadataAuthorStampedFromKey(t *testing.T) {
+	cases := []struct {
+		name   string
+		author string
+		admin  bool
+		client any
+		want   any
+	}{
+		{"non-admin key overrides a client value", "bot", false, "forged", "bot"},
+		{"non-admin key stamps when none supplied", "bot", false, nil, "bot"},
+		{"admin key keeps its own value", "ops", true, "original", "original"},
+		{"admin key stamps when none supplied", "ops", true, nil, "ops"},
+		{"no key keeps a client value", "", false, "original", "original"},
+		{"no key stamps nothing", "", false, nil, nil},
+	}
+	for i, c := range cases {
+		svc := newService(t)
+		md := map[string]any{}
+		if c.client != nil {
+			md["author"] = c.client
+		}
+		m, err := svc.Remember(context.Background(), service.RememberInput{
+			Namespace: "alice", Content: "the API listens on port 8080 " + string(rune('a'+i)), Tier: memory.TierSemantic,
+			Metadata: md, Author: c.author, AuthorAdmin: c.admin,
+		})
+		if err != nil || m == nil {
+			t.Fatalf("%s: remember: m=%v err=%v", c.name, m, err)
+		}
+		if m.Metadata["author"] != c.want {
+			t.Errorf("%s: author %v, want %v", c.name, m.Metadata["author"], c.want)
+		}
+	}
+}
+
+func TestUpdateKeepsAuthorForNonAdminKey(t *testing.T) {
+	svc := newService(t)
+	m, err := svc.Remember(context.Background(), service.RememberInput{
+		Namespace: "alice", Content: "the API listens on port 8080", Tier: memory.TierSemantic,
+		Author: "bot",
+	})
+	if err != nil || m == nil {
+		t.Fatalf("remember: m=%v err=%v", m, err)
+	}
+	patch := map[string]any{"author": "someone-else", "reviewed": "yes"}
+	u, err := svc.Update(context.Background(), service.UpdateInput{Namespace: "alice", ID: m.ID, Author: "other-bot", Metadata: patch})
+	if err != nil {
+		t.Fatalf("update: %v", err)
+	}
+	if u.Metadata["author"] != "bot" || u.Metadata["reviewed"] != "yes" {
+		t.Fatalf("non-admin update: %v", u.Metadata)
+	}
+	if patch["author"] != "someone-else" {
+		t.Fatalf("caller's patch was mutated: %v", patch)
+	}
+	u, err = svc.Update(context.Background(), service.UpdateInput{Namespace: "alice", ID: m.ID, Author: "ops", AuthorAdmin: true, Metadata: map[string]any{"author": "renamed"}})
+	if err != nil || u.Metadata["author"] != "renamed" {
+		t.Fatalf("admin update: err=%v md=%v", err, u.Metadata)
+	}
+}

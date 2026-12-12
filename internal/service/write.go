@@ -115,9 +115,15 @@ type RememberInput struct {
 	// internal/api/rest's principalFromContext / internal/apiauth.Principal).
 	// "" for the admin key or an unauthenticated/auth-disabled request, which
 	// stamp no author at all. stampAuthor writes this into
-	// metadata["author"], but only when the caller hasn't already set one —
-	// see its doc.
+	// metadata["author"]; whether a client-supplied value survives depends on
+	// AuthorAdmin — see its doc.
 	Author string
+	// AuthorAdmin reports that the named key behind Author is an admin key
+	// (apiauth.Principal.Admin). A non-admin key's Author is authoritative:
+	// stampAuthor overwrites any client-supplied metadata.author with it. An
+	// admin key may supply its own (an importer replaying original authors), and
+	// is stamped only when it supplies none. Ignored when Author is "".
+	AuthorAdmin bool
 	// handoffAuthor, set by Update when it leaves a handoff's content alone,
 	// is the author to keep instead of the request's actor. See stampHandoff.
 	handoffAuthor *actor
@@ -986,19 +992,28 @@ func (s *Service) stampClassifiedTier(in RememberInput, tier memory.Tier) Rememb
 	return in
 }
 
+// mayChooseAuthor reports whether a named key may supply its own
+// metadata.author rather than have it taken from the key. It is the single
+// place that decides this.
+func mayChooseAuthor(admin bool) bool { return admin }
+
 // stampAuthor records who wrote a memory when a NAMED API key authenticated
 // the request, mirroring stampClassifiedTier's "mutate in.Metadata in place"
-// convention. A no-op when in.Author is "" (the admin key or an
-// unauthenticated/auth-disabled request — see RememberInput.Author's doc) OR
-// when the caller already set metadata["author"] explicitly: an
-// importer/migration replaying an original author knows better than the auth
-// layer's guess, so its value always wins over the request principal's.
+// convention. A no-op when in.Author is "" (the env admin key, stdio or an
+// unauthenticated/auth-disabled request — see RememberInput.Author's doc).
+// A named admin key keeps a metadata["author"] it supplied itself, so an
+// importer replaying original authors still works; a named non-admin key's name
+// always replaces any client value, so an author can be trusted as the key's.
 func stampAuthor(in RememberInput) RememberInput {
 	if in.Author == "" {
 		return in
 	}
-	if _, ok := in.Metadata["author"]; ok {
-		return in
+	// An edit already had its patch filtered by Service.Update, so whatever
+	// author is present is the stored one (or an admin's): keep it.
+	if in.viaUpdate || mayChooseAuthor(in.AuthorAdmin) {
+		if _, ok := in.Metadata["author"]; ok {
+			return in
+		}
 	}
 	if in.Metadata == nil {
 		in.Metadata = map[string]any{}

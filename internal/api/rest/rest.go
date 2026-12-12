@@ -228,11 +228,11 @@ func (h *Server) RememberMemory(w http.ResponseWriter, r *http.Request, _ Rememb
 		Content:   req.Content,
 	}
 	// Attribution: a NAMED table key stamps its name as the write's author
-	// (service.Remember only applies it when metadata.author isn't already
-	// set by the caller); the admin key authenticates with no principal at
-	// all, so it never stamps one.
+	// (a non-admin key's name replaces any client value; see
+	// service.RememberInput.AuthorAdmin); the env admin key authenticates with
+	// no principal at all, so it never stamps one.
 	if p, ok := principalFromContext(r.Context()); ok {
-		in.Author = p.Name
+		in.Author, in.AuthorAdmin = p.Name, p.Admin
 	}
 	in.Tier = memory.Tier(deref(req.Tier))
 	in.Level = memory.Level(deref(req.Level))
@@ -388,7 +388,7 @@ func (h *Server) UpdateMemory(w http.ResponseWriter, r *http.Request, boundID st
 	// Attribution mirrors RememberMemory: a named key stamps its name, the
 	// admin key stamps none.
 	if p, ok := principalFromContext(r.Context()); ok {
-		in.Author = p.Name
+		in.Author, in.AuthorAdmin = p.Name, p.Admin
 	}
 	if req.Tier != nil {
 		in.Tier = new(memory.Tier(*req.Tier))
