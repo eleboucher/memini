@@ -131,12 +131,14 @@ func (s *Service) RunRepairWorker(ctx context.Context, interval time.Duration) {
 			if down {
 				slog.InfoContext(ctx, "repair: the embedder answers again, resuming")
 			}
-			down, failedProbes = s.drainRepairs(ctx), 0
+			down, failedProbes = s.drainRepairs(ctx, false), 0
 			if down {
 				slog.WarnContext(ctx, "repair: the embedder is unreachable, pausing repairs and probing until it answers")
 			}
 		} else {
 			failedProbes++
+			// Enrichment does not need the embedder; keep it moving.
+			s.drainRepairs(ctx, true)
 		}
 		if down {
 			select {
@@ -221,12 +223,16 @@ func (s *Service) DrainRepairs(ctx context.Context) (int, error) {
 // drainRepairs is the worker loop's batch driver: same walk as DrainRepairs but
 // logging instead of returning errors, since a poll tick has nobody to report
 // to. It reports whether the drain stopped because the embedder is unreachable.
-func (s *Service) drainRepairs(ctx context.Context) (down bool) {
+// enrichOnly skips the embed stage, for a worker that already knows that.
+func (s *Service) drainRepairs(ctx context.Context, enrichOnly bool) (down bool) {
 	rs, ok := s.repairStore()
 	if !ok {
 		return false
 	}
 	for _, state := range []store.RepairState{store.RepairPending, store.RepairEnrich} {
+		if enrichOnly && state == store.RepairPending {
+			continue
+		}
 		var drain repairDrain
 		for {
 			n, err := s.runRepairBatch(ctx, rs, state, &drain)

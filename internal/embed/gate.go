@@ -72,7 +72,7 @@ type Gate struct {
 	idle chan struct{}
 	// pausedUntil is when background calls may resume after a rate limit.
 	pausedUntil time.Time
-	// lastCall is when the backend last finished a request, for KeepWarm.
+	// lastCall is when the backend last answered a request, for KeepWarm.
 	lastCall time.Time
 }
 
@@ -94,9 +94,13 @@ func (g *Gate) Embed(ctx context.Context, texts []string) ([][]float32, error) {
 	class := ClassOf(ctx)
 	start := time.Now()
 	vecs, err := g.embed(ctx, class, texts)
-	g.mu.Lock()
-	g.lastCall = time.Now()
-	g.mu.Unlock()
+	if err == nil {
+		// Only an answer counts: a request that timed out on a cold load did
+		// not warm the model, and must not put off the keep-warm that will.
+		g.mu.Lock()
+		g.lastCall = time.Now()
+		g.mu.Unlock()
+	}
 	g.report(class, time.Since(start), err)
 	return vecs, err
 }

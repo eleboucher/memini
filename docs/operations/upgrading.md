@@ -340,11 +340,11 @@ This targets requests that hang because they were written to a connection the fa
 
 Default behaviour change. When the embeddings endpoint answers 429 (or a 5xx with `Retry-After`):
 
-- A recall query or a write that is waiting on its embed budget is no longer retried. The recall goes keyword-only and the write is stored and repaired later, straight away. Before, the client slept for `Retry-After` (up to two minutes) or backed off inside the budget, so the caller usually waited the full 2 or 5 seconds and then reported a timeout.
+- A recall query or a write made under an embed budget (`MEMINI_RECALL_EMBED_TIMEOUT`, `MEMINI_WRITE_EMBED_TIMEOUT`, both set by default) is no longer retried. The recall goes keyword-only and the write is stored and repaired later, straight away. Before, the client slept for `Retry-After` (up to two minutes) or backed off inside the budget, so the caller usually waited the full 2 or 5 seconds and then reported a timeout.
 - Background embedding (repair, backfill, dedup, promotion, import, reembed) stops for the advertised `Retry-After`, at most 5 minutes at a time, then tries again. A repair that meets the limit is put back for that long and is never parked because of it. With no `Retry-After` header, background calls keep the previous retry with backoff.
 - Rate-limit answers do not count toward the recall circuit breaker. They come back at once, so skipping the embedder would save nothing, and an open breaker would keep recalls keyword-only for 20 seconds after the limit lifted. Recall queries and writes are still sent during a background pause: the limit that stopped a large batch may not apply to one short text.
 
-Calls with no deadline (`MEMINI_RECALL_EMBED_TIMEOUT=0`, `MEMINI_WRITE_EMBED_TIMEOUT=0`) keep the previous retry behaviour. These failures show up as `memini_embed_call_errors_total{kind="rate_limit"}`; settings per embedder type are in [production.md](production.md#embedder-settings-by-type).
+With a budget set to `0`, where an embed error fails the request, a rate limit is still retried as before, except that the client no longer sleeps toward a `Retry-After` that ends after the request's own deadline. These failures show up as `memini_embed_call_errors_total{kind="rate_limit"}`; settings per embedder type are in [production.md](production.md#embedder-settings-by-type).
 
 ### Optional keep-warm for embedders that unload an idle model
 

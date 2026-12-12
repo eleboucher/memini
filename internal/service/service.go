@@ -1337,7 +1337,7 @@ func (s *Service) embedForRemember(ctx context.Context, in *RememberInput, exist
 		delete(in.Metadata, memory.PendingEmbedKey)
 		return vec, nil
 	}
-	ectx, cancel := context.WithTimeout(ctx, s.writeEmbedTimeout)
+	ectx, cancel := context.WithTimeout(embed.WithFallback(ctx), s.writeEmbedTimeout)
 	defer cancel()
 	vec, err := embed.EmbedOne(ectx, s.embedder, in.Content)
 	if err == nil {
@@ -2330,7 +2330,7 @@ func (s *Service) embedRecallQuery(ctx context.Context, query string) ([]float32
 	if !s.recallEmbedBreaker.allow(s.now()) {
 		return nil, errBreakerOpen
 	}
-	ectx, cancel := context.WithTimeout(ctx, s.recallEmbedTimeout)
+	ectx, cancel := context.WithTimeout(embed.WithFallback(ctx), s.recallEmbedTimeout)
 	defer cancel()
 	v, err := embed.EmbedQueryOne(ectx, s.embedder, s.queryPrefix+query)
 	switch {
@@ -4004,7 +4004,7 @@ func (s *Service) embedBounded(ctx context.Context, text string) ([]float32, err
 	if s.writeEmbedTimeout <= 0 {
 		return embed.EmbedOne(ctx, s.embedder, text)
 	}
-	ectx, cancel := context.WithTimeout(ctx, s.writeEmbedTimeout)
+	ectx, cancel := context.WithTimeout(embed.WithFallback(ctx), s.writeEmbedTimeout)
 	defer cancel()
 	return embed.EmbedOne(ectx, s.embedder, text)
 }

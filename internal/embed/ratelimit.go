@@ -58,21 +58,27 @@ func backsOff(res *http.Response) bool {
 // (up to two minutes) inside the caller's context, so a recall with a 2 second
 // budget spends all of it asleep and reports a timeout.
 //
-//   - A caller that is waiting on a deadline (recall query, write) is not
-//     retried at all: it falls back now and the limit gets no extra load.
+//   - A caller with a fallback (WithFallback: a budgeted recall query or
+//     write) is not retried at all: it falls back now and the limit gets no
+//     extra load.
 //   - Background work with an advertised wait is not retried here either; the
 //     Gate pauses all background calls for that long and retries after.
-//   - Anything else (background with no advertised wait, callers with no
-//     deadline) keeps the SDK's backoff.
+//   - An advertised wait longer than the time the caller has left is not
+//     slept through: the call would only end as a timeout.
+//   - Anything else keeps the SDK's backoff: background work with no
+//     advertised wait, and callers for whom an embed error is fatal.
 func failFastOnRateLimit(req *http.Request, next option.MiddlewareNext) (*http.Response, error) {
 	res, err := next(req)
 	if err != nil || res == nil || !backsOff(res) {
 		return res, err
 	}
 	ctx := req.Context()
-	_, waiting := ctx.Deadline()
-	background := ClassOf(ctx) == ClassBackground
-	if (waiting && !background) || (background && retryAfter(res.Header, time.Now()) > 0) {
+	wait := retryAfter(res.Header, time.Now())
+	deadline, bounded := ctx.Deadline()
+	switch {
+	case HasFallback(ctx),
+		wait > 0 && ClassOf(ctx) == ClassBackground,
+		bounded && wait > time.Until(deadline):
 		res.Header.Set("x-should-retry", "false")
 	}
 	return res, err

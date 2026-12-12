@@ -68,7 +68,7 @@ func TestRateLimitFailsCallersFastAndPausesBackground(t *testing.T) {
 	srv := newRateLimitServer(t, map[string]string{"Retry-After": "30"})
 	e := gatedClient(t, srv.URL)
 
-	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	ctx, cancel := context.WithTimeout(embed.WithFallback(t.Context()), 2*time.Second)
 	defer cancel()
 	start := time.Now()
 	_, err := embed.EmbedQueryOne(ctx, e, "q")
@@ -114,11 +114,42 @@ func TestRateLimitFailsCallersFastAndPausesBackground(t *testing.T) {
 	}
 }
 
-// A 429 with no Retry-After still fails a waiting caller after one request.
+// A caller for whom an embed error is fatal (no fallback) keeps the retry: a
+// 429 followed by a success is a success. But it does not sleep through an
+// advertised wait longer than the time it has left.
+func TestRateLimitIsStillRetriedForACallerWithoutFallback(t *testing.T) {
+	srv := newRateLimitServer(t, nil)
+	e := gatedClient(t, srv.URL)
+	time.AfterFunc(100*time.Millisecond, func() { srv.limited.Store(false) })
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	if _, err := e.Embed(ctx, []string{"a write that must not fail"}); err != nil {
+		t.Fatalf("a 429 followed by a success must succeed for a caller with no fallback: %v", err)
+	}
+	if got := srv.hits.Load(); got < 2 {
+		t.Errorf("requests = %d, want the 429 and a retry", got)
+	}
+
+	long := newRateLimitServer(t, map[string]string{"Retry-After": "30"})
+	e = gatedClient(t, long.URL)
+	ctx, cancel = context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	start := time.Now()
+	_, err := e.Embed(ctx, []string{"x"})
+	if _, ok := errors.AsType[*embed.RateLimitError](err); !ok {
+		t.Fatalf("error = %v, want a RateLimitError", err)
+	}
+	if d := time.Since(start); d > 500*time.Millisecond {
+		t.Errorf("took %v, want no sleep toward a Retry-After past the deadline", d)
+	}
+}
+
+// A 429 with no Retry-After still fails a caller with a fallback after one
+// request.
 func TestRateLimitWithoutRetryAfterFailsWaitingCallerFast(t *testing.T) {
 	srv := newRateLimitServer(t, nil)
 	e := gatedClient(t, srv.URL)
-	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(embed.WithFallback(t.Context()), 5*time.Second)
 	defer cancel()
 	_, err := e.Embed(ctx, []string{"a write"})
 	if _, ok := errors.AsType[*embed.RateLimitError](err); !ok {

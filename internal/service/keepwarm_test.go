@@ -117,6 +117,49 @@ func TestKeepWarmPreventsColdStartRecallTimeouts(t *testing.T) {
 			t.Errorf("backend calls = %d, want 3 (the fourth recall is skipped, so nothing warms the model)", calls)
 		}
 	})
+	// The model is already cold and the breaker already open when keep-warm
+	// gets its turn. Each breaker probe is a recall that times out on the cold
+	// load; those failures must not count as activity, or the ping is put off
+	// for as long as recalls keep coming and nothing ever loads the model.
+	t.Run("on, model already cold", func(t *testing.T) {
+		st := openTestStore(t)
+		seedHello(t, st)
+		backend := &unloadingEmbedder{Fake: embedtest.New(dims), unloadAfter: time.Hour, coldLoad: coldLoad}
+		gate := embed.NewGate(backend, embed.GateConfig{BackgroundMax: 1})
+		clock := newTestClock()
+		svc := service.New(st, gate, service.WithSyncReinforce(), service.WithClock(clock.Now),
+			service.WithRecallEmbedTimeout(budget))
+		ctx, stop := context.WithCancel(t.Context())
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			gate.KeepWarm(ctx, 4*budget, 5*time.Second)
+		}()
+		defer func() {
+			stop()
+			<-done
+		}()
+
+		deadline := time.Now().Add(10 * time.Second)
+		for {
+			var d string
+			if _, err := svc.Recall(context.Background(), service.RecallInput{
+				Namespace: "alice", Query: "hello", Limit: 5, Degraded: &d,
+			}); err != nil {
+				t.Fatalf("recall: %v", err)
+			}
+			if d == "" {
+				return
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("recalls never recovered (last degraded as %q): keep-warm did not load the cold model", d)
+			}
+			// Past the cool-off, so the next recall is a probe, sooner in real
+			// time than the keep-warm interval.
+			clock.Advance(time.Minute)
+			time.Sleep(budget / 3)
+		}
+	})
 	t.Run("on", func(t *testing.T) {
 		degraded, breaker, calls := run(t, true)
 		if slices.ContainsFunc(degraded, func(d string) bool { return d != "" }) {

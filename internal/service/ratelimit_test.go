@@ -23,10 +23,16 @@ type rateLimitedEmbedder struct {
 	limited    atomic.Bool
 	retryAfter time.Duration
 	calls      atomic.Int64
+	// noFallback counts recall-query and write calls not marked as having a
+	// fallback, which the embed client would retry instead of failing fast.
+	noFallback atomic.Int64
 }
 
 func (e *rateLimitedEmbedder) Embed(ctx context.Context, texts []string) ([][]float32, error) {
 	e.calls.Add(1)
+	if embed.ClassOf(ctx) != embed.ClassBackground && !embed.HasFallback(ctx) {
+		e.noFallback.Add(1)
+	}
 	if e.limited.Load() {
 		return nil, fmt.Errorf("embed: %w", &embed.RateLimitError{RetryAfter: e.retryAfter})
 	}
@@ -67,6 +73,9 @@ func TestRateLimitedRecallsDoNotOpenTheBreaker(t *testing.T) {
 	if got := emb.calls.Load(); got != 6 {
 		t.Fatalf("embedder calls = %d, want 6: rate limits must not open the breaker", got)
 	}
+	if got := emb.noFallback.Load(); got != 0 {
+		t.Fatalf("%d budgeted recall embeds were not marked as having a fallback", got)
+	}
 	if got := svc.RecallBreakerState(service.BreakerEmbedder); got != 0 {
 		t.Fatalf("breaker state = %d, want closed", got)
 	}
@@ -101,6 +110,9 @@ func TestRepairWaitsOutARateLimit(t *testing.T) {
 		ids = append(ids, m.ID)
 	}
 
+	if got := emb.noFallback.Load(); got != 0 {
+		t.Fatalf("%d budgeted write embeds were not marked as having a fallback", got)
+	}
 	before := emb.calls.Load()
 	if _, err := svc.DrainRepairs(ctx); err != nil {
 		t.Fatalf("drain: %v", err)

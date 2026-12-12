@@ -38,3 +38,19 @@ func ClassOf(ctx context.Context) Class {
 	}
 	return ClassWrite
 }
+
+type fallbackKey struct{}
+
+// WithFallback marks Embed calls under ctx as made by a caller that has
+// something better to do than wait when the endpoint rate limits it: a recall
+// that falls back to keyword search, a write that is stored and repaired
+// later. Such a call is not retried on a rate limit.
+func WithFallback(ctx context.Context) context.Context {
+	return context.WithValue(ctx, fallbackKey{}, true)
+}
+
+// HasFallback reports whether ctx was marked by WithFallback.
+func HasFallback(ctx context.Context) bool {
+	marked, _ := ctx.Value(fallbackKey{}).(bool)
+	return marked
+}
