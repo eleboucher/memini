@@ -397,3 +397,13 @@ env:
 ```
 
 See [`MEMINI_CLIENT_DEFAULTS`](../reference/configuration.md#memini_client_defaults) for the full validation rules (fail-loud at boot, same as `MEMINI_API_KEYS_FILE`) and the [homelab guide](../guides/homelab-team.md) for more on managing a fleet this way.
+
+## Client-side: Claude Code / Codex / Cursor plugin behaviour changes
+
+### The plugin now honours `capture` and `min_capture_chars`
+
+The hook plugin used to gate per-turn capture on `capture_turns` alone. The `capture` setting (`MEMINI_CAPTURE`) and `min_capture_chars` (`MEMINI_MIN_CAPTURE_CHARS`) were resolved but never read, so a deployment that turned `capture` off for a key or globally still got a turn capture from every Claude Code turn.
+
+Both are now honoured: turn capture runs only when `capture` and `capture_turns` are both on, and a turn whose user message is shorter than `min_capture_chars` is skipped. The defaults are `true` and `0`, so nothing changes unless you set them. If you already run with `capture=false`, Claude Code sessions stop writing turn captures after the plugin update, which is what the setting says. Session digests (`session_digest`) are a separate switch and are unaffected.
+
+Two related changes in the Stop hook: it no longer writes anything when the session has no server handshake (server unreachable), and a legacy inline `<memory>` block is stored once per session instead of once per turn.

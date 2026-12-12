@@ -7731,3 +7731,143 @@ test("run.sh: finds node through fnm installed under ~/.local/share/fnm", async 
   assert.equal(r.stdout.trim(), "fnm-node hook.mjs");
   assert.equal(r.code, 0);
 });
+
+// A two-row transcript: one user message, one assistant reply.
+function writeTurn(path, userText, assistantText, id = "msg_1") {
+  writeFileSync(
+    path,
+    [
+      JSON.stringify({ type: "user", message: { role: "user", content: userText } }),
+      JSON.stringify({ type: "assistant", message: { id, content: [{ type: "text", text: assistantText }] } }),
+    ].join("\n") + "\n",
+  );
+}
+
+// A mock that stores every /v1/memories body it is sent.
+function memoriesMock(bodies, hs = mkHS({ namespace: "memini" })) {
+  return startMockServer(
+    withHandshake(hs, (req, res, body) => {
+      if (req.url === "/v1/memories") bodies.push(JSON.parse(body));
+      res.statusCode = 201;
+      res.setHeader("Content-Type", "application/json");
+      res.end(JSON.stringify({ id: "m1" }));
+    }),
+  );
+}
+
+test("stop.mjs: capture=false stops turn capture (env and server setting)", async () => {
+  const cache = freshCache();
+  const tp = join(cache, "turn.jsonl");
+  writeTurn(tp, "how do I run the tests?", "run mise test");
+  const bodies = [];
+  let { url, close } = await memoriesMock(bodies);
+  try {
+    await runHook("stop.mjs", JSON.stringify({ session_id: "cap-env", cwd: __dirname, transcript_path: tp }), {
+      MEMINI_BASE_URL: url,
+      XDG_CACHE_HOME: cache,
+      MEMINI_CAPTURE: "0",
+    });
+  } finally {
+    await close();
+  }
+  ({ url, close } = await memoriesMock(bodies, mkHS({ namespace: "memini", settings: { capture: false } })));
+  try {
+    await runHook("stop.mjs", JSON.stringify({ session_id: "cap-server", cwd: __dirname, transcript_path: tp }), {
+      MEMINI_BASE_URL: url,
+      XDG_CACHE_HOME: freshCache(),
+    });
+  } finally {
+    await close();
+  }
+  assert.deepEqual(bodies, [], "capture=false must write nothing");
+});
+
+test("stop.mjs: min_capture_chars skips turns whose user message is shorter", async () => {
+  const cache = freshCache();
+  const short = join(cache, "short.jsonl");
+  const long = join(cache, "long.jsonl");
+  writeTurn(short, "ok thanks", "you are welcome");
+  writeTurn(long, "how do I run the full test suite?", "run mise test", "msg_2");
+  const bodies = [];
+  const { url, close } = await memoriesMock(bodies);
+  try {
+    const env = { MEMINI_BASE_URL: url, XDG_CACHE_HOME: cache, MEMINI_MIN_CAPTURE_CHARS: "20" };
+    await runHook("stop.mjs", JSON.stringify({ session_id: "min1", cwd: __dirname, transcript_path: short }), env);
+    assert.equal(bodies.length, 0, "a user message under the minimum must not be captured");
+    await runHook("stop.mjs", JSON.stringify({ session_id: "min1", cwd: __dirname, transcript_path: long }), env);
+    assert.equal(bodies.length, 1);
+    assert.match(bodies[0].content, /full test suite/);
+  } finally {
+    await close();
+  }
+});
+
+test("stop.mjs: a failed handshake skips every server write but still nudges", async () => {
+  const cache = freshCache();
+  const tp = join(cache, "t.jsonl");
+  const hits = [];
+  const { url, close } = await startMockServer((req, res) => {
+    hits.push(req.url);
+    res.statusCode = req.url === "/v1/handshake" ? 503 : 201;
+    res.setHeader("Content-Type", "application/json");
+    res.end(JSON.stringify({ id: "m1" }));
+  });
+  try {
+    const env = {
+      MEMINI_BASE_URL: url,
+      XDG_CACHE_HOME: cache,
+      MEMINI_AUTO_SAVE_INTERVAL: "2",
+      MEMINI_AUTO_SAVE_MIN_EVENTS: "0",
+    };
+    await runHook(
+      "post-tool-use.mjs",
+      JSON.stringify({ session_id: "deg1", cwd: __dirname, tool_name: "Edit", tool_input: { file_path: "x.go" } }),
+      env,
+    );
+    const payload = JSON.stringify({ session_id: "deg1", cwd: __dirname, transcript_path: tp });
+    writeFileSync(
+      tp,
+      [
+        JSON.stringify({ type: "user", message: { role: "user", content: "first question here" } }),
+        JSON.stringify({
+          type: "assistant",
+          message: { id: "a1", content: [{ type: "text", text: 'sure\n<memory>{"memories":[{"content":"fact"}]}</memory>' }] },
+        }),
+      ].join("\n") + "\n",
+    );
+    await runHook("stop.mjs", payload, env);
+    writeTranscript(tp, 3);
+    const { stdout } = await runHook("stop.mjs", payload, env);
+    assert.deepEqual(
+      hits.filter((u) => u !== "/v1/handshake"),
+      [],
+      "a degraded Stop must not POST memories",
+    );
+    assert.equal(JSON.parse(stdout).decision, "block", "the local auto-save nudge still fires");
+  } finally {
+    await close();
+  }
+});
+
+test("stop.mjs: a legacy <memory> block is stored once per session, not on every Stop", async () => {
+  const cache = freshCache();
+  const tp = join(cache, "t.jsonl");
+  const row = (id, text) => JSON.stringify({ type: "assistant", message: { id, content: [{ type: "text", text }] } });
+  const user = JSON.stringify({ type: "user", message: { role: "user", content: "q" } });
+  const block = (c) => `<memory>{"memories":[{"content":"${c}"}]}</memory>`;
+  const bodies = [];
+  const { url, close } = await memoriesMock(bodies);
+  try {
+    const env = { MEMINI_BASE_URL: url, XDG_CACHE_HOME: cache, MEMINI_CAPTURE_TURNS: "0" };
+    const payload = JSON.stringify({ session_id: "scrape1", cwd: __dirname, transcript_path: tp });
+    writeFileSync(tp, [user, row("a1", block("first fact"))].join("\n") + "\n");
+    await runHook("stop.mjs", payload, env);
+    await runHook("stop.mjs", payload, env);
+    writeFileSync(tp, [user, row("a1", block("first fact")), user, row("a2", block("second fact"))].join("\n") + "\n");
+    await runHook("stop.mjs", payload, env);
+    const scraped = bodies.filter((b) => b?.metadata?.source === "inline_extract").map((b) => b.content);
+    assert.deepEqual(scraped, ["first fact", "second fact"]);
+  } finally {
+    await close();
+  }
+});

@@ -43,6 +43,9 @@ import {
   DEBUG,
 } from "./_shared.mjs";
 
+// How many scraped <memory> block fingerprints the save-state keeps.
+const MAX_INLINE_EXTRACTED = 200;
+
 /**
  * Decide whether to block the agent with an auto-save nudge. Returns a reason
  * string to block with, or null to pass through. Never throws. The decision is
@@ -100,7 +103,7 @@ function autoSaveReasonFor(payload, sessionId, project, ctx) {
  * Stop firings of one turn write at most once. Never throws.
  */
 async function captureTurn(payload, sessionId, project, ctx) {
-  if (!ctx.setting("capture_turns").value) return;
+  if (!ctx.setting("capture").value || !ctx.setting("capture_turns").value) return;
   // A save cycle (the agent re-run after an auto-save block) isn't a real user
   // turn — skip it so we don't capture the nudge handling as conversation.
   if (payload.stop_hook_active) return;
@@ -112,6 +115,7 @@ async function captureTurn(payload, sessionId, project, ctx) {
   if (!sessionId || sessionId === "unknown") return;
   const { userText, assistantText, assistantId } = extractLastTurn(readTranscript(payload.transcript_path));
   if (!userText || !assistantText) return;
+  if (userText.trim().length < ctx.setting("min_capture_chars").value) return;
   // Dedup key: the assistant message id when present, else a content hash — so a
   // transcript whose entries carry no id/uuid still can't re-capture the same
   // turn on every Stop firing.
@@ -177,10 +181,16 @@ async function main() {
   if (DEBUG)
     console.error(`[memini] Stop project=${project} session=${sessionId} events=${digest?.count || 0}`);
 
+  // Degraded: no handshake, so the server is unreachable and `project` is only
+  // a local guess. Writing would stall the turn on timeouts or land rows where
+  // recall does not look, so every server write below is skipped. The auto-save
+  // nudge is local and still runs.
+  const canWrite = hasSessionIdentity && !ctx.degraded;
+
   // No buffered events → nothing to checkpoint; a bare marker is just noise.
   // session_digest off → no activity records at all (this checkpoint is the
   // crash-safety copy of the SessionEnd digest, so it goes with it).
-  if (digest && hasSessionIdentity && ctx.setting("session_digest").value)
+  if (digest && canWrite && ctx.setting("session_digest").value)
     await postRemember(digest.content, project, {
       tier: "working",
       tags: ["stop-checkpoint", project],
@@ -194,7 +204,7 @@ async function main() {
   // for <memory> blocks in the reply text. New sessions save via the memory_remember
   // MCP tool directly; any block that still shows up here is persisted as a durable
   // semantic fact so nothing is lost.
-  if (claudeHost && ctx.setting("inline_extract").value && hasSessionIdentity && payload.transcript_path) {
+  if (claudeHost && ctx.setting("inline_extract").value && canWrite && payload.transcript_path) {
     const transcript = readTranscript(payload.transcript_path);
     const assistantTexts = extractAssistantText(transcript);
     const allBlocks = [];
@@ -205,16 +215,32 @@ async function main() {
     }
     if (DEBUG && allBlocks.length > 0)
       console.error(`[memini] Inline extraction: ${allBlocks.length} memory block(s) from transcript`);
+    // The scrape rereads the whole transcript on every Stop, so remember which
+    // blocks were already stored (by content fingerprint, in the save-state)
+    // and post each one once per session.
+    const scraped = new Set(readSaveState(sessionId)?.inlineExtracted || []);
+    let stored = false;
     for (const content of allBlocks) {
-      await postRemember(content, project, {
+      const fp = crypto.createHash("sha256").update(content).digest("hex").slice(0, 16);
+      if (scraped.has(fp)) continue;
+      const saved = await postRemember(content, project, {
         tier: "semantic",
         tags: ["inline-extract", project],
         metadata: { source: "inline_extract", session_id: sessionId },
       });
+      if (saved === null) continue;
+      scraped.add(fp);
+      stored = true;
     }
+    if (stored)
+      writeSaveState(sessionId, {
+        ...(readSaveState(sessionId) || {}),
+        inlineExtracted: [...scraped].slice(-MAX_INLINE_EXTRACTED),
+        updatedAt: new Date().toISOString(),
+      });
   }
 
-  if (claudeHost) await captureTurn(payload, sessionId, project, ctx);
+  if (claudeHost && canWrite) await captureTurn(payload, sessionId, project, ctx);
 
   const reason = claudeHost ? autoSaveReasonFor(payload, sessionId, project, ctx) : null;
   if (reason) process.stdout.write(JSON.stringify({ decision: "block", reason }));

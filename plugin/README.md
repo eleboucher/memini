@@ -36,7 +36,7 @@ Rather than POSTing a memory per tool call (noisy — recall ends up full of thi
 
 Two layers run at every `Stop`, both **on by default** so the plugin produces real memories out of the box — not just session digests:
 
-- **Turn capture** (`MEMINI_CAPTURE_TURNS`): the last user→assistant turn is stored as an **episodic** memory (deduped on the assistant message id), the same automatic per-turn recall layer the opencode plugin gets from `session.idle`. Set to `0` to disable.
+- **Turn capture** (`MEMINI_CAPTURE_TURNS`): the last user→assistant turn is stored as an **episodic** memory (deduped on the assistant message id), the same automatic per-turn recall layer the opencode plugin gets from `session.idle`. Set to `0` to disable. The shared `capture` switch (`MEMINI_CAPTURE`) also turns it off, and `min_capture_chars` skips turns whose user message is too short.
 - **Memory directive** (`MEMINI_INLINE_EXTRACT`): `SessionStart` injects a short directive asking the agent to persist durable facts via the `memory_remember` MCP tool (tier `semantic`) instead of printing them into its reply. After a context **compaction**, `SessionStart` re-fires and appends a short **recovery note** to that directive, prompting the agent to flush any durable fact it learned before the compaction — which may have scrolled out of the rebuilt context — but never saved. The note rides this same switch. `Stop` still scans transcripts for legacy `<memory>` blocks and persists those too, as a back-compat fallback for sessions started under the old directive. Model-curated, so it stays low-noise. Set to `0` to disable both.
 
 Plus 10 skills (`remember`, `recall`, `recap`, `forget`, `pin`, `handoff`, `status`, `namespace`, `doctor`, `backfill`) the agent invokes directly.
@@ -53,11 +53,13 @@ That switches off all four write sites at once, since they are the same distille
 
 It is deliberately separate from the two knobs it is easy to confuse it with:
 
-| Knob                    | What it controls                                            |
-| ----------------------- | ----------------------------------------------------------- |
-| `MEMINI_SESSION_DIGEST` | Activity records: what you edited and ran                   |
-| `MEMINI_CAPTURE_TURNS`  | Each user→assistant turn, stored as episodic memory         |
-| `MEMINI_INLINE_EXTRACT` | The directive asking the agent to save durable facts itself |
+| Knob                       | What it controls                                            |
+| -------------------------- | ----------------------------------------------------------- |
+| `MEMINI_SESSION_DIGEST`    | Activity records: what you edited and ran                   |
+| `MEMINI_CAPTURE_TURNS`     | Each user→assistant turn, stored as episodic memory         |
+| `MEMINI_CAPTURE`           | on                                                          | master capture switch (wire name `capture`): `0` stops per-turn capture even when `MEMINI_CAPTURE_TURNS` is on. |
+| `MEMINI_MIN_CAPTURE_CHARS` | `0`                                                         | skip turn capture when the user message is shorter than this many characters.                                   |
+| `MEMINI_INLINE_EXTRACT`    | The directive asking the agent to save durable facts itself |
 
 Turning digests off leaves the other two alone, so the agent keeps saving decisions and conventions through `memory_remember`. `/memini:status` shows all three with their current values.
 
