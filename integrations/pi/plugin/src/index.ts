@@ -1,8 +1,8 @@
 /**
  * memini memory extension for Pi (https://pi.dev).
  *
- * Pi has no built-in MCP, but it has a first-class extension API. This extension
- * wires memory two ways at once:
+ * Pi has a first-class extension API. This extension wires memory two ways at
+ * once:
  *
  *   - Automatic (no tool call needed):
  *       - session_start/session_compact: inject a bounded layered briefing.

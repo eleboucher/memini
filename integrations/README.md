@@ -131,7 +131,7 @@ header explicitly) instead of relying on the server-side resolve.
 | Cursor      | [`../plugin/`](../plugin/) | HTTP (plugin)                           |
 | Codex CLI   | [`codex/`](codex/)         | stdio (plugin) or HTTP                  |
 | opencode    | [`opencode/`](opencode/)   | native plugin (or HTTP / stdio MCP)     |
-| Pi          | [`pi/`](pi/)               | native extension (or MCP via extension) |
+| Pi          | [`pi/`](pi/)               | native extension (or built-in MCP)      |
 | Hermes      | [`hermes/`](hermes/)       | native MemoryProvider plugin (or MCP)   |
 | OpenClaw    | [`openclaw/`](openclaw/)   | native memory-slot extension (or skill) |
 | Open WebUI  | [`openwebui/`](openwebui/) | native Filter plugin (or Tools / MCP)   |

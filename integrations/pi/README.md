@@ -1,10 +1,11 @@
 # memini + Pi
 
 [Pi](https://pi.dev) is an open-source coding agent with a first-class
-[extension API](https://pi.dev/docs/latest/extensions). Pi has no built-in MCP
-client, so memini ships a native Pi package in [`plugin/`](plugin/). It adds
-automatic session memory, native `memory_*` tools, lifecycle persistence, and
-compact transcript rendering without an MCP adapter.
+[extension API](https://pi.dev/docs/latest/extensions). memini ships a native Pi
+package in [`plugin/`](plugin/). It adds automatic session memory, native
+`memory_*` tools, lifecycle persistence, and compact transcript rendering. Pi
+0.99 and later also has a built-in MCP client; see
+[Alternative: MCP wire](#alternative-mcp-wire) for what that path leaves out.
 
 ## Install
 
@@ -208,7 +209,7 @@ npm test
 ```
 
 `npm test` is the standard verification path. It type-checks source and tests
-against Pi 0.80.6, builds `dist/index.js`, runs bundle and helper/lifecycle/tool
+against the Pi version pinned in `devDependencies`, builds `dist/index.js`, runs bundle and helper/lifecycle/tool
 contract tests, packs the publication artifact, installs it into a clean
 consumer, and imports the installed ESM with only Pi-provided peer modules.
 
@@ -236,7 +237,16 @@ node --test plugin/scripts/_test.mjs
 
 ## Alternative: MCP wire
 
-Pi can reach memini's `memory_*` tools through a third-party MCP extension, then
-connect to `http://<host>:8080/mcp` or `memini mcp` (stdio). The native package
-above is preferred because it also provides automatic recall/capture, lifecycle
-state, capability gating, and compact rendering.
+Pi 0.99 and later connects to MCP servers itself, over streamable HTTP or
+stdio:
+
+```sh
+pi mcp add memini --url http://<host>:8080/mcp
+pi mcp add memini -- memini mcp
+```
+
+If memini requires a bearer token, add `--bearer-token-env-var MEMINI_API_KEY`
+to the first form. This exposes memini's `memory_*` tools only. The native
+package above is preferred because it also provides automatic recall/capture,
+lifecycle state, capability gating, and compact rendering. Use one or the
+other: with both, the model sees two sets of memory tools.
