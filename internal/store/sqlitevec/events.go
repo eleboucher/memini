@@ -2,6 +2,7 @@ package sqlitevec
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -241,4 +242,32 @@ func (s *Store) PruneEvents(ctx context.Context, olderThan time.Time, keepMax in
 		deleted += n
 	}
 	return deleted, nil
+}
+
+// scrubEventContentSQL removes the replaced text a consolidation update logged.
+// The LIKE keeps json_remove off rows without the key, including legacy rows
+// whose detail is the empty string.
+const scrubEventContentSQL = `UPDATE memory_events SET detail = json_remove(detail, '$.prior_content')
+	WHERE detail LIKE '%"prior_content"%' AND memory_id`
+
+// ScrubEventContent removes prior_content from the events of the given memories.
+func (s *Store) ScrubEventContent(ctx context.Context, memoryIDs []string) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	for _, id := range memoryIDs {
+		if err := scrubEventContentTx(ctx, tx, id); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+func scrubEventContentTx(ctx context.Context, tx *sql.Tx, memoryID string) error {
+	if _, err := tx.ExecContext(ctx, scrubEventContentSQL+` = ?`, memoryID); err != nil {
+		return fmt.Errorf("sqlitevec: scrub event content: %w", err)
+	}
+	return nil
 }

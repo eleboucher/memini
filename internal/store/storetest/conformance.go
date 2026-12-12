@@ -316,7 +316,7 @@ func testListRecencyWindow(t *testing.T, st store.Store, dims int) {
 // focused subtests over one shared fixture: an append/list round trip, the
 // filters, the keyset cursor, and pruning. Stores that do not implement
 // EventLogStore skip.
-func testEventLog(t *testing.T, st store.Store, _ int) {
+func testEventLog(t *testing.T, st store.Store, dims int) {
 	els, ok := st.(store.EventLogStore)
 	if !ok {
 		t.Skip("store does not implement store.EventLogStore")
@@ -334,6 +334,95 @@ func testEventLog(t *testing.T, st store.Store, _ int) {
 	t.Run("Cursor", func(t *testing.T) { testEventCursor(t, els, ns) })
 	t.Run("ServedSnapshots", func(t *testing.T) { testServedSnapshots(t, els, ns, base) })
 	t.Run("Prune", func(t *testing.T) { testEventPrune(t, els, ns, base) })
+	t.Run("ScrubOnHardDelete", func(t *testing.T) { testEventScrubOnHardDelete(t, st, els, dims) })
+}
+
+// testEventScrubOnHardDelete pins that removing a memory for good also removes
+// the replaced text a consolidation update left in its events, on every path
+// that deletes the row, while a tombstone (still restorable) keeps it.
+func testEventScrubOnHardDelete(t *testing.T, st store.Store, els store.EventLogStore, dims int) {
+	ctx := context.Background()
+	ns := t.Name()
+	doomedNS := ns + "-doomed"
+	now := time.Now().UTC().Truncate(time.Millisecond)
+
+	expired := mem(ns, "expired", "expired", vec(dims, 2))
+	past := now.Add(-time.Hour)
+	expired.ExpiresAt = &past
+	mems := []*memory.Memory{
+		mem(ns, "deleted", "deleted", vec(dims, 1)),
+		expired,
+		mem(ns, "tombstoned", "tombstoned", vec(dims, 3)),
+		mem(ns, "kept", "kept", vec(dims, 4)),
+		mem(ns, "scrubbed", "scrubbed", vec(dims, 5)),
+		mem(doomedNS, "in-namespace", "in namespace", vec(dims, 6)),
+	}
+	for i, m := range mems {
+		mustUpsert(t, st, m)
+		if err := els.AppendEvents(ctx, []store.Event{{
+			OpID: fmt.Sprintf("op-scrub-%d", i), Kind: store.EventUpdate, Namespace: ns,
+			MemoryID: m.ID, MemoryNS: m.Namespace, MemoryTier: m.Tier, MemorySummary: m.Content,
+			Detail:    map[string]any{"consolidated": true, "prior_content": "replaced text"},
+			CreatedAt: now,
+		}}); err != nil {
+			t.Fatalf("append event for %s: %v", m.ID, err)
+		}
+	}
+	assertPrior := func(step string, want map[string]bool) {
+		t.Helper()
+		evs := mustListEvents(t, els, store.EventFilter{Namespace: ns})
+		if len(evs) != len(mems) {
+			t.Fatalf("%s: %d events, want %d (a scrub must keep the row)", step, len(evs), len(mems))
+		}
+		for _, e := range evs {
+			if e.Detail["consolidated"] != true {
+				t.Errorf("%s: %s lost its other detail keys: %v", step, e.MemoryID, e.Detail)
+			}
+			if _, has := e.Detail["prior_content"]; has != want[e.MemoryID] {
+				t.Errorf("%s: %s has prior_content = %v, want %v", step, e.MemoryID, has, want[e.MemoryID])
+			}
+		}
+	}
+	want := map[string]bool{}
+	for _, m := range mems {
+		want[m.ID] = true
+	}
+	assertPrior("seeded", want)
+
+	if err := st.SetSuperseded(ctx, ns, id(ns, "tombstoned"), id(ns, "kept")); err != nil {
+		t.Fatalf("tombstone: %v", err)
+	}
+	assertPrior("after tombstone", want)
+
+	if err := st.Delete(ctx, ns, id(ns, "deleted")); err != nil {
+		t.Fatalf("delete: %v", err)
+	}
+	want[id(ns, "deleted")] = false
+	assertPrior("after Delete", want)
+
+	if err := st.DeleteIfExpiredBefore(ctx, ns, id(ns, "expired"), now); err != nil {
+		t.Fatalf("delete expired: %v", err)
+	}
+	want[id(ns, "expired")] = false
+	assertPrior("after DeleteIfExpiredBefore", want)
+
+	if _, err := st.DeleteNamespace(ctx, doomedNS); err != nil {
+		t.Fatalf("delete namespace: %v", err)
+	}
+	want[id(doomedNS, "in-namespace")] = false
+	assertPrior("after DeleteNamespace", want)
+
+	if err := st.Delete(ctx, ns, id(ns, "tombstoned")); err != nil {
+		t.Fatalf("purge tombstone: %v", err)
+	}
+	want[id(ns, "tombstoned")] = false
+	assertPrior("after purging the tombstone", want)
+
+	if err := els.ScrubEventContent(ctx, []string{id(ns, "scrubbed")}); err != nil {
+		t.Fatalf("scrub: %v", err)
+	}
+	want[id(ns, "scrubbed")] = false
+	assertPrior("after ScrubEventContent", want)
 }
 
 // eventScore is the composite score the seeded recall's top hit was served with.

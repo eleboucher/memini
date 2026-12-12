@@ -200,3 +200,22 @@ func (s *Store) PruneEvents(ctx context.Context, olderThan time.Time, keepMax in
 	}
 	return deleted, nil
 }
+
+// scrubEventContentSQL removes the replaced text a consolidation update logged.
+const scrubEventContentSQL = `UPDATE memory_events SET detail = detail - 'prior_content'
+	WHERE detail ? 'prior_content' AND memory_id`
+
+// ScrubEventContent removes prior_content from the events of the given memories.
+func (s *Store) ScrubEventContent(ctx context.Context, memoryIDs []string) error {
+	if _, err := s.pool.Exec(ctx, scrubEventContentSQL+` = ANY($1)`, memoryIDs); err != nil {
+		return fmt.Errorf("postgres: scrub event content: %w", err)
+	}
+	return nil
+}
+
+func scrubEventContentTx(ctx context.Context, tx pgx.Tx, memoryID string) error {
+	if _, err := tx.Exec(ctx, scrubEventContentSQL+` = $1`, memoryID); err != nil {
+		return fmt.Errorf("postgres: scrub event content: %w", err)
+	}
+	return nil
+}

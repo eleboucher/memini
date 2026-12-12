@@ -535,8 +535,14 @@ func (s *Store) GetByFingerprint(
 // before cutoff. Returns ErrNotFound when the memory is absent or its TTL was
 // slid past cutoff by Reinforce since the last ListExpired call.
 func (s *Store) DeleteIfExpiredBefore(ctx context.Context, namespace, id string, cutoff time.Time) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
 	var tier string
-	err := s.pool.QueryRow(ctx,
+	err = tx.QueryRow(ctx,
 		`DELETE FROM memories WHERE id=$1 AND namespace=$2 AND expires_at IS NOT NULL AND expires_at <= $3
 		 RETURNING tier`,
 		id, namespace, cutoff).Scan(&tier)
@@ -546,18 +552,36 @@ func (s *Store) DeleteIfExpiredBefore(ctx context.Context, namespace, id string,
 		}
 		return err
 	}
+	if err := scrubEventContentTx(ctx, tx, id); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return err
+	}
 	s.metrics.SweepExpired(tier)
 	return nil
 }
 
 // Delete removes a memory by ID.
 func (s *Store) Delete(ctx context.Context, namespace, id string) error {
-	tag, err := s.pool.Exec(ctx, `DELETE FROM memories WHERE id=$1 AND namespace=$2`, id, namespace)
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	tag, err := tx.Exec(ctx, `DELETE FROM memories WHERE id=$1 AND namespace=$2`, id, namespace)
 	if err != nil {
 		return err
 	}
 	if tag.RowsAffected() == 0 {
 		return store.ErrNotFound
+	}
+	if err := scrubEventContentTx(ctx, tx, id); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return err
 	}
 	s.metrics.Delete()
 	return nil
@@ -833,6 +857,10 @@ func (s *Store) DeleteNamespace(ctx context.Context, namespace string) (int64, e
 	if _, err := tx.Exec(ctx,
 		`DELETE FROM namespace_links WHERE src_ns=$1 OR dst_ns=$1`, namespace); err != nil {
 		return 0, fmt.Errorf("postgres: delete namespace: cascade links: %w", err)
+	}
+	if _, err := tx.Exec(ctx,
+		scrubEventContentSQL+` IN (SELECT id FROM memories WHERE namespace=$1)`, namespace); err != nil {
+		return 0, fmt.Errorf("postgres: delete namespace: scrub event content: %w", err)
 	}
 	tag, err := tx.Exec(ctx, `DELETE FROM memories WHERE namespace=$1`, namespace)
 	if err != nil {

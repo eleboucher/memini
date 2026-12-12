@@ -761,6 +761,9 @@ func (s *Store) Delete(ctx context.Context, namespace, id string) error {
 	if err := deleteChunksFor(ctx, tx, []int64{rowID}); err != nil {
 		return err
 	}
+	if err := scrubEventContentTx(ctx, tx, id); err != nil {
+		return err
+	}
 	for _, q := range []string{
 		`DELETE FROM memories WHERE rowid=?`,
 		`DELETE FROM vec_memories WHERE rowid=?`,
@@ -801,6 +804,9 @@ func (s *Store) DeleteIfExpiredBefore(ctx context.Context, namespace, id string,
 	// the only way to reach the vec0 rows, so deleting the memory first would
 	// orphan them for SQLite to hand to whoever reuses the rowid.
 	if err := deleteChunksFor(ctx, tx, []int64{rowID}); err != nil {
+		return err
+	}
+	if err := scrubEventContentTx(ctx, tx, id); err != nil {
 		return err
 	}
 	for _, q := range []string{
@@ -1110,6 +1116,7 @@ func (s *Store) DeleteNamespace(ctx context.Context, namespace string) (int64, e
 	}
 	if len(rowIDs) > 0 {
 		for _, q := range []string{
+			scrubEventContentSQL + ` IN (SELECT id FROM memories WHERE namespace=?)`,
 			// Chunks first: their mapping rows are the only way to reach their
 			// vec0 rows, so dropping the memories first would orphan them.
 			`DELETE FROM vec_chunks WHERE rowid IN (SELECT rowid FROM memory_chunks

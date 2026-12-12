@@ -1331,6 +1331,13 @@ type EventLogStore interface {
 	// namespace, which for a cascading recall differs from the request
 	// namespace (see Event.Namespace) and is recorded nowhere else.
 	ServedSnapshots(ctx context.Context, namespace string, ids []string, since time.Time) (map[string]MemorySnapshot, error)
+	// ScrubEventContent removes the prior_content detail key (the text a
+	// consolidation update replaced) from every event of the given memories,
+	// keeping the rows and their other detail. The drivers do the same inside
+	// Delete, DeleteIfExpiredBefore and DeleteNamespace, so replaced text never
+	// outlives the memory; a tombstone is still restorable and keeps it until
+	// the row is removed for good.
+	ScrubEventContent(ctx context.Context, memoryIDs []string) error
 }
 
 // OrEmptyMap returns m, or an empty map when m is nil, so drivers persist an
