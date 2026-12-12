@@ -384,6 +384,9 @@ type Service struct {
 	// handoffSameKeyOnly restricts handoff reads to their author. See
 	// WithHandoffSameKeyOnly.
 	handoffSameKeyOnly bool
+	// embedMaxItemChars is the embedder's per-item rune cap (document prefix
+	// already deducted); 0 means unknown. Used only to report write notices.
+	embedMaxItemChars int
 	// promoteWholeMaxChars bounds LLM-less whole-content promotion (runes); a
 	// longer marker-less source is never promoted. See config.PromoteWholeMaxChars.
 	promoteWholeMaxChars int
@@ -738,6 +741,10 @@ func WithPromoteMinAccess(n int) Option { return func(s *Service) { s.promoteMin
 // WithClassifyMaxChars bounds a write that picked no tier, in runes. 0 declines
 // every classification, so untier'd writes take the working default.
 func WithClassifyMaxChars(n int) Option { return func(s *Service) { s.classifyMaxChars = n } }
+
+// WithEmbedMaxItemChars tells the service the embedder's per-item rune cap so a
+// write over it reports an embed_truncated notice. 0 means unknown: no notice.
+func WithEmbedMaxItemChars(n int) Option { return func(s *Service) { s.embedMaxItemChars = n } }
 
 // WithPromoteWholeMaxChars bounds LLM-less whole-content promotion, in runes.
 // 0 leaves only marker extraction.

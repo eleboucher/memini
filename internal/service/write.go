@@ -105,6 +105,11 @@ type RememberInput struct {
 	// The caller passes the address of a local memory.Tier; nil disables
 	// reporting.
 	EffectiveTier *memory.Tier
+	// Notices (output-only) receives a notice for each character cap that acted
+	// on this write (see writeNotices). It is set to nil when the write returns
+	// a memory other than the one it created, or nothing at all. The caller
+	// passes the address of a local slice; nil disables reporting.
+	Notices *[]Notice
 	// Author names the NAMED API key that authenticated this write (set by
 	// the REST/MCP handlers from the request principal — see
 	// internal/api/rest's principalFromContext / internal/apiauth.Principal).
@@ -365,6 +370,9 @@ func (s *Service) Remember(ctx context.Context, in RememberInput) (*memory.Memor
 		return nil, err
 	}
 	reportEffectiveTier(in.EffectiveTier, tier)
+	reportNotices(in.Notices, writeNotices(in, tier, noticeCaps{
+		embedMaxItemChars: s.embedMaxItemChars, chunkEmbed: s.chunkEmbed, classifyMaxChars: s.classifyMaxChars,
+	}))
 	in = s.stampClassifiedTier(in, tier)
 	in = stampAuthor(in)
 	in = stampHandoff(ctx, in)
@@ -392,6 +400,7 @@ func (s *Service) Remember(ctx context.Context, in RememberInput) (*memory.Memor
 	// stored.
 	if s.dropsAsCaptureOrLowSignal(tier, &in) {
 		s.metrics.RememberResult("dropped", string(tier))
+		clearNotices(in.Notices)
 		return nil, nil
 	}
 
@@ -493,6 +502,7 @@ func (s *Service) Remember(ctx context.Context, in RememberInput) (*memory.Memor
 	if shouldSplitDedup(in, m, consolidate) {
 		handled, result, sid := s.runSplitDedup(ctx, m, in)
 		if handled {
+			keepOwnNotices(in.Notices, result, m.ID)
 			return result, nil
 		}
 		supersedeIDs = asIDList(sid)
@@ -507,6 +517,7 @@ func (s *Service) Remember(ctx context.Context, in RememberInput) (*memory.Memor
 			s.metrics.RememberResult("error", string(tier))
 			return nil, err
 		} else if handled {
+			keepOwnNotices(in.Notices, result, m.ID)
 			s.metrics.RememberResult("ok", string(tier))
 			return result, nil
 		}

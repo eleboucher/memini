@@ -413,3 +413,24 @@ func TestConsolidateGateOpen(t *testing.T) {
 		t.Errorf("MEMINI_CONSOLIDATE_MIN_SCORE default = %v, want 0.3", def.ConsolidateMinScore)
 	}
 }
+
+func TestNoticeEmbedCapDeductsDocumentPrefix(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		cap    int
+		prefix string
+		want   int
+	}{
+		{"no cap", 0, "search_document: ", 0},
+		{"no prefix", 8000, "", 8000},
+		{"prefix deducted in runes", 100, "é€é", 97},
+		{"prefix longer than the cap floors at one", 5, "a very long prefix", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := &config.Config{EmbedMaxItemChars: tc.cap, EmbedDocPrefix: tc.prefix}
+			if got := noticeEmbedCap(cfg); got != tc.want {
+				t.Fatalf("noticeEmbedCap = %d, want %d", got, tc.want)
+			}
+		})
+	}
+}
