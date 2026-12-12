@@ -134,6 +134,9 @@ func (s *Store) migrate(ctx context.Context) error {
 			linked_memory_ids TEXT NOT NULL DEFAULT '[]'
 		)`,
 		`CREATE INDEX IF NOT EXISTS idx_memories_namespace ON memories(namespace)`,
+		// ListPage walks a namespace in ID order one page at a time; without
+		// this every page would sort the rest of the namespace.
+		`CREATE INDEX IF NOT EXISTS idx_memories_namespace_id ON memories(namespace, id)`,
 		`CREATE INDEX IF NOT EXISTS idx_memories_expires ON memories(expires_at)`,
 		// namespace is a partition key so KNN can isolate namespaces efficiently.
 		fmt.Sprintf(`CREATE VIRTUAL TABLE IF NOT EXISTS vec_memories USING vec0(
@@ -984,10 +987,15 @@ func (s *Store) ListPage(ctx context.Context, namespace string, f store.Filter, 
 		return nil, nil
 	}
 	where, args := filterClause(f)
-	q := `SELECT ` + memoryColumns + ` FROM memories m WHERE m.namespace = ? AND m.id > ?` + where +
-		` ORDER BY m.id LIMIT ?`
 	callArgs := append([]any{namespace, afterID}, args...)
-	return s.queryMemories(ctx, q, append(callArgs, limit)...)
+	return s.queryMemories(ctx, listPageSQL(where), append(callArgs, limit)...)
+}
+
+// listPageSQL is ListPage's statement for a filter clause. It is a range read
+// of idx_memories_namespace_id, which TestListPageReadsInIndexOrder pins.
+func listPageSQL(where string) string {
+	return `SELECT ` + memoryColumns + ` FROM memories m WHERE m.namespace = ? AND m.id > ?` + where +
+		` ORDER BY m.id LIMIT ?`
 }
 
 // Count returns how many memories in the namespace match f.

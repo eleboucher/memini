@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 
+	"github.com/eleboucher/memini/internal/memory"
 	"github.com/eleboucher/memini/internal/store"
 )
 
@@ -12,24 +13,22 @@ import (
 // superseded and expired ones, and returns the count deleted. With the import
 // provenance tag (import:<source>:<date>) this undoes a single bulk import.
 func ForgetByTag(ctx context.Context, st store.Store, namespace, tag string) (int64, error) {
-	mems, err := st.List(ctx, namespace, store.Filter{
-		Tags: []string{tag}, IncludeSuperseded: true, IncludeExpired: true,
-	}, 0)
-	if err != nil {
-		return 0, err
-	}
 	var deleted int64
-	for _, m := range mems {
-		if !slices.Contains(m.Tags, tag) {
-			continue
-		}
-		if err := st.Delete(ctx, namespace, m.ID); err != nil {
-			if errors.Is(err, store.ErrNotFound) {
-				continue // raced with another delete
+	f := store.Filter{Tags: []string{tag}, IncludeSuperseded: true, IncludeExpired: true}
+	err := eachPage(ctx, st, namespace, f, func(page []*memory.Memory) error {
+		for _, m := range page {
+			if !slices.Contains(m.Tags, tag) {
+				continue
 			}
-			return deleted, err
+			if err := st.Delete(ctx, namespace, m.ID); err != nil {
+				if errors.Is(err, store.ErrNotFound) {
+					continue // raced with another delete
+				}
+				return err
+			}
+			deleted++
 		}
-		deleted++
-	}
-	return deleted, nil
+		return nil
+	})
+	return deleted, err
 }

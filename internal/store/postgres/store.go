@@ -106,6 +106,9 @@ func migrate(ctx context.Context, conn *pgx.Conn, dims int) error {
 			) STORED
 		)`, dims),
 		`CREATE INDEX IF NOT EXISTS idx_memories_namespace ON memories(namespace)`,
+		// ListPage walks a namespace in ID order one page at a time; without
+		// this every page would sort the rest of the namespace.
+		`CREATE INDEX IF NOT EXISTS idx_memories_namespace_id ON memories(namespace, id)`,
 		`CREATE INDEX IF NOT EXISTS idx_memories_expires ON memories(expires_at)`,
 		`CREATE INDEX IF NOT EXISTS idx_memories_fts ON memories USING gin(fts)`,
 		`CREATE INDEX IF NOT EXISTS idx_memories_vec ON memories USING vchordrq (embedding vector_l2_ops)`,

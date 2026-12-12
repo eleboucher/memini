@@ -13,15 +13,14 @@ import (
 	"github.com/eleboucher/memini/internal/store/sqlitevec"
 )
 
-// boundedListStore records every List call that would load a whole namespace:
-// no limit and no narrowing filter.
+// boundedListStore records every List call made without a limit.
 type boundedListStore struct {
 	store.Store
 	unbounded []string
 }
 
 func (b *boundedListStore) List(ctx context.Context, ns string, f store.Filter, limit int) ([]*memory.Memory, error) {
-	if limit <= 0 && len(f.Tags) == 0 {
+	if limit <= 0 {
 		b.unbounded = append(b.unbounded, ns)
 	}
 	return b.Store.List(ctx, ns, f, limit)

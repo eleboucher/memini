@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/eleboucher/memini/internal/store"
 )
 
 // queryPlan returns the EXPLAIN QUERY PLAN detail lines for q, joined.
@@ -57,5 +59,25 @@ func TestRepairQueriesUseRepairIndex(t *testing.T) {
 				t.Errorf("plan scans the memories table:\n%s", plan)
 			}
 		})
+	}
+}
+
+// Maintenance jobs walk whole namespaces a page at a time; every page must be
+// an index range read in ID order. A plan that sorts would re-read the rest of
+// the namespace for each page, making a walk quadratic.
+func TestListPageReadsInIndexOrder(t *testing.T) {
+	s, err := Open(context.Background(), filepath.Join(t.TempDir(), "plan.db"), 4)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+
+	where, args := filterClause(store.Filter{IncludeSuperseded: true, IncludeExpired: true})
+	plan := queryPlan(t, s, listPageSQL(where), append(append([]any{"ns", ""}, args...), 500)...)
+	if !strings.Contains(plan, "idx_memories_namespace_id") {
+		t.Errorf("plan does not use idx_memories_namespace_id:\n%s", plan)
+	}
+	if strings.Contains(plan, "TEMP B-TREE") {
+		t.Errorf("plan sorts instead of reading in index order:\n%s", plan)
 	}
 }

@@ -226,6 +226,12 @@ Nothing to configure. If you restart the server and look for the `dedup pass com
 
 The trade is that a move is no longer all-or-nothing. If it fails or is interrupted partway, the batches already committed stay in the target namespace and the rest stay in the source; while it runs, a recall can see the namespace half moved. To finish an interrupted move, run the same command again: it moves whatever is left, then rewrites the namespace links, API-key bindings and pins that still name the source. That rewrite now also runs when the source holds no memories, which is what lets a re-run complete a move that was interrupted after its last batch.
 
+### A new index is built on the first boot after upgrading
+
+The maintenance jobs (the sweeper, `doctor`, `scrub`, `namespace split`, supersession repair) now walk a namespace one page at a time instead of loading it whole, and that walk needs an index on `(namespace, id)`. The server creates `idx_memories_namespace_id` on the `memories` table the first time it starts on this release, on both sqlite and Postgres.
+
+Nothing to configure. On a large store the first boot takes a little longer while the index builds, and on Postgres writes to `memories` wait for it, as with the indexes earlier releases added. Downgrading is safe: an older release ignores the index, and you can drop it by hand if you want the space back.
+
 ### MCP is stateless now, and reads its headers per request
 
 Two changes to how `/mcp` is served. Both take effect the moment you restart into the new version; neither has a variable to turn it off.
