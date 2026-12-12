@@ -107,12 +107,6 @@ func runServer(cmd *cobra.Command, _ []string) error {
 	defer cleanup()
 	defer joinWorkers()
 
-	if cfg.APIKey == "" && !loopbackAddr(cfg.HTTPAddr) {
-		log.Warn("MEMINI_API_KEY is not set and the listen address is not loopback: " +
-			"the full API (including deletes and cross-namespace reads) is open to " +
-			"anyone who can reach the port")
-	}
-
 	srv, err := newServer(cfg, svc, st, deps, log, reg)
 	if err != nil {
 		return err
@@ -192,6 +186,14 @@ func newServer(
 	// first key is created via REST. Building it once here and passing this
 	// exact value to both keeps the cache (and Invalidate's reach) shared.
 	keyAuth := apiauth.New(cfg.APIKey, keyStore).WithFileKeys(fileKeys)
+
+	// Asked of the auth policy itself rather than of cfg.APIKey: a keys file
+	// or a named key in the store closes the API just as the env key does.
+	if _, open, _ := keyAuth.Authenticate(context.Background(), ""); open && !loopbackAddr(cfg.HTTPAddr) {
+		log.Warn("no API key is configured (MEMINI_API_KEY, MEMINI_API_KEYS_FILE or a named key) " +
+			"and the listen address is not loopback: the full API (including deletes and " +
+			"cross-namespace reads) is open to anyone who can reach the port")
+	}
 
 	rest.New(svc, rest.AuthConfig{
 		APIKey:           cfg.APIKey,
