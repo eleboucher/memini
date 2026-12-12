@@ -42,6 +42,10 @@ type UpdateInput struct {
 	// meanings, and it is the shape both surfaces decode into natively.
 	Tags []string
 
+	// Citations replaces the stored set like Tags: nil keeps it, a non-nil
+	// empty slice clears it.
+	Citations []memory.Citation
+
 	// Metadata merges into the stored metadata key-by-key rather than replacing
 	// it (RFC 7386 style): nil leaves metadata untouched, and an explicit nil
 	// value deletes that key. This is the one place Update deliberately differs
@@ -82,6 +86,7 @@ func (s *Service) Update(ctx context.Context, in UpdateInput) (*memory.Memory, e
 		Tags: cur.Tags, Metadata: mergeMetadata(cur.Metadata, patch),
 		Importance: cur.Importance, Confidence: cur.Confidence,
 		Level: cur.Level, ValidFrom: cur.ValidFrom, ValidTo: cur.ValidTo,
+		Citations: cur.Citations,
 		viaUpdate: true,
 	}
 	if in.Content != nil {
@@ -104,6 +109,9 @@ func (s *Service) Update(ctx context.Context, in UpdateInput) (*memory.Memory, e
 	}
 	if in.Tags != nil {
 		upd.Tags = in.Tags
+	}
+	if in.Citations != nil {
+		upd.Citations = in.Citations
 	}
 	if in.Importance != nil {
 		upd.Importance = *in.Importance

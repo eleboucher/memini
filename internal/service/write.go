@@ -132,6 +132,11 @@ type RememberInput struct {
 	// this and what the server infers (see resolveAuthorship). A captured or
 	// imported declaration also brings the automatic-write limits.
 	Authorship memory.Authorship
+	// Citations are the sources the claim rests on, stored as given (see
+	// memory.ValidateCitations). An update by ID replaces the stored set, like
+	// Tags. A write that resolves to an existing memory (fingerprint or dedup)
+	// returns that memory unchanged; its citations are not merged.
+	Citations []memory.Citation
 	// automatic marks a derived fact written by this package (distillation,
 	// heuristic promotion): the automatic-write limits apply to it.
 	automatic bool
@@ -245,6 +250,9 @@ func validateRememberInput(in RememberInput, classifyMaxChars int) (RememberInpu
 	}
 	if err := validateHandoffSlot(in); err != nil {
 		return in, tier, err
+	}
+	if err := memory.ValidateCitations(in.Citations); err != nil {
+		return in, tier, invalidInputf("remember: %v", err)
 	}
 	ns, err := resolveVisibility(in, tier)
 	if err != nil {
@@ -477,12 +485,16 @@ func (s *Service) Remember(ctx context.Context, in RememberInput) (*memory.Memor
 		Embedding:          vec,
 		EmbedState:         degradedRepairState(vec),
 		Authorship:         resolveAuthorship(in, existing),
+		Citations:          in.Citations,
 	}
 	// An update by ID preserves the original creation time, so a tag- or
 	// metadata-only edit doesn't make an old memory appear freshly created and
 	// win every "prefer the most recent" recency conflict in recall/answer.
+	// Upsert never writes the verdict on update, so carry the stored one into
+	// the returned struct: it must report what the row holds.
 	if existing != nil {
 		m.CreatedAt = existing.CreatedAt
+		m.Validation, m.ValidatedAt, m.ValidatedHash = existing.Validation, existing.ValidatedAt, existing.ValidatedHash
 	}
 	if exp := resolveExpiry(now, tier, in.TTL); exp != nil {
 		m.ExpiresAt = exp
