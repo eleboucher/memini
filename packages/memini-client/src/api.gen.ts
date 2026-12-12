@@ -720,6 +720,16 @@ export interface components {
             score?: number;
             tier?: components["schemas"]["Tier"];
         };
+        /** @description Optional. Returned in the notices list of a POST /v1/memories response when a character cap acted on the write. */
+        WriteNotice: {
+            /**
+             * @description embed_truncated: the content exceeds the embedder's per-item limit and only its leading part is embedded. unclassified_working: no tier was given and the content was over the auto-classify limit.
+             * @enum {string}
+             */
+            code: "embed_truncated" | "unclassified_working";
+            /** @description Human-readable explanation naming the limit that applied. */
+            message: string;
+        };
         SearchRequest: {
             query: string;
             /**
@@ -1182,6 +1192,8 @@ export interface components {
             auto_superseded?: boolean;
             /** @description Optional. Present only on POST /v1/memories responses when the fact was already known and NO new memory was created: the existing memory was strengthened (reinforced and corroborated) and is what this response returns. Two paths reach it — the exact-restatement fingerprint fast path, and MEMINI_WRITE_DEDUP_ACTION="coalesce" when the incoming phrasing is not richer than the stored one. Without this flag a 201 would read as "created", which is exactly what did not happen, and the id would appear to belong to a memory the caller wrote when it does not. */
             reinforced?: boolean;
+            /** @description Optional. Present only on POST /v1/memories responses when a character cap acted on the write: the content is longer than the embedder's per-item limit and is embedded truncated, or no tier was given and the content was too long to auto-classify so it was filed as working. Omitted when no cap acted. */
+            notices?: components["schemas"]["WriteNotice"][];
         };
         /**
          * @description Where the key is stored: "db" is a row in the api_keys table (mutable via this API); "file" comes from MEMINI_API_KEYS_FILE, loaded once at boot and immutable through this API — update/rotate/ delete all reject a "file" key with 409.

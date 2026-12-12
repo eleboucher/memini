@@ -1339,6 +1339,23 @@ components:
           description: Fused similarity between the new write and the near-duplicate (0..1).
         tier:
           $ref: "#/components/schemas/Tier"
+    WriteNotice:
+      type: object
+      required: [code, message]
+      description: >
+        Optional. Returned in the notices list of a POST /v1/memories response
+        when a character cap acted on the write.
+      properties:
+        code:
+          type: string
+          enum: [embed_truncated, unclassified_working]
+          description: >
+            embed_truncated: the content exceeds the embedder's per-item limit
+            and only its leading part is embedded. unclassified_working: no
+            tier was given and the content was over the auto-classify limit.
+        message:
+          type: string
+          description: Human-readable explanation naming the limit that applied.
     SearchRequest:
       type: object
       required: [query]
@@ -2269,6 +2286,16 @@ components:
             flag a 201 would read as "created", which is exactly what did not
             happen, and the id would appear to belong to a memory the caller
             wrote when it does not.
+        notices:
+          type: array
+          items:
+            $ref: "#/components/schemas/WriteNotice"
+          description: >
+            Optional. Present only on POST /v1/memories responses when a
+            character cap acted on the write: the content is longer than the
+            embedder's per-item limit and is embedded truncated, or no tier was
+            given and the content was too long to auto-classify so it was filed
+            as working. Omitted when no cap acted.
     ApiKeySource:
       type: string
       enum: [db, file]

@@ -767,6 +767,16 @@ type rememberResult struct {
 	// Note explains Degraded in plain language for an agent consuming the tool
 	// result; omitted alongside Degraded on a healthy write.
 	Note string `json:"note,omitempty"`
+	// Notices lists each character cap that acted on this write (content
+	// truncated for embedding, or filed as working because it was too long to
+	// auto-classify). Omitted when none did, and on a dropped write.
+	Notices []noticeResult `json:"notices,omitempty"`
+}
+
+// noticeResult mirrors service.Notice for the MCP wire shape.
+type noticeResult struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
 }
 
 // mergeHintResult mirrors service.MergeHint for the MCP wire shape.
@@ -813,10 +823,12 @@ func (t *tools) remember(ctx context.Context, _ *mcpsdk.CallToolRequest, in reme
 	var superseded bool
 	var reinforced bool
 	var effectiveTier memory.Tier
+	var notices []service.Notice
 	input.MergeHint = &hint
 	input.AutoSuperseded = &superseded
 	input.Reinforced = &reinforced
 	input.EffectiveTier = &effectiveTier
+	input.Notices = &notices
 	m, err := t.svc.Remember(ctx, input)
 	if err != nil {
 		return nil, rememberResult{}, err
@@ -838,6 +850,9 @@ func (t *tools) remember(ctx context.Context, _ *mcpsdk.CallToolRequest, in reme
 			Score:          hint.Score,
 			Tier:           string(hint.Tier),
 		}
+	}
+	for _, n := range notices {
+		res.Notices = append(res.Notices, noticeResult{Code: n.Code, Message: n.Message})
 	}
 	if m.PendingEmbed() {
 		res.Degraded = memory.PendingEmbedKey

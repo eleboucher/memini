@@ -1633,7 +1633,7 @@ test("native tool schemas consume the complete generated MCP contract with expli
     );
     // These are POST-only acknowledgement fields handled by memory_remember,
     // not fields of the reusable Memory DTO normalized by read/update tools.
-    for (const acknowledgement of ["merge_hint", "auto_superseded", "reinforced"]) {
+    for (const acknowledgement of ["merge_hint", "auto_superseded", "reinforced", "notices"]) {
       memoryProperties.delete(acknowledgement);
     }
     assert.deepEqual(

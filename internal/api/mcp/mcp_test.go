@@ -3168,3 +3168,46 @@ func TestRememberToolDroppedWriteReportsEffectiveTier(t *testing.T) {
 		}
 	})
 }
+
+// TestRememberToolReportsNotices pins that a character cap acting on a write
+// is reported in the memory_remember result, and omitted when none acted.
+func TestRememberToolReportsNotices(t *testing.T) {
+	cs := connectWithOptions(t, service.WithEmbedMaxItemChars(50))
+	ctx := context.Background()
+
+	res, err := cs.CallTool(ctx, &mcpsdk.CallToolParams{
+		Name:      "memory_remember",
+		Arguments: map[string]any{"content": strings.Repeat("a", 60), "tier": "semantic"},
+	})
+	if err != nil {
+		t.Fatalf("remember: %v", err)
+	}
+	var out struct {
+		Stored  bool `json:"stored"`
+		Notices []struct {
+			Code    string `json:"code"`
+			Message string `json:"message"`
+		} `json:"notices"`
+	}
+	structured(t, res, &out)
+	if !out.Stored {
+		t.Fatal("stored = false, want true")
+	}
+	if len(out.Notices) != 1 || out.Notices[0].Code != "embed_truncated" ||
+		!strings.Contains(out.Notices[0].Message, "only the first 50 are embedded") {
+		t.Fatalf("notices = %+v, want one embed_truncated", out.Notices)
+	}
+
+	res, err = cs.CallTool(ctx, &mcpsdk.CallToolParams{
+		Name:      "memory_remember",
+		Arguments: map[string]any{"content": "short fact about the build cache"},
+	})
+	if err != nil {
+		t.Fatalf("remember: %v", err)
+	}
+	var raw map[string]any
+	structured(t, res, &raw)
+	if _, ok := raw["notices"]; ok {
+		t.Fatalf("notices present on an uncapped write: %v", raw["notices"])
+	}
+}

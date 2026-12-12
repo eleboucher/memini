@@ -484,6 +484,24 @@ func (e Tier) Valid() bool {
 	}
 }
 
+// Defines values for WriteNoticeCode.
+const (
+	EmbedTruncated      WriteNoticeCode = "embed_truncated"
+	UnclassifiedWorking WriteNoticeCode = "unclassified_working"
+)
+
+// Valid indicates whether the value is a known member of the WriteNoticeCode enum.
+func (e WriteNoticeCode) Valid() bool {
+	switch e {
+	case EmbedTruncated:
+		return true
+	case UnclassifiedWorking:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ListMemoriesParamsSort.
 const (
 	AccessCount    ListMemoriesParamsSort = "access_count"
@@ -1229,6 +1247,9 @@ type Memory struct {
 	Metadata  *map[string]interface{} `json:"metadata,omitempty"`
 	Namespace string                  `json:"namespace"`
 
+	// Notices Optional. Present only on POST /v1/memories responses when a character cap acted on the write: the content is longer than the embedder's per-item limit and is embedded truncated, or no tier was given and the content was too long to auto-classify so it was filed as working. Omitted when no cap acted.
+	Notices *[]WriteNotice `json:"notices,omitempty"`
+
 	// Reinforced Optional. Present only on POST /v1/memories responses when the fact was already known and NO new memory was created: the existing memory was strengthened (reinforced and corroborated) and is what this response returns. Two paths reach it — the exact-restatement fingerprint fast path, and MEMINI_WRITE_DEDUP_ACTION="coalesce" when the incoming phrasing is not richer than the stored one. Without this flag a 201 would read as "created", which is exactly what did not happen, and the id would appear to belong to a memory the caller wrote when it does not.
 	Reinforced   *bool     `json:"reinforced,omitempty"`
 	Summary      *string   `json:"summary,omitempty"`
@@ -1685,6 +1706,18 @@ type UpdateMemoryRequest struct {
 	// Tier Move the memory to this tier. Omit to keep the stored tier.
 	Tier *Tier `json:"tier,omitempty"`
 }
+
+// WriteNotice Optional. Returned in the notices list of a POST /v1/memories response when a character cap acted on the write.
+type WriteNotice struct {
+	// Code embed_truncated: the content exceeds the embedder's per-item limit and only its leading part is embedded. unclassified_working: no tier was given and the content was over the auto-classify limit.
+	Code WriteNoticeCode `json:"code"`
+
+	// Message Human-readable explanation naming the limit that applied.
+	Message string `json:"message"`
+}
+
+// WriteNoticeCode embed_truncated: the content exceeds the embedder's per-item limit and only its leading part is embedded. unclassified_working: no tier was given and the content was over the auto-classify limit.
+type WriteNoticeCode string
 
 // Namespace defines model for Namespace.
 type Namespace = string

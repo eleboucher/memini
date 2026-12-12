@@ -262,10 +262,12 @@ func (h *Server) RememberMemory(w http.ResponseWriter, r *http.Request, _ Rememb
 	var reinforced bool
 	const tierKey = "tier"
 	var effectiveTier memory.Tier
+	var notices []service.Notice
 	in.MergeHint = &hint
 	in.AutoSuperseded = &superseded
 	in.Reinforced = &reinforced
 	in.EffectiveTier = &effectiveTier
+	in.Notices = &notices
 	m, err := h.svc.Remember(r.Context(), in)
 	if err != nil {
 		writeError(w, r, statusFor(err), err)
@@ -313,6 +315,13 @@ func (h *Server) RememberMemory(w http.ResponseWriter, r *http.Request, _ Rememb
 	// would read as "created", which is precisely what did not happen.
 	if reinforced {
 		resp["reinforced"] = true
+	}
+	if len(notices) > 0 {
+		out := make([]map[string]any, 0, len(notices))
+		for _, n := range notices {
+			out = append(out, map[string]any{"code": n.Code, "message": n.Message})
+		}
+		resp["notices"] = out
 	}
 	httputil.JSON(w, http.StatusCreated, resp)
 }

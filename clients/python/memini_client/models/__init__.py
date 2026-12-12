@@ -177,6 +177,8 @@ from .update_memory_request_metadata import UpdateMemoryRequestMetadata
 from .update_memory_response_400 import UpdateMemoryResponse400
 from .update_memory_response_404 import UpdateMemoryResponse404
 from .update_memory_response_500 import UpdateMemoryResponse500
+from .write_notice import WriteNotice
+from .write_notice_code import WriteNoticeCode
 
 __all__ = (
     "ActivityEvent",
@@ -356,4 +358,6 @@ __all__ = (
     "UpdateMemoryResponse400",
     "UpdateMemoryResponse404",
     "UpdateMemoryResponse500",
+    "WriteNotice",
+    "WriteNoticeCode",
 )

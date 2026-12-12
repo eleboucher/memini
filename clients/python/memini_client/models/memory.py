@@ -15,6 +15,7 @@ from ..types import UNSET, Unset
 if TYPE_CHECKING:
     from ..models.memory_metadata import MemoryMetadata
     from ..models.merge_hint import MergeHint
+    from ..models.write_notice import WriteNotice
 
 
 T = TypeVar("T", bound="Memory")
@@ -74,6 +75,10 @@ class Memory:
             MEMINI_WRITE_DEDUP_ACTION="coalesce" when the incoming phrasing is not richer than the stored one. Without this
             flag a 201 would read as "created", which is exactly what did not happen, and the id would appear to belong to a
             memory the caller wrote when it does not.
+        notices (list[WriteNotice] | Unset): Optional. Present only on POST /v1/memories responses when a character cap
+            acted on the write: the content is longer than the embedder's per-item limit and is embedded truncated, or no
+            tier was given and the content was too long to auto-classify so it was filed as working. Omitted when no cap
+            acted.
     """
 
     id: str
@@ -101,6 +106,7 @@ class Memory:
     merge_hint: MergeHint | Unset = UNSET
     auto_superseded: bool | Unset = UNSET
     reinforced: bool | Unset = UNSET
+    notices: list[WriteNotice] | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -194,6 +200,13 @@ class Memory:
 
         reinforced = self.reinforced
 
+        notices: list[dict[str, Any]] | Unset = UNSET
+        if not isinstance(self.notices, Unset):
+            notices = []
+            for notices_item_data in self.notices:
+                notices_item = notices_item_data.to_dict()
+                notices.append(notices_item)
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -241,6 +254,8 @@ class Memory:
             field_dict["auto_superseded"] = auto_superseded
         if reinforced is not UNSET:
             field_dict["reinforced"] = reinforced
+        if notices is not UNSET:
+            field_dict["notices"] = notices
 
         return field_dict
 
@@ -248,6 +263,7 @@ class Memory:
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
         from ..models.memory_metadata import MemoryMetadata  # noqa: PLC0415
         from ..models.merge_hint import MergeHint  # noqa: PLC0415
+        from ..models.write_notice import WriteNotice  # noqa: PLC0415
 
         d = dict(src_dict)
         id = d.pop("id")
@@ -386,6 +402,15 @@ class Memory:
 
         reinforced = d.pop("reinforced", UNSET)
 
+        _notices = d.pop("notices", UNSET)
+        notices: list[WriteNotice] | Unset = UNSET
+        if _notices is not UNSET:
+            notices = []
+            for notices_item_data in _notices:
+                notices_item = WriteNotice.from_dict(notices_item_data)
+
+                notices.append(notices_item)
+
         memory = cls(
             id=id,
             namespace=namespace,
@@ -412,6 +437,7 @@ class Memory:
             merge_hint=merge_hint,
             auto_superseded=auto_superseded,
             reinforced=reinforced,
+            notices=notices,
         )
 
         memory.additional_properties = d
