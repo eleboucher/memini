@@ -309,7 +309,10 @@ export interface paths {
         get: operations["getMemory"];
         put?: never;
         post?: never;
-        /** Forget (delete) a memory */
+        /**
+         * Forget (delete) a memory
+         * @description Permanently deletes the memory together with its stored revisions. Removing a secret means forgetting the memory, not editing it: a PATCH or a revert keeps the earlier text as a revision.
+         */
         delete: operations["forgetMemory"];
         options?: never;
         head?: never;
@@ -318,6 +321,8 @@ export interface paths {
          * @description Changes only the fields present in the body; anything omitted carries over from the stored record. metadata merges into the existing metadata key-by-key and an explicit null deletes that key — POST /v1/memories with an id replaces metadata wholesale instead.
          *
          *     The write-time lifecycle still runs (validation, secret redaction, content sanitization), so this is not a bare field write. Content is re-embedded only when it actually changes, so a tags- or metadata-only update costs no embedder call.
+         *
+         *     The previous text is kept as a revision (GET /v1/memories/{id}/history), so an update does not remove a secret: removing a secret means forgetting the memory, not editing it (DELETE /v1/memories/{id}).
          */
         patch: operations["updateMemory"];
         trace?: never;
@@ -336,7 +341,7 @@ export interface paths {
         };
         /**
          * The full version chain (supersession lineage) of a memory
-         * @description Returns every version linked to this memory by supersession, oldest first: the memories it superseded and the ones that superseded it, including tombstoned rows. Useful for auditing how a fact evolved. `revisions` lists the stored prior versions of the requested memory's own text, newest first; pass a revision's `seq` to POST /v1/memories/{id}/revert to restore it.
+         * @description Returns every version linked to this memory by supersession, oldest first: the memories it superseded and the ones that superseded it, including tombstoned rows. Useful for auditing how a fact evolved. `revisions` lists the stored prior versions of the requested memory's own text, newest first; pass a revision's `seq` to POST /v1/memories/{id}/revert to restore it. Earlier text stays in the revisions after an edit, so removing a secret means forgetting the memory, not editing it (DELETE /v1/memories/{id} deletes the revisions too).
          */
         get: operations["getMemoryHistory"];
         put?: never;

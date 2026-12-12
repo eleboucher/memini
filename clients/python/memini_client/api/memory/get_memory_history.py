@@ -72,7 +72,9 @@ def sync_detailed(
      Returns every version linked to this memory by supersession, oldest first: the memories it
     superseded and the ones that superseded it, including tombstoned rows. Useful for auditing how a
     fact evolved. `revisions` lists the stored prior versions of the requested memory's own text, newest
-    first; pass a revision's `seq` to POST /v1/memories/{id}/revert to restore it.
+    first; pass a revision's `seq` to POST /v1/memories/{id}/revert to restore it. Earlier text stays in
+    the revisions after an edit, so removing a secret means forgetting the memory, not editing it
+    (DELETE /v1/memories/{id} deletes the revisions too).
 
     Args:
         id (str):
@@ -109,7 +111,9 @@ def sync(
      Returns every version linked to this memory by supersession, oldest first: the memories it
     superseded and the ones that superseded it, including tombstoned rows. Useful for auditing how a
     fact evolved. `revisions` lists the stored prior versions of the requested memory's own text, newest
-    first; pass a revision's `seq` to POST /v1/memories/{id}/revert to restore it.
+    first; pass a revision's `seq` to POST /v1/memories/{id}/revert to restore it. Earlier text stays in
+    the revisions after an edit, so removing a secret means forgetting the memory, not editing it
+    (DELETE /v1/memories/{id} deletes the revisions too).
 
     Args:
         id (str):
@@ -141,7 +145,9 @@ async def asyncio_detailed(
      Returns every version linked to this memory by supersession, oldest first: the memories it
     superseded and the ones that superseded it, including tombstoned rows. Useful for auditing how a
     fact evolved. `revisions` lists the stored prior versions of the requested memory's own text, newest
-    first; pass a revision's `seq` to POST /v1/memories/{id}/revert to restore it.
+    first; pass a revision's `seq` to POST /v1/memories/{id}/revert to restore it. Earlier text stays in
+    the revisions after an edit, so removing a secret means forgetting the memory, not editing it
+    (DELETE /v1/memories/{id} deletes the revisions too).
 
     Args:
         id (str):
@@ -176,7 +182,9 @@ async def asyncio(
      Returns every version linked to this memory by supersession, oldest first: the memories it
     superseded and the ones that superseded it, including tombstoned rows. Useful for auditing how a
     fact evolved. `revisions` lists the stored prior versions of the requested memory's own text, newest
-    first; pass a revision's `seq` to POST /v1/memories/{id}/revert to restore it.
+    first; pass a revision's `seq` to POST /v1/memories/{id}/revert to restore it. Earlier text stays in
+    the revisions after an edit, so removing a secret means forgetting the memory, not editing it
+    (DELETE /v1/memories/{id} deletes the revisions too).
 
     Args:
         id (str):

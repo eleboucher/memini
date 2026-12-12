@@ -72,6 +72,25 @@ func TestCompactListAuthorship(t *testing.T) {
 	}
 }
 
+// TestCompactRecallAuthorship pins that compact recall and briefing items name a
+// captured or imported memory on their first line, as list does, and say
+// nothing for an agent-written one.
+func TestCompactRecallAuthorship(t *testing.T) {
+	for _, tc := range []struct {
+		authorship string
+		want       string
+	}{{"captured", " authorship=captured"}, {"imported", " authorship=imported"}, {"agent", ""}, {"", ""}} {
+		var b strings.Builder
+		writeRecallItem(&b, recallItem{ID: "a", Tier: "episodic", Content: "c", Authorship: tc.authorship,
+			Tags: []string{"x"}}, true)
+		first, _, _ := strings.Cut(b.String(), "\n")
+		got := strings.Contains(first, " authorship=")
+		if got != (tc.want != "") || (tc.want != "" && !strings.Contains(first, tc.want+" tags=x")) {
+			t.Errorf("authorship %q: line %q, want %q before the tags", tc.authorship, first, tc.want)
+		}
+	}
+}
+
 // TestCompactVerdictAndCitations pins that compact recall and list text carry
 // the verdict on the first line and the citations on an indented line, since a
 // host may show the model only the text block.

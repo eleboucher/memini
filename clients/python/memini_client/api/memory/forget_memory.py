@@ -67,6 +67,9 @@ def sync_detailed(
 ) -> Response[Any | ForgetMemoryResponse404]:
     """Forget (delete) a memory
 
+     Permanently deletes the memory together with its stored revisions. Removing a secret means
+    forgetting the memory, not editing it: a PATCH or a revert keeps the earlier text as a revision.
+
     Args:
         id (str):
         x_memini_namespace (str | Unset):
@@ -99,6 +102,9 @@ def sync(
 ) -> Any | ForgetMemoryResponse404 | None:
     """Forget (delete) a memory
 
+     Permanently deletes the memory together with its stored revisions. Removing a secret means
+    forgetting the memory, not editing it: a PATCH or a revert keeps the earlier text as a revision.
+
     Args:
         id (str):
         x_memini_namespace (str | Unset):
@@ -125,6 +131,9 @@ async def asyncio_detailed(
     x_memini_namespace: str | Unset = UNSET,
 ) -> Response[Any | ForgetMemoryResponse404]:
     """Forget (delete) a memory
+
+     Permanently deletes the memory together with its stored revisions. Removing a secret means
+    forgetting the memory, not editing it: a PATCH or a revert keeps the earlier text as a revision.
 
     Args:
         id (str):
@@ -155,6 +164,9 @@ async def asyncio(
     x_memini_namespace: str | Unset = UNSET,
 ) -> Any | ForgetMemoryResponse404 | None:
     """Forget (delete) a memory
+
+     Permanently deletes the memory together with its stored revisions. Removing a secret means
+    forgetting the memory, not editing it: a PATCH or a revert keeps the earlier text as a revision.
 
     Args:
         id (str):

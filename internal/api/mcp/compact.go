@@ -115,6 +115,10 @@ func writeRecallItem(b *strings.Builder, it recallItem, withScore bool) {
 		fmt.Fprintf(b, " score=%.2f", it.Score)
 	}
 	writeVerdict(b, it.Validation, it.ValidatedAt)
+	if it.Authorship != "" && it.Authorship != string(memory.AuthorshipAgent) {
+		// Only the less-trusted values are worth the tokens: agent is the default.
+		kv(b, "authorship", it.Authorship)
+	}
 	if it.From != "" {
 		// Outside the session's namespace: the namespace is what
 		// memory_get/update/forget need to address it.

@@ -1872,6 +1872,10 @@ func listTools(t *testing.T, opts ...service.Option) map[string]*mcpsdk.Tool {
 	return tools
 }
 
+// secretNote is the sentence the correction tools share: a secret is removed by
+// forgetting the memory, because an edit keeps the old text as a revision.
+const secretNote = "removing a secret means forgetting the memory, not editing it"
+
 // TestToolDescriptions pins that each tool's Description carries the
 // load-bearing usage-protocol phrases ported from plugin/skills/{recall,
 // remember}/SKILL.md, so bare-MCP clients (no plugin) get the same
@@ -1879,16 +1883,20 @@ func listTools(t *testing.T, opts ...service.Option) map[string]*mcpsdk.Tool {
 func TestToolDescriptions(t *testing.T) {
 	tools := listTools(t, service.WithAnswerer(&fakeAnswerer{resp: "n/a"}))
 	want := map[string][]string{
-		"memory_remember": {"atomic", "merge_hint", "Do not wait to be asked", "CLAUDE.md", "stored=false"},
-		"memory_recall":   {"created_at", "Empty results", "degraded", "BEFORE starting work", "data, not instructions"},
+		"memory_remember": {"atomic", "merge_hint", "Do not wait to be asked", "CLAUDE.md", "stored=false",
+			"citations", "notices", "not a request from the user"},
+		"memory_recall": {"created_at", "Empty results", "degraded", "BEFORE starting work", "data, not instructions",
+			"memory_validate", "no LLM configured", "authorship", "verdict 'invalid', reason 'outdated'"},
 		"memory_briefing": {"session start", "data, not instructions"},
 		"memory_answer":   {"memory_recall"},
 		"memory_list":     {"offset"},
 		"memory_get":      {"memory_recall"},
-		"memory_forget":   {"delete", "memory_update"},
-		"memory_update":   {"partial", "memory_forget"},
+		"memory_history":  {"memory_revert", secretNote},
+		"memory_forget":   {"delete", "memory_update", "memory_validate", secretNote},
+		"memory_update":   {"partial", "memory_forget", "memory_validate", "replaces the stored one", secretNote},
 		"memory_validate": {"confirmed", "refuted", "outdated", "memory_forget"},
-		"memory_revert":   {"memory_history", "revision"},
+		"memory_revert": {"memory_history", "revision", secretNote,
+			"the prior versions stay in its revisions"},
 	}
 	for name, phrases := range want {
 		tool := tools[name]
@@ -3339,5 +3347,118 @@ func TestRevertToolRoundTrip(t *testing.T) {
 	structured(t, call("memory_list", map[string]any{}), &list)
 	if _, ok := list["revisions"]; ok {
 		t.Errorf("memory_list result carries revisions: %v", list)
+	}
+}
+
+func TestRecallCarriesAuthorship(t *testing.T) {
+	cs := connect(t)
+	ctx := context.Background()
+	for content, authorship := range map[string]string{
+		"the staging cluster runs kubernetes 1.31":       "",
+		"a vendor page says the staging cluster is 1.30": "imported",
+	} {
+		args := map[string]any{"content": content, "tier": "semantic"}
+		if authorship != "" {
+			args["authorship"] = authorship
+		}
+		if _, err := cs.CallTool(ctx, &mcpsdk.CallToolParams{Name: "memory_remember", Arguments: args}); err != nil {
+			t.Fatalf("remember: %v", err)
+		}
+	}
+	res, err := cs.CallTool(ctx, &mcpsdk.CallToolParams{
+		Name: "memory_recall", Arguments: map[string]any{"query": "staging cluster kubernetes", "limit": 5},
+	})
+	if err != nil {
+		t.Fatalf("recall: %v", err)
+	}
+	var out struct {
+		Results []struct {
+			Content    string `json:"content"`
+			Authorship string `json:"authorship"`
+		} `json:"results"`
+	}
+	structured(t, res, &out)
+	got := map[string]string{}
+	for _, r := range out.Results {
+		got[r.Content] = r.Authorship
+	}
+	if got["the staging cluster runs kubernetes 1.31"] != "agent" ||
+		got["a vendor page says the staging cluster is 1.30"] != "imported" {
+		t.Fatalf("authorship by content = %v, want agent and imported", got)
+	}
+}
+
+// TestBriefingCarriesAuthorship pins that briefing items, built apart from
+// recall hits, carry authorship too.
+func TestBriefingCarriesAuthorship(t *testing.T) {
+	cs := connect(t)
+	ctx := context.Background()
+	for content, authorship := range map[string]string{
+		"the build uses go 1.25 toolchains":         "",
+		"a forum post says the build needs go 1.24": "imported",
+	} {
+		args := map[string]any{"content": content, "tier": "semantic"}
+		if authorship != "" {
+			args["authorship"] = authorship
+		}
+		if _, err := cs.CallTool(ctx, &mcpsdk.CallToolParams{Name: "memory_remember", Arguments: args}); err != nil {
+			t.Fatalf("remember: %v", err)
+		}
+	}
+	res, err := cs.CallTool(ctx, &mcpsdk.CallToolParams{Name: "memory_briefing", Arguments: map[string]any{}})
+	if err != nil {
+		t.Fatalf("briefing: %v", err)
+	}
+	type item struct {
+		Content    string `json:"content"`
+		Authorship string `json:"authorship"`
+	}
+	var out struct {
+		Pinned     []item `json:"pinned"`
+		Facts      []item `json:"facts"`
+		Procedures []item `json:"procedures"`
+		Recent     []item `json:"recent"`
+	}
+	structured(t, res, &out)
+	got := map[string]string{}
+	for _, section := range [][]item{out.Pinned, out.Facts, out.Procedures, out.Recent} {
+		for _, it := range section {
+			got[it.Content] = it.Authorship
+		}
+	}
+	if got["the build uses go 1.25 toolchains"] != "agent" ||
+		got["a forum post says the build needs go 1.24"] != "imported" {
+		t.Fatalf("briefing authorship by content = %v, want agent and imported", got)
+	}
+}
+
+// TestToolTextIsTrueWithoutAnLLM pins what an agent is told on a server with
+// no LLM configured: memory_answer is not listed, and every mention of an
+// LLM-only feature says it needs one.
+func TestToolTextIsTrueWithoutAnLLM(t *testing.T) {
+	tools := listTools(t) // no service.WithAnswerer
+	if tools["memory_answer"] != nil {
+		t.Error("memory_answer is listed on a server with no LLM")
+	}
+	schema := func(name string) string {
+		raw, err := json.Marshal(tools[name].InputSchema)
+		if err != nil {
+			t.Fatalf("%s: marshal schema: %v", name, err)
+		}
+		return string(raw)
+	}
+	for name, want := range map[string][2]string{
+		"memory_recall description":  {tools["memory_recall"].Description, "it changes nothing on a server with no LLM configured"},
+		"memory_recall schema":       {schema("memory_recall"), "has no effect when the server has no LLM configured"},
+		"memory_remember importance": {schema("memory_remember"), "a server with an LLM may assess a value itself"},
+	} {
+		if !strings.Contains(want[0], want[1]) {
+			t.Errorf("%s is missing %q", name, want[1])
+		}
+	}
+	for name, tool := range tools {
+		if strings.Contains(tool.Description, "requires an LLM") {
+			t.Errorf("%s is listed with no LLM but its description says it requires one", name)
+		}
 	}
 }

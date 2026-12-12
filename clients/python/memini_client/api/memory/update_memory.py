@@ -96,6 +96,10 @@ def sync_detailed(
     not a bare field write. Content is re-embedded only when it actually changes, so a tags- or
     metadata-only update costs no embedder call.
 
+    The previous text is kept as a revision (GET /v1/memories/{id}/history), so an update does not
+    remove a secret: removing a secret means forgetting the memory, not editing it (DELETE
+    /v1/memories/{id}).
+
     Args:
         id (str):
         x_memini_namespace (str | Unset):
@@ -141,6 +145,10 @@ def sync(
     not a bare field write. Content is re-embedded only when it actually changes, so a tags- or
     metadata-only update costs no embedder call.
 
+    The previous text is kept as a revision (GET /v1/memories/{id}/history), so an update does not
+    remove a secret: removing a secret means forgetting the memory, not editing it (DELETE
+    /v1/memories/{id}).
+
     Args:
         id (str):
         x_memini_namespace (str | Unset):
@@ -180,6 +188,10 @@ async def asyncio_detailed(
     The write-time lifecycle still runs (validation, secret redaction, content sanitization), so this is
     not a bare field write. Content is re-embedded only when it actually changes, so a tags- or
     metadata-only update costs no embedder call.
+
+    The previous text is kept as a revision (GET /v1/memories/{id}/history), so an update does not
+    remove a secret: removing a secret means forgetting the memory, not editing it (DELETE
+    /v1/memories/{id}).
 
     Args:
         id (str):
@@ -223,6 +235,10 @@ async def asyncio(
     The write-time lifecycle still runs (validation, secret redaction, content sanitization), so this is
     not a bare field write. Content is re-embedded only when it actually changes, so a tags- or
     metadata-only update costs no embedder call.
+
+    The previous text is kept as a revision (GET /v1/memories/{id}/history), so an update does not
+    remove a secret: removing a secret means forgetting the memory, not editing it (DELETE
+    /v1/memories/{id}).
 
     Args:
         id (str):

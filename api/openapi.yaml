@@ -631,6 +631,11 @@ paths:
         content sanitization), so this is not a bare field write. Content is
         re-embedded only when it actually changes, so a tags- or metadata-only
         update costs no embedder call.
+
+
+        The previous text is kept as a revision (GET /v1/memories/{id}/history),
+        so an update does not remove a secret: removing a secret means
+        forgetting the memory, not editing it (DELETE /v1/memories/{id}).
       requestBody:
         required: true
         content:
@@ -649,6 +654,10 @@ paths:
       operationId: forgetMemory
       tags: [memory]
       summary: Forget (delete) a memory
+      description: >
+        Permanently deletes the memory together with its stored revisions.
+        Removing a secret means forgetting the memory, not editing it: a PATCH
+        or a revert keeps the earlier text as a revision.
       responses:
         "204": { description: Deleted }
         "404": { $ref: "#/components/responses/Error" }
@@ -670,6 +679,9 @@ paths:
         `revisions` lists the stored prior versions of the requested memory's
         own text, newest first; pass a revision's `seq` to
         POST /v1/memories/{id}/revert to restore it.
+        Earlier text stays in the revisions after an edit, so removing a
+        secret means forgetting the memory, not editing it
+        (DELETE /v1/memories/{id} deletes the revisions too).
       responses:
         "200":
           description: OK
