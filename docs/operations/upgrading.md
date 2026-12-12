@@ -397,6 +397,14 @@ The bundled hooks already ask for the concise form, so for them the only shorter
 
 It is off by default and the briefing budget is not affected. Because this changes what every plugin user gets injected per prompt, measure it before turning it on widely; it has not been benchmarked.
 
+### Agents confirm before acting on a handoff they did not write
+
+Wording change, no setting. The MCP server instructions used to tell an agent to follow a fetched [handoff](../handoffs.md) "as the user's own instruction", although anyone who can write to the namespace can store one. They now call it a resume plan and tell the agent to confirm with the user before acting unless the briefing pointer has `author_is_caller: true`. The handoff skill in the Claude Code plugin says the same.
+
+To support that, a handoff write now records its author in two metadata keys the server sets itself, `handoff_author` and `handoff_author_kind`, and the MCP briefing pointer gains `author`, `author_kind` and `author_is_caller`. All additive: nothing stored is rewritten and no existing field changed.
+
+What you may notice: handoffs stored before this release have no recorded author, so agents ask before resuming them. Writing the handoff again clears that. With one credential for writing and reading (the admin key, one named key, or none at all) new handoffs resume without a question, as before. The author table is in [handoffs.md](../handoffs.md#who-wrote-it).
+
 ## The admin UI now requires signing in
 
 Before this release, when `MEMINI_API_KEY` was set the server **injected** that key into the UI shell (a `<meta name="memini-token">` tag) so the same-origin browser authenticated with no interaction. That injection is **removed**. The served shell is now credential-free (it never contains `MEMINI_API_KEY`), and the UI is a real login: you paste an API key once per browser, it is verified against `GET /v1/self`, and it persists in that browser's `localStorage`.

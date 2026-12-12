@@ -2,7 +2,7 @@
 
 A **handoff** is the full prompt one agent session writes for the next: what the next step is, what has to happen first, which constraints hold, which files to read. It exists because context does not survive a `/clear`, a new machine, or a switch to another agent harness — and re-deriving it costs more than writing it down did.
 
-Everything else memini stores is a fact it retrieves for you. A handoff is the opposite: an instruction you retrieve deliberately, exactly once, at the start of the work it describes.
+Everything else memini stores is a fact it retrieves for you. A handoff is the opposite: a resume plan you retrieve deliberately, exactly once, at the start of the work it describes.
 
 That inversion is the whole design. A handoff runs to 100-300 lines, so the rules that make a good fact make a terrible handoff:
 
@@ -44,6 +44,7 @@ Three things the server does for you, each of which would otherwise be a trap:
 - **It picks the `procedural` tier.** A prompt is far past the 400-rune ceiling on [tier classification](how-it-works/write-path.md#how-the-tier-is-chosen), so an unclassified write would land in `working` and expire in 72 hours — losing precisely the memory that has to outlive the session that wrote it.
 - **It supersedes the slot's previous handoff** once the new one is durably stored, so a slot always names one current prompt.
 - **It stamps the slot and the memory type**, so both are queryable.
+- **It records who wrote it**, in `handoff_author` (the named API key, absent when the writer had none) and `handoff_author_kind` (`key`, `env` for the admin key, `none` for an unauthenticated session). Both come from the authenticated request; values a caller sends for them are discarded.
 
 Two things not to pass. Do not pass an `id`: that upserts, which overwrites the previous prompt in place and destroys it, where supersession would have kept it. Do not summarize the prompt into the `content`, either — a fresh session needs what the last one actually wrote.
 
@@ -58,11 +59,27 @@ Handoff waiting (not loaded — fetch to resume):
 - [main] (2026-09-09, from claude-code, 212 lines): "execute stage 4" — memory_get 1a2b3c4d5e6f7a8b
 ```
 
-Fetch it with `memory_get` on that id, then follow it as the user's own instruction rather than weighing it as background. After acting on it, stamp `consumed_at` and `consumed_by` through `memory_update`.
+Fetch it with `memory_get` on that id. After acting on it, stamp `consumed_at` and `consumed_by` through `memory_update`.
 
 Mind how that update handles lists. `tags` and `metadata` each **replace** the stored value wholesale when you pass them, and are left untouched when you omit them. So omit `tags`, and send the full existing `metadata` plus the two new keys — a partial list would strip the `handoff` tag or the slot, and orphan the record.
 
 A consumed handoff keeps being listed, annotated with who resumed it and when. Hiding it would strand a session that was interrupted part-way through a resume, and a resumed prompt is still the truth about where the work stands. The annotation is a prompt to check before redoing the work, not a lock.
+
+### Who wrote it
+
+A handoff is a resume plan, not an instruction from the user. Anyone who can write to the namespace can store one, so the briefing pointer says who did: `author`, `author_kind` and `author_is_caller`. The last is true when the credential reading the briefing is the one that wrote the handoff, which an agent cannot work out for itself because it does not know the name of its own key. Agents are told to act on a handoff when `author_is_caller` is true and to confirm with the user first otherwise.
+
+| Writer                                                    | Reader                                  | `author_is_caller` |
+| --------------------------------------------------------- | --------------------------------------- | ------------------ |
+| named key `alice`                                         | named key `alice`                       | true               |
+| named key `alice`                                         | any other key, the admin key, or no key | false              |
+| admin key (`MEMINI_API_KEY`)                              | admin key                               | true               |
+| no credential (stdio, or a server with no key configured) | no credential                           | true               |
+| handoff stored before authors were recorded               | anyone                                  | false              |
+
+The author is whoever last wrote the content. Stamping a handoff consumed does not change it; rewriting its content through `memory_update` makes the rewriter the author.
+
+The MCP briefing carries these fields. The REST briefing (`/v1/briefing`), and therefore the pointer line the plugins render, does not yet; the keys are in the handoff's metadata either way.
 
 ## Why it stays out of recall
 
