@@ -266,7 +266,15 @@ The embeddings client now retries a failing recall query once instead of six tim
 
 With `MEMINI_RERANK_MIN_SCORE` set, a reranker that fails or times out returns no results on purpose, so the gate is never bypassed. That empty result used to look exactly like "nothing matched". It now carries `degraded: "rerank_unavailable"` and a note, on REST and MCP, and the activity feed shows the recall as degraded. `memini_recall_degraded_total` gains the reasons `rerank_error` and `rerank_timeout`. A reranker that answers "nothing is relevant" is still a healthy empty result. Clients that only check for `keyword_only` should treat any `degraded` value as "incomplete".
 
-||||||| parent of 9a4e19b (Bound MCP tool calls over HTTP by the request timeout)
+### A wrong `MEMINI_EMBED_DIMS` is now reported as such
+
+When the embeddings endpoint returns vectors of another width than `MEMINI_EMBED_DIMS`, the store was never corrupted (mismatched vectors are rejected), but the symptom was misleading: the boot log said the endpoint was "unreachable", and the repair worker kept re-embedding the affected memories. Now:
+
+- the boot log names the mismatch with the configured and returned widths, and `GET /healthz?verbose=1` shows it as the embedder's `last_error`;
+- memories waiting for a vector are parked on this error instead of being retried, and the hourly repair sweep re-arms them once the configuration is fixed and the server restarted;
+- on Postgres, a boot warning says so when the `memories` table was created at another width than `MEMINI_EMBED_DIMS` (SQLite already refuses to open in that case).
+
+The server still starts and serves keyword-only recall, as before. Set [`MEMINI_EMBED_DIMS_STRICT=true`](../reference/configuration.md#memini_embed_dims_strict) to make it refuse to start instead; an endpoint that is merely unreachable never stops the boot.
 
 ### MCP tool calls now honour `MEMINI_REQUEST_TIMEOUT`
 

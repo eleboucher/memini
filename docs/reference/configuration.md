@@ -46,6 +46,7 @@ server deployment. Treat the rest as tuning you reach for when you have a reason
 | [`MEMINI_EMBED_MODEL`](#memini_embed_model) | `text-embedding-3-small` | [Embeddings](#embeddings) |
 | [`MEMINI_EMBED_MODEL_ALIASES`](#memini_embed_model_aliases) | none | [Embeddings](#embeddings) |
 | [`MEMINI_EMBED_DIMS`](#memini_embed_dims) | `1536` | [Embeddings](#embeddings) |
+| [`MEMINI_EMBED_DIMS_STRICT`](#memini_embed_dims_strict) | `false` | [Embeddings](#embeddings) |
 | [`MEMINI_EMBED_QUERY_PREFIX`](#memini_embed_query_prefix) | none | [Embeddings](#embeddings) |
 | [`MEMINI_EMBED_DOC_PREFIX`](#memini_embed_doc_prefix) | none | [Embeddings](#embeddings) |
 | [`MEMINI_EMBED_MAX_BATCH`](#memini_embed_max_batch) | `20` | [Embeddings](#embeddings) |
@@ -255,7 +256,13 @@ string, default none. Set by `Config.EmbedModelAliases`.
 
 int, default `1536`. Set by `Config.EmbedDims`.
 
-`MEMINI_EMBED_DIMS` is the dimensionality of the embedding model, and it must match the model `MEMINI_EMBED_BASE_URL` actually serves. This is the most common setup mistake: the default suits text-embedding-3-small, so pointing at a 768 or 1024 dimension model without changing this corrupts the store rather than failing cleanly. Unlike the model name, dimensionality cannot be migrated in place; changing it needs a fresh store (export, then import).
+`MEMINI_EMBED_DIMS` is the dimensionality of the embedding model, and it must match the model `MEMINI_EMBED_BASE_URL` actually serves. This is the most common setup mistake: the default suits text-embedding-3-small, so pointing at a 768 or 1024 dimension model without changing this leaves every write without a vector and recall keyword-only (the mismatch is logged at boot and shown in verbose healthz; see `MEMINI_EMBED_DIMS_STRICT` to refuse the boot instead). Unlike the model name, dimensionality cannot be migrated in place; changing it needs a fresh store (export, then import).
+
+### `MEMINI_EMBED_DIMS_STRICT`
+
+bool, default `false`. Set by `Config.EmbedDimsStrict`.
+
+`MEMINI_EMBED_DIMS_STRICT` makes the server refuse to start when the embeddings endpoint answers the boot probe with vectors of another width than `MEMINI_EMBED_DIMS`. Off by default: the mismatch is then logged and reported in verbose healthz, and the server runs keyword-only. An endpoint that is merely unreachable never stops the boot, strict or not.
 
 ### `MEMINI_EMBED_QUERY_PREFIX`
 

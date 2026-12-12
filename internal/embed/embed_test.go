@@ -179,13 +179,22 @@ func TestOpenAIEmbedHappyPath(t *testing.T) {
 
 func TestOpenAIEmbedDimMismatch(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"data":[{"index":0,"embedding":[0.1,0.2,0.3]}]}`))
 	}))
 	defer srv.Close()
 
 	c, _ := embed.NewOpenAI(embed.OpenAIConfig{BaseURL: srv.URL, Model: "m", Dims: 2})
-	if _, err := c.Embed(context.Background(), []string{"x"}); err == nil {
-		t.Fatal("expected dim-mismatch error, got nil")
+	_, err := c.Embed(context.Background(), []string{"x"})
+	var mismatch *embed.DimensionMismatchError
+	if !errors.As(err, &mismatch) {
+		t.Fatalf("Embed error = %v, want a *embed.DimensionMismatchError", err)
+	}
+	if mismatch.Got != 3 || mismatch.Want != 2 {
+		t.Errorf("mismatch = got %d want %d, expected got 3 want 2", mismatch.Got, mismatch.Want)
+	}
+	if want := "embed: vector 0 has 3 dims, configured 2"; err.Error() != want {
+		t.Errorf("error text = %q, want it unchanged: %q", err.Error(), want)
 	}
 }
 

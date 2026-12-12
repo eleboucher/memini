@@ -173,10 +173,18 @@ type Config struct {
 	// EmbedDims is the dimensionality of the embedding model, and it must match
 	// the model EmbedBaseURL actually serves. This is the most common setup
 	// mistake: the default suits text-embedding-3-small, so pointing at a 768 or
-	// 1024 dimension model without changing this corrupts the store rather than
-	// failing cleanly. Unlike the model name, dimensionality cannot be migrated
+	// 1024 dimension model without changing this leaves every write without a
+	// vector and recall keyword-only (the mismatch is logged at boot and shown
+	// in verbose healthz; see EmbedDimsStrict to refuse the boot instead).
+	// Unlike the model name, dimensionality cannot be migrated
 	// in place; changing it needs a fresh store (export, then import).
 	EmbedDims int `env:"MEMINI_EMBED_DIMS" envDefault:"1536"`
+	// EmbedDimsStrict makes the server refuse to start when the embeddings
+	// endpoint answers the boot probe with vectors of another width than
+	// EmbedDims. Off by default: the mismatch is then logged and reported in
+	// verbose healthz, and the server runs keyword-only. An endpoint that is
+	// merely unreachable never stops the boot, strict or not.
+	EmbedDimsStrict bool `env:"MEMINI_EMBED_DIMS_STRICT" envDefault:"false"`
 	// EmbedQueryPrefix is prepended to recall queries before embedding, for
 	// instruction-tuned asymmetric embedders (e.g. Qwen3-Embedding, bge).
 	// Documents use EmbedDocPrefix instead. Empty disables.

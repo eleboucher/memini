@@ -141,8 +141,9 @@ func (s *Service) DrainRepairs(ctx context.Context) (int, error) {
 	}
 	total := 0
 	for _, state := range []store.RepairState{store.RepairPending, store.RepairEnrich} {
+		var mismatch error
 		for {
-			n, err := s.runRepairBatch(ctx, rs, state)
+			n, err := s.runRepairBatch(ctx, rs, state, &mismatch)
 			if err != nil {
 				return total, err
 			}
@@ -164,8 +165,9 @@ func (s *Service) drainRepairs(ctx context.Context) {
 		return
 	}
 	for _, state := range []store.RepairState{store.RepairPending, store.RepairEnrich} {
+		var mismatch error
 		for {
-			n, err := s.runRepairBatch(ctx, rs, state)
+			n, err := s.runRepairBatch(ctx, rs, state, &mismatch)
 			if err != nil {
 				slog.WarnContext(ctx, "repair: claiming work failed, retrying next tick",
 					"stage", string(state), "err", err)
@@ -179,7 +181,13 @@ func (s *Service) drainRepairs(ctx context.Context) {
 }
 
 // runRepairBatch claims and runs one batch, returning how many rows it claimed.
-func (s *Service) runRepairBatch(ctx context.Context, rs store.RepairStore, state store.RepairState) (int, error) {
+//
+// mismatch carries an embedding-width mismatch across the batches of one drain.
+// That failure belongs to the configuration, not to a row, so once one row has
+// hit it the rest are parked without spending an embedder call each.
+func (s *Service) runRepairBatch(
+	ctx context.Context, rs store.RepairStore, state store.RepairState, mismatch *error,
+) (int, error) {
 	rows, err := rs.ClaimRepairs(ctx, state, s.now(), repairLeaseTTL, repairBatch)
 	if err != nil {
 		return 0, err
@@ -191,7 +199,13 @@ func (s *Service) runRepairBatch(ctx context.Context, rs store.RepairStore, stat
 			s.releaseUnrun(rs, rows[i:])
 			return len(rows), nil
 		}
-		s.runOneRepair(ctx, rs, row)
+		if *mismatch != nil {
+			s.parkRepair(context.WithoutCancel(ctx), rs, row, *mismatch)
+			continue
+		}
+		if err := s.runOneRepair(ctx, rs, row); isDimensionMismatch(err) {
+			*mismatch = err
+		}
 	}
 	return len(rows), nil
 }
@@ -217,7 +231,7 @@ func (s *Service) releaseUnrun(rs store.RepairStore, rows []store.RepairRow) {
 // on that same detached context. Recording an outcome under a cancelled context
 // would leave a successfully repaired row still marked as owing work, to be
 // re-claimed and re-embedded after the lease expires.
-func (s *Service) runOneRepair(ctx context.Context, rs store.RepairStore, row store.RepairRow) {
+func (s *Service) runOneRepair(ctx context.Context, rs store.RepairStore, row store.RepairRow) error {
 	bg := context.WithoutCancel(ctx)
 	rctx, cancel := context.WithTimeout(bg, repairTimeout)
 	defer cancel()
@@ -242,6 +256,14 @@ func (s *Service) runOneRepair(ctx context.Context, rs store.RepairStore, row st
 				"namespace", row.Namespace, "id", row.ID)
 		}
 		s.metrics.RepairResult(string(row.State), "moot")
+	case isDimensionMismatch(err):
+		// Retrying cannot help: every attempt fails the same way until the
+		// configuration changes. Park now; the sweeper re-arms the row after
+		// its rest period, which is when a corrected width takes effect.
+		s.parkRepair(bg, rs, row, err)
+		slog.ErrorContext(bg, "repair: the embedder returns vectors of another width than MEMINI_EMBED_DIMS; "+
+			"parking pending repairs without retry until the configuration is fixed",
+			"namespace", row.Namespace, "id", row.ID, "err", err)
 	case row.Attempts >= repairMaxAttempts:
 		if perr := rs.ParkRepair(bg, row.Namespace, row.ID, err.Error(), s.now()); perr != nil {
 			slog.WarnContext(bg, "repair: parking a wedged row failed",
@@ -262,6 +284,22 @@ func (s *Service) runOneRepair(ctx context.Context, rs store.RepairStore, row st
 			"attempts", row.Attempts, "retry_in", repairBackoff(row.Attempts), "err", err)
 		s.metrics.RepairResult(string(row.State), "retry")
 	}
+	return err
+}
+
+// parkRepair parks a row whose repair cannot succeed until the configuration
+// changes, skipping the attempt ceiling.
+func (s *Service) parkRepair(ctx context.Context, rs store.RepairStore, row store.RepairRow, cause error) {
+	if perr := rs.ParkRepair(ctx, row.Namespace, row.ID, cause.Error(), s.now()); perr != nil {
+		slog.WarnContext(ctx, "repair: parking a row failed",
+			"namespace", row.Namespace, "id", row.ID, "err", perr)
+	}
+	s.metrics.RepairResult(string(row.State), "parked")
+}
+
+func isDimensionMismatch(err error) bool {
+	var mismatch *embed.DimensionMismatchError
+	return errors.As(err, &mismatch)
 }
 
 // dispatchRepair routes a claimed row to its stage handler.

@@ -134,7 +134,7 @@ func (c *OpenAIClient) Embed(ctx context.Context, texts []string) ([][]float32, 
 		}
 		if len(d.Embedding) != c.dims {
 			m.Error("openai")
-			return nil, fmt.Errorf("embed: vector %d has %d dims, configured %d", d.Index, len(d.Embedding), c.dims)
+			return nil, &DimensionMismatchError{Index: d.Index, Got: len(d.Embedding), Want: c.dims}
 		}
 		v := make([]float32, len(d.Embedding))
 		for j, f := range d.Embedding {
@@ -157,4 +157,18 @@ func apiKeyOr(k string) string {
 		return "noauth"
 	}
 	return k
+}
+
+// DimensionMismatchError reports that the endpoint returned a vector whose
+// width is not the configured one (MEMINI_EMBED_DIMS). Unlike an outage it does
+// not clear on its own: every call fails the same way until the configuration
+// or the model changes, so callers match it with errors.As to stop retrying.
+type DimensionMismatchError struct {
+	Index int64
+	Got   int
+	Want  int
+}
+
+func (e *DimensionMismatchError) Error() string {
+	return fmt.Sprintf("embed: vector %d has %d dims, configured %d", e.Index, e.Got, e.Want)
 }

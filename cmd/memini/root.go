@@ -258,6 +258,8 @@ func buildServiceStack(
 		return nil, nil, nil, nil, nil, err
 	}
 
+	warnEmbeddingWidth(ctx, st, cfg.EmbedDims, log)
+
 	deps := server.NewDepTracker()
 
 	metricsImpl := newConsolidateMetrics(reg)
@@ -289,7 +291,10 @@ func buildServiceStack(
 	// log immediately rather than on the first write. Skipped when no
 	// endpoint is configured (embed.Disabled) — there is nothing to reach.
 	if cfg.EmbedBaseURL != "" {
-		probeEmbedder(ctx, embedder, log)
+		if err := probeEmbedder(ctx, embedder, cfg.EmbedDimsStrict, log); err != nil {
+			_ = st.Close()
+			return nil, nil, nil, nil, nil, err
+		}
 	}
 
 	var svcOpts []service.Option

@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"log/slog"
 	"time"
 
@@ -75,16 +77,56 @@ func (r recordingReranker) Rerank(ctx context.Context, query string, candidates 
 	return ids, err
 }
 
-// probeEmbedder performs a one-shot tiny embed at startup so an unreachable
-// embeddings endpoint is surfaced immediately in the log instead of silently
-// on the first write. Non-fatal: the server still starts (recall degrades to
-// keyword-only). embedder is expected to already be wrapped in
-// recordingEmbedder, so the outcome lands in the tracker without this
-// function touching it directly.
-func probeEmbedder(ctx context.Context, embedder embed.Embedder, log *slog.Logger) {
+// probeEmbedder performs a one-shot tiny embed at startup so a broken
+// embeddings setup is surfaced immediately in the log instead of silently on
+// the first write. Non-fatal: the server still starts (recall degrades to
+// keyword-only), unless strict is set and the endpoint answers with vectors of
+// another width than MEMINI_EMBED_DIMS, which no amount of waiting fixes.
+// embedder is expected to already be wrapped in recordingEmbedder, so the
+// outcome lands in the tracker without this function touching it directly.
+func probeEmbedder(ctx context.Context, embedder embed.Embedder, strict bool, log *slog.Logger) error {
 	probeCtx, cancel := context.WithTimeout(ctx, bootProbeTimeout)
 	defer cancel()
-	if _, err := embed.EmbedOne(probeCtx, embedder, "ping"); err != nil {
+	_, err := embed.EmbedOne(probeCtx, embedder, "ping")
+	if err == nil {
+		return nil
+	}
+	var mismatch *embed.DimensionMismatchError
+	if !errors.As(err, &mismatch) {
 		log.Warn("embeddings endpoint unreachable at startup — writes will degrade to keyword-only", "err", err)
+		return nil
+	}
+	if strict {
+		return fmt.Errorf("the embeddings endpoint returns %d-dimension vectors but MEMINI_EMBED_DIMS is %d; "+
+			"set MEMINI_EMBED_DIMS to match the model, or unset MEMINI_EMBED_DIMS_STRICT to start degraded",
+			mismatch.Got, mismatch.Want)
+	}
+	log.Error("the embeddings endpoint returns vectors of another width than MEMINI_EMBED_DIMS — "+
+		"every write is stored without a vector and recall is keyword-only until they match",
+		"configured", mismatch.Want, "returned", mismatch.Got)
+	return nil
+}
+
+// warnEmbeddingWidth logs when the store's vector column was created at
+// another width than the configured one. Only stores that can report the width
+// take part: Postgres keeps the column of the first boot (CREATE TABLE IF NOT
+// EXISTS), so a changed MEMINI_EMBED_DIMS would otherwise surface only as a
+// failed insert on the first write. Never fatal.
+func warnEmbeddingWidth(ctx context.Context, st any, dims int, log *slog.Logger) {
+	ws, ok := st.(interface {
+		EmbeddingWidth(context.Context) (int, error)
+	})
+	if !ok {
+		return
+	}
+	width, err := ws.EmbeddingWidth(ctx)
+	if err != nil {
+		log.Warn("could not check the stored embedding width against MEMINI_EMBED_DIMS", "err", err)
+		return
+	}
+	if width != dims {
+		log.Warn("the store was created with another embedding width than MEMINI_EMBED_DIMS — "+
+			"writes that carry a vector will be rejected until MEMINI_EMBED_DIMS matches the stored width",
+			"stored", width, "configured", dims)
 	}
 }
