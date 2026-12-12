@@ -453,3 +453,55 @@ func TestRerankTruncates(t *testing.T) {
 		t.Error("a zero limit never truncates")
 	}
 }
+
+func TestWarnRerankPoolZero(t *testing.T) {
+	log, buf := bufLog()
+	warnRerankPoolZero(&config.Config{Rerank: "http://127.0.0.1:1/v1", RerankPool: 0}, log)
+	if !strings.Contains(buf.String(), "MEMINI_RERANK_POOL") || !strings.Contains(buf.String(), "level=WARN") {
+		t.Errorf("missing pool-0 warning; log:\n%s", buf.String())
+	}
+	for _, cfg := range []*config.Config{
+		{Rerank: "http://127.0.0.1:1/v1", RerankPool: 25},
+		{Rerank: "", RerankPool: 0},
+		{Rerank: "off", RerankPool: 0},
+	} {
+		log, buf := bufLog()
+		warnRerankPoolZero(cfg, log)
+		if buf.Len() != 0 {
+			t.Errorf("unexpected log for %+v:\n%s", cfg, buf.String())
+		}
+	}
+}
+
+func TestWarnRerankContextUnused(t *testing.T) {
+	warn := []struct {
+		cfg  *config.Config
+		want string
+	}{
+		{&config.Config{Rerank: "", RerankContextTokens: 512}, "no reranker is configured"},
+		{&config.Config{Rerank: "off", RerankContextTokens: 512}, "no reranker is configured"},
+		{&config.Config{Rerank: "llm", RerankContextTokens: 512}, "MEMINI_RERANK=llm"},
+	}
+	for _, c := range warn {
+		log, buf := bufLog()
+		warnRerankContextUnused(c.cfg, log)
+		out := buf.String()
+		if !strings.Contains(out, "level=WARN") || !strings.Contains(out, "MEMINI_RERANK_CONTEXT_TOKENS") || !strings.Contains(out, c.want) {
+			t.Errorf("cfg %+v: missing warning containing %q; log:\n%s", c.cfg, c.want, out)
+		}
+		if n := strings.Count(out, "\n"); n != 1 {
+			t.Errorf("cfg %+v: want exactly one line, got %d:\n%s", c.cfg, n, out)
+		}
+	}
+	for _, cfg := range []*config.Config{
+		{Rerank: "http://127.0.0.1:1/v1", RerankContextTokens: 512},
+		{Rerank: ""},
+		{Rerank: "llm"},
+	} {
+		log, buf := bufLog()
+		warnRerankContextUnused(cfg, log)
+		if buf.Len() != 0 {
+			t.Errorf("unexpected log for %+v:\n%s", cfg, buf.String())
+		}
+	}
+}

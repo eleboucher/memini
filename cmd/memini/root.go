@@ -392,6 +392,7 @@ func buildServiceStack(
 		log.Info("episodic→semantic promotion enabled",
 			"interval", cfg.PromoteInterval, "min_access", cfg.PromoteMinAccess)
 	}
+	warnRerankContextUnused(cfg, log)
 	if cfg.RerankEnabled() {
 		reranker, name, err := buildReranker(cfg, chatClient, log, metricsImpl.RerankInFlight)
 		if err != nil {
@@ -402,6 +403,7 @@ func buildServiceStack(
 			// Outermost wrap: every recall-path Rerank call feeds the dependency
 			// tracker that verbose healthz reads under the "reranker" key.
 			reranker = recordingReranker{Reranker: reranker, deps: deps}
+			warnRerankPoolZero(cfg, log)
 			svcOpts = append(svcOpts,
 				service.WithReranker(reranker, name),
 				service.WithRerankTimeout(cfg.RerankTimeout),
@@ -591,6 +593,33 @@ func rerankTruncates(cfg *config.Config) func(string) bool {
 		limit = b
 	}
 	return func(s string) bool { return limit > 0 && utf8.RuneCountInString(s) > limit }
+}
+
+// warnRerankPoolZero warns when a reranker is configured with a zero pool:
+// it then only reorders the results recall already chose.
+func warnRerankPoolZero(cfg *config.Config, log *slog.Logger) {
+	if cfg.RerankEnabled() && cfg.RerankPool <= 0 {
+		log.Warn("a reranker is configured but MEMINI_RERANK_POOL is 0: " +
+			"it only reorders the results recall already chose and cannot surface a memory ranked below them. " +
+			"Set MEMINI_RERANK_POOL (for example 25) to let it")
+	}
+}
+
+// warnRerankContextUnused warns when MEMINI_RERANK_CONTEXT_TOKENS is set but no
+// cross-encoder reranker is configured to apply it.
+func warnRerankContextUnused(cfg *config.Config, log *slog.Logger) {
+	if cfg.RerankContextTokens <= 0 {
+		return
+	}
+	switch {
+	case !cfg.RerankEnabled():
+		log.Warn("MEMINI_RERANK_CONTEXT_TOKENS is set but no reranker is configured: it is ignored. " +
+			"Set MEMINI_RERANK to a cross-encoder URL, or unset it")
+	case cfg.RerankIsLLM():
+		log.Warn("MEMINI_RERANK_CONTEXT_TOKENS has no effect with MEMINI_RERANK=llm: " +
+			"it derives the cross-encoder's document cap only. " +
+			"The LLM reranker is bounded by MEMINI_RERANK_LLM_MAX_DOC_CHARS")
+	}
 }
 
 func buildReranker(cfg *config.Config, chat llm.Client, log *slog.Logger, onInFlight func(n int64)) (rerank.Reranker, string, error) {
