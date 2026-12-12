@@ -83,6 +83,10 @@ func run() error {
 	rewrite := flag.Bool("rewrite", false,
 		"enable LLM query expansion on the hybrid recall path (needs MEMINI_LLM_*); "+
 			"rewrites the query into 2-3 variants and fuses via RRF")
+	arm := flag.String("arm", "",
+		"dataset arm: readset (candidates spread over primary+ancestor+home namespaces) | "+
+			"smallpool (2-5 candidates per namespace) | readset-smallpool (both); "+
+			"the readset arms also run a single-namespace control")
 	backend := flag.String("backend", backendSQLite,
 		"store backend: sqlite (default, every published number) | postgres (Postgres+VectorChord)")
 	postgresDSN := flag.String("postgres-dsn", os.Getenv("MEMINI_TEST_POSTGRES_DSN"),
@@ -104,7 +108,7 @@ func run() error {
 		return err
 	}
 
-	ds, err := prepareDataset(*suite, *data, *sessionDoc, *holdout, *limit, *distill)
+	ds, err := prepareDataset(*suite, *data, *sessionDoc, *holdout, *backend, *limit, *distill)
 	if err != nil {
 		return err
 	}
@@ -131,9 +135,6 @@ func run() error {
 		return err
 	}
 	defer closeStore()
-	if *backend != backendSQLite {
-		ds.Name += "-" + *backend // keep result files distinct from the sqlite runs
-	}
 
 	ks := parseKs(*k)
 
@@ -180,7 +181,6 @@ func run() error {
 			*ceRerankURL, *ceRerankModel, *ceMaxDocChars, *ceMaxBatchChars, queryPrefix)
 	}
 
-	var results []bench.Result
 	opts := bench.SystemOpts{
 		Concurrency: *concurrency, QueryPrefix: queryPrefix, FusionAlpha: *fusionAlpha,
 		PoolFactor: *poolFactor, PoolFloor: *poolFloor, Mode: ingestMode, Distiller: distiller,
@@ -209,13 +209,23 @@ func run() error {
 		fmt.Fprintf(os.Stderr, "chunked embedding: size=%d overlap=%d min_content=%d weight=%v\n",
 			*chunkSize, *chunkOverlap, *chunkMinContent, *chunkWeight)
 	}
-	systems := bench.MeminiSystemsOpts(st, embedder, opts)
-	for _, sys := range systems {
-		rs, err := bench.Run(ctx, sys, ds, ks)
+	runs := []armRun{{ds: ds, systems: bench.MeminiSystemsOpts(st, embedder, opts)}}
+	if *arm != "" {
+		// The read-set arms score a flat control in a second store.
+		flatStore, closeFlat, err := openStore(ctx, *backend, *postgresDSN, dim)
 		if err != nil {
 			return err
 		}
-		results = append(results, rs...)
+		defer closeFlat()
+		ds.Name += "-" + *arm
+		runs, err = armRuns(*arm, ds, st, flatStore, embedder, opts)
+		if err != nil {
+			return err
+		}
+	}
+	results, err := scoreRuns(ctx, runs, ks)
+	if err != nil {
+		return err
 	}
 
 	// One table per K, best system first.
@@ -237,7 +247,7 @@ func run() error {
 		FusionAlpha: *fusionAlpha, PoolFactor: *poolFactor, PoolFloor: *poolFloor,
 		EmbedBaseURL: os.Getenv("MEMINI_EMBED_BASE_URL"), EmbedModel: embedModel(), EmbedDims: dim,
 		QueryPrefix: queryPrefix, DocPrefix: os.Getenv("MEMINI_EMBED_DOC_PREFIX"),
-		GitCommit: gitCommit(), Backend: *backend,
+		GitCommit: gitCommit(), Backend: *backend, Arm: *arm,
 	}
 	return writeReport(*outDir, ds.Name, cfg, results)
 }
@@ -280,6 +290,54 @@ type runConfig struct {
 	DocPrefix    string  `json:"doc_prefix,omitempty"`
 	GitCommit    string  `json:"git_commit,omitempty"`
 	Backend      string  `json:"backend,omitempty"`
+	Arm          string  `json:"arm,omitempty"`
+}
+
+// armRun is one dataset variant and the systems scored on it.
+type armRun struct {
+	ds      *bench.Dataset
+	systems []bench.System
+}
+
+// scoreRuns scores every system of every run at each K.
+func scoreRuns(ctx context.Context, runs []armRun, ks []int) ([]bench.Result, error) {
+	var results []bench.Result
+	for _, run := range runs {
+		for _, sys := range run.systems {
+			rs, err := bench.Run(ctx, sys, run.ds, ks)
+			if err != nil {
+				return nil, err
+			}
+			results = append(results, rs...)
+		}
+	}
+	return results, nil
+}
+
+// armRuns builds the dataset variants for -arm. The read-set arms pair the
+// multi-namespace variant with a flat control holding the same candidates in
+// one namespace, each in its own store (item ids are shared).
+func armRuns(
+	arm string, ds *bench.Dataset, st, flatStore store.Store, e embed.Embedder, opts bench.SystemOpts,
+) ([]armRun, error) {
+	if opts.Mode != bench.IngestUpsert {
+		return nil, fmt.Errorf("-arm needs -ingest=upsert (the ancestor and home legs only read durable tiers)")
+	}
+	var legged, flat *bench.Dataset
+	switch arm {
+	case "smallpool":
+		return []armRun{{ds: bench.SmallPoolDataset(ds, 1, false), systems: bench.MeminiSystemsOpts(st, e, opts)}}, nil
+	case "readset":
+		legged, flat = bench.ReadSetDataset(ds, false), bench.ReadSetDataset(ds, true)
+	case "readset-smallpool":
+		legged, flat = bench.SmallPoolDataset(ds, 3, false), bench.SmallPoolDataset(ds, 3, true)
+	default:
+		return nil, fmt.Errorf("unknown -arm %q (want readset|smallpool|readset-smallpool)", arm)
+	}
+	return []armRun{
+		{ds: legged, systems: []bench.System{bench.ReadSetSystem(st, e, opts)}},
+		{ds: flat, systems: []bench.System{bench.FlatControlSystem(flatStore, e, opts)}},
+	}, nil
 }
 
 const (
@@ -371,7 +429,7 @@ func buildDistiller(on bool, mode bench.IngestMode) (*bench.CountingDistiller, l
 }
 
 // prepareDataset loads, names, splits, and subsets the dataset for a run.
-func prepareDataset(suite, data, sessionDoc, holdout string, limit int, distill bool) (*bench.Dataset, error) {
+func prepareDataset(suite, data, sessionDoc, holdout, backend string, limit int, distill bool) (*bench.Dataset, error) {
 	ds, err := loadDataset(suite, data, bench.DocMode(sessionDoc))
 	if err != nil {
 		return nil, err
@@ -385,6 +443,9 @@ func prepareDataset(suite, data, sessionDoc, holdout string, limit int, distill 
 	}
 	if distill {
 		ds.Name += "-distill" // keep result files distinct from the no-distill arm
+	}
+	if backend != backendSQLite {
+		ds.Name += "-" + backend // keep result files distinct from the sqlite runs
 	}
 	if limit > 0 {
 		ds = subset(ds, limit)
@@ -478,11 +539,11 @@ func parseKs(csv string) []int {
 	return ks
 }
 
-// printPerCategory prints the hybrid system's per-category recall at the given K.
+// printPerCategory prints each hybrid system's per-category recall at the given K.
 func printPerCategory(results []bench.Result, k int) {
 	for _, r := range results {
-		if r.System == "memini-hybrid" && r.K == k && len(r.PerCategory) > 0 {
-			fmt.Printf("\n### memini-hybrid by category (recall_any@%d)\n\n| Category | Recall |\n|---|--:|\n", k)
+		if strings.HasPrefix(r.System, "memini-hybrid") && r.K == k && len(r.PerCategory) > 0 {
+			fmt.Printf("\n### %s by category (recall_any@%d)\n\n| Category | Recall |\n|---|--:|\n", r.System, k)
 			cats := make([]string, 0, len(r.PerCategory))
 			for c := range r.PerCategory {
 				cats = append(cats, c)

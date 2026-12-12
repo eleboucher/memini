@@ -423,6 +423,41 @@ go test -tags bench ./bench/ -run TestPostgresSystem -v
 | sqlite-vec        | see Full results      | see Full results    | see Full results       |
 | Postgres + VChord | pending               | pending             | pending                |
 
+### Multi-namespace read set and small pools (`-arm`)
+
+The published suites keep every candidate for a question in one namespace of
+dozens to hundreds of memories. Production recall reads the request namespace
+plus its ancestors and the caller's home, often over a handful of memories
+each. `-arm` rebuilds any suite into that shape:
+
+- `readset`: each group's items rotate over a primary, an ancestor, and a home
+  namespace; questions ask the primary. Per-category rows are the leg holding
+  the gold (`gold-primary`, `gold-ancestor`, `gold-home`, `gold-split`).
+- `smallpool`: each question gets a private namespace of 2-5 candidates (the
+  gold plus distractors from its own group). Per-category rows are `pool-N`.
+- `readset-smallpool`: each question gets a primary, ancestor, and home
+  namespace of 2-5 candidates each, gold in one, distractors in the others.
+
+The two read-set arms also score `memini-hybrid-flat`, the same candidates in a
+single namespace, so the gap between it and `memini-hybrid-readset` is what the
+cross-namespace merge costs. They need upsert ingest. Results go to
+`<dataset>-<arm>.json`; with the small pools use a small K.
+
+```sh
+go run ./cmd/bench -suite locomo      -data ./locomo.json        -arm readset           -k 5,10
+go run ./cmd/bench -suite locomo      -data ./locomo.json        -arm smallpool         -k 1,3
+go run ./cmd/bench -suite locomo      -data ./locomo.json        -arm readset-smallpool -k 1,3
+go run ./cmd/bench -suite longmemeval -data ./longmemeval_s.json -arm readset-smallpool -k 1,3
+# offline smoke (fake embedder):
+go test -tags bench ./bench/ -run 'TestReadSetArm|TestSmallPoolDataset' -v
+```
+
+| Arm (LoCoMo turn-level, R@K / recall-all@K / MRR) | `memini-hybrid-readset` | `memini-hybrid-flat` |
+| ------------------------------------------------- | ----------------------- | -------------------- |
+| `readset`                                         | pending                 | pending              |
+| `readset-smallpool`                               | pending                 | pending              |
+| `smallpool` (hybrid / vector / keyword)           | pending                 | n/a                  |
+
 ## Metrics
 
 - **Recall@K** — any-hit: fraction of questions with at least one gold memory in
