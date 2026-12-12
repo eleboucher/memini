@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// PreToolUse hook. Runs before Edit|Write|Read|Glob|Grep.
+// PreToolUse hook. Runs before Edit|Write|Read|Glob|Grep. (Under Cursor the
+// same script runs from postToolUse — see the output envelope at the bottom.)
 //
 // We don't try to block the tool (Claude Code's PreToolUse can `deny`, but
 // that's not the design here). Instead we surface related memories to the
@@ -374,12 +375,13 @@ async function main() {
   out.push("</memini-pretool>");
   // PreToolUse plain stdout is NOT shown to the model (it goes to the debug
   // log) — context must be returned as JSON. Claude Code and Codex take the
-  // hookSpecificOutput envelope. Cursor's preToolUse has no additional_context
-  // output; the recall rides agent_message instead (documented only for deny,
-  // so best-effort on allow) alongside an explicit allow.
+  // hookSpecificOutput envelope. Cursor's preToolUse has no output that reaches
+  // the model when the tool is allowed, so there this script is wired to
+  // postToolUse instead, whose additional_context is injected after the tool
+  // result.
   const context = out.join("\n");
   if (hostKind(payload) === "cursor") {
-    process.stdout.write(JSON.stringify({ permission: "allow", agent_message: context }));
+    process.stdout.write(JSON.stringify({ additional_context: context }));
   } else {
     process.stdout.write(
       JSON.stringify({

@@ -133,15 +133,16 @@ Codex has no reliable final-session event, and Memini does not parse Codex's uns
 
 ### Cursor
 
-Install locally by symlinking the plugin directory, then reload the window (**Developer: Reload Window**) and confirm under Customize → Plugins:
+Install locally by copying the plugin directory, then reload the window (**Developer: Reload Window**) and confirm under Customize → Plugins. It has to be a copy: Cursor skips a symlink in `~/.cursor/plugins/local` that points outside that directory. Repeat the copy to pick up changes.
 
 ```sh
-ln -s "$PWD" ~/.cursor/plugins/local/memini   # run from the plugin/ directory
+mkdir -p ~/.cursor/plugins/local
+cp -R "$PWD" ~/.cursor/plugins/local/memini   # run from the plugin/ directory
 ```
 
 Teams can instead import the repository as a marketplace (Dashboard → Plugins → Import from Repo); the repo root carries `.cursor-plugin/marketplace.json`.
 
-Cursor uses `hooks/hooks.cursor.json` — the same seven events under Cursor's native camelCase names, commands addressed via `${CURSOR_PLUGIN_ROOT}` — and `.mcp.cursor.json`, a static MCP registration pointing at a fixed `http://localhost:8080/mcp`. Plugin-bundled MCP config does **not** interpolate `${env:...}` (the literal placeholder would be sent as the bearer), so the bundled entry carries no headers. For a remote server or one with authentication, disable the plugin's bundled MCP entry under Customize → MCP and add your own to `~/.cursor/mcp.json`, where `${env:...}` interpolation is supported:
+Cursor uses `hooks/hooks.cursor.json` — six of the seven events under Cursor's native camelCase names (there is no `preToolUse` entry; file recall runs from `postToolUse`), commands addressed via `${CURSOR_PLUGIN_ROOT}` — and `.mcp.cursor.json`, a static MCP registration pointing at a fixed `http://localhost:8080/mcp`. Plugin-bundled MCP config does **not** interpolate `${env:...}` (the literal placeholder would be sent as the bearer), so the bundled entry carries no headers. For a remote server or one with authentication, disable the plugin's bundled MCP entry under Customize → MCP and add your own to `~/.cursor/mcp.json`, where `${env:...}` interpolation is supported:
 
 ```json
 {
@@ -160,7 +161,7 @@ Cursor uses `hooks/hooks.cursor.json` — the same seven events under Cursor's n
 
 The hooks read `MEMINI_BASE_URL` / `MEMINI_API_KEY` from the environment as usual; a Cursor launched from a shell that exports them uses the same remote server for recall and capture.
 
-Behavior differences from Claude (mechanism and rationale in [docs/how-it-works](../../docs/how-it-works/plugin.md#known-limitations)): `beforeSubmitPrompt` has no documented context-injection output (per-prompt recall is emitted best-effort); `preToolUse` carries recall in `agent_message`; transcript-dependent features — turn capture, inline `<memory>` extraction, the auto-save nudge — stay Claude-only; `sessionEnd` fires on window close, so the final digest can be skipped (rolling Stop checkpoints bound the loss). The plugin's `commands/` are not registered — they invoke scripts via `${CLAUDE_PLUGIN_ROOT}`, which Cursor does not expand; use the identically named skills instead.
+Behavior differences from Claude (mechanism and rationale in [docs/how-it-works](../../docs/how-it-works/plugin.md#known-limitations)): `beforeSubmitPrompt` can only return `continue` and `user_message`, so there is no per-prompt recall: the hook just counts the prompt, and the bundled always-apply rule (`rules/memini.mdc`) tells the agent to call `memory_recall` at the start of a task instead; `preToolUse` has no output that reaches the model when the tool is allowed, so per-file recall runs from `postToolUse` and arrives as `additional_context` after the tool result; transcript-dependent features — turn capture, inline `<memory>` extraction, the auto-save nudge — stay Claude-only; `sessionEnd` fires on window close, so the final digest can be skipped (rolling Stop checkpoints bound the loss). The plugin's `commands/` are not registered — they invoke scripts via `${CLAUDE_PLUGIN_ROOT}`, which Cursor does not expand; use the identically named skills instead.
 
 ### opencode
 
@@ -187,6 +188,8 @@ plugin/
 │   ├── pre-compact.mjs
 │   ├── pre-tool-use.mjs
 │   └── post-tool-use.mjs
+├── rules/
+│   └── memini.mdc               # Cursor always-apply rule: call memory_recall at task start
 └── skills/
     └── <nine plugin-scoped skills>/SKILL.md
 ```
@@ -308,7 +311,7 @@ The state self-clears whenever the context is rebuilt (`SessionStart` on startup
 
 **Codex.** Codex fires both `UserPromptSubmit` and `PreToolUse`, and both can inject context, so per-prompt recall and the prompt window work as under Claude Code. Its file edits arrive as `apply_patch` (matched as `apply_patch|Edit|Write`), which the pretool hook treats as an edit: it recalls once per file named in the patch, and the call gate applies. Codex has no `Read`-style tool event, so there is no recall on file reads.
 
-**Cursor.** Cursor fires both recall events (as `beforeSubmitPrompt` and `preToolUse`), so the full windowed dedupe applies.
+**Cursor.** `beforeSubmitPrompt` cannot inject, so the prompt hook only advances the prompt counter (the prompt window still works). Per-file recall runs after the tool, from `postToolUse`, with the same dedupe and call gate.
 
 **PreToolUse** (one search per file; the hook fires for `Edit|MultiEdit|Write|Read|Glob|Grep` but the default allowlist recalls only on `Read|Write|Edit|MultiEdit` — see `MEMINI_INJECT_PRETOOL_TOOLS`; `MEMINI_RECALL=0` disables this hook too):
 

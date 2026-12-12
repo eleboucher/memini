@@ -119,6 +119,14 @@ async function main() {
     writeInjectedState(sessionId, injectedState);
   }
 
+  // Cursor's beforeSubmitPrompt output is only `continue` and `user_message`:
+  // nothing this hook returns can reach the model. Searching anyway would
+  // record memories as injected that the model never saw, which then keeps
+  // them out of the surfaces that can deliver (the briefing and file recall).
+  // So under Cursor the hook only advances the prompt counter above; the
+  // bundled always-apply rule asks the agent to call memory_recall instead.
+  if (host === "cursor") return;
+
   // Shape gates (BELOW the bump): prompts that are conversational steering,
   // harness commands, or too short to be a useful semantic query never recall —
   // but have already advanced the counter above.
@@ -251,17 +259,11 @@ async function main() {
   }
 
   const context = out.join("\n");
-  if (host === "cursor") {
-    // beforeSubmitPrompt has no documented context-injection output; emit
-    // sessionStart's additional_context shape best-effort (ignored if unknown).
-    process.stdout.write(JSON.stringify({ additional_context: context }));
-  } else {
-    process.stdout.write(
-      JSON.stringify({
-        hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: context },
-      }),
-    );
-  }
+  process.stdout.write(
+    JSON.stringify({
+      hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: context },
+    }),
+  );
   if (DEBUG) console.error(`[memini] UserPromptSubmit injected ${fit.items.length} hit(s) for session=${sessionId}`);
 
   // Beacon LAST, after the stdout payload is fully written, so telemetry can

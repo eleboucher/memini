@@ -142,7 +142,7 @@ test("hookCacheKey: every host keys by session id; only Claude and Codex keep th
 });
 
 test("Cursor hot-path hooks do not share a cache across conversations", async () => {
-  // A prompt hook under a different conversation_id than the session-start
+  // A recall hook under a different conversation_id than the session-start
   // must see a cold cache, not another conversation's namespace. Under ppid
   // keying this wrongly injects — both hooks share one parent in the test.
   const mock = await startMock();
@@ -154,13 +154,13 @@ test("Cursor hot-path hooks do not share a cache across conversations", async ()
     });
     assert.equal(start.status, 0, start.stderr);
 
-    const other = { ...JSON.parse(fixture("user-prompt.json")), conversation_id: "cursor-other" };
-    const prompt = await hook("user-prompt-submit.mjs", JSON.stringify(other), {
+    const other = { ...JSON.parse(fixture("pre-tool-write.json")), conversation_id: "cursor-other" };
+    const recall = await hook("pre-tool-use.mjs", JSON.stringify(other), {
       cache,
       MEMINI_BASE_URL: mock.url,
     });
-    assert.equal(prompt.status, 0, prompt.stderr);
-    assert.equal(prompt.stdout, "", "no cache for this conversation → degraded → silent");
+    assert.equal(recall.status, 0, recall.stderr);
+    assert.equal(recall.stdout, "", "no cache for this conversation → degraded → silent");
     assert.equal(mock.calls.filter((c) => c.url === "/v1/search").length, 0);
   } finally {
     await mock.close();
@@ -192,49 +192,57 @@ test("Cursor host is detected from CURSOR_VERSION alone (no payload markers)", a
   assert.doesNotMatch(r.stdout + r.stderr, NO_LEAK);
 });
 
-test("Cursor prompt and preTool recalls inject via additional_context / agent_message", async () => {
+test("Cursor file recall is delivered through postToolUse additional_context; the prompt hook does not search", async () => {
   const mock = await startMock();
   const cache = freshCache();
   const env = { MEMINI_BASE_URL: mock.url, cache };
   try {
-    // One conversation = one conversation_id = one handshake cache entry
-    // (hookCacheKey), seeded by session-start. Prompt and pretool use SEPARATE
-    // conversations: sharing one would trip cross-surface dedupe (the second
-    // surface suppresses the same hit as already-in-context — by design).
-    const conv = (name, id) => {
-      const p = JSON.parse(fixture(name));
-      p.session_id = id;
-      p.conversation_id = id;
-      return JSON.stringify(p);
-    };
+    const conv = (name, id, over = {}) => JSON.stringify({ ...JSON.parse(fixture(name)), session_id: id, conversation_id: id, ...over });
     const start = await hook("session-start.mjs", conv("session-start.json", "cursor-conv-1"), env);
     assert.equal(start.status, 0, start.stderr);
 
+    // beforeSubmitPrompt accepts only `continue` and `user_message`, so nothing
+    // the hook could return reaches the model: it must not search, and must
+    // not record anything as injected. It still counts the prompt.
     const prompt = await hook("user-prompt-submit.mjs", conv("user-prompt.json", "cursor-conv-1"), env);
     assert.equal(prompt.status, 0, prompt.stderr);
-    const promptOut = JSON.parse(prompt.stdout);
-    assert.match(promptOut.additional_context, /<memini-recall read-only>/);
-    assert.match(promptOut.additional_context, /rotate tokens weekly/);
-    assert.equal(promptOut.hookSpecificOutput, undefined);
+    assert.equal(prompt.stdout, "");
+    assert.equal(mock.calls.filter((c) => c.url === "/v1/search").length, 0, "no undeliverable prompt search");
+    const state = JSON.parse(fs.readFileSync(path.join(cache, "memini", "sessions", "cursor-conv-1.injected.json"), "utf8"));
+    assert.equal(state.n, 1, "the prompt counter still advances");
+    assert.deepEqual(state.ids, {}, "nothing is recorded as injected");
 
-    const start2 = await hook("session-start.mjs", conv("session-start.json", "cursor-conv-2"), env);
-    assert.equal(start2.status, 0, start2.stderr);
-    const pre = await hook("pre-tool-use.mjs", conv("pre-tool-write.json", "cursor-conv-2"), env);
-    assert.equal(pre.status, 0, pre.stderr);
-    const preOut = JSON.parse(pre.stdout);
-    assert.equal(preOut.permission, "allow");
-    assert.match(preOut.agent_message, /<memini-pretool tool="Write" read-only>/);
-    assert.match(preOut.agent_message, /rotate tokens weekly/);
-    assert.equal(preOut.hookSpecificOutput, undefined);
+    // The same conversation: file recall runs after the tool, where Cursor
+    // documents additional_context as injected into the conversation.
+    const post = await hook(
+      "pre-tool-use.mjs",
+      conv("pre-tool-write.json", "cursor-conv-1", { hook_event_name: "postToolUse" }),
+      env,
+    );
+    assert.equal(post.status, 0, post.stderr);
+    const postOut = JSON.parse(post.stdout);
+    assert.match(postOut.additional_context, /<memini-pretool tool="Write" read-only>/);
+    assert.match(postOut.additional_context, /rotate tokens weekly/);
+    assert.deepEqual(Object.keys(postOut), ["additional_context"], "no permission or agent_message on a post-tool hook");
 
-    // The resolved namespace rode the per-session cache onto the recall calls.
-    for (const c of mock.calls.filter((c) => c.url === "/v1/search")) {
-      assert.equal(c.ns, "cursor/ns");
-    }
-    assert.doesNotMatch(prompt.stdout + prompt.stderr + pre.stdout + pre.stderr, NO_LEAK);
+    const searches = mock.calls.filter((c) => c.url === "/v1/search");
+    assert.equal(searches.length, 1);
+    assert.equal(searches[0].ns, "cursor/ns", "the resolved namespace rode the per-session cache");
+    assert.doesNotMatch(prompt.stdout + prompt.stderr + post.stdout + post.stderr, NO_LEAK);
   } finally {
     await mock.close();
   }
+});
+
+test("Cursor ships an always-apply rule that tells the agent to call memory_recall", () => {
+  const rule = fs.readFileSync(path.join(root, "rules", "memini.mdc"), "utf8");
+  const frontmatter = rule.match(/^---\n([\s\S]*?)\n---\n/)?.[1] ?? "";
+  assert.match(frontmatter, /^description: \S/m);
+  assert.match(frontmatter, /^alwaysApply: true$/m);
+  assert.match(rule, /memory_recall/);
+  // rules/ is the default directory Cursor scans; a manifest `rules` key would replace it.
+  const cursor = JSON.parse(fs.readFileSync(path.join(root, ".cursor-plugin", "plugin.json")));
+  assert.equal(cursor.rules, undefined);
 });
 
 test("Cursor postToolUse buffers the Shell event keyed by conversation_id", async () => {
@@ -307,12 +315,13 @@ test("Cursor preCompact and sessionEnd stay side-effect-only with valid output",
   }
 });
 
-test("Cursor hooks file wires the seven documented events via CURSOR_PLUGIN_ROOT", () => {
+test("Cursor hooks file wires six events via CURSOR_PLUGIN_ROOT, with file recall on postToolUse", () => {
   const cursor = JSON.parse(fs.readFileSync(path.join(root, "hooks", "hooks.cursor.json")));
   assert.equal(cursor.version, 1);
+  // No preToolUse: its output cannot reach the model when the tool is allowed.
   assert.deepEqual(
     Object.keys(cursor.hooks).sort(),
-    ["beforeSubmitPrompt", "postToolUse", "preCompact", "preToolUse", "sessionEnd", "sessionStart", "stop"].sort(),
+    ["beforeSubmitPrompt", "postToolUse", "preCompact", "sessionEnd", "sessionStart", "stop"].sort(),
   );
   for (const handlers of Object.values(cursor.hooks)) {
     for (const handler of handlers) {
@@ -320,6 +329,9 @@ test("Cursor hooks file wires the seven documented events via CURSOR_PLUGIN_ROOT
       assert.match(handler.command, /\$\{CURSOR_PLUGIN_ROOT\}\/scripts\/[a-z-]+\.mjs/);
     }
   }
+  const recall = cursor.hooks.postToolUse.filter((h) => h.command.includes("pre-tool-use.mjs"));
+  assert.equal(recall.length, 1);
+  assert.match(recall[0].matcher, /\bRead\b/);
 });
 
 test("each host loads only its own hooks file", () => {

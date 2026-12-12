@@ -11,16 +11,14 @@
         "command": "\"${CURSOR_PLUGIN_ROOT}/scripts/run.sh\" \"${CURSOR_PLUGIN_ROOT}/scripts/user-prompt-submit.mjs\""
       }
     ],
-    "preToolUse": [
-      {
-        "matcher": "Edit|Write|Read|Grep|Glob|StrReplace",
-        "command": "\"${CURSOR_PLUGIN_ROOT}/scripts/run.sh\" \"${CURSOR_PLUGIN_ROOT}/scripts/pre-tool-use.mjs\""
-      }
-    ],
     "postToolUse": [
       {
         "matcher": "Edit|Write|Shell|Delete|StrReplace|Task|MCP:memory_(recall|briefing|get)",
         "command": "\"${CURSOR_PLUGIN_ROOT}/scripts/run.sh\" \"${CURSOR_PLUGIN_ROOT}/scripts/post-tool-use.mjs\""
+      },
+      {
+        "matcher": "Edit|Write|Read|Grep|Glob|StrReplace",
+        "command": "\"${CURSOR_PLUGIN_ROOT}/scripts/run.sh\" \"${CURSOR_PLUGIN_ROOT}/scripts/pre-tool-use.mjs\""
       }
     ],
     "stop": [
