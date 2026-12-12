@@ -19,6 +19,13 @@ type meminiRecord struct {
 	CreatedAt  string         `json:"created_at"`
 	UpdatedAt  string         `json:"updated_at"`
 	ExpiresAt  string         `json:"expires_at"`
+
+	Authorship    string            `json:"authorship,omitempty"` // the stored value, not the inferred one
+	Confidence    *float64          `json:"confidence,omitempty"`
+	Citations     []memory.Citation `json:"citations,omitempty"`
+	ValidatedAt   string            `json:"validated_at,omitempty"` // RFC3339Nano
+	ValidatedHash string            `json:"validated_hash,omitempty"`
+	Validation    string            `json:"validation,omitempty"`
 }
 
 func parseMemini(data []byte) ([]Record, error) {
@@ -39,9 +46,18 @@ func parseMemini(data []byte) ([]Record, error) {
 			Importance: r.Importance,
 			CreatedAt:  parseTime(r.CreatedAt),
 			UpdatedAt:  parseTime(r.UpdatedAt),
+
+			Authorship:    memory.Authorship(r.Authorship),
+			Confidence:    r.Confidence,
+			Citations:     r.Citations,
+			ValidatedHash: r.ValidatedHash,
+			Validation:    memory.ValidationState(r.Validation),
 		}
 		if t := parseTime(r.ExpiresAt); !t.IsZero() {
 			rec.ExpiresAt = &t
+		}
+		if t := parseTime(r.ValidatedAt); !t.IsZero() {
+			rec.ValidatedAt = &t
 		}
 		recs = append(recs, rec)
 	}

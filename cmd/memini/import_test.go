@@ -305,3 +305,19 @@ func TestImportNewSourcesRequireANamespace(t *testing.T) {
 	rootCmd.SetArgs(nil)
 	importSource, importDryRun = "memini", false
 }
+
+func TestPrintRestoreLoss(t *testing.T) {
+	var buf bytes.Buffer
+	printRestoreLoss(&buf, importer.Report{PinsNotCarried: 2, ValidationNotCarried: 1})
+	out := buf.String()
+	if strings.Count(out, "\n") != 1 || !strings.HasSuffix(out, "\n") ||
+		!strings.HasPrefix(out, "warning: this remote restore could not carry 2 pin(s)") ||
+		!strings.Contains(out, "1 validation or citation record(s)") {
+		t.Fatalf("warning = %q", out)
+	}
+	buf.Reset()
+	printRestoreLoss(&buf, importer.Report{})
+	if buf.Len() != 0 {
+		t.Fatalf("zero report wrote %q", buf.String())
+	}
+}

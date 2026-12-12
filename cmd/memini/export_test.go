@@ -2,12 +2,17 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
+	"github.com/eleboucher/memini/internal/embed/embedtest"
 	"github.com/eleboucher/memini/internal/importer"
 	"github.com/eleboucher/memini/internal/memory"
+	"github.com/eleboucher/memini/internal/store/sqlitevec"
 )
 
 // TestExportRoundTrip checks that a memory exported via toExportRecord parses
@@ -87,4 +92,53 @@ func mustNil(t *testing.T) map[string]string {
 		t.Fatalf("parse nil: %v", err)
 	}
 	return m
+}
+
+func TestExportRoundTripPreservesAuthorshipAndValidation(t *testing.T) {
+	conf := 0.83
+	validated := time.Date(2026, 6, 3, 9, 0, 0, 0, time.UTC)
+	m := &memory.Memory{
+		ID: "m1", Namespace: "demo", Tier: memory.TierSemantic, Content: "auth uses JWT tokens",
+		Tags: []string{"pinned"}, Importance: 0.9, Confidence: &conf,
+		Authorship:    memory.AuthorshipCaptured,
+		Citations:     []memory.Citation{{Path: "internal/auth/jwt.go", LineStart: 10, LineEnd: 20, Symbol: "Verify"}},
+		ValidatedAt:   &validated,
+		ValidatedHash: memory.ValidationHash("auth uses JWT tokens", ""),
+		Validation:    memory.ValidationConfirmed,
+		CreatedAt:     validated, UpdatedAt: validated,
+	}
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(exportFile{Memories: []exportRecord{toExportRecord(m)}}); err != nil {
+		t.Fatalf("encode: %v", err)
+	}
+	recs, err := importer.Parse(importer.SourceMemini, buf.Bytes())
+	if err != nil || len(recs) != 1 {
+		t.Fatalf("parse: %v (%d records)", err, len(recs))
+	}
+	st, err := sqlitevec.Open(context.Background(), filepath.Join(t.TempDir(), "rt.db"), 32)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	defer func() { _ = st.Close() }()
+	if _, err := importer.NewLocal(st, embedtest.New(32)).Import(context.Background(), recs,
+		importer.Options{Source: importer.SourceMemini}); err != nil {
+		t.Fatalf("import: %v", err)
+	}
+	got, err := st.Get(context.Background(), "demo", "m1")
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	if got.Authorship != memory.AuthorshipCaptured || got.Importance != 0.9 || !slices.Contains(got.Tags, "pinned") {
+		t.Errorf("restore changed the row: authorship=%q importance=%v tags=%v", got.Authorship, got.Importance, got.Tags)
+	}
+	if got.Confidence == nil || *got.Confidence != 0.83 {
+		t.Errorf("confidence = %v, want 0.83", got.Confidence)
+	}
+	if len(got.Citations) != 1 || got.Citations[0] != m.Citations[0] {
+		t.Errorf("citations = %+v", got.Citations)
+	}
+	if got.Validation != memory.ValidationConfirmed || got.ValidatedHash != m.ValidatedHash ||
+		got.ValidatedAt == nil || !got.ValidatedAt.Equal(validated) {
+		t.Errorf("validation not preserved: %q %q %v", got.Validation, got.ValidatedHash, got.ValidatedAt)
+	}
 }
