@@ -31,8 +31,9 @@ makes memory actually useful.
 (`/plugin marketplace add eleboucher/memini` then
 `/plugin install memini` for Claude Code;
 `codex plugin marketplace add eleboucher/memini` then
-`codex plugin add memini@memini` for Codex CLI; symlink `plugin/` into `~/.cursor/plugins/local/` or
-import the repo as a team marketplace for Cursor).
+`codex plugin add memini@memini` for Codex CLI; copy `plugin/` to `~/.cursor/plugins/local/memini` or
+import the repo as a team marketplace for Cursor. Copy, don't symlink: Cursor
+skips a symlink in that folder whose target lies outside it).
 
 **opencode:** install the native [opencode plugin](opencode/) for the
 same auto-capture + recall loop (it hooks `chat.message` and
