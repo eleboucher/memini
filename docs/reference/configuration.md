@@ -89,6 +89,7 @@ server deployment. Treat the rest as tuning you reach for when you have a reason
 | [`MEMINI_ACTIVITY_MAX_ROWS`](#memini_activity_max_rows) | `100000` | [Activity log](#activity-log) |
 | [`MEMINI_RECALL_MIN_SCORE`](#memini_recall_min_score) | `0.1` | [Recall tuning](#recall-tuning) |
 | [`MEMINI_RECALL_MIN_SEMANTIC_SCORE`](#memini_recall_min_semantic_score) | `0.46` | [Recall tuning](#recall-tuning) |
+| [`MEMINI_RECALL_FUSION_WEIGHT`](#memini_recall_fusion_weight) | `0.5` | [Recall tuning](#recall-tuning) |
 | [`MEMINI_RECALL_SEMANTIC_RESERVE`](#memini_recall_semantic_reserve) | `2` | [Recall tuning](#recall-tuning) |
 | [`MEMINI_RECALL_IMPORTANCE_RESERVE`](#memini_recall_importance_reserve) | `2` | [Recall tuning](#recall-tuning) |
 | [`MEMINI_RECALL_IMPORTANCE_MIN`](#memini_recall_importance_min) | `0.75` | [Recall tuning](#recall-tuning) |
@@ -554,6 +555,12 @@ float64, default `0.1`. Set by `Config.RecallMinScore`.
 float64, default `0.46`. Set by `Config.RecallMinSemanticScore`.
 
 `MEMINI_RECALL_MIN_SEMANTIC_SCORE` is the raw vector-score floor: candidates below it are dropped before fusion, preventing the keyword leg from reintroducing an off-topic candidate. 0 disables it. It is applied only when the query embedding succeeds; keyword-only fallback remains available on failure.
+
+### `MEMINI_RECALL_FUSION_WEIGHT`
+
+float64, default `0.5`. Set by `Config.RecallFusionWeight`.
+
+`MEMINI_RECALL_FUSION_WEIGHT` is the vector leg's share when recall fuses the vector and keyword results; the keyword leg gets the rest. The default (0.5) weights both equally, which is the value that was built in before this became a setting. Raise it for an embedder whose similarity is more trustworthy than word overlap on your content, lower it when exact terms (identifiers, error codes) matter more. No other value has been benchmarked.
 
 ### `MEMINI_RECALL_SEMANTIC_RESERVE`
 

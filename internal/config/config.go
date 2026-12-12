@@ -551,6 +551,13 @@ type Config struct {
 	// an off-topic candidate. 0 disables it. It is applied only when the query
 	// embedding succeeds; keyword-only fallback remains available on failure.
 	RecallMinSemanticScore float64 `env:"MEMINI_RECALL_MIN_SEMANTIC_SCORE" envDefault:"0.46"`
+	// RecallFusionWeight is the vector leg's share when recall fuses the vector
+	// and keyword results; the keyword leg gets the rest. The default (0.5)
+	// weights both equally, which is the value that was built in before this
+	// became a setting. Raise it for an embedder whose similarity is more
+	// trustworthy than word overlap on your content, lower it when exact terms
+	// (identifiers, error codes) matter more. No other value has been benchmarked.
+	RecallFusionWeight float64 `env:"MEMINI_RECALL_FUSION_WEIGHT" envDefault:"0.5"`
 	// RecallSemanticReserve reserves up to N of the recall slots for durable
 	// tiers (semantic/procedural) so consolidated knowledge is not crowded out by
 	// episodic chatter. Exposed because it changes recall composition per
@@ -1189,6 +1196,9 @@ func (c *Config) validateRecallScores() error {
 	if math.IsNaN(c.RecallMinSemanticScore) || math.IsInf(c.RecallMinSemanticScore, 0) ||
 		c.RecallMinSemanticScore < 0 || c.RecallMinSemanticScore > 1 {
 		return fmt.Errorf("MEMINI_RECALL_MIN_SEMANTIC_SCORE must be finite and in [0,1], got %v", c.RecallMinSemanticScore)
+	}
+	if math.IsNaN(c.RecallFusionWeight) || c.RecallFusionWeight < 0 || c.RecallFusionWeight > 1 {
+		return fmt.Errorf("MEMINI_RECALL_FUSION_WEIGHT must be in [0,1], got %v", c.RecallFusionWeight)
 	}
 	if math.IsNaN(c.RerankMinScore) || math.IsInf(c.RerankMinScore, 0) || c.RerankMinScore < 0 {
 		return fmt.Errorf("MEMINI_RERANK_MIN_SCORE must be finite and >= 0, got %v", c.RerankMinScore)

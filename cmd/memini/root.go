@@ -368,7 +368,7 @@ func buildServiceStack(
 		service.WithConsolidateMode(service.ConsolidateMode(cfg.ConsolidateMode)),
 		service.WithConsolidateMinScore(cfg.ConsolidateMinScore),
 		service.WithQueryPrefix(cfg.EmbedQueryPrefix),
-		service.WithScoreFusion(search.DefaultFusionAlpha),
+		service.WithScoreFusion(cfg.RecallFusionWeight),
 		service.WithCascade(cfg.Cascade),
 		service.WithWriteDedup(cfg.WriteDedupScore, service.WriteDedupAction(cfg.WriteDedupAction)),
 		service.WithSplitDedupLLMMerge(cfg.SplitDedupLLMMerge),

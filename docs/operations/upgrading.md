@@ -358,6 +358,14 @@ Default behaviour change, no setting. During an embedder outage the repair worke
 
 What you may notice: during an outage the embedder sees one small probe a minute instead of repeated attempts per memory and `memini_repair_results_total{result="parked"}` no longer climbs because of an outage.
 
+## New opt-in settings
+
+Each of these is off, or set to the value that was built in, until you change it. Leaving them unset keeps the behaviour of the previous release.
+
+### The vector/keyword fusion weight is a setting
+
+Recall fuses its vector and keyword results with a fixed weight of 0.5 each. That weight is now [`MEMINI_RECALL_FUSION_WEIGHT`](../reference/configuration.md#memini_recall_fusion_weight), the vector leg's share, default `0.5`. Unset, recall ranks exactly as before. No other value has been benchmarked.
+
 ## The admin UI now requires signing in
 
 Before this release, when `MEMINI_API_KEY` was set the server **injected** that key into the UI shell (a `<meta name="memini-token">` tag) so the same-origin browser authenticated with no interaction. That injection is **removed**. The served shell is now credential-free (it never contains `MEMINI_API_KEY`), and the UI is a real login: you paste an API key once per browser, it is verified against `GET /v1/self`, and it persists in that browser's `localStorage`.

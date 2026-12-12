@@ -70,6 +70,9 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.WriteDedupAction != "hint" {
 		t.Errorf("WriteDedupAction = %q, want hint", cfg.WriteDedupAction)
 	}
+	if cfg.RecallFusionWeight != 0.5 {
+		t.Errorf("RecallFusionWeight = %v, want 0.5 (the weight that was built in)", cfg.RecallFusionWeight)
+	}
 	if cfg.RecallMinSemanticScore != 0.46 {
 		t.Errorf("RecallMinSemanticScore = %v, want 0.46", cfg.RecallMinSemanticScore)
 	}
@@ -366,6 +369,14 @@ func TestLoadValidationErrors(t *testing.T) {
 			env:  map[string]string{"MEMINI_RECALL_MIN_SCORE": "1.5"},
 		},
 		{
+			name: "recall fusion weight out of range",
+			env:  map[string]string{"MEMINI_RECALL_FUSION_WEIGHT": "1.5"},
+		},
+		{
+			name: "recall fusion weight NaN",
+			env:  map[string]string{"MEMINI_RECALL_FUSION_WEIGHT": "NaN"},
+		},
+		{
 			name: "recall semantic score out of range",
 			env:  map[string]string{"MEMINI_RECALL_MIN_SEMANTIC_SCORE": "1.5"},
 		},
@@ -547,7 +558,7 @@ var meminiEnvKeys = []string{
 	"MEMINI_DEDUP_INTERVAL", "MEMINI_DEDUP_SIMILARITY", "MEMINI_DEDUP_TIERS",
 	"MEMINI_WRITE_EMBED_TIMEOUT", "MEMINI_RECALL_EMBED_TIMEOUT",
 	"MEMINI_RECALL_REWRITE_TIMEOUT", "MEMINI_REQUEST_TIMEOUT",
-	"MEMINI_RECALL_MIN_SEMANTIC_SCORE",
+	"MEMINI_RECALL_MIN_SEMANTIC_SCORE", "MEMINI_RECALL_FUSION_WEIGHT",
 	"MEMINI_GLOBAL_NAMESPACE", "MEMINI_TENANT_SHARED",
 	"MEMINI_HOME",
 	"MEMINI_CLIENT_DEFAULTS",
