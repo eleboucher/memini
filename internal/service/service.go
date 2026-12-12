@@ -29,8 +29,8 @@ const ttlSecondsMetaKey = "ttl_seconds"
 // Session-marker id prefixes written by the Claude Code session-end / stop
 // hooks (plugin/scripts/session-end.mjs, stop.mjs). See WithReinforceSkipMarkers.
 const (
-	sessionEndIDPrefix = "session-end:"
-	stopIDPrefix       = "stop:"
+	sessionEndIDPrefix = memory.SessionEndIDPrefix
+	stopIDPrefix       = memory.StopIDPrefix
 )
 
 // distillOnWriteTimeout is the default bound on one write-time distillation

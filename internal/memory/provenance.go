@@ -53,12 +53,11 @@ func LeastTrusted(a, b Authorship) Authorship {
 	}
 }
 
-// EffectiveAuthorship is the stored authorship, or AuthorshipAgent for rows
-// that predate the field. Callers must not assume an empty stored value always
-// reads as agent: the rule for legacy rows may grow.
+// EffectiveAuthorship is the stored authorship, or, for rows that predate the
+// field, the value InferAuthorship derives from the ID and metadata.
 func (m *Memory) EffectiveAuthorship() Authorship {
 	if m.Authorship == "" {
-		return AuthorshipAgent
+		return InferAuthorship(m.ID, m.Metadata)
 	}
 	return m.Authorship
 }
