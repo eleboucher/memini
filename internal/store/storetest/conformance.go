@@ -71,6 +71,9 @@ func Run(t *testing.T, st store.Store, dims int) {
 	t.Run("Chunks", func(t *testing.T) { testChunks(t, st, dims) })
 	t.Run("Repair", func(t *testing.T) { testRepair(t, st, dims) })
 	t.Run("IDsByPrefix", func(t *testing.T) { testIDsByPrefix(t, st, dims) })
+	t.Run("ProvenanceRoundTrip", func(t *testing.T) { testProvenanceRoundTrip(t, st, dims) })
+	t.Run("UpsertKeepsValidation", func(t *testing.T) { testUpsertKeepsValidation(t, st, dims) })
+	t.Run("ListThenUpsertKeepsProvenance", func(t *testing.T) { testListThenUpsertKeepsProvenance(t, st, dims) })
 }
 
 // testIDsByPrefix pins the indexed id-prefix scan backing short-id
@@ -3935,5 +3938,185 @@ func testMeta(t *testing.T, st store.Store) {
 		if v, err := ms.Meta(ctx, key); err != nil || v != want {
 			t.Fatalf("read back = %q, %v; want %q", v, err, want)
 		}
+	}
+}
+
+// freshNS empties the subtest's namespace and returns its name. The Postgres
+// test database outlives a run, and Upsert leaves created_at and the validation
+// columns of an existing row alone, so leftovers would change the outcome.
+func freshNS(t *testing.T, st store.Store) string {
+	t.Helper()
+	ns := t.Name()
+	if _, err := st.DeleteNamespace(context.Background(), ns); err != nil {
+		t.Fatalf("clear namespace %s: %v", ns, err)
+	}
+	return ns
+}
+
+var (
+	provenanceAt        = time.Date(2026, 11, 3, 9, 30, 0, 0, time.UTC)
+	provenanceCitations = []memory.Citation{
+		{Path: "internal/store/store.go", LineStart: 52, LineEnd: 60, Symbol: "Filter", Quote: "type Filter struct"},
+		{Path: "README.md"},
+	}
+)
+
+func provenanceMem(ns, short, content string, dims int) *memory.Memory {
+	at := provenanceAt
+	m := mem(ns, short, content, vec(dims, 1))
+	m.Authorship = memory.AuthorshipImported
+	m.Citations = slices.Clone(provenanceCitations)
+	m.ValidatedAt = &at
+	m.ValidatedHash = memory.ValidationHash(content, "")
+	m.Validation = memory.ValidationConfirmed
+	return m
+}
+
+func assertProvenance(t *testing.T, got *memory.Memory, wantAuthor memory.Authorship, wantContentHash string) {
+	t.Helper()
+	if got.Authorship != wantAuthor {
+		t.Errorf("authorship = %q, want %q", got.Authorship, wantAuthor)
+	}
+	if !slices.Equal(got.Citations, provenanceCitations) {
+		t.Errorf("citations = %+v, want %+v", got.Citations, provenanceCitations)
+	}
+	if got.ValidatedAt == nil || !got.ValidatedAt.Equal(provenanceAt) {
+		t.Errorf("validated_at = %v, want %v", got.ValidatedAt, provenanceAt)
+	}
+	if got.ValidatedHash != wantContentHash || got.Validation != memory.ValidationConfirmed {
+		t.Errorf("validation = %q hash %q, want confirmed %q", got.Validation, got.ValidatedHash, wantContentHash)
+	}
+}
+
+// assertNoProvenance checks that all five provenance fields read back as zero values.
+func assertNoProvenance(t *testing.T, m *memory.Memory) {
+	t.Helper()
+	if m.Authorship != "" || len(m.Citations) != 0 || m.ValidatedAt != nil ||
+		m.ValidatedHash != "" || m.Validation != memory.ValidationNone {
+		t.Errorf("provenance is not zero-valued: %+v", m)
+	}
+}
+
+func testProvenanceRoundTrip(t *testing.T, st store.Store, dims int) {
+	ctx := context.Background()
+	ns := freshNS(t, st)
+	const content = "zanzibar provenance roundtrip"
+	hash := memory.ValidationHash(content, "")
+	mustUpsert(t, st, provenanceMem(ns, "p", content, dims))
+	mustUpsert(t, st, mem(ns, "plain", "no provenance here", vec(dims, 0, 1)))
+
+	got, err := st.Get(ctx, ns, id(ns, "p"))
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	assertProvenance(t, got, memory.AuthorshipImported, hash)
+
+	listed := mustList(t, st, ns, store.Filter{Sort: store.Sort{Key: store.SortCreatedAt, Asc: true}})
+	if len(listed) != 2 {
+		t.Fatalf("list = %d rows, want 2", len(listed))
+	}
+	for _, m := range listed {
+		if m.ID == id(ns, "p") {
+			assertProvenance(t, m, memory.AuthorshipImported, hash)
+		}
+	}
+	kw, err := st.KeywordSearch(ctx, ns, "zanzibar", store.Filter{}, 5)
+	if err != nil || len(kw) != 1 {
+		t.Fatalf("keyword search = %v, %v; want one hit", kw, err)
+	}
+	assertProvenance(t, kw[0].Memory, memory.AuthorshipImported, hash)
+	vs := mustSearch(t, st, ns, vec(dims, 1), store.Filter{}, 1)
+	assertProvenance(t, vs[0].Memory, memory.AuthorshipImported, hash)
+
+	plain, err := st.Get(ctx, ns, id(ns, "plain"))
+	if err != nil {
+		t.Fatalf("get plain: %v", err)
+	}
+	assertNoProvenance(t, plain)
+}
+
+func testUpsertKeepsValidation(t *testing.T, st store.Store, dims int) {
+	ctx := context.Background()
+	ns := freshNS(t, st)
+	const content = "validated then rewritten"
+	hash := memory.ValidationHash(content, "")
+
+	// A stale snapshot with no validation must not clear a stored verdict.
+	mustUpsert(t, st, provenanceMem(ns, "v", content, dims))
+	stale := mem(ns, "v", "rewritten text", vec(dims, 0, 1))
+	stale.Authorship = memory.AuthorshipAgent
+	stale.Citations = slices.Clone(provenanceCitations)
+	mustUpsert(t, st, stale)
+	got, err := st.Get(ctx, ns, id(ns, "v"))
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	if got.Content != "rewritten text" {
+		t.Fatalf("update not applied: %q", got.Content)
+	}
+	assertProvenance(t, got, memory.AuthorshipAgent, hash) // authorship updated, validation kept
+
+	// And an update must not be able to set one either.
+	mustUpsert(t, st, mem(ns, "n", "never validated", vec(dims, 1)))
+	mustUpsert(t, st, provenanceMem(ns, "n", "never validated", dims))
+	got, err = st.Get(ctx, ns, id(ns, "n"))
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	if got.ValidatedAt != nil || got.ValidatedHash != "" || got.Validation != memory.ValidationNone {
+		t.Errorf("update wrote validation columns: %+v", got)
+	}
+	if got.Authorship != memory.AuthorshipImported || !slices.Equal(got.Citations, provenanceCitations) {
+		t.Errorf("update did not write authorship/citations: %+v", got)
+	}
+}
+
+func testListThenUpsertKeepsProvenance(t *testing.T, st store.Store, dims int) {
+	ctx := context.Background()
+	ns := freshNS(t, st)
+	const content = "loaded and written back"
+	mustUpsert(t, st, provenanceMem(ns, "r", content, dims))
+
+	rows := mustList(t, st, ns, store.Filter{})
+	if len(rows) != 1 {
+		t.Fatalf("list = %d rows, want 1", len(rows))
+	}
+	rows[0].Importance = 0.9 // what a maintenance job does: stamp one field, write the row back
+	mustUpsert(t, st, rows[0])
+
+	got, err := st.Get(ctx, ns, id(ns, "r"))
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	if got.Importance != 0.9 {
+		t.Fatalf("write-back not applied: importance %v", got.Importance)
+	}
+	assertProvenance(t, got, memory.AuthorshipImported, memory.ValidationHash(content, ""))
+}
+
+// AssertLegacyMemory checks a row written before the provenance columns existed:
+// it reads back with zero values, and a load-and-write-back can set authorship.
+func AssertLegacyMemory(t *testing.T, st store.Store, namespace, id string) {
+	t.Helper()
+	ctx := context.Background()
+	got, err := st.Get(ctx, namespace, id)
+	if err != nil {
+		t.Fatalf("get legacy row: %v", err)
+	}
+	assertNoProvenance(t, got)
+	if got.EffectiveAuthorship() != memory.AuthorshipAgent {
+		t.Errorf("legacy effective authorship = %q, want agent", got.EffectiveAuthorship())
+	}
+	got.Authorship = memory.AuthorshipCaptured
+	got.Citations = []memory.Citation{{Path: "docs/index.md", Quote: "legacy"}}
+	if err := st.Upsert(ctx, got); err != nil {
+		t.Fatalf("write back legacy row: %v", err)
+	}
+	again, err := st.Get(ctx, namespace, id)
+	if err != nil {
+		t.Fatalf("re-get legacy row: %v", err)
+	}
+	if again.Authorship != memory.AuthorshipCaptured || len(again.Citations) != 1 || again.Citations[0].Quote != "legacy" {
+		t.Errorf("legacy write-back lost provenance: %+v", again)
 	}
 }

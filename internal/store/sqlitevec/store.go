@@ -29,7 +29,8 @@ const maxVecK = 4096
 // memoryColumns is the canonical column order for scanning a memory row.
 const memoryColumns = `id, namespace, tier, content, summary, metadata, tags, importance,
 	created_at, updated_at, last_accessed_at, access_count, expires_at, superseded_by,
-	valid_from, valid_to, confidence, assessed_importance, level, linked_memory_ids, embed_state`
+	valid_from, valid_to, confidence, assessed_importance, level, linked_memory_ids, embed_state,
+	authorship, citations, validated_at, validated_hash, validation_state`
 
 // Store is a sqlite-vec backed store.Store.
 type Store struct {
@@ -126,6 +127,13 @@ var backfillColumns = []struct{ name, decl string }{
 	{"embed_attempts", "INTEGER NOT NULL DEFAULT 0"},
 	{"embed_next_run_at", colInt},
 	{"embed_last_error", colTextEmpty},
+	// Provenance: who wrote the memory, what it cites, and the last validation
+	// verdict. Empty/NULL reads back as "not recorded".
+	{"authorship", colTextEmpty},
+	{"citations", "TEXT NOT NULL DEFAULT '[]'"},
+	{"validated_at", colInt},
+	{"validated_hash", colTextEmpty},
+	{"validation_state", colTextEmpty},
 }
 
 // Column declarations shared by more than one entry above.
@@ -531,6 +539,10 @@ func (s *Store) Upsert(ctx context.Context, m *memory.Memory) error {
 	if err != nil {
 		return fmt.Errorf("sqlitevec: marshal linked memory ids: %w", err)
 	}
+	citationsJSON, err := encodeCitations(m.Citations)
+	if err != nil {
+		return fmt.Errorf("sqlitevec: %w", err)
+	}
 	var vec []byte
 	if len(m.Embedding) != 0 {
 		vec, err = sqlitevec.SerializeFloat32(m.Embedding)
@@ -559,13 +571,15 @@ func (s *Store) Upsert(ctx context.Context, m *memory.Memory) error {
 			(id, namespace, tier, content, summary, metadata, tags, importance,
 			 created_at, updated_at, last_accessed_at, access_count, expires_at, superseded_by,
 			 valid_from, valid_to, confidence, assessed_importance, fingerprint, level,
-			 linked_memory_ids, embed_state, embed_next_run_at)
-			VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+			 linked_memory_ids, embed_state, embed_next_run_at,
+			 authorship, citations, validated_at, validated_hash, validation_state)
+			VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 			m.ID, m.Namespace, string(m.Tier), m.Content, m.Summary, string(metaJSON), string(tagsJSON),
 			m.Importance, ms(m.CreatedAt), ms(m.UpdatedAt), ms(m.LastAccessedAt), m.AccessCount,
 			msPtr(m.ExpiresAt), strPtr(m.SupersededBy), msPtr(m.ValidFrom), msPtr(m.ValidTo), f64Ptr(m.Confidence),
 			f64Ptr(m.AssessedImportance), fp, string(m.Level), string(linkedJSON), m.EmbedState,
-			repairDueAt(m.EmbedState))
+			repairDueAt(m.EmbedState),
+			string(m.Authorship), citationsJSON, msPtr(m.ValidatedAt), m.ValidatedHash, string(m.Validation))
 		if ierr != nil {
 			return fmt.Errorf("sqlitevec: insert memory: %w", ierr)
 		}
@@ -579,14 +593,16 @@ func (s *Store) Upsert(ctx context.Context, m *memory.Memory) error {
 		if existingNS != m.Namespace {
 			return fmt.Errorf("sqlitevec: id %q exists in namespace %q: %w", m.ID, existingNS, store.ErrConflict)
 		}
-		// created_at is intentionally absent: it is immutable after insert.
+		// created_at is intentionally absent: it is immutable after insert. So
+		// are the validation columns: only a validation verdict may change them,
+		// never a write-back of a possibly stale snapshot.
 		// Including it let an update-by-ID (CreatedAt=now) corrupt recency
 		// ranking and GetByFingerprint's created_at DESC ordering.
 		if _, uerr := tx.ExecContext(ctx, `UPDATE memories SET
 			tier=?, content=?, summary=?, metadata=?, tags=?, importance=?,
 			updated_at=?, last_accessed_at=?, access_count=?, expires_at=?, superseded_by=?,
 			valid_from=?, valid_to=?, confidence=?, assessed_importance=?, fingerprint=?,
-			level=?, linked_memory_ids=?,
+			level=?, linked_memory_ids=?, authorship=?, citations=?,
 			embed_state=?, embed_attempts=CASE WHEN ?='' THEN 0 ELSE embed_attempts END,
 			embed_next_run_at=?
 			WHERE rowid=?`,
@@ -594,6 +610,7 @@ func (s *Store) Upsert(ctx context.Context, m *memory.Memory) error {
 			m.Importance, ms(m.UpdatedAt), ms(m.LastAccessedAt), m.AccessCount,
 			msPtr(m.ExpiresAt), strPtr(m.SupersededBy), msPtr(m.ValidFrom), msPtr(m.ValidTo), f64Ptr(m.Confidence),
 			f64Ptr(m.AssessedImportance), fp, string(m.Level), string(linkedJSON),
+			string(m.Authorship), citationsJSON,
 			m.EmbedState, m.EmbedState, repairDueAt(m.EmbedState), rowID); uerr != nil {
 			return fmt.Errorf("sqlitevec: update memory: %w", uerr)
 		}

@@ -14,6 +14,7 @@ import (
 
 	"github.com/eleboucher/memini/internal/memory"
 	"github.com/eleboucher/memini/internal/store"
+	"github.com/eleboucher/memini/internal/store/storetest"
 )
 
 func hasColumn(t *testing.T, db *sql.DB, name string) bool {
@@ -187,6 +188,7 @@ func TestUpgradeFromLegacyDB(t *testing.T) {
 			t.Fatalf("GetByFingerprint = (%v, %v), want m3", got, err)
 		}
 	})
+	t.Run("LegacyRowProvenance", func(t *testing.T) { storetest.AssertLegacyMemory(t, st, "team", "m2") })
 }
 
 // TestMigrateRenamesProjectMapToPins opens a DB created when the pins table

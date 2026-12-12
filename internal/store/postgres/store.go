@@ -18,7 +18,8 @@ import (
 
 const memoryColumns = `id, namespace, tier, content, summary, metadata, tags, importance,
 	created_at, updated_at, last_accessed_at, access_count, expires_at, superseded_by,
-	valid_from, valid_to, confidence, assessed_importance, level, linked_memory_ids, embed_state`
+	valid_from, valid_to, confidence, assessed_importance, level, linked_memory_ids, embed_state,
+	authorship, citations, validated_at, validated_hash, validation_state`
 
 // Store is a Postgres/VectorChord backed store.Store.
 type Store struct {
@@ -255,6 +256,13 @@ func migrate(ctx context.Context, conn *pgx.Conn, dims int, vecIndexWith string)
 		`ALTER TABLE memories ADD COLUMN IF NOT EXISTS embed_attempts integer NOT NULL DEFAULT 0`,
 		`ALTER TABLE memories ADD COLUMN IF NOT EXISTS embed_next_run_at timestamptz`,
 		`ALTER TABLE memories ADD COLUMN IF NOT EXISTS embed_last_error text NOT NULL DEFAULT ''`,
+		// Provenance: who wrote the memory, what it cites, and the last
+		// validation verdict. Empty/NULL reads back as "not recorded".
+		`ALTER TABLE memories ADD COLUMN IF NOT EXISTS authorship text NOT NULL DEFAULT ''`,
+		`ALTER TABLE memories ADD COLUMN IF NOT EXISTS citations text NOT NULL DEFAULT '[]'`,
+		`ALTER TABLE memories ADD COLUMN IF NOT EXISTS validated_at timestamptz`,
+		`ALTER TABLE memories ADD COLUMN IF NOT EXISTS validated_hash text NOT NULL DEFAULT ''`,
+		`ALTER TABLE memories ADD COLUMN IF NOT EXISTS validation_state text NOT NULL DEFAULT ''`,
 		// The repair claim runs on every poll tick forever, so it must be an
 		// index range scan over just the outstanding repairs. Partial, so
 		// repaired rows leave the index and it stays small permanently.
@@ -426,6 +434,10 @@ func (s *Store) Upsert(ctx context.Context, m *memory.Memory) error {
 	if err != nil {
 		return fmt.Errorf("postgres: marshal linked memory ids: %w", err)
 	}
+	citationsJSON, err := encodeCitations(m.Citations)
+	if err != nil {
+		return fmt.Errorf("postgres: %w", err)
+	}
 
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -461,9 +473,11 @@ func (s *Store) Upsert(ctx context.Context, m *memory.Memory) error {
 			(id, namespace, tier, content, summary, metadata, tags, importance,
 			 created_at, updated_at, last_accessed_at, access_count, expires_at, superseded_by,
 			 valid_from, valid_to, confidence, assessed_importance, fingerprint, level,
-			 linked_memory_ids, embedding, embed_state, embed_next_run_at)
+			 linked_memory_ids, embedding, embed_state, embed_next_run_at,
+			 authorship, citations, validated_at, validated_hash, validation_state)
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,
-			$23, CASE WHEN $23 = '' THEN NULL ELSE now() END)
+			$23, CASE WHEN $23 = '' THEN NULL ELSE now() END,
+			$24,$25,$26,$27,$28)
 		ON CONFLICT (id) DO UPDATE SET
 			tier=EXCLUDED.tier, content=EXCLUDED.content,
 			summary=EXCLUDED.summary, metadata=EXCLUDED.metadata, tags=EXCLUDED.tags,
@@ -474,6 +488,9 @@ func (s *Store) Upsert(ctx context.Context, m *memory.Memory) error {
 			confidence=EXCLUDED.confidence, assessed_importance=EXCLUDED.assessed_importance,
 			fingerprint=EXCLUDED.fingerprint,
 			level=EXCLUDED.level, linked_memory_ids=EXCLUDED.linked_memory_ids,
+			-- The validation columns are deliberately absent: only a validation
+			-- verdict may change them, never a write-back of a stale snapshot.
+			authorship=EXCLUDED.authorship, citations=EXCLUDED.citations,
 			embedding=EXCLUDED.embedding,
 			-- A write carries its own repair state, so a degraded write and its
 			-- "needs a vector" marker commit together and the repair worker can
@@ -487,7 +504,8 @@ func (s *Store) Upsert(ctx context.Context, m *memory.Memory) error {
 		m.Importance, m.CreatedAt, m.UpdatedAt, m.LastAccessedAt, m.AccessCount,
 		m.ExpiresAt, m.SupersededBy, m.ValidFrom, m.ValidTo, m.Confidence,
 		m.AssessedImportance, fp, string(m.Level), linkedJSON,
-		embArg, m.EmbedState)
+		embArg, m.EmbedState,
+		string(m.Authorship), citationsJSON, m.ValidatedAt, m.ValidatedHash, string(m.Validation))
 	if err != nil {
 		return fmt.Errorf("postgres: upsert: %w", err)
 	}
