@@ -17,6 +17,7 @@ import (
 	"github.com/eleboucher/memini/internal/httputil"
 	"github.com/eleboucher/memini/internal/memory"
 	"github.com/eleboucher/memini/internal/store"
+	"github.com/eleboucher/memini/internal/tokens"
 )
 
 // Backend selects the storage driver.
@@ -268,6 +269,15 @@ type Config struct {
 	// vector recall while the API reports the failure as temporary. Set 0 only
 	// if you are certain every memory fits your backend's context.
 	EmbedMaxItemChars int `env:"MEMINI_EMBED_MAX_ITEM_CHARS" envDefault:"8000"`
+	// EmbedContextTokens is the embedding model's context window in tokens.
+	// Unset (0) by default, which changes nothing. When set, it derives
+	// MEMINI_EMBED_MAX_ITEM_CHARS as 3 characters per token less a 16-token
+	// margin: 4096 tokens gives 12240 characters. An explicitly set
+	// MEMINI_EMBED_MAX_ITEM_CHARS wins over the derived value. It also lowers
+	// MEMINI_CHUNK_SIZE to the derived cap when that is unset and larger; an
+	// explicitly set chunk size above the derived cap is refused at boot while
+	// MEMINI_CHUNK_EMBED is on. Must be unset or greater than 16.
+	EmbedContextTokens int `env:"MEMINI_EMBED_CONTEXT_TOKENS"`
 	// EmbedMaxConcurrency caps in-flight calls to the embeddings backend. 0
 	// is unbounded. Set to 1-2 for self-hosted backends that can't service a
 	// recall burst in parallel.
@@ -554,6 +564,17 @@ type Config struct {
 	// many runes, limiting the query cost repeated for every candidate. Retrieval
 	// still uses the full query. 0 disables this cap; the batch cap still applies.
 	RerankMaxQueryChars int `env:"MEMINI_RERANK_MAX_QUERY_CHARS" envDefault:"512"`
+	// RerankContextTokens is the cross-encoder's context window in tokens.
+	// Unset (0) by default, which changes nothing. When set, it derives
+	// MEMINI_RERANK_MAX_DOC_CHARS as 3 characters per token less a 16-token
+	// margin, less MEMINI_RERANK_MAX_QUERY_CHARS, because the query shares the
+	// model's context with each document: 512 tokens with the default
+	// 512-character query cap gives 976 characters. An explicitly set
+	// MEMINI_RERANK_MAX_DOC_CHARS wins over the derived value. It applies to a
+	// cross-encoder only; with no reranker, MEMINI_RERANK=off or the LLM
+	// reranker it is ignored (the LLM reranker's MEMINI_RERANK_LLM_MAX_DOC_CHARS
+	// is not derived). Must be unset or greater than 16.
+	RerankContextTokens int `env:"MEMINI_RERANK_CONTEXT_TOKENS"`
 	// RerankMaxDocChars truncates each document sent to the cross-encoder to
 	// this many runes, bounding a single (query, document) pair against the
 	// model's context. Raise it toward your reranker's context window if your
@@ -1290,6 +1311,9 @@ func Load() (*Config, error) {
 	if err := c.resolveClientDefaults(); err != nil {
 		return nil, err
 	}
+	if err := c.applyContextTokens(os.LookupEnv); err != nil {
+		return nil, err
+	}
 	if err := c.validate(); err != nil {
 		return nil, err
 	}
@@ -1297,6 +1321,58 @@ func Load() (*Config, error) {
 	// config is loaded covers all of them.
 	httputil.SetBackendIdleConnTimeout(c.BackendIdleConnTimeout)
 	return c, nil
+}
+
+// applyContextTokens derives character caps from MEMINI_EMBED_CONTEXT_TOKENS
+// and MEMINI_RERANK_CONTEXT_TOKENS. A character variable present in the
+// environment, even as 0, wins over the derived value. The rerank setting
+// applies only when a cross-encoder reranker is configured; otherwise it is
+// ignored and never refuses the boot.
+func (c *Config) applyContextTokens(lookup func(string) (string, bool)) error {
+	present := func(name string) bool { _, ok := lookup(name); return ok }
+	if err := checkContextTokens("MEMINI_EMBED_CONTEXT_TOKENS", c.EmbedContextTokens); err != nil {
+		return err
+	}
+	if c.EmbedContextTokens > 0 {
+		derived := tokens.CharBudget(c.EmbedContextTokens)
+		if !present("MEMINI_EMBED_MAX_ITEM_CHARS") {
+			c.EmbedMaxItemChars = derived
+		}
+		switch {
+		case !present("MEMINI_CHUNK_SIZE"):
+			c.ChunkSize = min(c.ChunkSize, derived)
+		case c.ChunkEmbed && c.ChunkSize > derived:
+			return fmt.Errorf("MEMINI_CHUNK_SIZE (%d) exceeds the %d characters derived from "+
+				"MEMINI_EMBED_CONTEXT_TOKENS (%d): chunks would not fit the embedder's context",
+				c.ChunkSize, derived, c.EmbedContextTokens)
+		}
+	}
+	if !c.RerankEnabled() || c.RerankIsLLM() {
+		return nil
+	}
+	if err := checkContextTokens("MEMINI_RERANK_CONTEXT_TOKENS", c.RerankContextTokens); err != nil {
+		return err
+	}
+	if c.RerankContextTokens > 0 && !present("MEMINI_RERANK_MAX_DOC_CHARS") {
+		budget := tokens.CharBudget(c.RerankContextTokens)
+		derived := budget - c.RerankMaxQueryChars
+		if derived <= 0 {
+			return fmt.Errorf("MEMINI_RERANK_CONTEXT_TOKENS (%d) allows %d characters, which leaves no room for a document "+
+				"after MEMINI_RERANK_MAX_QUERY_CHARS (%d): raise the context or lower the query cap",
+				c.RerankContextTokens, budget, c.RerankMaxQueryChars)
+		}
+		c.RerankMaxDocChars = derived
+	}
+	return nil
+}
+
+// checkContextTokens refuses a context-token value that is set but leaves no
+// room past the margin.
+func checkContextTokens(name string, n int) error {
+	if n != 0 && n <= tokens.MarginTokens {
+		return fmt.Errorf("%s must be unset or greater than %d, got %d", name, tokens.MarginTokens, n)
+	}
+	return nil
 }
 
 // resolveClientDefaults parses MEMINI_CLIENT_DEFAULTS (see ClientDefaultsRaw)

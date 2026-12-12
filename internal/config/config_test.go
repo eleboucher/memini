@@ -619,7 +619,7 @@ var meminiEnvKeys = []string{
 	"MEMINI_LLM_BASE_URL", "MEMINI_LLM_API_KEY", "MEMINI_LLM_MODEL", "MEMINI_DISTILL_MODEL",
 	"MEMINI_RERANK", "MEMINI_RERANK_MODEL", "MEMINI_RERANK_API_KEY",
 	"MEMINI_RERANK_TIMEOUT", "MEMINI_RERANK_MAX_BATCH_CHARS", "MEMINI_RERANK_PROMPT",
-	"MEMINI_EMBED_MAX_ITEM_CHARS", "MEMINI_RERANK_MAX_DOC_CHARS", "MEMINI_RERANK_MAX_QUERY_CHARS", "MEMINI_RERANK_LLM_MAX_DOC_CHARS",
+	"MEMINI_EMBED_MAX_ITEM_CHARS", "MEMINI_EMBED_CONTEXT_TOKENS", "MEMINI_RERANK_CONTEXT_TOKENS", "MEMINI_RERANK_MAX_DOC_CHARS", "MEMINI_RERANK_MAX_QUERY_CHARS", "MEMINI_RERANK_LLM_MAX_DOC_CHARS",
 	"MEMINI_CLASSIFY_MAX_CHARS", "MEMINI_PROMOTE_WHOLE_MAX_CHARS",
 	"MEMINI_CHUNK_EMBED", "MEMINI_CHUNK_SIZE", "MEMINI_CHUNK_OVERLAP",
 	"MEMINI_CHUNK_MIN_CONTENT", "MEMINI_CHUNK_MAX_PER_MEMORY", "MEMINI_CHUNK_SCORE_WEIGHT",
@@ -1085,5 +1085,105 @@ func TestLoadOptInOutputSettings(t *testing.T) {
 				t.Errorf("%s=-1: err = %v, want a rejection naming it", name, err)
 			}
 		})
+	}
+}
+
+func TestContextTokens(t *testing.T) {
+	type want struct{ embed, chunk, rerankDoc int }
+	const rr = "http://reranker:8002/v1"
+	for _, tc := range []struct {
+		name string
+		env  map[string]string
+		want want
+	}{
+		{"unset leaves every cap", nil, want{8000, 1200, 2048}},
+		{"embed tokens derive the item cap", map[string]string{"MEMINI_EMBED_CONTEXT_TOKENS": "4096"}, want{12240, 1200, 2048}},
+		{"a small embed context also lowers the chunk size", map[string]string{"MEMINI_EMBED_CONTEXT_TOKENS": "256"}, want{720, 720, 2048}},
+		{"an explicit item cap wins", map[string]string{"MEMINI_EMBED_CONTEXT_TOKENS": "4096", "MEMINI_EMBED_MAX_ITEM_CHARS": "5000"}, want{5000, 1200, 2048}},
+		{"an explicit 0 item cap wins", map[string]string{"MEMINI_EMBED_CONTEXT_TOKENS": "4096", "MEMINI_EMBED_MAX_ITEM_CHARS": "0"}, want{0, 1200, 2048}},
+		{"rerank tokens derive the doc cap, less the query cap", map[string]string{"MEMINI_RERANK": rr, "MEMINI_RERANK_CONTEXT_TOKENS": "512"}, want{8000, 1200, 976}},
+		{"a smaller query cap leaves more for the document", map[string]string{"MEMINI_RERANK": rr, "MEMINI_RERANK_CONTEXT_TOKENS": "512", "MEMINI_RERANK_MAX_QUERY_CHARS": "200"}, want{8000, 1200, 1288}},
+		{"a query cap of 0 takes nothing from the budget", map[string]string{"MEMINI_RERANK": rr, "MEMINI_RERANK_CONTEXT_TOKENS": "512", "MEMINI_RERANK_MAX_QUERY_CHARS": "0"}, want{8000, 1200, 1488}},
+		{"an explicit doc cap is not checked against a small context", map[string]string{"MEMINI_RERANK": rr, "MEMINI_RERANK_CONTEXT_TOKENS": "128", "MEMINI_RERANK_MAX_DOC_CHARS": "4096"}, want{8000, 1200, 4096}},
+		{"rerank tokens are ignored with no reranker", map[string]string{"MEMINI_RERANK_CONTEXT_TOKENS": "512"}, want{8000, 1200, 2048}},
+		{"a too-small rerank context does not block boot with no reranker", map[string]string{"MEMINI_RERANK_CONTEXT_TOKENS": "128"}, want{8000, 1200, 2048}},
+		{"an out-of-range rerank context does not block boot with no reranker", map[string]string{"MEMINI_RERANK_CONTEXT_TOKENS": "-1"}, want{8000, 1200, 2048}},
+		{"a too-small rerank context does not block boot with the reranker off", map[string]string{"MEMINI_RERANK": "off", "MEMINI_RERANK_CONTEXT_TOKENS": "128"}, want{8000, 1200, 2048}},
+		{"an explicit 0 token value is unset", map[string]string{"MEMINI_EMBED_CONTEXT_TOKENS": "0", "MEMINI_RERANK_CONTEXT_TOKENS": "0"}, want{8000, 1200, 2048}},
+		{"an explicit doc cap wins", map[string]string{"MEMINI_RERANK": rr, "MEMINI_RERANK_CONTEXT_TOKENS": "512", "MEMINI_RERANK_MAX_DOC_CHARS": "4096"}, want{8000, 1200, 4096}},
+		{"derived chunk size is valid with chunking on", map[string]string{"MEMINI_EMBED_CONTEXT_TOKENS": "256", "MEMINI_CHUNK_EMBED": "true"}, want{720, 720, 2048}},
+		{"an oversized explicit chunk size is inert while chunking is off", map[string]string{"MEMINI_EMBED_CONTEXT_TOKENS": "256", "MEMINI_CHUNK_SIZE": "1200"}, want{720, 1200, 2048}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			clearMeminiEnv(t)
+			for k, v := range tc.env {
+				t.Setenv(k, v)
+			}
+			cfg, err := config.Load()
+			if err != nil {
+				t.Fatalf("Load: %v", err)
+			}
+			got := want{cfg.EmbedMaxItemChars, cfg.ChunkSize, cfg.RerankMaxDocChars}
+			if got != tc.want {
+				t.Errorf("embed/chunk/rerankDoc = %+v, want %+v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestContextTokensRejected(t *testing.T) {
+	const rr = "http://reranker:8002/v1"
+	for _, tc := range []struct {
+		name    string
+		env     map[string]string
+		wantErr []string // every substring must appear in the error
+	}{
+		{"embed tokens at the margin", map[string]string{"MEMINI_EMBED_CONTEXT_TOKENS": "16"}, []string{"MEMINI_EMBED_CONTEXT_TOKENS", "16"}},
+		{"negative rerank tokens", map[string]string{"MEMINI_RERANK": rr, "MEMINI_RERANK_CONTEXT_TOKENS": "-1"}, []string{"MEMINI_RERANK_CONTEXT_TOKENS"}},
+		{"chunk size above the derived cap", map[string]string{
+			"MEMINI_EMBED_CONTEXT_TOKENS": "256", "MEMINI_CHUNK_EMBED": "true", "MEMINI_CHUNK_SIZE": "1200",
+		}, []string{"MEMINI_CHUNK_SIZE (1200)", "MEMINI_EMBED_CONTEXT_TOKENS", "720"}},
+		{"chunk size above the derived cap even under a larger explicit item cap", map[string]string{
+			"MEMINI_EMBED_CONTEXT_TOKENS": "256", "MEMINI_CHUNK_EMBED": "true", "MEMINI_CHUNK_SIZE": "1200",
+			"MEMINI_EMBED_MAX_ITEM_CHARS": "8000",
+		}, []string{"MEMINI_CHUNK_SIZE (1200)", "720"}},
+		{"rerank context no larger than the query cap, cross-encoder configured", map[string]string{"MEMINI_RERANK": rr, "MEMINI_RERANK_CONTEXT_TOKENS": "128"},
+			[]string{"MEMINI_RERANK_CONTEXT_TOKENS (128)", "336", "MEMINI_RERANK_MAX_QUERY_CHARS (512)"}},
+		// 64 tokens derive a 144-character chunk size, below the default 200 overlap, and the
+		// existing validateChunking rule refuses it. Pinned so this stays a boot error.
+		{"derived chunk size below the overlap with chunking on", map[string]string{
+			"MEMINI_EMBED_CONTEXT_TOKENS": "64", "MEMINI_CHUNK_EMBED": "true",
+		}, []string{"MEMINI_CHUNK_OVERLAP", "144"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			clearMeminiEnv(t)
+			for k, v := range tc.env {
+				t.Setenv(k, v)
+			}
+			_, err := config.Load()
+			if err == nil {
+				t.Fatal("Load succeeded, want an error")
+			}
+			for _, sub := range tc.wantErr {
+				if !strings.Contains(err.Error(), sub) {
+					t.Errorf("error %q lacks %q", err, sub)
+				}
+			}
+		})
+	}
+}
+
+// TestRerankPoolDefaultIsZero pins a default nothing pinned at config level before.
+func TestRerankPoolDefaultIsZero(t *testing.T) {
+	clearMeminiEnv(t)
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.RerankPool != 0 {
+		t.Errorf("RerankPool = %d, want 0", cfg.RerankPool)
+	}
+	if cfg.EmbedContextTokens != 0 || cfg.RerankContextTokens != 0 {
+		t.Errorf("context tokens = %d, %d; want both unset (0)", cfg.EmbedContextTokens, cfg.RerankContextTokens)
 	}
 }
