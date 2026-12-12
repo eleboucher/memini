@@ -51,6 +51,15 @@ func (s *Service) vectorLeg(ctx context.Context, ns string, vec []float32, f sto
 	return s.mergeIfChunked(docs, chunks, k), nil
 }
 
+// withRawScore records each vector hit's store score as its RawScore, so the
+// value survives the fusion and re-ranking that overwrite Score.
+func withRawScore(hits []store.Scored, err error) ([]store.Scored, error) {
+	for i := range hits {
+		hits[i].RawScore = hits[i].Score
+	}
+	return hits, err
+}
+
 // mergeIfChunked merges the legs, or returns the documents untouched when the
 // chunk leg is empty.
 //

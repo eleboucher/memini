@@ -32,6 +32,11 @@ type Scored struct {
 	// passage that actually matched, and a reranker handed the whole memory sees
 	// only a prefix that need not contain it.
 	MatchedChunk string
+	// RawScore is the memory's vector similarity to the query as the store
+	// reported it, before any normalisation, fusion or re-ranking. Recall sets
+	// it on hits its vector leg returned; 0 means the hit has no vector score
+	// (a keyword-only match, or a result recall added afterwards).
+	RawScore float64
 }
 
 // WithScore returns the hit with only its score changed. Score adjusters must

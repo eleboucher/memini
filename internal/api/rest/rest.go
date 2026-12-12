@@ -1396,6 +1396,9 @@ func apiScored(res []store.Scored, origins map[string]string, format contentForm
 	out := make([]ScoredMemory, len(res))
 	for i, s := range res {
 		sm := ScoredMemory{Memory: apiMemory(s.Memory), Score: s.Score}
+		if s.RawScore != 0 {
+			sm.RawScore = &s.RawScore
+		}
 		projectMemory(&sm.Memory, s.Memory, format, render.SearchMax)
 		if from := service.ReadSetFrom(origins, s.Memory.Namespace); from != "" {
 			sm.From = &from

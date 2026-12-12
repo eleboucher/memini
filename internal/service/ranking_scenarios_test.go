@@ -235,3 +235,23 @@ func TestRankingKeywordOnlyRecallRejectsIncidentalMatch(t *testing.T) {
 		t.Fatalf("keyword-only recall served a memory sharing one word with the query, score %v", res[0].Score)
 	}
 }
+
+// Every hit the vector leg returned carries the store's own similarity score,
+// whatever fusion and re-ranking did to Score; a keyword-only hit carries none.
+func TestRecallReportsRawVectorScore(t *testing.T) {
+	res := recallAcrossNamespaces(t)
+	want := map[string]float64{primaryBest: 0.76, primarySecond: 0.61, ancestorMarginal: 0.467}
+	for _, r := range res {
+		if w, ok := want[r.Memory.Content]; ok && math.Abs(r.RawScore-w) > 0.01 {
+			t.Errorf("%q: raw score %v, want ~%v", r.Memory.Content, r.RawScore, w)
+		}
+	}
+	if len(res) == 0 {
+		t.Fatal("no results")
+	}
+
+	kw, _ := recallKeywordOnly(t)
+	if len(kw) != 1 || kw[0].RawScore != 0 {
+		t.Fatalf("keyword-only hit should carry no raw score, got %+v", kw)
+	}
+}

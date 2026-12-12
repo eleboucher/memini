@@ -86,3 +86,19 @@ func TestFuseScoresEqualLegCollapsesToWeight(t *testing.T) {
 		t.Fatalf("equal-score leg should map all to 1, got %v / scores %v,%v", order(got), got[0].Score, got[1].Score)
 	}
 }
+
+func TestFusionKeepsRawScoreFromEitherLeg(t *testing.T) {
+	vec := sc("a", 0.7)
+	vec.RawScore = 0.7
+	keyword := []store.Scored{sc("a", 3)}
+	vector := []store.Scored{vec}
+
+	for name, got := range map[string][]store.Scored{
+		"score fusion, keyword leg first": FuseScores([][]store.Scored{keyword, vector}, nil, 0),
+		"rrf, keyword leg first":          Fuse([][]store.Scored{keyword, vector}, 0, 0),
+	} {
+		if len(got) != 1 || got[0].RawScore != 0.7 {
+			t.Errorf("%s: raw score %v, want 0.7", name, got[0].RawScore)
+		}
+	}
+}

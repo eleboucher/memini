@@ -1512,6 +1512,15 @@ components:
       properties:
         memory: { $ref: "#/components/schemas/Memory" }
         score: { type: number, format: double }
+        raw_score:
+          type: number
+          format: double
+          description: >
+            The memory's vector similarity to the query as the store reported
+            it, before normalisation, fusion and re-ranking. Unlike `score` it
+            does not depend on the other candidates. Omitted when the hit has
+            no vector score: a keyword-only match, or a result added by
+            include_linked.
         from:
           type: string
           description: >

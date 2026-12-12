@@ -42,10 +42,15 @@ func Fuse(lists [][]store.Scored, k int, rrfK float64) []store.Scored {
 				a = &agg{mem: &scopy}
 				byID[id] = a
 				order = append(order, id)
-			} else if a.mem.MatchedChunk == "" && sc.MatchedChunk != "" {
+			} else {
 				// Backfill the matched chunk from any later leg; see the same
 				// construction in fusion.go.
-				a.mem.MatchedChunk = sc.MatchedChunk
+				if a.mem.MatchedChunk == "" && sc.MatchedChunk != "" {
+					a.mem.MatchedChunk = sc.MatchedChunk
+				}
+				if a.mem.RawScore == 0 && sc.RawScore != 0 {
+					a.mem.RawScore = sc.RawScore
+				}
 			}
 			a.score += 1.0 / (rrfK + float64(rank))
 		}

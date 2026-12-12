@@ -2527,7 +2527,7 @@ func (s *Service) Recall(ctx context.Context, in RecallInput) ([]store.Scored, e
 		}
 		if vec != nil {
 			g2.Go(func() error {
-				vres[i], verr[i] = s.vectorLeg(ctx, ns, vec, f, poolK)
+				vres[i], verr[i] = withRawScore(s.vectorLeg(ctx, ns, vec, f, poolK))
 				return nil
 			})
 		}

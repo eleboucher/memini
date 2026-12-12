@@ -1372,7 +1372,10 @@ type ScoredMemory struct {
 	// From Read-set provenance beyond memory.namespace: omitted for a hit from the request (primary) namespace — the common case, no annotation needed — the ancestor/home namespace name itself for those two origins ("acme", "personal/kit"), and a prefixed form for a stored link or an explicit per-call namespace ("link:shared/golang", "call:acme/other"). Only populated when the read drew from a resolved read set (recall/answer); omitted otherwise.
 	From   *string `json:"from,omitempty"`
 	Memory Memory  `json:"memory"`
-	Score  float64 `json:"score"`
+
+	// RawScore The memory's vector similarity to the query as the store reported it, before normalisation, fusion and re-ranking. Unlike `score` it does not depend on the other candidates. Omitted when the hit has no vector score: a keyword-only match, or a result added by include_linked.
+	RawScore *float64 `json:"raw_score,omitempty"`
+	Score    float64  `json:"score"`
 }
 
 // SearchRequest defines model for SearchRequest.

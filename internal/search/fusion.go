@@ -45,11 +45,16 @@ func FuseScores(lists [][]store.Scored, weights []float64, k int) []store.Scored
 				a = &agg{mem: &scopy}
 				byID[id] = a
 				order = append(order, id)
-			} else if a.mem.MatchedChunk == "" && sc.MatchedChunk != "" {
+			} else {
 				// The retained struct is the first-seen one per ID; backfill the
 				// matched chunk from whichever leg carries it so its survival does
 				// not depend on the chunk-vector leg being passed first.
-				a.mem.MatchedChunk = sc.MatchedChunk
+				if a.mem.MatchedChunk == "" && sc.MatchedChunk != "" {
+					a.mem.MatchedChunk = sc.MatchedChunk
+				}
+				if a.mem.RawScore == 0 && sc.RawScore != 0 {
+					a.mem.RawScore = sc.RawScore
+				}
 			}
 			a.score += w * norm
 		}

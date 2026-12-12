@@ -805,6 +805,7 @@ type recallItem struct {
 	// which partition each hit came from.
 	Namespace  string   `json:"namespace,omitempty"`
 	Score      float64  `json:"score"`
+	RawScore   float64  `json:"raw_score,omitempty"`
 	Confidence *float64 `json:"confidence,omitempty"`
 	CreatedAt  string   `json:"created_at"`
 	Tags       []string `json:"tags,omitempty"`
@@ -843,7 +844,7 @@ func scoredItem(s store.Scored, responseFormat string, origins map[string]string
 		ID: s.Memory.ID, Content: content, ContentHash: render.ContentHash(s.Memory.Content, s.Memory.Summary),
 		ContentTruncated: truncated, Tier: string(s.Memory.Tier),
 		Level: string(s.Memory.Level), Namespace: s.Memory.Namespace,
-		Score: s.Score, Confidence: s.Memory.Confidence,
+		Score: s.Score, RawScore: s.RawScore, Confidence: s.Memory.Confidence,
 		CreatedAt: s.Memory.CreatedAt.Format(time.RFC3339), Tags: s.Memory.Tags,
 		From: readSetFrom(origins, s.Memory.Namespace),
 	}
