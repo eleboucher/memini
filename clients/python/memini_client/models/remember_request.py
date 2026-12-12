@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any, TypeVar, cast
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..models.authorship import Authorship
 from ..models.level import Level
 from ..models.tier import Tier
 from ..types import UNSET, Unset
@@ -50,6 +51,7 @@ class RememberRequest:
             Meant for bulk imports (`memini import --remote --no-distill`). Only a new working or episodic memory is ever
             distilled, so it changes nothing for other writes. Usage-driven promotion still applies later. Omit or false for
             the server's configured behaviour.
+        authorship (Authorship | Unset):
     """
 
     content: str
@@ -66,6 +68,7 @@ class RememberRequest:
     confidence: float | Unset = UNSET
     visibility: str | Unset = UNSET
     skip_distill: bool | Unset = UNSET
+    authorship: Authorship | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -109,6 +112,10 @@ class RememberRequest:
 
         skip_distill = self.skip_distill
 
+        authorship: str | Unset = UNSET
+        if not isinstance(self.authorship, Unset):
+            authorship = self.authorship.value
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update(
@@ -142,6 +149,8 @@ class RememberRequest:
             field_dict["visibility"] = visibility
         if skip_distill is not UNSET:
             field_dict["skip_distill"] = skip_distill
+        if authorship is not UNSET:
+            field_dict["authorship"] = authorship
 
         return field_dict
 
@@ -203,6 +212,13 @@ class RememberRequest:
 
         skip_distill = d.pop("skip_distill", UNSET)
 
+        _authorship = d.pop("authorship", UNSET)
+        authorship: Authorship | Unset
+        if isinstance(_authorship, Unset):
+            authorship = UNSET
+        else:
+            authorship = Authorship(_authorship)
+
         remember_request = cls(
             content=content,
             tier=tier,
@@ -218,6 +234,7 @@ class RememberRequest:
             confidence=confidence,
             visibility=visibility,
             skip_distill=skip_distill,
+            authorship=authorship,
         )
 
         remember_request.additional_properties = d

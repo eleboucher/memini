@@ -3211,3 +3211,53 @@ func TestRememberToolReportsNotices(t *testing.T) {
 		t.Fatalf("notices present on an uncapped write: %v", raw["notices"])
 	}
 }
+
+// TestMemoryItemCarriesAuthorship pins authorship on the MCP surface: inferred
+// from a turn capture, honoured when declared lower, never raised by a
+// declaration, and an unknown value is an error rather than a silent agent.
+func TestMemoryItemCarriesAuthorship(t *testing.T) {
+	cs := connect(t)
+	ctx := context.Background()
+	authorshipOf := func(args map[string]any) string {
+		t.Helper()
+		res, err := cs.CallTool(ctx, &mcpsdk.CallToolParams{Name: "memory_remember", Arguments: args})
+		if err != nil {
+			t.Fatalf("remember: %v", err)
+		}
+		var remembered struct {
+			ID string `json:"id"`
+		}
+		structured(t, res, &remembered)
+		res, err = cs.CallTool(ctx, &mcpsdk.CallToolParams{
+			Name: "memory_get", Arguments: map[string]any{"id": remembered.ID}})
+		if err != nil {
+			t.Fatalf("get: %v", err)
+		}
+		var got struct {
+			Authorship string `json:"authorship"`
+		}
+		structured(t, res, &got)
+		return got.Authorship
+	}
+	turn := map[string]any{"format": "turn"}
+	if got := authorshipOf(map[string]any{"content": "which db?\n\nPostgres, for concurrent writes and replication.",
+		"tier": "episodic", "metadata": turn}); got != "captured" {
+		t.Errorf("turn capture: authorship %q, want captured", got)
+	}
+	if got := authorshipOf(map[string]any{"content": "the deploy key lives in vault",
+		"tier": "semantic", "authorship": "captured"}); got != "captured" {
+		t.Errorf("declared captured: authorship %q, want captured", got)
+	}
+	if got := authorshipOf(map[string]any{"content": "which cache?\n\nRedis, for the session store and the rate limits.",
+		"tier": "episodic", "metadata": turn, "authorship": "agent"}); got != "captured" {
+		t.Errorf("declared agent on a turn capture: authorship %q, want captured", got)
+	}
+	res, err := cs.CallTool(ctx, &mcpsdk.CallToolParams{Name: "memory_remember",
+		Arguments: map[string]any{"content": "the API listens on port 8080", "tier": "semantic", "authorship": "owner"}})
+	if err != nil {
+		t.Fatalf("remember owner: %v", err)
+	}
+	if !res.IsError {
+		t.Fatalf("authorship %q accepted, want an error result", "owner")
+	}
+}

@@ -104,6 +104,7 @@ Store a fact, decision, preference, or event for later recall. Do not wait to be
 | Parameter | Type | Required | Description |
 | --- | --- | --- | --- |
 | `content` | string | yes | the fact to store — atomic and self-contained, readable without this conversation's context |
+| `authorship` | string |  | who wrote this content: agent (the default), imported or captured. It can only lower trust; a value above what the server infers is ignored. Omit it for an ordinary save |
 | `confidence` | number |  | 0..1 seed corroboration for a durable fact; omit for default |
 | `id` | string |  | Deprecated here (use memory_update; still honoured). Upserts an existing memory when provided |
 | `importance` | number |  | 0..1 ranking/retention bias. Omit for ordinary facts: the tier seed (0.6 durable, 0.3 episodic) applies and the server may assess a value itself (assessed_importance). Set &gt;= 0.75 only for an unusually load-bearing fact (standing directive, hard constraint, bug root cause, user correction); that reserved band is small and fixed, so inflating it crowds out what genuinely matters. An explicit value always wins and permanently clears the assessment |

@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any, TypeVar, cast
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..models.authorship import Authorship
 from ..models.level import Level
 from ..models.memory_embed_state import MemoryEmbedState
 from ..models.tier import Tier
@@ -34,6 +35,7 @@ class Memory:
         updated_at (datetime.datetime):
         last_accessed_at (datetime.datetime):
         access_count (int):
+        authorship (Authorship):
         embed_state (MemoryEmbedState | Unset): Deferred-repair state. Empty (or absent) means healthy. "pending" and
             "enrich" are transient: the repair worker clears them within seconds of the embedder recovering. "failed" means
             the repair exhausted its attempt ceiling, so the memory stays keyword-only until the sweeper re-arms it or an
@@ -90,6 +92,7 @@ class Memory:
     updated_at: datetime.datetime
     last_accessed_at: datetime.datetime
     access_count: int
+    authorship: Authorship
     embed_state: MemoryEmbedState | Unset = UNSET
     level: Level | Unset = UNSET
     content_hash: str | Unset = UNSET
@@ -127,6 +130,8 @@ class Memory:
         last_accessed_at = self.last_accessed_at.isoformat()
 
         access_count = self.access_count
+
+        authorship = self.authorship.value
 
         embed_state: str | Unset = UNSET
         if not isinstance(self.embed_state, Unset):
@@ -220,6 +225,7 @@ class Memory:
                 "updated_at": updated_at,
                 "last_accessed_at": last_accessed_at,
                 "access_count": access_count,
+                "authorship": authorship,
             }
         )
         if embed_state is not UNSET:
@@ -283,6 +289,8 @@ class Memory:
         last_accessed_at = datetime.datetime.fromisoformat(d.pop("last_accessed_at"))
 
         access_count = d.pop("access_count")
+
+        authorship = Authorship(d.pop("authorship"))
 
         _embed_state = d.pop("embed_state", UNSET)
         embed_state: MemoryEmbedState | Unset
@@ -421,6 +429,7 @@ class Memory:
             updated_at=updated_at,
             last_accessed_at=last_accessed_at,
             access_count=access_count,
+            authorship=authorship,
             embed_state=embed_state,
             level=level,
             content_hash=content_hash,

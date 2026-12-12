@@ -252,6 +252,7 @@ func (h *Server) RememberMemory(w http.ResponseWriter, r *http.Request, _ Rememb
 	}
 
 	in.SkipDistill = deref(req.SkipDistill)
+	in.Authorship = memory.Authorship(deref(req.Authorship))
 	if req.TtlSeconds != nil {
 		d := time.Duration(*req.TtlSeconds) * time.Second
 		in.TTL = &d
@@ -1436,6 +1437,8 @@ func apiMemory(m *memory.Memory) Memory {
 		Confidence:         m.Confidence,
 		AssessedImportance: m.AssessedImportance,
 	}
+	authorship := Authorship(m.EffectiveAuthorship())
+	out.Authorship = &authorship
 	if m.EmbedState != "" {
 		e := MemoryEmbedState(m.EmbedState)
 		out.EmbedState = &e

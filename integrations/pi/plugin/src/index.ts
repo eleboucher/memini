@@ -577,6 +577,9 @@ const MEMORY_FIELDS = [
   // value worth acting on, since that memory stays keyword-only until the
   // sweeper re-arms it.
   "embed_state",
+  // Who wrote the content: agent, imported or captured. Read-only; rows
+  // written before it was recorded report the value the server infers.
+  "authorship",
 ] as const;
 
 /** Preserve the complete REST Memory DTO, including explicit null values. */
@@ -2331,6 +2334,10 @@ export default function meminiExtension(pi: ExtensionAPI): void {
       visibility: Type.Optional(Type.String({
         description: "project, personal, or an ancestor name copied from memory_briefing's Scope line.",
       })),
+      authorship: Type.Optional(Type.String({
+        enum: ["agent", "imported", "captured"],
+        description: "Who wrote this content. Omit for an ordinary save; imported or captured can only lower trust.",
+      })),
     }),
     prepareArguments(args: any) {
       if (!args || typeof args !== "object" || !hasOwn(args, "category")) return args;
@@ -2344,7 +2351,7 @@ export default function meminiExtension(pi: ExtensionAPI): void {
       const body: Record<string, any> = { content: params.content };
       for (const key of [
         "tier", "level", "summary", "tags", "metadata", "importance", "ttl_seconds",
-        "id", "confidence", "valid_from", "valid_to", "visibility",
+        "id", "confidence", "valid_from", "valid_to", "visibility", "authorship",
       ]) {
         if (hasOwn(params, key)) body[key] = params[key];
       }

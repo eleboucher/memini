@@ -694,6 +694,7 @@ const fullMemory = (overrides: Record<string, any> = {}) => ({
   content_hash: "0123456789abcdef",
   content_truncated: false,
   embed_state: "",
+  authorship: "agent",
   ...overrides,
 });
 

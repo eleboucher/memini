@@ -741,6 +741,8 @@ type rememberArgs struct {
 	ValidTo string `json:"valid_to,omitempty" jsonschema:"Deprecated here (rarely needed; still honoured). RFC3339 end of the fact's validity; omit if still true"`
 	//nolint:lll // the jsonschema description is agent-facing documentation and cannot be wrapped
 	Visibility string `json:"visibility,omitempty" jsonschema:"who should remember this: 'project' (default, this project only), 'personal' (about the user, follows them everywhere), or an ancestor namespace name read off the briefing Scope line (e.g. the team or org level); for durable writes an unrecognized name errors listing the valid options. Episodic/working writes always stay in project regardless of this value (clamped silently, before name validation)."`
+	//nolint:lll // the jsonschema description is agent-facing documentation and cannot be wrapped
+	Authorship string `json:"authorship,omitempty" jsonschema:"who wrote this content: agent (the default), imported or captured. It can only lower trust; a value above what the server infers is ignored. Omit it for an ordinary save"`
 }
 
 type rememberResult struct {
@@ -807,6 +809,7 @@ func (t *tools) remember(ctx context.Context, _ *mcpsdk.CallToolRequest, in reme
 		Importance: in.Importance,
 		ID:         in.ID,
 		Confidence: in.Confidence,
+		Authorship: memory.Authorship(in.Authorship),
 	}
 	if in.TTLSeconds != nil {
 		d := time.Duration(*in.TTLSeconds) * time.Second
@@ -1292,6 +1295,9 @@ type memoryItem struct {
 	ValidFrom          string   `json:"valid_from,omitempty"`
 	ValidTo            string   `json:"valid_to,omitempty"`
 	SupersededBy       string   `json:"superseded_by,omitempty"`
+	// Authorship is who wrote the content: agent, imported or captured. Rows
+	// written before it was recorded report the inferred value, never "".
+	Authorship string `json:"authorship"`
 }
 
 func toMemoryItem(m *memory.Memory) memoryItem {
@@ -1300,7 +1306,7 @@ func toMemoryItem(m *memory.Memory) memoryItem {
 		Summary: m.Summary, Tags: m.Tags, Metadata: m.Metadata, Importance: m.Importance,
 		AssessedImportance: m.AssessedImportance,
 		CreatedAt:          m.CreatedAt.Format(time.RFC3339), UpdatedAt: m.UpdatedAt.Format(time.RFC3339),
-		AccessCount: m.AccessCount,
+		AccessCount: m.AccessCount, Authorship: string(m.EffectiveAuthorship()),
 	}
 	if m.ExpiresAt != nil {
 		out.ExpiresAt = m.ExpiresAt.Format(time.RFC3339)

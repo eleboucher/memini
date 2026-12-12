@@ -51,3 +51,23 @@ func TestCompactRecallItemRerankTruncated(t *testing.T) {
 		}
 	}
 }
+
+// TestCompactListAuthorship pins that compact memory_list text names a
+// captured or imported row's authorship and leaves the agent default out.
+func TestCompactListAuthorship(t *testing.T) {
+	for _, tc := range []struct {
+		authorship string
+		want       string
+	}{{"captured", " authorship=captured"}, {"imported", " authorship=imported"}, {"agent", ""}} {
+		var b strings.Builder
+		compactList(&b, listResult{Memories: []memoryItem{{ID: "a", Tier: "episodic", Content: "c", Authorship: tc.authorship}}}, "ns", "")
+		lines := strings.Split(b.String(), "\n")
+		if len(lines) < 2 {
+			t.Fatalf("output %q", b.String())
+		}
+		got := strings.Contains(lines[1], " authorship=")
+		if got != (tc.want != "") || (tc.want != "" && !strings.Contains(lines[1], tc.want)) {
+			t.Errorf("authorship %q: line %q, want %q", tc.authorship, lines[1], tc.want)
+		}
+	}
+}

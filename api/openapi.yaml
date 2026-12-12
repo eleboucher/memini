@@ -1174,6 +1174,9 @@ components:
             properties:
               error: { type: string }
   schemas:
+    Authorship:
+      type: string
+      enum: [agent, imported, captured]
     Tier:
       type: string
       enum: [working, episodic, semantic, procedural]
@@ -1265,6 +1268,13 @@ components:
             working or episodic memory is ever distilled, so it changes
             nothing for other writes. Usage-driven promotion still applies
             later. Omit or false for the server's configured behaviour.
+        authorship:
+          allOf:
+            - $ref: "#/components/schemas/Authorship"
+          description: >-
+            Who wrote this content. Omit it for an ordinary save. It can only
+            lower trust: imported or captured is honoured, and a value above
+            what the server infers is ignored.
     UpdateMemoryRequest:
       type: object
       description: >
@@ -2185,6 +2195,7 @@ components:
           updated_at,
           last_accessed_at,
           access_count,
+          authorship,
         ]
       properties:
         id: { type: string }
@@ -2266,6 +2277,15 @@ components:
             content to be, in [0.1,0.9]. Null when never assessed. It refines a
             tier-seeded importance and is cleared whenever a caller supplies an
             explicit importance, so it never overrides what you asked for.
+        authorship:
+          allOf:
+            - $ref: "#/components/schemas/Authorship"
+          readOnly: true
+          description: >-
+            Who wrote the content: agent (a deliberate save), imported (brought
+            in from another system) or captured (recorded automatically from a
+            conversation). Rows written before this field existed report the
+            value the server infers.
         merge_hint:
           $ref: "#/components/schemas/MergeHint"
           description: >

@@ -16,6 +16,7 @@ from .api_key import ApiKey
 from .api_key_source import ApiKeySource
 from .api_key_with_secret import ApiKeyWithSecret
 from .api_keys_response import ApiKeysResponse
+from .authorship import Authorship
 from .briefing import Briefing
 from .briefing_child import BriefingChild
 from .briefing_item import BriefingItem
@@ -197,6 +198,7 @@ __all__ = (
     "ApiKeySource",
     "ApiKeysResponse",
     "ApiKeyWithSecret",
+    "Authorship",
     "Briefing",
     "BriefingChild",
     "BriefingItem",

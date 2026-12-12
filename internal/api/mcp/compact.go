@@ -5,6 +5,8 @@ import (
 	"strings"
 
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/eleboucher/memini/internal/memory"
 )
 
 // Compact text (WithCompactText). Every tool result carries the structured
@@ -180,6 +182,10 @@ func compactList(b *strings.Builder, out listResult, namespace, omittedWhat stri
 		kv(b, "valid_to", it.ValidTo)
 		kv(b, "superseded_by", it.SupersededBy)
 		kv(b, "expires_at", it.ExpiresAt)
+		if it.Authorship != string(memory.AuthorshipAgent) {
+			// Only the less-trusted values are worth the tokens: agent is the default.
+			kv(b, "authorship", it.Authorship)
+		}
 		if it.ContentTruncated {
 			b.WriteString(" truncated")
 		}

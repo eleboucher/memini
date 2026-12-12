@@ -70,6 +70,7 @@ func (s *Service) Update(ctx context.Context, in UpdateInput) (*memory.Memory, e
 		Tags: cur.Tags, Metadata: mergeMetadata(cur.Metadata, in.Metadata),
 		Importance: cur.Importance, Confidence: cur.Confidence,
 		Level: cur.Level, ValidFrom: cur.ValidFrom, ValidTo: cur.ValidTo,
+		viaUpdate: true,
 	}
 	if in.Content != nil {
 		upd.Content = *in.Content

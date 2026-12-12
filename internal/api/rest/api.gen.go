@@ -94,6 +94,27 @@ func (e ApiKeySource) Valid() bool {
 	}
 }
 
+// Defines values for Authorship.
+const (
+	Agent    Authorship = "agent"
+	Captured Authorship = "captured"
+	Imported Authorship = "imported"
+)
+
+// Valid indicates whether the value is a known member of the Authorship enum.
+func (e Authorship) Valid() bool {
+	switch e {
+	case Agent:
+		return true
+	case Captured:
+		return true
+	case Imported:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ClientSettingsInjectLabels.
 const (
 	ClientSettingsInjectLabelsInjectLabelAge        ClientSettingsInjectLabels = "age"
@@ -775,6 +796,9 @@ type ApiKeysResponse struct {
 	Keys []ApiKey `json:"keys"`
 }
 
+// Authorship defines model for Authorship.
+type Authorship string
+
 // Briefing defines model for Briefing.
 type Briefing struct {
 	// Children Direct-child namespace rollups (one segment deeper than the briefed namespace), each aggregating its whole subtree: all-tier live total plus up to 3 pinned and 3 recent-durable highlight memories. Ordered by most-recent write, capped at 10 children; omitted at a leaf namespace.
@@ -1221,6 +1245,9 @@ type Memory struct {
 	// AssessedImportance System-generated: how intrinsically important the LLM judged this content to be, in [0.1,0.9]. Null when never assessed. It refines a tier-seeded importance and is cleared whenever a caller supplies an explicit importance, so it never overrides what you asked for.
 	AssessedImportance *float64 `json:"assessed_importance,omitempty"`
 
+	// Authorship Who wrote the content: agent (a deliberate save), imported (brought in from another system) or captured (recorded automatically from a conversation). Rows written before this field existed report the value the server infers.
+	Authorship *Authorship `json:"authorship,omitempty"`
+
 	// AutoSuperseded Optional. Present only on POST /v1/memories responses when the write's nearest same-tier candidate scored at/above MEMINI_WRITE_DEDUP_SCORE with MEMINI_WRITE_DEDUP_ACTION="supersede" and the old memory was tombstoned in the background. The caller still receives the new memory.
 	AutoSuperseded *bool `json:"auto_superseded,omitempty"`
 
@@ -1363,6 +1390,9 @@ type ReadSetResponse struct {
 
 // RememberRequest defines model for RememberRequest.
 type RememberRequest struct {
+	// Authorship Who wrote this content. Omit it for an ordinary save. It can only lower trust: imported or captured is honoured, and a value above what the server infers is ignored.
+	Authorship *Authorship `json:"authorship,omitempty"`
+
 	// Confidence Seed corroboration for a durable fact (e.g. a trusted import). Omit to use the default seed; ignored for short-term tiers.
 	Confidence *float64 `json:"confidence,omitempty"`
 	Content    string   `json:"content"`

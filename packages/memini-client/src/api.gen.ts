@@ -634,6 +634,8 @@ export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
         /** @enum {string} */
+        Authorship: "agent" | "imported" | "captured";
+        /** @enum {string} */
         Tier: "working" | "episodic" | "semantic" | "procedural";
         /** @enum {string} */
         Level: "explicit" | "deduced";
@@ -677,6 +679,8 @@ export interface components {
             visibility?: string;
             /** @description Store this memory without building facts from it at write time: neither LLM distillation nor the marker extractor runs on it, as if MEMINI_DISTILL_ON_WRITE were off for this one write. Meant for bulk imports (`memini import --remote --no-distill`). Only a new working or episodic memory is ever distilled, so it changes nothing for other writes. Usage-driven promotion still applies later. Omit or false for the server's configured behaviour. */
             skip_distill?: boolean;
+            /** @description Who wrote this content. Omit it for an ordinary save. It can only lower trust: imported or captured is honoured, and a value above what the server infers is ignored. */
+            authorship?: components["schemas"]["Authorship"];
         };
         /** @description A partial edit: every property is optional and anything omitted keeps its stored value. Sending an explicit value writes it, so summary: "" clears the summary rather than being ignored. */
         UpdateMemoryRequest: {
@@ -1188,6 +1192,8 @@ export interface components {
              * @description System-generated: how intrinsically important the LLM judged this content to be, in [0.1,0.9]. Null when never assessed. It refines a tier-seeded importance and is cleared whenever a caller supplies an explicit importance, so it never overrides what you asked for.
              */
             readonly assessed_importance?: number | null;
+            /** @description Who wrote the content: agent (a deliberate save), imported (brought in from another system) or captured (recorded automatically from a conversation). Rows written before this field existed report the value the server infers. */
+            readonly authorship: components["schemas"]["Authorship"];
             /** @description Optional. Present only on POST /v1/memories responses when the write's nearest same-tier candidate scored at/above MEMINI_WRITE_DEDUP_SCORE and MEMINI_WRITE_DEDUP_ACTION is "hint". */
             merge_hint?: components["schemas"]["MergeHint"];
             /** @description Optional. Present only on POST /v1/memories responses when the write's nearest same-tier candidate scored at/above MEMINI_WRITE_DEDUP_SCORE with MEMINI_WRITE_DEDUP_ACTION="supersede" and the old memory was tombstoned in the background. The caller still receives the new memory. */

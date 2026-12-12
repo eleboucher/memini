@@ -121,6 +121,17 @@ type RememberInput struct {
 	// handoffAuthor, set by Update when it leaves a handoff's content alone,
 	// is the author to keep instead of the request's actor. See stampHandoff.
 	handoffAuthor *actor
+	// Authorship is who the caller says wrote the content; "" means the route
+	// default. It can only lower trust: the stored value is the less trusted of
+	// this and what the server infers (see resolveAuthorship). A captured or
+	// imported declaration also brings the automatic-write limits.
+	Authorship memory.Authorship
+	// automatic marks a derived fact written by this package (distillation,
+	// heuristic promotion): the automatic-write limits apply to it.
+	automatic bool
+	// viaUpdate marks a write made by Service.Update: a deliberate edit, so the
+	// automatic-write limits do not apply and authorship is left as stored.
+	viaUpdate bool
 }
 
 // scrubInput redacts live credentials from a write before it is persisted, so a
@@ -222,6 +233,9 @@ func validateRememberInput(in RememberInput, classifyMaxChars int) (RememberInpu
 	}
 	if in.Level != "" && !in.Level.Valid() {
 		return in, tier, invalidInputf("remember: invalid level %q", in.Level)
+	}
+	if !in.Authorship.Valid() {
+		return in, tier, invalidInputf("remember: invalid authorship %q: want agent|imported|captured", in.Authorship)
 	}
 	if err := validateHandoffSlot(in); err != nil {
 		return in, tier, err
@@ -364,6 +378,7 @@ func (s *Service) Remember(ctx context.Context, in RememberInput) (*memory.Memor
 	defer func() {
 		s.metrics.OpDuration("remember", time.Since(start))
 	}()
+	in = limitAutomatic(in)
 	in, tier, err := validateRememberInput(in, s.classifyMaxChars)
 	if err != nil {
 		s.metrics.RememberResult("error", string(tier))
@@ -433,6 +448,7 @@ func (s *Service) Remember(ctx context.Context, in RememberInput) (*memory.Memor
 			return nil, fmt.Errorf("remember: load existing: %w", gerr)
 		}
 	}
+	in = keepElevation(in, existing)
 
 	vec, err := s.embedForRemember(ctx, &in, existing)
 	if err != nil {
@@ -461,6 +477,7 @@ func (s *Service) Remember(ctx context.Context, in RememberInput) (*memory.Memor
 		LastAccessedAt:     now,
 		Embedding:          vec,
 		EmbedState:         degradedRepairState(vec),
+		Authorship:         resolveAuthorship(in, existing),
 	}
 	// An update by ID preserves the original creation time, so a tag- or
 	// metadata-only edit doesn't make an old memory appear freshly created and

@@ -38,6 +38,8 @@ const (
 	// memory-type filter and store.Filter.ExcludeMetadata both address handoffs
 	// with no new schema.
 	HandoffMemoryType = "handoff"
+	// metaMemoryType names the metadata key holding HandoffMemoryType.
+	metaMemoryType = "memory_type"
 	// MetaHandoffSlot names the metadata key holding a handoff's slot.
 	MetaHandoffSlot = "handoff_slot"
 	// MetaHandoffMarker is a fixed key=value stamped on every handoff purely so
@@ -127,7 +129,7 @@ func stampHandoff(ctx context.Context, in RememberInput) RememberInput {
 	if in.Metadata == nil {
 		in.Metadata = map[string]any{}
 	}
-	in.Metadata["memory_type"] = HandoffMemoryType
+	in.Metadata[metaMemoryType] = HandoffMemoryType
 	in.Metadata[MetaHandoffMarker] = handoffMarkerValue
 	in.Metadata[MetaHandoffSlot] = handoffSlot(in.Metadata)
 	author := actorFromContext(ctx)
