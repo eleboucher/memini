@@ -126,13 +126,13 @@ func validateCitation(c Citation) error {
 }
 
 // validateCitationPath accepts only a relative path that cannot climb out of
-// the repository: no leading slash, no ".." segment under either separator,
-// no control characters.
+// the repository: not blank, no leading slash or backslash, no drive letter,
+// no ".." segment under either separator, no control characters.
 func validateCitationPath(p string) error {
-	if p == "" {
+	if strings.TrimSpace(p) == "" {
 		return fmt.Errorf("path is required")
 	}
-	if strings.HasPrefix(p, "/") {
+	if strings.HasPrefix(p, "/") || strings.HasPrefix(p, "\\") || hasDrivePrefix(p) {
 		return fmt.Errorf("path %q must be relative to the repository root", p)
 	}
 	for _, r := range p {
@@ -146,6 +146,15 @@ func validateCitationPath(p string) error {
 		}
 	}
 	return nil
+}
+
+// hasDrivePrefix reports a Windows drive path such as `C:\x` or "C:/x".
+func hasDrivePrefix(p string) bool {
+	if len(p) < 2 || p[1] != ':' {
+		return false
+	}
+	c := p[0] | 0x20 // ASCII lower-case
+	return c >= 'a' && c <= 'z'
 }
 
 // ShownValidatedAt returns ValidatedAt when Validation is confirmed and

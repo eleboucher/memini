@@ -39,6 +39,10 @@ func TestValidateCitations(t *testing.T) {
 		"negative line":          {{Path: "a.go", LineStart: -1}},
 		"quote 201 chars":        {{Path: "a.go", Quote: strings.Repeat("é", 201)}},
 		"symbol 201 chars":       {{Path: "a.go", Symbol: strings.Repeat("s", 201)}},
+		"leading backslash":      {{Path: `\etc\passwd`}},
+		"drive backslash":        {{Path: `C:\x`}},
+		"drive slash":            {{Path: "C:/x"}},
+		"whitespace only":        {{Path: "   "}},
 	}
 	for name, cs := range bad {
 		if err := memory.ValidateCitations(cs); err == nil {
@@ -47,6 +51,9 @@ func TestValidateCitations(t *testing.T) {
 	}
 	if err := memory.ValidateCitations([]memory.Citation{{Path: "a..b/c.go"}}); err != nil {
 		t.Errorf("'..' inside a segment name is not a traversal: %v", err)
+	}
+	if err := memory.ValidateCitations([]memory.Citation{{Path: "a/b:c.go"}}); err != nil {
+		t.Errorf("a colon past the first segment's second byte is not a drive: %v", err)
 	}
 }
 
