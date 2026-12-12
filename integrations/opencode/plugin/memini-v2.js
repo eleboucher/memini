@@ -8,9 +8,9 @@
  * every shape below is feature-detected and was confirmed against the live
  * runtime:
  *
- *   - RECALL — ctx.session.hook("context", …): the docs call this hook
- *     "request", but this build fires "context" (unknown names register without
- *     error and simply never fire). The event is
+ *   - RECALL — ctx.session.hook("context", …): the pre-release docs called
+ *     this hook "request"; the builds and the released docs name it "context"
+ *     (unknown names register without error and simply never fire). The event is
  *     { sessionID, agent, model, system, messages, tools }, where `system` is an
  *     array of { type: "text", text } parts and `messages` are AI-SDK-shaped
  *     ({ id, role, content: [{ type: "text", text } …] }). The hook fires once
@@ -299,7 +299,7 @@ export async function setup(ctx) {
   // slow, the turn proceeds without memory rather than freezing for the full
   // timeout_ms.
   //
-  // The build verified against fires "context"; the docs name the same hook
+  // The hook is "context"; the pre-release docs named the same hook
   // "request". Unknown names register without error and never fire, so both
   // are registered: on any given build only the implemented one runs, and a
   // build that ever fires both for one dispatch is neutralized by the

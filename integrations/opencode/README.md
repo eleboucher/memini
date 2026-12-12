@@ -20,9 +20,60 @@ What it wires (two hooks):
 
 ### Install
 
-Add the package to the `plugin` array in your `opencode.json` — a project
-`opencode.json` to scope it to one repo, or `~/.config/opencode/opencode.json`
-for every project:
+opencode 2.x (the current release) loads plugins from the `plugins` array of
+`opencode.json(c)` — a project file to scope it to one repo, or
+`~/.config/opencode/opencode.jsonc` for every project:
+
+```jsonc
+{
+  "$schema": "https://opencode.ai/config.json",
+  "plugins": ["@eleboucher/opencode-memini@latest"],
+}
+```
+
+`opencode plugin add @eleboucher/opencode-memini@latest` writes the entry for
+you. Keep the `@latest`: opencode 2 follows `name@latest` and version ranges,
+but a bare package name stays on the version it first installed until you run
+`opencode plugin update`.
+
+`@eleboucher/opencode-memini` exports both the 2.x (`{ id, setup }`) and the
+1.x (`{ id, server }`) contract. `@eleboucher/opencode-memini-v2` ships only
+the 2.x module:
+
+```jsonc
+{
+  "$schema": "https://opencode.ai/config.json",
+  "plugins": ["@eleboucher/opencode-memini-v2@latest"],
+}
+```
+
+To run from a checkout, point at the plugin **directory**. opencode 2 skips a
+configured path that names a single file. It does not install dependencies for
+path-loaded plugins; this one has none, so nothing else is needed:
+
+```jsonc
+{
+  "plugins": ["/absolute/path/to/memini/integrations/opencode/plugin"],
+}
+```
+
+For options, use the object form:
+
+```jsonc
+{
+  "plugins": [
+    {
+      "package": "@eleboucher/opencode-memini@latest",
+      "options": { "namespace": "my-project" },
+    },
+  ],
+}
+```
+
+### opencode 1.x
+
+opencode 1.x reads the `plugin` (singular) array and installs the package from
+npm with Bun at startup:
 
 ```json
 {
@@ -31,70 +82,25 @@ for every project:
 }
 ```
 
-opencode installs it from npm with Bun at startup.
+Options use the `[name, options]` form shown under [Configure](#configure). A
+1.x plugin implementation does not run under 2.x and the reverse; this package
+carries both, so only the config entry changes when you upgrade (`plugin` to
+`plugins`, and the options tuple to the object form).
 
-### opencode v2 (beta)
-
-opencode's v2 preview (`opencode2`) uses a different plugin system: a `plugins`
-(plural) config array and a `Plugin.define({ id, setup })` module — the v1
-`{ id, server }` contract does not load under it.
-`@eleboucher/opencode-memini` exports both, so the same package works on v1 and v2:
-
-```jsonc
-{
-  "$schema": "https://opencode.ai/config.json",
-  "plugins": ["@eleboucher/opencode-memini"],
-}
-```
-
-`@eleboucher/opencode-memini-v2` ships only the v2 module:
-
-```jsonc
-{
-  "$schema": "https://opencode.ai/config.json",
-  "plugins": ["@eleboucher/opencode-memini-v2"],
-}
-```
-
-A bare entry resolves to the `latest` dist-tag, so that is where this package
-is published. `opencode2 plugin add @eleboucher/opencode-memini-v2` writes the
-entry for you, using whatever specifier you pass it.
-
-To run from a checkout, use the local entrypoint. opencode does not install
-dependencies for path-loaded plugins; this one has none, so nothing else is
-needed:
-
-```jsonc
-{
-  "plugins": ["/absolute/path/to/memini/integrations/opencode/plugin/memini-v2.js"],
-}
-```
-
-For options, use the documented object form:
-
-```jsonc
-{
-  "plugins": [
-    {
-      "package": "@eleboucher/opencode-memini-v2",
-      "options": { "namespace": "my-project" },
-    },
-  ],
-}
-```
+### How the 2.x module differs
 
 The same options and env vars below apply. Recall injects into the request's
 `system` prompt (rather than a synthetic message part).
 
-> **Beta status.** Verified against `opencode2 v0.0.0-next-16502` and re-checked
-> through `v0.0.0-beta-18050`: the working request hook is `context` (the docs
-> call it `request`); user/assistant turns are captured from
+> **Verified builds.** Written against the 2.x pre-releases
+> `v0.0.0-next-16502` through `v0.0.0-beta-18050`: the request hook is
+> `context`; user/assistant turns are captured from
 > `session.inbox.enqueued`, `session.text.ended`, and `session.execution.*`
 > because these builds emit no `session.idle` and expose no session-message list
 > method. `next-17444` renamed the first event from `session.input.admitted` and
 > moved its text from `input.data` to `item.payload`; the plugin reads both
-> shapes, and registers both hook names so it remains compatible with the
-> documented spelling.
+> shapes, and also registers the hook under `request`, the name the
+> pre-release docs used.
 
 The v2 plugin sends diagnostics through the structured `ctx.app.log` logger when
 available. Logging is best-effort and remains silent when that logger is absent
@@ -102,7 +108,8 @@ or unavailable.
 
 ### Configure
 
-Pass options inline via the `[name, options]` form:
+On opencode 2.x pass options with the object form shown above. On 1.x use the
+`[name, options]` form:
 
 ```json
 {
@@ -157,7 +164,7 @@ already-injected memory is excluded from recall (server-side via
 `exclude_ids`, with a client-side backstop) while it is inside _either_ window
 — the time window (`inject_cooldown_ms`) or the prompt window
 (`inject_cooldown_prompts`, one prompt = one user message; in the v2 plugin,
-one `request`-hook fire) — and is **re-served once both have lapsed**. A
+one `context`-hook turn) — and is **re-served once both have lapsed**. A
 memory whose content was updated in place re-injects immediately (the
 content-hash bypass), so a correction is never withheld for the window.
 

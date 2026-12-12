@@ -1,9 +1,9 @@
 # memini for opencode v2
 
-Automatic cross-session memory for opencode's v2 plugin system (`opencode2`):
-recall before each turn, capture after, plus a `memini_status` tool.
+Automatic cross-session memory for opencode 2.x: recall before each turn,
+capture after, plus a `memini_status` tool.
 
-This is the v2 entrypoint. For opencode v1 use
+This is the 2.x entrypoint. For opencode 1.x use
 [`@eleboucher/opencode-memini`](https://www.npmjs.com/package/@eleboucher/opencode-memini)
 instead — v2 replaced the `{ id, server }` plugin contract with
 `{ id, setup }`, so the two are not interchangeable.
@@ -12,7 +12,7 @@ instead — v2 replaced the `{ id, server }` plugin contract with
 
 ```jsonc
 {
-  "plugins": ["@eleboucher/opencode-memini-v2"],
+  "plugins": ["@eleboucher/opencode-memini-v2@latest"],
 }
 ```
 
@@ -24,9 +24,10 @@ Or pin a version:
 }
 ```
 
-A bare entry resolves to the `latest` dist-tag, so this package is always
-published there. `opencode2 plugin add @eleboucher/opencode-memini-v2` writes
-the entry for you, using whatever specifier you pass it.
+`opencode plugin add @eleboucher/opencode-memini-v2@latest` writes the entry
+for you. opencode follows `name@latest` and version ranges on its own; a bare
+package name stays on the version it first installed until you run
+`opencode plugin update`.
 
 ## Configure
 
@@ -36,7 +37,7 @@ Use the object form to pass options:
 {
   "plugins": [
     {
-      "package": "@eleboucher/opencode-memini-v2",
+      "package": "@eleboucher/opencode-memini-v2@latest",
       "options": { "namespace": "my-project" },
     },
   ],
@@ -48,12 +49,13 @@ Options and environment variables are documented in the
 
 ## From a checkout
 
-A path entry loads the plugin file directly. opencode does not install
-dependencies for path-loaded plugins — this one has none, so it just works:
+A path entry must name the plugin directory; opencode skips a path to a single
+file. It does not install dependencies for path-loaded plugins — this one has
+none, so it just works:
 
 ```jsonc
 {
-  "plugins": ["/absolute/path/to/memini/integrations/opencode/plugin/memini-v2.js"],
+  "plugins": ["/absolute/path/to/memini/integrations/opencode/plugin"],
 }
 ```
 
@@ -63,7 +65,7 @@ A running [memini](https://git.erwanleboucher.dev/eleboucher/memini) server;
 point the plugin at it with `MEMINI_BASE_URL`.
 
 This package has no runtime dependencies. It does not import
-`@opencode-ai/plugin`: `Plugin.define` is an identity function upstream, so the
+`@opencode/plugin`: `Plugin.define` is an identity function upstream, so the
 module's default export is the same plain `{ id, setup }` object either way,
 and skipping the dependency means there is no SDK version to keep matched
 against your opencode build.
