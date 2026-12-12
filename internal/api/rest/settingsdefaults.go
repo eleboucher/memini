@@ -28,7 +28,7 @@ func (h *Server) GetSettingsDefaults(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	merged, _ := store.MergeClientSettings(
-		store.SettingsLayer{Source: settingsSourceDefault, S: store.DefaultClientSettings()},
+		store.SettingsLayer{Source: settingsSourceDefault, S: h.builtinSettings()},
 		store.SettingsLayer{Source: settingsSourceGlobal, S: global},
 	)
 	managedBy := "api"
@@ -78,7 +78,7 @@ func (h *Server) PutSettingsDefaults(w http.ResponseWriter, r *http.Request) {
 	// fully resolved ClientSettings (every field present), matching GET minus
 	// managed_by (the PUT response schema is a plain ClientSettings).
 	merged, _ := store.MergeClientSettings(
-		store.SettingsLayer{Source: settingsSourceDefault, S: store.DefaultClientSettings()},
+		store.SettingsLayer{Source: settingsSourceDefault, S: h.builtinSettings()},
 		store.SettingsLayer{Source: settingsSourceGlobal, S: settings},
 	)
 	httputil.JSON(w, http.StatusOK, clientSettingsToAPI(merged))

@@ -577,6 +577,17 @@ type Config struct {
 	// the keyword coverage rule already decide what is admitted. Ignored in
 	// legacy mode.
 	AnchoredMinScore float64 `env:"MEMINI_ANCHORED_MIN_SCORE" envDefault:"0"`
+	// AnchoredInjectMinScore is the default injection floor the server hands to
+	// plugins in the anchored ranking mode, in place of the built-in 0.5 of the
+	// `inject_recall_min_score` and `inject_pretool_min_score` client settings.
+	// Plugins send that floor back with each recall, so a plugin that predates
+	// the mode gets a value on the right scale without an update. The default
+	// (0.05) is arithmetic, not a measurement: at the default fusion weight it is
+	// roughly a vector-only match an eighth of the way from the semantic floor to
+	// an exact match. 0 disables the floor. A floor set in the global client
+	// defaults, on an API key, or in a plugin's own environment still wins, and
+	// is not translated. Ignored in legacy mode.
+	AnchoredInjectMinScore float64 `env:"MEMINI_ANCHORED_INJECT_MIN_SCORE" envDefault:"0.05"`
 	// RecallSemanticReserve reserves up to N of the recall slots for durable
 	// tiers (semantic/procedural) so consolidated knowledge is not crowded out by
 	// episodic chatter. Exposed because it changes recall composition per
@@ -1204,6 +1215,23 @@ func (c *Config) validateChunking() error {
 }
 
 // validateRecallScores checks the recall-path score floors and ranking weights.
+// validateRanking checks the fusion weight and the ranking mode's settings.
+func (c *Config) validateRanking() error {
+	if math.IsNaN(c.RecallFusionWeight) || c.RecallFusionWeight < 0 || c.RecallFusionWeight > 1 {
+		return fmt.Errorf("MEMINI_RECALL_FUSION_WEIGHT must be in [0,1], got %v", c.RecallFusionWeight)
+	}
+	if c.RankingMode != RankingLegacy && c.RankingMode != RankingAnchored {
+		return fmt.Errorf("unknown MEMINI_RANKING_MODE %q (want legacy|anchored)", c.RankingMode)
+	}
+	if math.IsNaN(c.AnchoredMinScore) || c.AnchoredMinScore < 0 || c.AnchoredMinScore > 1 {
+		return fmt.Errorf("MEMINI_ANCHORED_MIN_SCORE must be in [0,1], got %v", c.AnchoredMinScore)
+	}
+	if math.IsNaN(c.AnchoredInjectMinScore) || c.AnchoredInjectMinScore < 0 || c.AnchoredInjectMinScore >= 1 {
+		return fmt.Errorf("MEMINI_ANCHORED_INJECT_MIN_SCORE must be in [0,1), got %v", c.AnchoredInjectMinScore)
+	}
+	return nil
+}
+
 // Values of MEMINI_RANKING_MODE.
 const (
 	RankingLegacy   = "legacy"
@@ -1222,14 +1250,8 @@ func (c *Config) validateRecallScores() error {
 		c.RecallMinSemanticScore < 0 || c.RecallMinSemanticScore > 1 {
 		return fmt.Errorf("MEMINI_RECALL_MIN_SEMANTIC_SCORE must be finite and in [0,1], got %v", c.RecallMinSemanticScore)
 	}
-	if math.IsNaN(c.RecallFusionWeight) || c.RecallFusionWeight < 0 || c.RecallFusionWeight > 1 {
-		return fmt.Errorf("MEMINI_RECALL_FUSION_WEIGHT must be in [0,1], got %v", c.RecallFusionWeight)
-	}
-	if c.RankingMode != RankingLegacy && c.RankingMode != RankingAnchored {
-		return fmt.Errorf("unknown MEMINI_RANKING_MODE %q (want legacy|anchored)", c.RankingMode)
-	}
-	if math.IsNaN(c.AnchoredMinScore) || c.AnchoredMinScore < 0 || c.AnchoredMinScore > 1 {
-		return fmt.Errorf("MEMINI_ANCHORED_MIN_SCORE must be in [0,1], got %v", c.AnchoredMinScore)
+	if err := c.validateRanking(); err != nil {
+		return err
 	}
 	if math.IsNaN(c.RerankMinScore) || math.IsInf(c.RerankMinScore, 0) || c.RerankMinScore < 0 {
 		return fmt.Errorf("MEMINI_RERANK_MIN_SCORE must be finite and >= 0, got %v", c.RerankMinScore)

@@ -92,6 +92,7 @@ server deployment. Treat the rest as tuning you reach for when you have a reason
 | [`MEMINI_RECALL_FUSION_WEIGHT`](#memini_recall_fusion_weight) | `0.5` | [Recall tuning](#recall-tuning) |
 | [`MEMINI_RANKING_MODE`](#memini_ranking_mode) | `legacy` | [Recall tuning](#recall-tuning) |
 | [`MEMINI_ANCHORED_MIN_SCORE`](#memini_anchored_min_score) | `0` | [Recall tuning](#recall-tuning) |
+| [`MEMINI_ANCHORED_INJECT_MIN_SCORE`](#memini_anchored_inject_min_score) | `0.05` | [Recall tuning](#recall-tuning) |
 | [`MEMINI_RECALL_SEMANTIC_RESERVE`](#memini_recall_semantic_reserve) | `2` | [Recall tuning](#recall-tuning) |
 | [`MEMINI_RECALL_IMPORTANCE_RESERVE`](#memini_recall_importance_reserve) | `2` | [Recall tuning](#recall-tuning) |
 | [`MEMINI_RECALL_IMPORTANCE_MIN`](#memini_recall_importance_min) | `0.75` | [Recall tuning](#recall-tuning) |
@@ -575,6 +576,12 @@ string, default `legacy`. Set by `Config.RankingMode`.
 float64, default `0`. Set by `Config.AnchoredMinScore`.
 
 `MEMINI_ANCHORED_MIN_SCORE` is the fused-score floor in the anchored ranking mode, used in place of MEMINI_RECALL_MIN_SCORE (whose default is calibrated for the legacy scale). The default (0) adds no floor: the semantic floor and the keyword coverage rule already decide what is admitted. Ignored in legacy mode.
+
+### `MEMINI_ANCHORED_INJECT_MIN_SCORE`
+
+float64, default `0.05`. Set by `Config.AnchoredInjectMinScore`.
+
+`MEMINI_ANCHORED_INJECT_MIN_SCORE` is the default injection floor the server hands to plugins in the anchored ranking mode, in place of the built-in 0.5 of the `inject_recall_min_score` and `inject_pretool_min_score` client settings. Plugins send that floor back with each recall, so a plugin that predates the mode gets a value on the right scale without an update. The default (0.05) is arithmetic, not a measurement: at the default fusion weight it is roughly a vector-only match an eighth of the way from the semantic floor to an exact match. 0 disables the floor. A floor set in the global client defaults, on an API key, or in a plugin's own environment still wins, and is not translated. Ignored in legacy mode.
 
 ### `MEMINI_RECALL_SEMANTIC_RESERVE`
 

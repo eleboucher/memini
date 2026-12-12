@@ -93,6 +93,21 @@ func (h *Server) globalDefaults(ctx context.Context) (s store.ClientSettings, en
 	return store.ClientSettings{}, false, false, nil
 }
 
+// builtinSettings is the bottom settings layer: the built-in defaults, with the
+// two injection score floors replaced when the server ranks in a mode whose
+// scores the built-in 0.5 was not chosen for (AuthConfig.InjectMinScore). The
+// plugins send whatever floor the handshake gives them back as min_rank_score,
+// so this is how a plugin release that predates the mode gets a floor on the
+// right scale. A floor set in the global defaults or on a key still wins.
+func (h *Server) builtinSettings() store.ClientSettings {
+	s := store.DefaultClientSettings()
+	if h.auth.InjectMinScore != nil {
+		recall, pretool := *h.auth.InjectMinScore, *h.auth.InjectMinScore
+		s.InjectRecallMinScore, s.InjectPretoolMinScore = &recall, &pretool
+	}
+	return s
+}
+
 // resolveSettingsFor computes a caller's fully-merged ClientSettings and the
 // per-field provenance the wire exposes, layering (bottom to top): the built-in
 // defaults, the server's global defaults (env-managed or KV), and the caller's
@@ -107,7 +122,7 @@ func (h *Server) resolveSettingsFor(ctx context.Context, principal *apiauth.Prin
 		return store.ClientSettings{}, nil, err
 	}
 	layers := []store.SettingsLayer{
-		{Source: settingsSourceDefault, S: store.DefaultClientSettings()},
+		{Source: settingsSourceDefault, S: h.builtinSettings()},
 		{Source: settingsSourceGlobal, S: global},
 	}
 	if principal != nil {

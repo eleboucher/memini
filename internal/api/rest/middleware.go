@@ -75,6 +75,13 @@ type AuthConfig struct {
 	// global-defaults layer, unchanged.
 	ClientDefaults *store.ClientSettings
 
+	// InjectMinScore, when non-nil, replaces the built-in default (0.5) of the
+	// inject_recall_min_score and inject_pretool_min_score client settings. Set
+	// when the server ranks in the anchored mode, whose scores are on a lower
+	// scale than the one 0.5 was chosen for. nil (the default) keeps the
+	// built-in defaults.
+	InjectMinScore *float64
+
 	// KeyAuth, when non-nil, is used verbatim as the auth policy instead of
 	// New building one from APIKey/APIKeyStore/FileKeys. Set this to share
 	// ONE apiauth.Config (and its cache pointer) with another surface mounted

@@ -217,6 +217,7 @@ func newServer(
 		RequestTimeout:   cfg.RequestTimeout,
 		CrossOrigin:      crossOrigin,
 		ClientDefaults:   cfg.ClientDefaults,
+		InjectMinScore:   injectMinScore(cfg),
 	}).Mount(srv.Router())
 
 	mcpHandler := mcpapi.HTTPHandlerWithAuth(svc, config.DefaultNamespaceHeader, cfg.DefaultNamespace,
@@ -568,6 +569,16 @@ func buildStore(ctx context.Context, cfg *config.Config) (store.Store, error) {
 		return nil, err
 	}
 	return st, nil
+}
+
+// injectMinScore is the default injection floor the handshake gives plugins
+// when the built-in one does not fit the ranking mode: the anchored mode's own
+// floor, or nil (keep the built-in default) in legacy mode.
+func injectMinScore(cfg *config.Config) *float64 {
+	if cfg.RankingMode != config.RankingAnchored {
+		return nil
+	}
+	return &cfg.AnchoredInjectMinScore
 }
 
 // openStore opens the configured store without the embed-model guard.
