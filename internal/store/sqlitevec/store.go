@@ -328,6 +328,31 @@ func (s *Store) migrate(ctx context.Context) error {
 			UNIQUE(memory_id, seq)
 		)`,
 		`CREATE INDEX IF NOT EXISTS idx_memory_revisions_changed ON memory_revisions(changed_at)`,
+		// memory_jobs is the durable job queue (see store.JobStore). memory_id
+		// is NULL for a batch job; a memory-tied job goes with its memory on a
+		// hard delete. claims is the claim token, never reset; AUTOINCREMENT
+		// keeps a completed job's id from being reused, so (id, claims) never
+		// names two different claims. For a parked job next_run_at holds the
+		// park instant. Timestamps are unix millis, as in memories.
+		`CREATE TABLE IF NOT EXISTS memory_jobs (
+			id          INTEGER PRIMARY KEY AUTOINCREMENT,
+			kind        TEXT NOT NULL,
+			dedup_key   TEXT NOT NULL,
+			namespace   TEXT NOT NULL,
+			memory_id   TEXT REFERENCES memories(id) ON DELETE CASCADE,
+			payload     TEXT NOT NULL DEFAULT '{}',
+			state       TEXT NOT NULL DEFAULT 'pending',
+			attempts    INTEGER NOT NULL DEFAULT 0,
+			rearms      INTEGER NOT NULL DEFAULT 0,
+			claims      INTEGER NOT NULL DEFAULT 0,
+			next_run_at INTEGER NOT NULL DEFAULT 0,
+			last_error  TEXT NOT NULL DEFAULT '',
+			created_at  INTEGER NOT NULL,
+			updated_at  INTEGER NOT NULL,
+			UNIQUE(kind, dedup_key)
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_memory_jobs_claim ON memory_jobs(kind, next_run_at, id) WHERE state = 'pending'`,
+		`CREATE INDEX IF NOT EXISTS idx_memory_jobs_memory ON memory_jobs(memory_id)`,
 	}
 	for _, q := range stmts {
 		if _, err := s.db.ExecContext(ctx, q); err != nil {
@@ -700,6 +725,22 @@ func (s *Store) Upsert(ctx context.Context, m *memory.Memory) error {
 			return err
 		}
 	}
+	if err := s.writeFTSTx(ctx, tx, rowID, m); err != nil {
+		return err
+	}
+	if err := enqueueSpecsTx(ctx, tx, m); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	m.Jobs = nil
+	s.metrics.Upsert(op, string(m.Tier), store.MemoryTypeLabel(m))
+	return nil
+}
+
+// writeFTSTx replaces a memory's keyword-index row inside Upsert's transaction.
+func (s *Store) writeFTSTx(ctx context.Context, tx *sql.Tx, rowID int64, m *memory.Memory) error {
 	if _, err := tx.ExecContext(ctx, `DELETE FROM fts_memories WHERE rowid=?`, rowID); err != nil {
 		return fmt.Errorf("sqlitevec: clear fts: %w", err)
 	}
@@ -712,10 +753,6 @@ func (s *Store) Upsert(ctx context.Context, m *memory.Memory) error {
 	if _, err := tx.ExecContext(ctx, ftsInsert, ftsArgs...); err != nil {
 		return fmt.Errorf("sqlitevec: insert fts: %w", err)
 	}
-	if err := tx.Commit(); err != nil {
-		return err
-	}
-	s.metrics.Upsert(op, string(m.Tier), store.MemoryTypeLabel(m))
 	return nil
 }
 
@@ -1286,6 +1323,11 @@ func (s *Store) DeleteNamespace(ctx context.Context, namespace string) (int64, e
 	if err != nil {
 		return 0, err
 	}
+	// Batch jobs carry no memory to cascade from, so they go explicitly, and
+	// unconditionally: a namespace can hold jobs and no memories.
+	if _, err := tx.ExecContext(ctx, `DELETE FROM memory_jobs WHERE namespace=?`, namespace); err != nil {
+		return 0, fmt.Errorf("sqlitevec: delete namespace: jobs: %w", err)
+	}
 	if len(rowIDs) > 0 {
 		for _, q := range []string{
 			scrubEventContentSQL + ` IN (SELECT id FROM memories WHERE namespace=?)`,
@@ -1365,6 +1407,10 @@ func (s *Store) Reassign(ctx context.Context, fromNS string, ids []string, toNS 
 		// one in the namespace the memory now lives in.
 		if err := reassignChunks(ctx, tx, rowID, toNS); err != nil {
 			return 0, err
+		}
+		// Jobs tied to the memory follow it; the foreign key covers deletes only.
+		if _, err := tx.ExecContext(ctx, `UPDATE memory_jobs SET namespace=? WHERE memory_id=?`, toNS, id); err != nil {
+			return 0, fmt.Errorf("sqlitevec: reassign jobs: %w", err)
 		}
 		moved++
 	}

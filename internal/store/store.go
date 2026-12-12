@@ -709,6 +709,99 @@ type RevisionStore interface {
 	PruneRevisions(ctx context.Context, olderThan time.Time, maxPerMemory int) (int64, error)
 }
 
+// JobKind names a durable job's handler. The store treats it as an opaque
+// string.
+type JobKind string
+
+// Job kinds.
+const (
+	JobConsolidate JobKind = "consolidate"
+	JobPromote     JobKind = "promote"
+)
+
+// JobState is where a durable job stands.
+type JobState string
+
+// Job states.
+const (
+	JobPending JobState = "pending"
+	JobFailed  JobState = "failed" // parked: attempts exhausted, waiting for a rearm
+	JobDead    JobState = "dead"   // exhausted through the rearm cap; kept for inspection
+)
+
+// Job is one durable job row.
+type Job struct {
+	ID        int64
+	Kind      JobKind
+	Key       string
+	Namespace string
+	MemoryID  string // "" for a batch job
+	Payload   []byte
+	State     JobState
+	Attempts  int // attempts charged in the current rearm cycle (the per-cycle ceiling counter)
+	Rearms    int
+	// Claim identifies the claim that returned this job. Every ClaimJobs of a
+	// row takes a new value that is never reused, across rearm cycles too
+	// (RearmJobs resets Attempts, so Attempts alone would repeat). The
+	// claim-scoped writes are gated on it.
+	Claim     int64
+	LastError string
+}
+
+// JobStat summarizes the jobs of one kind in one state.
+type JobStat struct {
+	Kind      JobKind
+	State     JobState
+	Count     int
+	OldestAt  time.Time // earliest created_at in the group
+	LastError string    // last_error of the group's most recently updated row
+}
+
+// JobStore is a durable job queue. Jobs are enqueued directly or ride on a
+// memory into Upsert's transaction (memory.Memory.Jobs). A job tied to a
+// memory is deleted with it; a batch job (no MemoryID) lives until it
+// completes or its namespace is deleted. It is an optional capability
+// interface, like RepairStore.
+//
+// A claim leases a job: it is not claimable again until the lease runs out,
+// and when it does a second claim may run it while the first is still going.
+// Every write that reports a claim's outcome therefore names the claim (the
+// Job.Claim it returned) and applies only while the job is pending and that
+// claim is still the latest; false means a later claim owns the job (or it is
+// gone), and the caller stops.
+type JobStore interface {
+	// EnqueueJobs inserts each job as pending and due now. A job whose (Kind,
+	// Key) already exists in any state is skipped, and so is a job naming a
+	// MemoryID that is not in its Namespace (the memory was deleted first).
+	// Returns the number inserted.
+	EnqueueJobs(ctx context.Context, jobs []Job) (int64, error)
+	// ClaimJobs claims up to limit pending jobs of kind whose next run has
+	// passed, oldest due first, in one statement: attempts+1, a new claim
+	// token, and next run = now+lease. now is honoured by SQLite and ignored by
+	// Postgres, which uses the database clock.
+	ClaimJobs(ctx context.Context, kind JobKind, now time.Time, lease time.Duration, limit int) ([]Job, error)
+	// SaveJobPayload replaces the payload of a job the claim still owns.
+	SaveJobPayload(ctx context.Context, id, claim int64, payload []byte) (bool, error)
+	// CompleteJob deletes a job the claim still owns.
+	CompleteJob(ctx context.Context, id, claim int64) (bool, error)
+	// FailJob records an error on a job the claim still owns; it stays pending
+	// and is due again at nextRunAt.
+	FailJob(ctx context.Context, id, claim int64, lastErr string, nextRunAt time.Time) (bool, error)
+	// ParkJob moves a job the claim still owns to failed, parked at now.
+	ParkJob(ctx context.Context, id, claim int64, lastErr string, now time.Time) (bool, error)
+	// MarkJobDead moves a job the claim still owns to dead, where it stays.
+	MarkJobDead(ctx context.Context, id, claim int64, lastErr string, now time.Time) (bool, error)
+	// RearmJobs returns failed jobs parked at or before failedBefore to
+	// pending, due at now, with attempts 0 and rearms+1. Dead jobs never move.
+	// Returns the number moved.
+	RearmJobs(ctx context.Context, failedBefore, now time.Time) (int64, error)
+	// JobExists reports whether a job of kind with key exists, in any state.
+	JobExists(ctx context.Context, kind JobKind, key string) (bool, error)
+	// JobStats returns one entry per (kind, state) that has rows, ordered by
+	// kind then state.
+	JobStats(ctx context.Context) ([]JobStat, error)
+}
+
 // NamespaceLink is a directed cross-namespace read link: recall scoped to Src
 // additionally reads durable memories from Dst. Tiers restricts which tiers
 // cross the boundary; nil means the service layer applies its durable-tier

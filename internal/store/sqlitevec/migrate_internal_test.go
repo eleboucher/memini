@@ -191,6 +191,13 @@ func TestUpgradeFromLegacyDB(t *testing.T) {
 	})
 	t.Run("LegacyRowProvenance", func(t *testing.T) { storetest.AssertLegacyMemory(t, st, "team", "m2") })
 
+	t.Run("JobsTableCreated", func(t *testing.T) {
+		var n int
+		if err := st.db.QueryRow(`SELECT count(*) FROM memory_jobs`).Scan(&n); err != nil {
+			t.Fatalf("count jobs: %v", err)
+		}
+	})
+
 	t.Run("RevisionsTableCreated", func(t *testing.T) {
 		count := func() int {
 			t.Helper()

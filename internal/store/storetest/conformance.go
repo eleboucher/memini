@@ -73,6 +73,7 @@ func Run(t *testing.T, st store.Store, dims int) {
 	t.Run("Chunks", func(t *testing.T) { testChunks(t, st, dims) })
 	t.Run("Repair", func(t *testing.T) { testRepair(t, st, dims) })
 	t.Run("Revisions", func(t *testing.T) { testRevisions(t, st, dims) })
+	t.Run("Jobs", func(t *testing.T) { testJobs(t, st, dims) })
 	t.Run("IDsByPrefix", func(t *testing.T) { testIDsByPrefix(t, st, dims) })
 	t.Run("ProvenanceRoundTrip", func(t *testing.T) { testProvenanceRoundTrip(t, st, dims) })
 	t.Run("UpsertKeepsValidation", func(t *testing.T) { testUpsertKeepsValidation(t, st, dims) })

@@ -445,6 +445,30 @@ func migrate(ctx context.Context, conn *pgx.Conn, dims int, vecIndexWith string)
 			UNIQUE (memory_id, seq)
 		)`,
 		`CREATE INDEX IF NOT EXISTS idx_memory_revisions_changed ON memory_revisions(changed_at)`,
+		// memory_jobs is the durable job queue (see store.JobStore). memory_id
+		// is NULL for a batch job; a memory-tied job goes with its memory on a
+		// hard delete. claims is the claim token, never reset; identity ids
+		// are never reused, so (id, claims) never names two different claims.
+		// For a parked job next_run_at holds the park instant.
+		`CREATE TABLE IF NOT EXISTS memory_jobs (
+			id          bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+			kind        text NOT NULL,
+			dedup_key   text NOT NULL,
+			namespace   text NOT NULL,
+			memory_id   text REFERENCES memories(id) ON DELETE CASCADE,
+			payload     jsonb NOT NULL DEFAULT '{}',
+			state       text NOT NULL DEFAULT 'pending',
+			attempts    integer NOT NULL DEFAULT 0,
+			rearms      integer NOT NULL DEFAULT 0,
+			claims      bigint NOT NULL DEFAULT 0,
+			next_run_at timestamptz NOT NULL DEFAULT now(),
+			last_error  text NOT NULL DEFAULT '',
+			created_at  timestamptz NOT NULL DEFAULT now(),
+			updated_at  timestamptz NOT NULL DEFAULT now(),
+			UNIQUE (kind, dedup_key)
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_memory_jobs_claim ON memory_jobs(kind, next_run_at, id) WHERE state = 'pending'`,
+		`CREATE INDEX IF NOT EXISTS idx_memory_jobs_memory ON memory_jobs(memory_id)`,
 	}
 	for _, q := range stmts {
 		if _, err := conn.Exec(ctx, q); err != nil {
@@ -593,9 +617,13 @@ func (s *Store) Upsert(ctx context.Context, m *memory.Memory) error {
 			return err
 		}
 	}
+	if err := enqueueSpecsTx(ctx, tx, m); err != nil {
+		return err
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return err
 	}
+	m.Jobs = nil
 	s.metrics.Upsert(op, string(m.Tier), store.MemoryTypeLabel(m))
 	return nil
 }
@@ -1065,6 +1093,10 @@ func (s *Store) DeleteNamespace(ctx context.Context, namespace string) (int64, e
 		scrubEventContentSQL+` IN (SELECT id FROM memories WHERE namespace=$1)`, namespace); err != nil {
 		return 0, fmt.Errorf("postgres: delete namespace: scrub event content: %w", err)
 	}
+	// Batch jobs carry no memory to cascade from, so they go explicitly.
+	if _, err := tx.Exec(ctx, `DELETE FROM memory_jobs WHERE namespace=$1`, namespace); err != nil {
+		return 0, fmt.Errorf("postgres: delete namespace: jobs: %w", err)
+	}
 	tag, err := tx.Exec(ctx, `DELETE FROM memories WHERE namespace=$1`, namespace)
 	if err != nil {
 		return 0, err
@@ -1110,6 +1142,12 @@ func (s *Store) Reassign(ctx context.Context, fromNS string, ids []string, toNS 
 		`UPDATE memory_chunks SET namespace=$1 WHERE namespace=$2 AND memory_id = ANY($3)`,
 		toNS, fromNS, ids); err != nil {
 		return 0, fmt.Errorf("postgres: reassign chunks: %w", err)
+	}
+	// Jobs tied to a moved memory follow it; the foreign key covers deletes only.
+	if _, err := tx.Exec(ctx,
+		`UPDATE memory_jobs SET namespace=$1 WHERE namespace=$2 AND memory_id = ANY($3)`,
+		toNS, fromNS, ids); err != nil {
+		return 0, fmt.Errorf("postgres: reassign jobs: %w", err)
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return 0, err
