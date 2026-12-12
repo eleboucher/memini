@@ -1440,6 +1440,11 @@ export interface components {
              */
             capture_assistant_max_chars: number;
             /**
+             * @description Cap on the prompt text a client sends as the recall query; the head is kept, since it carries the user's intent. A pasted stack trace or log file is a poor semantic query past its first part, and the server truncates embed input anyway. 0 sends the prompt whole.
+             * @default 2000
+             */
+            prompt_query_max_chars: number;
+            /**
              * @description How long a client waits on one memini HTTP call before giving up (MEMINI_TIMEOUT_MS locally). It must stay above the server's own MEMINI_RERANK_TIMEOUT (default 10s): the server bounds a slow reranker and degrades to composite order, but a client that hangs up first gets nothing at all instead of an unranked result. Raise it when a cross-encoder reranker, a deep MEMINI_RERANK_POOL, or a cold model pushes recall past the default. The handshake keeps its own short timeout and is not covered by this setting.
              * @default 30000
              */

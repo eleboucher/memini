@@ -778,6 +778,9 @@ type ClientSettings struct {
 	// CaptureAssistantMaxChars truncates the assistant side of a captured turn
 	// to this many characters, marking the cut; 0 captures it whole.
 	CaptureAssistantMaxChars *int `json:"capture_assistant_max_chars,omitempty"`
+	// PromptQueryMaxChars caps the prompt text a client sends as the recall
+	// query, keeping the head; 0 sends the whole prompt.
+	PromptQueryMaxChars *int `json:"prompt_query_max_chars,omitempty"`
 	// RequestTimeoutMs is how long a client waits on one memini HTTP call before
 	// giving up; it must stay above the server's own RerankTimeout, or a slow
 	// reranker returns nothing at all instead of the composite-order fallback
@@ -835,6 +838,7 @@ func (s ClientSettings) Validate() error {
 		{"min_capture_chars", s.MinCaptureChars},
 		{"capture_user_max_chars", s.CaptureUserMaxChars},
 		{"capture_assistant_max_chars", s.CaptureAssistantMaxChars},
+		{"prompt_query_max_chars", s.PromptQueryMaxChars},
 	}
 	// request_timeout_ms is checked separately: its floor is 100, not 0.
 	for _, f := range nonNegativeInts {
@@ -936,6 +940,7 @@ func DefaultClientSettings() ClientSettings {
 		MinCaptureChars:          new(0),
 		CaptureUserMaxChars:      new(1000),
 		CaptureAssistantMaxChars: new(3000),
+		PromptQueryMaxChars:      new(2000),
 		// Above the server's 10s default RerankTimeout, with room for the 250ms
 		// response margin, the query embed and HTTP overhead — and already what
 		// MEMINI_TIMEOUT_MS means in the pi/opencode integrations, so the knob
@@ -1062,6 +1067,9 @@ func MergeClientSettings(layers ...SettingsLayer) (ClientSettings, map[string]st
 		}
 		if applyPtr(&out.CaptureAssistantMaxChars, s.CaptureAssistantMaxChars) {
 			sources["capture_assistant_max_chars"] = l.Source
+		}
+		if applyPtr(&out.PromptQueryMaxChars, s.PromptQueryMaxChars) {
+			sources["prompt_query_max_chars"] = l.Source
 		}
 		if applyPtr(&out.RequestTimeoutMs, s.RequestTimeoutMs) {
 			sources["request_timeout_ms"] = l.Source

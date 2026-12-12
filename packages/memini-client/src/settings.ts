@@ -92,6 +92,7 @@ export const BEHAVIOR_KNOBS: BehaviorKnob[] = [
     kind: "int",
     default: 3000,
   },
+  { envName: "MEMINI_PROMPT_QUERY_MAX_CHARS", wireKey: "prompt_query_max_chars", kind: "int", default: 2000 },
   // Also read at the transport layer (bootstrap.ts's timeoutMs), because a
   // request timeout has to exist before the handshake that fetches settings.
   // Both spellings share DEFAULT_TIMEOUT_MS/MIN_TIMEOUT_MS, so there is exactly

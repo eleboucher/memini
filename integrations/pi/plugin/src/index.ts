@@ -83,7 +83,6 @@ const MAX_SERVER_EXCLUDE_IDS = 512;
 const MAX_RENDER_ITEMS = 8;
 const MAX_RENDER_SUMMARY_CHARS = 160;
 const MIN_PROMPT_QUERY_CHARS = 12;
-const MAX_PROMPT_QUERY_CHARS = 2000;
 const MAX_AUTO_RECALL_ITEMS = 20;
 const MAX_AUTO_BRIEFING_ITEMS = 40;
 const MAX_INJECTED_NOTE_CHARS = 300;
@@ -290,6 +289,7 @@ export interface LiveConfig {
   capture_user_max_chars: number;
   capture_assistant_max_chars: number;
   min_capture_chars: number;
+  prompt_query_max_chars: number;
 }
 
 function knob(wireKey: string) {
@@ -337,6 +337,7 @@ export function resolveLiveConfig(
     capture_user_max_chars: effectiveSetting<number>(knob("capture_user_max_chars"), server, env).value,
     capture_assistant_max_chars: effectiveSetting<number>(knob("capture_assistant_max_chars"), server, env).value,
     min_capture_chars: effectiveSetting<number>(knob("min_capture_chars"), server, env).value,
+    prompt_query_max_chars: effectiveSetting<number>(knob("prompt_query_max_chars"), server, env).value,
   };
 }
 
@@ -1987,7 +1988,8 @@ export default function meminiExtension(pi: ExtensionAPI): void {
     if (query.length < MIN_PROMPT_QUERY_CHARS) return;
 
     const body: any = {
-      query: query.slice(0, MAX_PROMPT_QUERY_CHARS),
+      // The head carries the intent; 0 sends the prompt whole.
+      query: live.prompt_query_max_chars > 0 ? query.slice(0, live.prompt_query_max_chars) : query,
       source: "prompt",
       limit: live.recall_limit,
     };

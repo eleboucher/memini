@@ -98,6 +98,10 @@ class SettingsDefaultsResponse:
                 characters, marked like capture_user_max_chars. Larger than the user side because the answer usually carries the
                 durable content. 0 captures the assistant text whole.
                  Default: 3000.
+            prompt_query_max_chars (int | Unset): Cap on the prompt text a client sends as the recall query; the head is
+                kept, since it carries the user's intent. A pasted stack trace or log file is a poor semantic query past its
+                first part, and the server truncates embed input anyway. 0 sends the prompt whole.
+                 Default: 2000.
             request_timeout_ms (int | Unset): How long a client waits on one memini HTTP call before giving up
                 (MEMINI_TIMEOUT_MS locally). It must stay above the server's own MEMINI_RERANK_TIMEOUT (default 10s): the server
                 bounds a slow reranker and degrades to composite order, but a client that hangs up first gets nothing at all
@@ -143,6 +147,7 @@ class SettingsDefaultsResponse:
     min_capture_chars: int | Unset = 0
     capture_user_max_chars: int | Unset = 1000
     capture_assistant_max_chars: int | Unset = 3000
+    prompt_query_max_chars: int | Unset = 2000
     request_timeout_ms: int | Unset = 30000
     namespace_scope: ClientSettingsNamespaceScope | Unset = ClientSettingsNamespaceScope.REPO
     namespace_prefix: str | Unset = ""
@@ -215,6 +220,8 @@ class SettingsDefaultsResponse:
         capture_user_max_chars = self.capture_user_max_chars
 
         capture_assistant_max_chars = self.capture_assistant_max_chars
+
+        prompt_query_max_chars = self.prompt_query_max_chars
 
         request_timeout_ms = self.request_timeout_ms
 
@@ -289,6 +296,8 @@ class SettingsDefaultsResponse:
             field_dict["capture_user_max_chars"] = capture_user_max_chars
         if capture_assistant_max_chars is not UNSET:
             field_dict["capture_assistant_max_chars"] = capture_assistant_max_chars
+        if prompt_query_max_chars is not UNSET:
+            field_dict["prompt_query_max_chars"] = prompt_query_max_chars
         if request_timeout_ms is not UNSET:
             field_dict["request_timeout_ms"] = request_timeout_ms
         if namespace_scope is not UNSET:
@@ -368,6 +377,8 @@ class SettingsDefaultsResponse:
 
         capture_assistant_max_chars = d.pop("capture_assistant_max_chars", UNSET)
 
+        prompt_query_max_chars = d.pop("prompt_query_max_chars", UNSET)
+
         request_timeout_ms = d.pop("request_timeout_ms", UNSET)
 
         _namespace_scope = d.pop("namespace_scope", UNSET)
@@ -410,6 +421,7 @@ class SettingsDefaultsResponse:
             min_capture_chars=min_capture_chars,
             capture_user_max_chars=capture_user_max_chars,
             capture_assistant_max_chars=capture_assistant_max_chars,
+            prompt_query_max_chars=prompt_query_max_chars,
             request_timeout_ms=request_timeout_ms,
             namespace_scope=namespace_scope,
             namespace_prefix=namespace_prefix,

@@ -5158,6 +5158,43 @@ test("user-prompt-submit.mjs: the default composite floor (0.5) rides the search
   }
 });
 
+test("user-prompt-submit.mjs: prompt_query_max_chars bounds the query; default 2000, server and env override, 0 sends it whole", async () => {
+  const prompt = "purposeful query " + "x".repeat(2500); // 2517 characters
+  const cases = [
+    { name: "default", hs: mkHS(), env: {}, want: 2000 },
+    { name: "server 500", hs: mkHS({ settings: { prompt_query_max_chars: 500 } }), env: {}, want: 500 },
+    {
+      name: "env 100 over server 500",
+      hs: mkHS({ settings: { prompt_query_max_chars: 500 } }),
+      env: { MEMINI_PROMPT_QUERY_MAX_CHARS: "100" },
+      want: 100,
+    },
+    { name: "server 0 sends it whole", hs: mkHS({ settings: { prompt_query_max_chars: 0 } }), env: {}, want: prompt.length },
+  ];
+  for (const c of cases) {
+    const cache = freshCache();
+    await primeCache(cache, __dirname, c.hs);
+    const bodies = [];
+    const { url, close } = await startMockServer((req, res, body) => {
+      bodies.push(JSON.parse(body));
+      res.setHeader("Content-Type", "application/json");
+      res.end(JSON.stringify(searchBody([])));
+    });
+    try {
+      await runHook("user-prompt-submit.mjs", JSON.stringify({ session_id: "pqmax", cwd: __dirname, prompt }), {
+        MEMINI_BASE_URL: url,
+        XDG_CACHE_HOME: cache,
+        ...c.env,
+      });
+      assert.equal(bodies.length, 1, `${c.name}: exactly one search`);
+      assert.equal(bodies[0].query.length, c.want, `${c.name}: query length`);
+      assert.equal(bodies[0].query, prompt.slice(0, c.want), `${c.name}: the head of the prompt is kept`);
+    } finally {
+      await close();
+    }
+  }
+});
+
 test("user-prompt-submit.mjs: MEMINI_INJECT_RECALL_MAX_TOK truncates the block", async () => {
   const cache = freshCache();
   await primeCache(cache, __dirname, mkHS());

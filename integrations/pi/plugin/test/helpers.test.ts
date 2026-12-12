@@ -2296,6 +2296,20 @@ test("prompt recall advances cooldown before guards, caps queries, records sourc
   }
 });
 
+test("prompt recall honors server prompt_query_max_chars", async () => {
+  const realFetch = globalThis.fetch;
+  try {
+    const h = await lifecycleHarness({ prompt_query_max_chars: 500 }, { search: { results: [] } });
+    const oversized = "purposeful query " + "x".repeat(2500);
+    assert.equal(await h.hooks.before_agent_start({ prompt: oversized }, h.ctx), undefined);
+    const search = h.calls.filter((call) => call.url.endsWith("/v1/search")).at(-1)!;
+    assert.equal(search.body.query.length, 500);
+    assert.equal(search.body.query, oversized.slice(0, 500), "the head of the prompt is kept");
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
 test("Pi 1.x custom starts do not recall or advance user prompt cooldown", async () => {
   const realFetch = globalThis.fetch;
   try {

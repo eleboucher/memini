@@ -941,6 +941,9 @@ type ClientSettings struct {
 	// NamespaceScope "repo" derives the namespace from the bare repo name; "owner_repo" disambiguates same-named repos across owners with an owner-repo slug (owner + "-" + repo); "owner_tree" nests the repo under its owner (owner + "/" + repo), so the owner is an ancestor namespace shared by all of its repos.
 	NamespaceScope *ClientSettingsNamespaceScope `json:"namespace_scope,omitempty"`
 
+	// PromptQueryMaxChars Cap on the prompt text a client sends as the recall query; the head is kept, since it carries the user's intent. A pasted stack trace or log file is a poor semantic query past its first part, and the server truncates embed input anyway. 0 sends the prompt whole.
+	PromptQueryMaxChars *int `json:"prompt_query_max_chars,omitempty"`
+
 	// Recall Enable recall-driven injection at all.
 	Recall *bool `json:"recall,omitempty"`
 
@@ -1605,6 +1608,9 @@ type SettingsDefaultsResponse struct {
 
 	// NamespaceScope "repo" derives the namespace from the bare repo name; "owner_repo" disambiguates same-named repos across owners with an owner-repo slug (owner + "-" + repo); "owner_tree" nests the repo under its owner (owner + "/" + repo), so the owner is an ancestor namespace shared by all of its repos.
 	NamespaceScope *SettingsDefaultsResponseNamespaceScope `json:"namespace_scope,omitempty"`
+
+	// PromptQueryMaxChars Cap on the prompt text a client sends as the recall query; the head is kept, since it carries the user's intent. A pasted stack trace or log file is a poor semantic query past its first part, and the server truncates embed input anyway. 0 sends the prompt whole.
+	PromptQueryMaxChars *int `json:"prompt_query_max_chars,omitempty"`
 
 	// Recall Enable recall-driven injection at all.
 	Recall *bool `json:"recall,omitempty"`

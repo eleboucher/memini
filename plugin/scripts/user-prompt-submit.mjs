@@ -56,11 +56,6 @@ import {
 // not a knob, until real usage says otherwise.
 const MIN_PROMPT_QUERY_CHARS = 12;
 
-// Cap the query we send: a pasted stack trace or log file is a terrible
-// semantic query past the first couple thousand chars, and the server
-// truncates embed input anyway. The head carries the user's intent.
-const MAX_PROMPT_QUERY_CHARS = 2000;
-
 // Upper bound on a prompt set aside for Codex turn capture; the capture itself
 // is cut to capture_user_max_chars at Stop.
 const MAX_PENDING_PROMPT_CHARS = 32768;
@@ -182,12 +177,18 @@ async function main() {
   const cooldownPrompts = ctx.setting("inject_cooldown_prompts").value;
   const now = Date.now();
   const exclude = sessionId ? { session_id: sessionId } : undefined;
+  // Cap the query we send: a pasted stack trace or log file is a terrible
+  // semantic query past the first couple thousand chars, and the server
+  // truncates embed input anyway. The head carries the user's intent; 0 sends
+  // the prompt whole.
+  const maxQueryChars = ctx.setting("prompt_query_max_chars").value;
+  const query = maxQueryChars > 0 ? trimmed.slice(0, maxQueryChars) : trimmed;
   // maxTokens rides the wire too (PR-F): the SAME knob feeds the server's
   // authoritative budget (max_tokens — the server drops the tail and reports
   // `omitted`) and the client-side fitByTokens fallback below, which guards
   // old servers and the render skeleton the server can't see.
   const { hits: rawHits, degraded, note, omitted: serverOmitted } = await postSearch(
-    trimmed.slice(0, MAX_PROMPT_QUERY_CHARS),
+    query,
     project,
     {
       limit,

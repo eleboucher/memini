@@ -2712,6 +2712,15 @@ components:
             characters, marked like capture_user_max_chars. Larger than the user
             side because the answer usually carries the durable content. 0
             captures the assistant text whole.
+        prompt_query_max_chars:
+          type: integer
+          minimum: 0
+          default: 2000
+          description: >
+            Cap on the prompt text a client sends as the recall query; the head
+            is kept, since it carries the user's intent. A pasted stack trace
+            or log file is a poor semantic query past its first part, and the
+            server truncates embed input anyway. 0 sends the prompt whole.
         request_timeout_ms:
           type: integer
           minimum: 100
