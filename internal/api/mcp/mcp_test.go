@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -1921,6 +1922,17 @@ func TestServerInstructions(t *testing.T) {
 			t.Errorf("instructions missing %q", phrase)
 		}
 	}
+}
+
+// TestServerInstructionsFitHostLimit pins the instructions under the 4,096
+// bytes Claude Code keeps; anything past that is cut off silently, so the
+// rules at the end of the block would never reach the model.
+func TestServerInstructionsFitHostLimit(t *testing.T) {
+	instr := connect(t).InitializeResult().Instructions
+	if n := len(instr); n >= 4096 {
+		t.Errorf("server instructions are %d bytes, want < 4096", n)
+	}
+	t.Logf("server instructions: %d bytes, %d runes", len(instr), utf8.RuneCountInString(instr))
 }
 
 // TestToolSchemaEnums pins that constrained string parameters advertise real
