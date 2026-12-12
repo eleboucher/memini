@@ -80,7 +80,7 @@ func runReembed(cmd *cobra.Command, _ []string) error {
 		return nil
 	}
 
-	embedder, err := buildEmbedder(cfg, log, nil, nil)
+	embedder, err := buildEmbedder(cfg, log)
 	if err != nil {
 		return err
 	}

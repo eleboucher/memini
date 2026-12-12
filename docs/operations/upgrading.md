@@ -346,6 +346,10 @@ Default behaviour change. When the embeddings endpoint answers 429 (or a 5xx wit
 
 Calls with no deadline (`MEMINI_RECALL_EMBED_TIMEOUT=0`, `MEMINI_WRITE_EMBED_TIMEOUT=0`) keep the previous retry behaviour. These failures show up as `memini_embed_call_errors_total{kind="rate_limit"}`; settings per embedder type are in [production.md](production.md#embedder-settings-by-type).
 
+### Optional keep-warm for embedders that unload an idle model
+
+New setting, off by default: `MEMINI_EMBED_KEEPWARM_INTERVAL`. When set, memini sends a one-text embedding request whenever the embedder has gone that long without a request, so the model stays loaded. See [production.md](production.md#keeping-a-local-model-loaded) for when to use it and for the alternative of configuring the model server.
+
 ## The admin UI now requires signing in
 
 Before this release, when `MEMINI_API_KEY` was set the server **injected** that key into the UI shell (a `<meta name="memini-token">` tag) so the same-origin browser authenticated with no interaction. That injection is **removed**. The served shell is now credential-free (it never contains `MEMINI_API_KEY`), and the UI is a real login: you paste an API key once per browser, it is verified against `GET /v1/self`, and it persists in that browser's `localStorage`.

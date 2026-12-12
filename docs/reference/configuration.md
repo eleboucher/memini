@@ -54,6 +54,7 @@ server deployment. Treat the rest as tuning you reach for when you have a reason
 | [`MEMINI_EMBED_MAX_ITEM_CHARS`](#memini_embed_max_item_chars) | `8000` | [Embeddings](#embeddings) |
 | [`MEMINI_EMBED_MAX_CONCURRENCY`](#memini_embed_max_concurrency) | `0` | [Embeddings](#embeddings) |
 | [`MEMINI_EMBED_BACKGROUND_CONCURRENCY`](#memini_embed_background_concurrency) | `1` | [Embeddings](#embeddings) |
+| [`MEMINI_EMBED_KEEPWARM_INTERVAL`](#memini_embed_keepwarm_interval) | `0` | [Embeddings](#embeddings) |
 | [`MEMINI_CHUNK_EMBED`](#memini_chunk_embed) | `false` | [Embeddings](#embeddings) |
 | [`MEMINI_CHUNK_SIZE`](#memini_chunk_size) | `1200` | [Embeddings](#embeddings) |
 | [`MEMINI_CHUNK_OVERLAP`](#memini_chunk_overlap) | `200` | [Embeddings](#embeddings) |
@@ -310,6 +311,12 @@ int, default `0`. Set by `Config.EmbedMaxConcurrency`.
 int, default `1`. Set by `Config.EmbedBackgroundConcurrency`.
 
 `MEMINI_EMBED_BACKGROUND_CONCURRENCY` caps in-flight embedding calls made by background work (repair, backfill, dedup, promotion, import, reembed), so a backlog cannot crowd recall queries off a backend that serves one request at a time. Recall queries and writes are not counted against it. Background calls also wait briefly while a recall query is in flight. Raise it for a hosted API that serves requests in parallel and has a large backlog to work through; 0 removes the cap.
+
+### `MEMINI_EMBED_KEEPWARM_INTERVAL`
+
+duration, default `0`. Set by `Config.EmbedKeepWarmInterval`.
+
+`MEMINI_EMBED_KEEPWARM_INTERVAL` makes memini send a one-text embedding request whenever the embedder has gone this long without one, so a local model server that unloads an idle model (Ollama after 5 minutes by default, llama-server with --sleep-idle-seconds) keeps it loaded. Without it the first recall after a quiet period waits for the model to load, which is longer than MEMINI_RECALL_EMBED_TIMEOUT, and falls back to keyword-only search. Set it below the server's idle limit, for example 4m for Ollama. Off (0) by default: a hosted API has nothing to keep warm and each request is billed. The alternative is to turn idle unloading off in the model server itself (OLLAMA_KEEP_ALIVE=-1).
 
 ### `MEMINI_CHUNK_EMBED`
 

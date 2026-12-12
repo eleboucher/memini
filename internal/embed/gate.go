@@ -72,6 +72,8 @@ type Gate struct {
 	idle chan struct{}
 	// pausedUntil is when background calls may resume after a rate limit.
 	pausedUntil time.Time
+	// lastCall is when the backend last finished a request, for KeepWarm.
+	lastCall time.Time
 }
 
 // NewGate wraps inner.
@@ -92,8 +94,54 @@ func (g *Gate) Embed(ctx context.Context, texts []string) ([][]float32, error) {
 	class := ClassOf(ctx)
 	start := time.Now()
 	vecs, err := g.embed(ctx, class, texts)
+	g.mu.Lock()
+	g.lastCall = time.Now()
+	g.mu.Unlock()
 	g.report(class, time.Since(start), err)
 	return vecs, err
+}
+
+// keepWarmText is what a keep-warm request embeds. The gate sits below the
+// cache, so the same text reaches the backend every time.
+const keepWarmText = "keep warm"
+
+// KeepWarm sends a one-text background request whenever the backend has gone
+// interval without one, until ctx ends, so a model server that unloads an idle
+// model keeps it loaded. Each request is bounded by timeout, which should
+// allow for a cold load (30 seconds when it is not positive). Being a background call it is counted against the
+// background cap, stands aside for recall queries, and is not sent while a
+// rate limit has background work paused. A non-positive interval returns at
+// once.
+func (g *Gate) KeepWarm(ctx context.Context, interval, timeout time.Duration) {
+	if interval <= 0 {
+		return
+	}
+	if timeout <= 0 {
+		timeout = 30 * time.Second
+	}
+	ctx = WithBackground(ctx)
+	t := time.NewTimer(interval)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+		g.mu.Lock()
+		idle := time.Since(g.lastCall)
+		g.mu.Unlock()
+		if idle < interval {
+			t.Reset(interval - idle)
+			continue
+		}
+		if g.PausedFor() == 0 {
+			pctx, cancel := context.WithTimeout(ctx, timeout)
+			_, _ = g.Embed(pctx, []string{keepWarmText})
+			cancel()
+		}
+		t.Reset(interval)
+	}
 }
 
 func (g *Gate) embed(ctx context.Context, class Class, texts []string) ([][]float32, error) {

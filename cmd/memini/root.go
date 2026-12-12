@@ -264,7 +264,7 @@ func buildServiceStack(
 
 	metricsImpl := newConsolidateMetrics(reg)
 
-	embedder, err := buildEmbedder(cfg, log, metricsImpl.EmbedInFlight, metricsImpl)
+	embedder, embedGate, err := buildGatedEmbedder(cfg, log, metricsImpl.EmbedInFlight, metricsImpl)
 	if err != nil {
 		_ = st.Close()
 		return nil, nil, nil, nil, nil, err
@@ -433,6 +433,13 @@ func buildServiceStack(
 	// it and replays the write-time enrichment it missed. Woken directly by a
 	// degraded write, so the poll interval is only a backstop.
 	workers.Go(func() { svc.RunRepairWorker(workerCtx, cfg.RepairPollInterval) })
+	if embedGate != nil && cfg.EmbedKeepWarmInterval > 0 {
+		log.Info("embedder keep-warm enabled", "interval", cfg.EmbedKeepWarmInterval)
+		// A cold load is what the ping is for, so it gets the background budget.
+		workers.Go(func() {
+			embedGate.KeepWarm(workerCtx, cfg.EmbedKeepWarmInterval, cfg.BackgroundEmbedTimeout)
+		})
+	}
 	// The safety net behind it: re-arms repairs parked by a long outage, and
 	// adopts rows that owe a vector but carry no repair state (written by a
 	// release predating the repair columns, or by a path that bypasses
@@ -666,13 +673,23 @@ func reconcileEmbedModel(
 	return nil
 }
 
-func buildEmbedder(
+// buildEmbedder is buildGatedEmbedder for the one-shot commands, which report
+// no metrics and run no keep-warm.
+func buildEmbedder(cfg *config.Config, log *slog.Logger) (embed.Embedder, error) {
+	embedder, _, err := buildGatedEmbedder(cfg, log, nil, nil)
+	return embedder, err
+}
+
+// buildGatedEmbedder builds the embedder stack and also returns the gate every
+// backend-bound call passes through, nil when no endpoint is configured. The
+// server needs it to run keep-warm.
+func buildGatedEmbedder(
 	cfg *config.Config, log *slog.Logger, onInFlight func(n int64), calls embed.CallMetrics,
-) (embed.Embedder, error) {
+) (embed.Embedder, *embed.Gate, error) {
 	if cfg.EmbedBaseURL == "" {
 		log.Warn("no embeddings endpoint configured; writes are stored keyword-searchable only " +
 			"and recall degrades to keyword-only search until MEMINI_EMBED_BASE_URL is set")
-		return embed.Disabled{D: cfg.EmbedDims}, nil
+		return embed.Disabled{D: cfg.EmbedDims}, nil, nil
 	}
 	client, err := embed.NewOpenAI(embed.OpenAIConfig{
 		BaseURL: cfg.EmbedBaseURL,
@@ -681,7 +698,7 @@ func buildEmbedder(
 		Dims:    cfg.EmbedDims,
 	})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	// Limited sits inside Batched and Cached so cache hits skip the slot.
 	limited := embed.NewLimited(client, cfg.EmbedMaxConcurrency, onInFlight)
@@ -693,9 +710,9 @@ func buildEmbedder(
 	batched := embed.NewBatched(gate, cfg.EmbedMaxBatch, cfg.EmbedMaxBatchChars, cfg.EmbedMaxItemChars)
 	cached, err := embed.NewCached(batched, 4096)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return embed.WithDocumentPrefix(cached, cfg.EmbedDocPrefix), nil
+	return embed.WithDocumentPrefix(cached, cfg.EmbedDocPrefix), gate, nil
 }
 
 // Fixed internal defaults (no env override). The benchmark harness overrides the

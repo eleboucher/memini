@@ -130,7 +130,7 @@ func bufLog() (*slog.Logger, *bytes.Buffer) {
 // read-only commands still boot and remember/recall error lazily.
 func TestBuildEmbedderNoBaseURL(t *testing.T) {
 	log, buf := bufLog()
-	e, err := buildEmbedder(&config.Config{EmbedDims: 8}, log, nil, nil)
+	e, err := buildEmbedder(&config.Config{EmbedDims: 8}, log)
 	if err != nil {
 		t.Fatalf("buildEmbedder: unexpected error: %v", err)
 	}
@@ -162,7 +162,7 @@ func TestBuildEmbedderInvalidConfig(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			_, err := buildEmbedder(tt.cfg, quietLog(), nil, nil)
+			_, err := buildEmbedder(tt.cfg, quietLog())
 			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
 				t.Fatalf("buildEmbedder error = %v, want it to contain %q", err, tt.wantErr)
 			}
@@ -181,7 +181,7 @@ func TestBuildEmbedderWrapsCacheAndBatch(t *testing.T) {
 	}
 
 	log, buf := bufLog()
-	e, err := buildEmbedder(cfg, log, nil, nil)
+	e, err := buildEmbedder(cfg, log)
 	if err != nil {
 		t.Fatalf("buildEmbedder: unexpected error: %v", err)
 	}
@@ -200,7 +200,7 @@ func TestBuildEmbedderWrapsCacheAndBatch(t *testing.T) {
 	// wrapper itself sits inside Batched/Cached so cache hits skip the slot).
 	cfg.EmbedMaxConcurrency = 4
 	log, buf = bufLog()
-	if _, err := buildEmbedder(cfg, log, nil, nil); err != nil {
+	if _, err := buildEmbedder(cfg, log); err != nil {
 		t.Fatalf("buildEmbedder with concurrency cap: %v", err)
 	}
 	if !strings.Contains(buf.String(), "embed concurrency cap") {

@@ -187,6 +187,17 @@ The defaults are meant to be safe for both a local model and a hosted API. What 
 
 On a rate limit (HTTP 429, or a 5xx with `Retry-After`) memini fails the waiting recall or write at once, pauses background embedding for the advertised time (5 minutes at most per pause), and resumes on its own. Repairs wait out the pause without being parked.
 
+## Keeping a local model loaded
+
+Some local model servers unload a model that has been idle. Ollama does after 5 minutes by default; llama-server does when started with `--sleep-idle-seconds`. The next request then waits for the model to load, which takes longer than the 2 second recall budget and often longer than the 5 second write budget. The symptom is recalls that go keyword-only "after a while": the first recalls after a quiet period time out, three in a row open the circuit breaker, and for the next 20 seconds no recall tries the embedder at all, so nothing loads the model until the breaker's probe. In metrics this is `memini_embed_call_errors_total{class="recall",kind="timeout"}` in bursts that follow idle periods.
+
+Two ways to fix it. Prefer the first when you control the model server:
+
+1. **Stop the server unloading the model.** For Ollama, set `OLLAMA_KEEP_ALIVE=-1` on the server (a negative value keeps models loaded indefinitely; a duration such as `24h` also works). For llama-server, do not pass `--sleep-idle-seconds` (sleeping is off by default).
+2. **Have memini keep it warm.** Set `MEMINI_EMBED_KEEPWARM_INTERVAL` below the server's idle limit, for example `4m` against Ollama's default 5 minutes. memini then sends a one-text embedding request whenever the embedder has gone that long without one. The request runs as background work: it waits for recall queries, counts against `MEMINI_EMBED_BACKGROUND_CONCURRENCY`, is bounded by `MEMINI_BACKGROUND_EMBED_TIMEOUT` (long enough for a cold load), and is not sent while a rate limit has background embedding paused.
+
+Leave keep-warm off for a hosted API: there is nothing to keep loaded and every request is billed.
+
 ## Related
 
 - [backup-restore.md](backup-restore.md) — before it matters.

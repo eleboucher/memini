@@ -74,7 +74,7 @@ func TestRecallQueryKeepsItsBudgetDuringBackgroundBatchesAtDefaultConfig(t *test
 		t.Fatalf("MEMINI_EMBED_MAX_CONCURRENCY default = %d, want 0", cfg.EmbedMaxConcurrency)
 	}
 	log, _ := bufLog()
-	embedder, err := buildEmbedder(cfg, log, nil, nil)
+	embedder, err := buildEmbedder(cfg, log)
 	if err != nil {
 		t.Fatal(err)
 	}

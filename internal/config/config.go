@@ -234,6 +234,17 @@ type Config struct {
 	// Raise it for a hosted API that serves requests in parallel and has a
 	// large backlog to work through; 0 removes the cap.
 	EmbedBackgroundConcurrency int `env:"MEMINI_EMBED_BACKGROUND_CONCURRENCY" envDefault:"1"`
+	// EmbedKeepWarmInterval makes memini send a one-text embedding request
+	// whenever the embedder has gone this long without one, so a local model
+	// server that unloads an idle model (Ollama after 5 minutes by default,
+	// llama-server with --sleep-idle-seconds) keeps it loaded. Without it the
+	// first recall after a quiet period waits for the model to load, which is
+	// longer than MEMINI_RECALL_EMBED_TIMEOUT, and falls back to keyword-only
+	// search. Set it below the server's idle limit, for example 4m for Ollama.
+	// Off (0) by default: a hosted API has nothing to keep warm and each
+	// request is billed. The alternative is to turn idle unloading off in the
+	// model server itself (OLLAMA_KEEP_ALIVE=-1).
+	EmbedKeepWarmInterval time.Duration `env:"MEMINI_EMBED_KEEPWARM_INTERVAL" envDefault:"0"`
 
 	// ChunkEmbed additionally embeds long memories in overlapping segments, so
 	// recall can match text past MEMINI_EMBED_MAX_ITEM_CHARS instead of only the
@@ -1217,6 +1228,9 @@ func (c *Config) validateRepair() error {
 	}
 	if c.BackgroundEmbedTimeout < 0 {
 		return fmt.Errorf("MEMINI_BACKGROUND_EMBED_TIMEOUT must be >= 0, got %v", c.BackgroundEmbedTimeout)
+	}
+	if c.EmbedKeepWarmInterval < 0 {
+		return fmt.Errorf("MEMINI_EMBED_KEEPWARM_INTERVAL must be >= 0, got %v", c.EmbedKeepWarmInterval)
 	}
 	if c.EmbedBackgroundConcurrency < 0 {
 		return fmt.Errorf("MEMINI_EMBED_BACKGROUND_CONCURRENCY must be >= 0, got %d", c.EmbedBackgroundConcurrency)
