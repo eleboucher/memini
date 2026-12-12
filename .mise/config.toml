@@ -17,6 +17,11 @@ jq = "1.8.2"
 node = "24.23.0"
 pnpm = "11.29.1"
 
+[tool_alias]
+# The registry default is a standalone binary that needs libatomic, which bare
+# CI images lack; the npm package runs on the pinned node instead.
+pnpm = "npm:pnpm"
+
 [settings]
 # Required for the postinstall hook below (auto-installs git hooks via lefthook).
 experimental = true
@@ -270,6 +275,8 @@ git diff --exit-code docs/reference/
 
 [tasks.helm-lint]
 description = "Lint all charts with helm (same gate as CI)"
+# `set -o pipefail` below is not POSIX; sh is dash on Debian/Ubuntu.
+shell = "bash -c"
 run = '''
 set -euo pipefail
 for chart in charts/*/; do
@@ -279,6 +286,8 @@ done
 
 [tasks.helm-deps-check]
 description = "Fail if Chart.lock is out of sync with Chart.yaml for any vendored chart (CI gate)"
+# `set -o pipefail` below is not POSIX; sh is dash on Debian/Ubuntu.
+shell = "bash -c"
 run = '''
 set -euo pipefail
 for chart in charts/*/; do
