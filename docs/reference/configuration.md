@@ -55,7 +55,7 @@ server deployment. Treat the rest as tuning you reach for when you have a reason
 | [`MEMINI_EMBED_MAX_CONCURRENCY`](#memini_embed_max_concurrency) | `0` | [Embeddings](#embeddings) |
 | [`MEMINI_EMBED_BACKGROUND_CONCURRENCY`](#memini_embed_background_concurrency) | `1` | [Embeddings](#embeddings) |
 | [`MEMINI_EMBED_KEEPWARM_INTERVAL`](#memini_embed_keepwarm_interval) | `0` | [Embeddings](#embeddings) |
-| [`MEMINI_BACKEND_IDLE_CONN_TIMEOUT`](#memini_backend_idle_conn_timeout) | `4s` | [Embeddings](#embeddings) |
+| [`MEMINI_BACKEND_IDLE_CONN_TIMEOUT`](#memini_backend_idle_conn_timeout) | `30s` | [Embeddings](#embeddings) |
 | [`MEMINI_CHUNK_EMBED`](#memini_chunk_embed) | `false` | [Embeddings](#embeddings) |
 | [`MEMINI_CHUNK_SIZE`](#memini_chunk_size) | `1200` | [Embeddings](#embeddings) |
 | [`MEMINI_CHUNK_OVERLAP`](#memini_chunk_overlap) | `200` | [Embeddings](#embeddings) |
@@ -321,9 +321,9 @@ duration, default `0`. Set by `Config.EmbedKeepWarmInterval`.
 
 ### `MEMINI_BACKEND_IDLE_CONN_TIMEOUT`
 
-duration, default `4s`. Set by `Config.BackendIdleConnTimeout`.
+duration, default `30s`. Set by `Config.BackendIdleConnTimeout`.
 
-`MEMINI_BACKEND_IDLE_CONN_TIMEOUT` is how long an idle connection to the embedder, reranker or LLM is kept for reuse. The default is short because local model servers close idle sockets after a few seconds (llama-server at about 5s), and reusing one the far side already dropped costs a whole request timeout. With a hosted API behind a load balancer that keeps connections for a minute or more, raise it (for example 30s) so requests spaced further apart than the default do not each pay a new TLS handshake inside the recall budget.
+`MEMINI_BACKEND_IDLE_CONN_TIMEOUT` is how long an idle connection to the embedder, reranker or LLM is kept for reuse. 30s suits hosted APIs, whose load balancers keep connections for a minute or more, so requests a few seconds apart do not each pay a new TLS handshake inside the recall budget. Lower it (for example 4s) for a local model server that closes idle sockets after a few seconds (llama-server at about 5s) if you see requests fail on reused connections.
 
 ### `MEMINI_CHUNK_EMBED`
 

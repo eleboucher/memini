@@ -13,7 +13,9 @@ type transportTimings struct {
 	// idleConn retires a pooled connection before the far side does. Local
 	// model servers (llama-server, uvicorn-based ones) close idle sockets after
 	// about 5 seconds, and a POST that lands on a socket the peer just closed
-	// is not replayed by net/http.
+	// is not replayed by net/http. The default favours hosted APIs, which keep
+	// connections far longer; MEMINI_BACKEND_IDLE_CONN_TIMEOUT lowers it for
+	// those local servers.
 	idleConn time.Duration
 	// dial and tlsHandshake bound connection setup only. Neither limits how
 	// long an established connection may take to answer.
@@ -34,7 +36,7 @@ type transportTimings struct {
 }
 
 var defaultTransportTimings = transportTimings{
-	idleConn:          4 * time.Second,
+	idleConn:          30 * time.Second,
 	dial:              5 * time.Second,
 	tlsHandshake:      5 * time.Second,
 	keepAliveIdle:     15 * time.Second,

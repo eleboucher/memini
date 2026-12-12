@@ -247,14 +247,13 @@ type Config struct {
 	// model server itself (OLLAMA_KEEP_ALIVE=-1).
 	EmbedKeepWarmInterval time.Duration `env:"MEMINI_EMBED_KEEPWARM_INTERVAL" envDefault:"0"`
 	// BackendIdleConnTimeout is how long an idle connection to the embedder,
-	// reranker or LLM is kept for reuse. The default is short because local
-	// model servers close idle sockets after a few seconds (llama-server at
-	// about 5s), and reusing one the far side already dropped costs a whole
-	// request timeout. With a hosted API behind a load balancer that keeps
-	// connections for a minute or more, raise it (for example 30s) so requests
-	// spaced further apart than the default do not each pay a new TLS
-	// handshake inside the recall budget.
-	BackendIdleConnTimeout time.Duration `env:"MEMINI_BACKEND_IDLE_CONN_TIMEOUT" envDefault:"4s"`
+	// reranker or LLM is kept for reuse. 30s suits hosted APIs, whose load
+	// balancers keep connections for a minute or more, so requests a few
+	// seconds apart do not each pay a new TLS handshake inside the recall
+	// budget. Lower it (for example 4s) for a local model server that closes
+	// idle sockets after a few seconds (llama-server at about 5s) if you see
+	// requests fail on reused connections.
+	BackendIdleConnTimeout time.Duration `env:"MEMINI_BACKEND_IDLE_CONN_TIMEOUT" envDefault:"30s"`
 
 	// ChunkEmbed additionally embeds long memories in overlapping segments, so
 	// recall can match text past MEMINI_EMBED_MAX_ITEM_CHARS instead of only the
