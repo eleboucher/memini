@@ -25,6 +25,26 @@ import (
 //
 // embed_next_run_at doubles as the claim lease; see store.RepairStore.
 
+// The literal embed_state <> ” term in both statements repeats the partial
+// index's own WHERE clause. sqlite only considers a partial index when the
+// query's terms imply that clause, and a bound embed_state = ? does not.
+const claimRepairsSQL = `
+	UPDATE memories
+	   SET embed_attempts = embed_attempts + 1,
+	       embed_next_run_at = ?
+	 WHERE id IN (
+	     SELECT id FROM memories
+	      WHERE embed_state <> '' AND embed_state = ?
+	        AND (embed_next_run_at IS NULL OR embed_next_run_at <= ?)
+	      ORDER BY embed_next_run_at, id
+	      LIMIT ?)
+	RETURNING id, namespace, tier, content, fingerprint, embed_state, embed_attempts, embed_next_run_at`
+
+const rearmRepairsSQL = `
+	UPDATE memories
+	   SET embed_state=?, embed_attempts=0, embed_next_run_at=?
+	 WHERE embed_state <> '' AND embed_state=? AND embed_next_run_at <= ?`
+
 // ClaimRepairs implements store.RepairStore.
 //
 // The single-statement UPDATE ... WHERE id IN (SELECT ... LIMIT n) RETURNING
@@ -48,17 +68,7 @@ func (s *Store) ClaimRepairs(ctx context.Context, state store.RepairState, now t
 	if limit <= 0 {
 		return nil, nil
 	}
-	rows, err := s.db.QueryContext(ctx, `
-		UPDATE memories
-		   SET embed_attempts = embed_attempts + 1,
-		       embed_next_run_at = ?
-		 WHERE id IN (
-		     SELECT id FROM memories
-		      WHERE embed_state = ?
-		        AND (embed_next_run_at IS NULL OR embed_next_run_at <= ?)
-		      ORDER BY embed_next_run_at, id
-		      LIMIT ?)
-		RETURNING id, namespace, tier, content, fingerprint, embed_state, embed_attempts, embed_next_run_at`,
+	rows, err := s.db.QueryContext(ctx, claimRepairsSQL,
 		ms(now.Add(lease)), string(state), ms(now), limit)
 	if err != nil {
 		return nil, fmt.Errorf("sqlitevec: claim repairs: %w", err)
@@ -250,10 +260,7 @@ func (s *Store) ParkRepair(ctx context.Context, namespace, id, lastErr string, n
 // RearmRepairs implements store.RepairStore. Parked rows are identified by the
 // park instant ParkRepair left in embed_next_run_at.
 func (s *Store) RearmRepairs(ctx context.Context, failedBefore, now time.Time) (int64, error) {
-	res, err := s.db.ExecContext(ctx, `
-		UPDATE memories
-		   SET embed_state=?, embed_attempts=0, embed_next_run_at=?
-		 WHERE embed_state=? AND embed_next_run_at <= ?`,
+	res, err := s.db.ExecContext(ctx, rearmRepairsSQL,
 		string(store.RepairPending), ms(now), string(store.RepairFailed), ms(failedBefore))
 	if err != nil {
 		return 0, fmt.Errorf("sqlitevec: rearm repairs: %w", err)

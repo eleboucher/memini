@@ -47,7 +47,7 @@ func (s *Store) ClaimRepairs(ctx context.Context, state store.RepairState, _ tim
 	rows, err := s.pool.Query(ctx, `
 		WITH claimed AS (
 		    SELECT id FROM memories
-		     WHERE embed_state = $1
+		     WHERE embed_state <> '' AND embed_state = $1
 		       AND (embed_next_run_at IS NULL OR embed_next_run_at <= now())
 		     ORDER BY embed_next_run_at NULLS FIRST, id
 		     LIMIT $2
@@ -172,7 +172,7 @@ func (s *Store) RearmRepairs(ctx context.Context, failedBefore, now time.Time) (
 	tag, err := s.pool.Exec(ctx, `
 		UPDATE memories
 		   SET embed_state = $1, embed_attempts = 0, embed_next_run_at = $2
-		 WHERE embed_state = $3 AND embed_next_run_at <= $4`,
+		 WHERE embed_state <> '' AND embed_state = $3 AND embed_next_run_at <= $4`,
 		string(store.RepairPending), now.UTC(), string(store.RepairFailed), failedBefore.UTC())
 	if err != nil {
 		return 0, fmt.Errorf("postgres: rearm repairs: %w", err)
