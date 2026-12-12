@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { spawnSync } from "node:child_process";
+import http from "node:http";
+import { spawn, spawnSync } from "node:child_process";
 import test from "node:test";
 
 const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
@@ -125,4 +126,67 @@ test("all ten skills are installed with required safety invariants", () => {
   assert.match(fs.readFileSync(path.join(root, "skills", "pin", "SKILL.md"), "utf8"), /existing tags plus/);
   for (const name of ["doctor", "backfill"])
     assert.match(fs.readFileSync(path.join(root, "skills", name, "SKILL.md"), "utf8"), /local memini binary/i);
+});
+
+test("Codex apply_patch PreToolUse recalls by the files the patch names", async () => {
+  const cache = fs.mkdtempSync(path.join(os.tmpdir(), "memini-codex-patch-"));
+  const client = await import("./_client.gen.mjs");
+  const env = { ...process.env, PLUGIN_ROOT: root, XDG_CACHE_HOME: cache };
+  // The hook is spawned from this process, so its ppid-keyed cache entry is ours.
+  client.writeCachedHandshake(
+    process.pid,
+    root,
+    client.gatherFacts(root, env),
+    {
+      namespace: "memini",
+      namespace_source: "remote",
+      identity: { authenticated: true },
+      settings: {},
+      settings_sources: {},
+      read_set: [],
+      server: { version: "test", default_namespace: "default" },
+    },
+    env,
+  );
+  const queries = [];
+  const server = http.createServer((req, res) => {
+    let body = "";
+    req.on("data", (c) => (body += c));
+    req.on("end", () => {
+      res.setHeader("Content-Type", "application/json");
+      if (req.url !== "/v1/search") return res.end("{}");
+      queries.push(JSON.parse(body).query);
+      res.end(JSON.stringify({ results: [{ memory: { id: "m1", content: "auth.go uses PASETO tokens" }, score: 0.9 }] }));
+    });
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  try {
+    const stdout = await new Promise((done, reject) => {
+      const child = spawn(process.execPath, [path.join(root, "scripts", "pre-tool-use.mjs")], {
+        cwd: root,
+        env: { ...env, MEMINI_BASE_URL: `http://127.0.0.1:${server.address().port}`, MEMINI_INJECT_TELEMETRY: "0" },
+        stdio: ["pipe", "pipe", "inherit"],
+      });
+      let out = "";
+      child.stdout.on("data", (c) => (out += c));
+      child.on("close", () => done(out));
+      child.on("error", reject);
+      child.stdin.end(JSON.stringify({ ...JSON.parse(fixture("pre-tool-apply-patch.json")), cwd: root }));
+    });
+    assert.deepEqual(queries, ["apply_patch on auth.go"]);
+    const out = JSON.parse(stdout);
+    assert.equal(out.hookSpecificOutput.hookEventName, "PreToolUse");
+    assert.match(out.hookSpecificOutput.additionalContext, /PASETO/);
+    assert.equal(out.hookSpecificOutput.permissionDecision, undefined);
+  } finally {
+    server.closeAllConnections();
+    await new Promise((r) => server.close(r));
+  }
+});
+
+test("Codex hook entries set explicit timeouts and PreToolUse does not spawn on Bash", () => {
+  const codex = JSON.parse(fs.readFileSync(path.join(root, "hooks", "hooks.codex.json")));
+  for (const handler of Object.values(codex.hooks).flat().flatMap((group) => group.hooks))
+    assert.ok(Number.isInteger(handler.timeout) && handler.timeout > 0, `no timeout on ${handler.command}`);
+  assert.equal(codex.hooks.PreToolUse[0].matcher, "apply_patch|Edit|Write");
 });

@@ -23,6 +23,7 @@ import {
   hookCacheKey,
   postSearch,
   readToolCall,
+  filesFromApplyPatch,
   fitByTokens,
   escapeMeminiTags,
   filterFreshTurnEchoes,
@@ -98,9 +99,13 @@ async function main() {
 
   // Tool allowlist (env override > server setting > the built-in default set).
   const allow = ctx.setting("inject_pretool_tools").value.map((s) => String(s).toLowerCase());
-  if (!toolAllowed(toolName, allow)) return;
+  // Codex edits files through apply_patch: the payload says tool_name
+  // "apply_patch" with the patch text in tool_input.command, so it counts as
+  // that host's Edit/Write and its files come from the patch headers.
+  const isPatch = hostKind(payload) === "codex" && String(toolName).toLowerCase() === "apply_patch";
+  if (!(isPatch ? ["apply_patch", "edit", "write"] : [toolName]).some((t) => toolAllowed(t, allow))) return;
 
-  const files = extractFiles(args);
+  const files = isPatch ? filesFromApplyPatch(args) : extractFiles(args);
   if (files.length === 0) return;
 
   const itemsPerFile = ctx.setting("inject_pretool_items").value;

@@ -1342,6 +1342,33 @@ export function readToolCall(payload) {
   };
 }
 
+function patchText(input) {
+  if (typeof input === "string") return input;
+  if (!input || typeof input !== "object") return "";
+  for (const k of ["patch", "input", "cmd", "command"]) {
+    const v = input[k];
+    if (typeof v === "string" && v.includes("*** Begin Patch")) return v;
+  }
+  return "";
+}
+
+/** File paths named by an apply_patch envelope (Codex), in order, deduplicated. */
+export function filesFromApplyPatch(input) {
+  const text = patchText(input);
+  if (!text) return [];
+  const files = [];
+  const seen = new Set();
+  for (const line of text.split("\n")) {
+    const m = line.match(/^\*\*\* (?:Add|Update|Delete) File: (.+)$/) || line.match(/^\*\*\* Move to: (.+)$/);
+    if (!m) continue;
+    const file = m[1].trim();
+    if (!file || seen.has(file)) continue;
+    seen.add(file);
+    files.push(file);
+  }
+  return files;
+}
+
 // Memory directive: at SessionStart the plugin injects an instruction telling
 // the agent to proactively persist durable facts via the memory_remember MCP
 // tool. On by default; opt out with MEMINI_INLINE_EXTRACT=0. The Stop hook

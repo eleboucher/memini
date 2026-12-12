@@ -8,7 +8,8 @@
             "type": "command",
             "command": "\"${PLUGIN_ROOT}/scripts/run.sh\" \"${PLUGIN_ROOT}/scripts/session-start.mjs\"",
             "commandWindows": "node \"${PLUGIN_ROOT}/scripts/session-start.mjs\"",
-            "statusMessage": "memini: loading session context"
+            "statusMessage": "memini: loading session context",
+            "timeout": 30
           }
         ]
       }
@@ -19,7 +20,8 @@
           {
             "type": "command",
             "command": "\"${PLUGIN_ROOT}/scripts/run.sh\" \"${PLUGIN_ROOT}/scripts/user-prompt-submit.mjs\"",
-            "commandWindows": "node \"${PLUGIN_ROOT}/scripts/user-prompt-submit.mjs\""
+            "commandWindows": "node \"${PLUGIN_ROOT}/scripts/user-prompt-submit.mjs\"",
+            "timeout": 15
           }
         ]
       }
@@ -30,7 +32,8 @@
           {
             "type": "command",
             "command": "\"${PLUGIN_ROOT}/scripts/run.sh\" \"${PLUGIN_ROOT}/scripts/stop.mjs\"",
-            "commandWindows": "node \"${PLUGIN_ROOT}/scripts/stop.mjs\""
+            "commandWindows": "node \"${PLUGIN_ROOT}/scripts/stop.mjs\"",
+            "timeout": 60
           }
         ]
       }
@@ -41,19 +44,21 @@
           {
             "type": "command",
             "command": "\"${PLUGIN_ROOT}/scripts/run.sh\" \"${PLUGIN_ROOT}/scripts/pre-compact.mjs\"",
-            "commandWindows": "node \"${PLUGIN_ROOT}/scripts/pre-compact.mjs\""
+            "commandWindows": "node \"${PLUGIN_ROOT}/scripts/pre-compact.mjs\"",
+            "timeout": 30
           }
         ]
       }
     ],
     "PreToolUse": [
       {
-        "matcher": "apply_patch|Edit|Write|Bash",
+        "matcher": "apply_patch|Edit|Write",
         "hooks": [
           {
             "type": "command",
             "command": "\"${PLUGIN_ROOT}/scripts/run.sh\" \"${PLUGIN_ROOT}/scripts/pre-tool-use.mjs\"",
-            "commandWindows": "node \"${PLUGIN_ROOT}/scripts/pre-tool-use.mjs\""
+            "commandWindows": "node \"${PLUGIN_ROOT}/scripts/pre-tool-use.mjs\"",
+            "timeout": 15
           }
         ]
       }
@@ -65,7 +70,8 @@
           {
             "type": "command",
             "command": "\"${PLUGIN_ROOT}/scripts/run.sh\" \"${PLUGIN_ROOT}/scripts/post-tool-use.mjs\"",
-            "commandWindows": "node \"${PLUGIN_ROOT}/scripts/post-tool-use.mjs\""
+            "commandWindows": "node \"${PLUGIN_ROOT}/scripts/post-tool-use.mjs\"",
+            "timeout": 10
           }
         ]
       }

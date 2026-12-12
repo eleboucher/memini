@@ -125,7 +125,7 @@ codex plugin marketplace add eleboucher/memini
 codex plugin add memini@memini
 ```
 
-The bundled server targets `http://localhost:8080/mcp`. Start the server (bare `memini`), set `MEMINI_API_KEY` when needed, review and trust the plugin commands in `/hooks`, then start a new thread. Codex uses `hooks/hooks.codex.json` with `${PLUGIN_ROOT}` and native `Bash`, `apply_patch`, and MCP matchers; Claude uses `hooks/hooks.claude.json`. The Codex file's top level accepts only `description` and `hooks`, and each handler pairs `command` with a `commandWindows` that calls `node` directly, because Codex runs hooks through `cmd.exe /C` on Windows and cannot execute `scripts/run.sh` there. Each manifest names its own file, and neither is at `hooks/hooks.json`: Claude Code loads that default path _in addition to_ the manifest path, so a file there would run twice under Claude.
+The bundled server targets `http://localhost:8080/mcp`. Start the server (bare `memini`), set `MEMINI_API_KEY` when needed, review and trust the plugin commands in `/hooks`, then start a new thread. Codex uses `hooks/hooks.codex.json` with `${PLUGIN_ROOT}` and native `Bash`, `apply_patch`, and MCP matchers, and sets an explicit `timeout` (seconds) on every hook; Claude uses `hooks/hooks.claude.json`. The Codex file's top level accepts only `description` and `hooks`, and each handler pairs `command` with a `commandWindows` that calls `node` directly, because Codex runs hooks through `cmd.exe /C` on Windows and cannot execute `scripts/run.sh` there. Each manifest names its own file, and neither is at `hooks/hooks.json`: Claude Code loads that default path _in addition to_ the manifest path, so a file there would run twice under Claude.
 
 For a remote URL, disable the bundled MCP server and use the `config.toml` recipe in [`integrations/codex/`](../integrations/codex/). Codex does not support Claude-style URL interpolation in the bundled MCP file.
 
@@ -305,7 +305,7 @@ A second, independent knob gates the pretool **server call** itself. `MEMINI_INJ
 
 The state self-clears whenever the context is rebuilt (`SessionStart` on startup/clear/compact, `PreCompact`, `SessionEnd`) and survives a resume, whose context is intact.
 
-**Codex.** Codex fires neither `UserPromptSubmit` nor `PreToolUse` — its tool matchers don't include `Read`/`Glob`/etc. — so the prompt window is inert there (the counter stays `0`, and the predicate degrades to the time window alone) and the pretool call gate never applies. Under Codex the dedupe surfaces are the `SessionStart` briefing and MCP tool-read tracking only.
+**Codex.** Codex fires both `UserPromptSubmit` and `PreToolUse`, and both can inject context, so per-prompt recall and the prompt window work as under Claude Code. Its file edits arrive as `apply_patch` (matched as `apply_patch|Edit|Write`), which the pretool hook treats as an edit: it recalls once per file named in the patch, and the call gate applies. Codex has no `Read`-style tool event, so there is no recall on file reads.
 
 **Cursor.** Cursor fires both recall events (as `beforeSubmitPrompt` and `preToolUse`), so the full windowed dedupe applies.
 

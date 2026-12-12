@@ -18,6 +18,7 @@ import {
   appendSessionEvent,
   getSessionContext,
   hookCacheKey,
+  filesFromApplyPatch,
   readInjectedState,
   writeInjectedState,
   recordInjected,
@@ -93,32 +94,6 @@ function firstFile(args) {
     if (typeof v === "string" && v.length > 0) return v;
   }
   return "";
-}
-
-function patchText(input) {
-  if (typeof input === "string") return input;
-  if (!input || typeof input !== "object") return "";
-  for (const k of ["patch", "input", "cmd", "command"]) {
-    const v = input[k];
-    if (typeof v === "string" && v.includes("*** Begin Patch")) return v;
-  }
-  return "";
-}
-
-function filesFromApplyPatch(input) {
-  const text = patchText(input);
-  if (!text) return [];
-  const files = [];
-  const seen = new Set();
-  for (const line of text.split("\n")) {
-    const m = line.match(/^\*\*\* (?:Add|Update|Delete) File: (.+)$/) || line.match(/^\*\*\* Move to: (.+)$/);
-    if (!m) continue;
-    const file = m[1].trim();
-    if (!file || seen.has(file)) continue;
-    seen.add(file);
-    files.push(file);
-  }
-  return files;
 }
 
 async function main() {
