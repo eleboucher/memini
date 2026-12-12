@@ -17,7 +17,7 @@ import {
   readToolCall,
   appendSessionEvent,
   getSessionContext,
-  hookCacheKey,
+  cacheKeys,
   filesFromApplyPatch,
   readInjectedState,
   writeInjectedState,
@@ -113,7 +113,7 @@ async function main() {
   // to the sentinel, so content-aware resurfacing survives.
   if (MEMORY_READ_TOOL.test(String(toolName || ""))) {
     if (!sessionId) return;
-    const ctx = await getSessionContext({ cwd, ppid: hookCacheKey(payload), allowNetwork: "never" });
+    const ctx = await getSessionContext({ cwd, ...cacheKeys(payload), allowNetwork: "never" });
     if (!ctx.setting("inject_dedupe").value) return;
     const ids = new Set();
     collectMemoryIds(parseToolResult(payload.tool_response ?? payload.tool_output), ids);
@@ -166,7 +166,7 @@ async function main() {
   // harmless, because the digest is re-gated at Stop/PreCompact/SessionEnd (which
   // won't write it if session_digest is actually off) and the nudge only reads
   // the buffer locally.
-  const ctx = await getSessionContext({ cwd, ppid: hookCacheKey(payload), allowNetwork: "never" });
+  const ctx = await getSessionContext({ cwd, ...cacheKeys(payload), allowNetwork: "never" });
   const digestOn = ctx.setting("session_digest").value;
   const autoSaveOn = ctx.setting("auto_save").value;
   const minEvents = Math.max(0, ctx.setting("auto_save_min_events").value ?? 3);

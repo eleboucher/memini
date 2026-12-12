@@ -121,19 +121,24 @@ function startMock() {
 
 const NO_LEAK = /super-secret-test-token/;
 
-test("hookCacheKey: Cursor keys by conversation_id, other hosts by ppid", async () => {
+test("hookCacheKey: every host keys by session id; only Claude and Codex keep the pid as a legacy key", async () => {
   // Cursor spawns each hook under a FRESH parent process (observed live:
-  // on-miss hooks missed the ppid-keyed handshake cache and re-handshook), so
-  // the per-session cache keys on conversation_id there.
-  const { hookCacheKey } = await import("./_shared.mjs");
+  // on-miss hooks missed the ppid-keyed handshake cache and re-handshook), and
+  // a pid is recycled by the OS, so the per-session cache keys on the session
+  // id on every host.
+  const { hookCacheKey, cacheKeys } = await import("./_shared.mjs");
   const a = hookCacheKey({ conversation_id: "conv-1", cursor_version: "1.7.2" });
   const b = hookCacheKey({ conversation_id: "conv-1", cursor_version: "1.7.2" });
   const c = hookCacheKey({ conversation_id: "conv-2", cursor_version: "1.7.2" });
   assert.equal(a, b, "same conversation → same key across hook invocations");
   assert.notEqual(a, c, "different conversation → different key");
-  assert.notEqual(a, process.ppid, "Cursor key must not ride the unstable ppid");
-  assert.equal(hookCacheKey({ session_id: "s", cwd: "." }), process.ppid, "Claude keeps ppid");
-  assert.equal(hookCacheKey({ conversation_id: "conv-1" }, { PLUGIN_ROOT: "/x" }), process.ppid, "Codex keeps ppid");
+  assert.notEqual(a, process.ppid, "the key must not ride the unstable ppid");
+  assert.equal(hookCacheKey({ session_id: "conv-1", cwd: "." }), a, "Claude derives the same key from session_id");
+  assert.equal(hookCacheKey({}), process.ppid, "no session id → the parent pid is all there is");
+  assert.deepEqual(cacheKeys({ conversation_id: "conv-1", cursor_version: "1.7.2" }, {}), { ppid: a });
+  assert.deepEqual(cacheKeys({ session_id: "conv-1", hook_event_name: "Stop" }, {}), { ppid: a, legacyPpid: process.ppid });
+  assert.deepEqual(cacheKeys({ session_id: "conv-1" }, { PLUGIN_ROOT: "/x" }), { ppid: a, legacyPpid: process.ppid });
+  assert.deepEqual(cacheKeys({}, {}), { ppid: process.ppid });
 });
 
 test("Cursor hot-path hooks do not share a cache across conversations", async () => {

@@ -8,10 +8,12 @@ import {
   performHandshake,
   handshakeCachePath,
   readCachedHandshake,
+  lookupCachedHandshake,
   writeCachedHandshake,
   deleteCachedHandshake,
   invalidateAllHandshakes,
   HANDSHAKE_TTL_MS,
+  HANDSHAKE_STALE_MAX_MS,
   type HandshakeResult,
 } from "../src/handshake.js";
 import { readBootstrap, type Bootstrap } from "../src/bootstrap.js";
@@ -290,4 +292,75 @@ test("invalidateAllHandshakes removes only *.handshake.json, leaving pid-*.cwd f
 test("invalidateAllHandshakes on a machine with no sessions dir yet does not throw", () => {
   const env = tmpCacheEnv();
   assert.doesNotThrow(() => invalidateAllHandshakes(env));
+});
+
+// ─── lookupCachedHandshake ──────────────────────────────────────────
+
+const repoFacts = (cwdBasename: string): ProjectFacts => ({
+  remote_url: "git@example.com:acme/phoenix.git",
+  toplevel_path: "/work/phoenix",
+  toplevel_basename: "phoenix",
+  cwd_basename: cwdBasename,
+});
+
+test("lookup: a subdirectory of the same repository is a hit; readCachedHandshake stays exact", () => {
+  const env = tmpCacheEnv();
+  writeCachedHandshake(7, "/work/phoenix", repoFacts("phoenix"), fakeResult(), env, 1000);
+  const sub = lookupCachedHandshake(7, "/work/phoenix/internal/api", repoFacts("api"), { env, now: 2000 });
+  assert.deepEqual(sub.result, fakeResult());
+  assert.equal(readCachedHandshake(7, "/work/phoenix/internal/api", repoFacts("api"), env, 2000), undefined);
+  assert.deepEqual(readCachedHandshake(7, "/work/phoenix", repoFacts("phoenix"), env, 2000), fakeResult());
+});
+
+test("lookup: another repository, or changed namespace inputs, is a project miss", () => {
+  const env = tmpCacheEnv();
+  writeCachedHandshake(7, "/work/phoenix", repoFacts("phoenix"), fakeResult(), env, 1000);
+  const other = { ...repoFacts("other"), toplevel_path: "/work/other", toplevel_basename: "other" };
+  assert.deepEqual(lookupCachedHandshake(7, "/work/other", other, { env, now: 2000 }), { miss: "project" });
+  const renamed = { ...repoFacts("phoenix"), env_namespace: "pinned" };
+  assert.deepEqual(lookupCachedHandshake(7, "/work/phoenix", renamed, { env, now: 2000 }), { miss: "project" });
+});
+
+test("lookup: outside a repository the namespace follows the cwd, so the directory must match", () => {
+  const env = tmpCacheEnv();
+  const a = tmpDir();
+  const b = tmpDir();
+  writeCachedHandshake(7, a, { cwd_basename: path.basename(a) }, fakeResult(), env, 1000);
+  assert.deepEqual(lookupCachedHandshake(7, a, { cwd_basename: path.basename(a) }, { env, now: 2000 }).result, fakeResult());
+  assert.deepEqual(lookupCachedHandshake(7, b, { cwd_basename: path.basename(b) }, { env, now: 2000 }), { miss: "project" });
+});
+
+test("lookup: maxAgeMs bounds how stale a served entry may be", () => {
+  const env = tmpCacheEnv();
+  const facts = repoFacts("phoenix");
+  writeCachedHandshake(7, "/work/phoenix", facts, fakeResult(), env, 0);
+  const at = (now: number, maxAgeMs?: number) => lookupCachedHandshake(7, "/work/phoenix", facts, { env, now, maxAgeMs });
+  assert.deepEqual(at(HANDSHAKE_TTL_MS + 1), { miss: "expired" }, "default max age is the TTL");
+  assert.deepEqual(at(HANDSHAKE_TTL_MS + 1, HANDSHAKE_STALE_MAX_MS).result, fakeResult());
+  assert.deepEqual(at(HANDSHAKE_STALE_MAX_MS + 1, HANDSHAKE_STALE_MAX_MS), { miss: "expired" });
+  assert.deepEqual(at(-1), { miss: "expired" }, "a record from the future is not served");
+  assert.ok(HANDSHAKE_STALE_MAX_MS > HANDSHAKE_TTL_MS);
+});
+
+test("lookup: no record, or an unreadable one, is absent", () => {
+  const env = tmpCacheEnv();
+  assert.deepEqual(lookupCachedHandshake(7, "/work/phoenix", repoFacts("phoenix"), { env }), { miss: "absent" });
+  const p = handshakeCachePath(7, env);
+  fs.mkdirSync(path.dirname(p), { recursive: true });
+  fs.writeFileSync(p, "{not json");
+  assert.deepEqual(lookupCachedHandshake(7, "/work/phoenix", repoFacts("phoenix"), { env }), { miss: "absent" });
+});
+
+test("lookup: a record written before scopes existed matches by exact cwd and facts", () => {
+  const env = tmpCacheEnv();
+  const facts = repoFacts("phoenix");
+  writeCachedHandshake(7, "/work/phoenix", facts, fakeResult(), env, 1000);
+  const p = handshakeCachePath(7, env);
+  const rec = JSON.parse(fs.readFileSync(p, "utf8"));
+  delete rec.scope;
+  fs.writeFileSync(p, JSON.stringify(rec));
+  assert.deepEqual(lookupCachedHandshake(7, "/work/phoenix", facts, { env, now: 2000 }).result, fakeResult());
+  assert.deepEqual(lookupCachedHandshake(7, "/work/phoenix/internal", repoFacts("internal"), { env, now: 2000 }), {
+    miss: "project",
+  });
 });

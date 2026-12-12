@@ -33,10 +33,11 @@ import {
   gatherFacts,
   resolveNamespace,
   performHandshake,
-  readCachedHandshake,
+  lookupCachedHandshake,
   writeCachedHandshake,
   deleteCachedHandshake,
   invalidateAllHandshakes,
+  HANDSHAKE_STALE_MAX_MS,
   BEHAVIOR_KNOBS,
   effectiveSetting,
   writeSessionCwd,
@@ -113,8 +114,23 @@ const CLIENT_NAME = "memini-claude-plugin";
  *     "on-miss" — use a valid cached handshake; otherwise POST a live one and
  *                 write the cache on success. (Stop / PreCompact / SessionEnd.)
  *     "never"   — use a valid cached handshake ONLY; never touch the network.
- *                 (Pre/PostToolUse — the hot path, kept network-free so a live
+ *                 (PostToolUse — the hot path, kept network-free so a live
  *                 handshake can never race or add latency to a tool call.)
+ *     "stale"   — like "never", but a cached handshake is accepted up to
+ *                 HANDSHAKE_STALE_MAX_MS old, so recall keeps working between
+ *                 two refreshes that are more than the TTL apart (a long
+ *                 turn, a pause before the next prompt). The one case that
+ *                 touches the network: a cached entry exists but belongs to
+ *                 another project (the session changed directory outside a
+ *                 repository, or into another one) — then one live handshake,
+ *                 bounded by timeoutMs, replaces it. No entry at all stays
+ *                 network-free. (UserPromptSubmit / PreToolUse.)
+ *
+ * `ppid` is the cache key (hookCacheKey: derived from the session id).
+ * `legacyPpid`, when given, is the harness pid the cache used to be keyed by:
+ * it is read as a fallback (entries written before the key changed, and the
+ * ones the MCP headers helper writes) and written alongside, because the
+ * headers helper has no hook payload and can only look up by pid.
  *
  * Cache policy: on a live handshake SUCCESS we ALWAYS writeCachedHandshake; on
  * ANY failure we write nothing — the ABSENCE of a cache entry is itself the
@@ -128,7 +144,7 @@ const CLIENT_NAME = "memini-claude-plugin";
  * built-in default (exactly effectiveSetting's precedence). Returns
  * { namespace, source, degraded, facts, handshake, boot, setting }.
  */
-export async function getSessionContext({ cwd, ppid, allowNetwork = "on-miss", timeoutMs, noPersist = false, env = process.env } = {}) {
+export async function getSessionContext({ cwd, ppid, legacyPpid, allowNetwork = "on-miss", timeoutMs, noPersist = false, env = process.env } = {}) {
   const boot = readBootstrap(env);
   const facts = gatherFacts(cwd, env);
 
@@ -149,19 +165,33 @@ export async function getSessionContext({ cwd, ppid, allowNetwork = "on-miss", t
     }
   };
 
+  const cached = (maxAgeMs) => {
+    const got = lookupCachedHandshake(ppid, cwd, facts, { env, maxAgeMs });
+    if (got.result || legacyPpid === undefined) return got;
+    const legacy = lookupCachedHandshake(legacyPpid, cwd, facts, { env, maxAgeMs });
+    return legacy.result || got.miss === "absent" ? legacy : got;
+  };
+  const liveAndPersist = async () => {
+    const fresh = await live();
+    if (fresh && !noPersist) {
+      writeCachedHandshake(ppid, cwd, facts, fresh, env);
+      if (legacyPpid !== undefined) writeCachedHandshake(legacyPpid, cwd, facts, fresh, env);
+    }
+    return fresh;
+  };
+
   let hs;
   if (allowNetwork === "never") {
-    hs = readCachedHandshake(ppid, cwd, facts, env);
+    hs = cached().result;
+  } else if (allowNetwork === "stale") {
+    const got = cached(HANDSHAKE_STALE_MAX_MS);
+    hs = got.result;
+    if (!hs && got.miss === "project") hs = await liveAndPersist();
   } else if (allowNetwork === "always") {
-    hs = await live();
-    if (hs && !noPersist) writeCachedHandshake(ppid, cwd, facts, hs, env);
+    hs = await liveAndPersist();
   } else {
     // "on-miss"
-    hs = readCachedHandshake(ppid, cwd, facts, env);
-    if (!hs) {
-      hs = await live();
-      if (hs && !noPersist) writeCachedHandshake(ppid, cwd, facts, hs, env);
-    }
+    hs = cached().result ?? (await liveAndPersist());
   }
 
   const resolved = resolveNamespace(boot, facts, hs);
@@ -1342,20 +1372,34 @@ export function payloadCwd(payload, env = process.env) {
 }
 
 /**
- * Cache-key identity for the per-session handshake cache. Claude/Codex spawn
- * all of a session's hooks under one long-lived harness process, so ppid is a
- * stable per-session key; Cursor spawns each hook under a fresh parent
- * (observed live: every on-miss hook missed the ppid-keyed cache), so there
- * the key derives from the payload's conversation_id. Must stay numeric for
- * the pid-<n> filenames: 48 bits of the id's sha256, lifted by 2^47 to stay
- * clear of real pid ranges.
+ * Cache-key identity for the per-session handshake cache: derived from the
+ * payload's session id (conversation_id on Cursor), so every hook of one
+ * session agrees on it whatever process spawned it. The harness pid it used to
+ * be on Claude Code and Codex is not that: Cursor spawns each hook under a
+ * fresh parent (observed live: every on-miss hook missed the ppid-keyed
+ * cache), and a pid is recycled by the OS. Must stay numeric for the pid-<n>
+ * filenames: 48 bits of the id's sha256, lifted by 2^47 to stay clear of real
+ * pid ranges. A payload with no session id falls back to the parent pid.
  */
-export function hookCacheKey(payload, env = process.env) {
-  if (hostKind(payload, env) !== "cursor") return process.ppid;
+export function hookCacheKey(payload) {
   const sid = payloadSessionId(payload);
   if (!sid) return process.ppid;
   const hex = crypto.createHash("sha256").update(String(sid)).digest("hex");
   return parseInt(hex.slice(0, 12), 16) + 2 ** 47;
+}
+
+/**
+ * The cache keys a hook passes to getSessionContext: `ppid` is hookCacheKey,
+ * and on Claude Code and Codex `legacyPpid` is the harness pid the cache was
+ * keyed by before — still read for one release so a session upgraded in place
+ * keeps its handshake, and still written because the Claude MCP headers helper
+ * (mcp-headers.mjs) has no payload and finds the session's handshake by pid.
+ * Cursor never had a stable parent pid, so it gets no legacy key.
+ */
+export function cacheKeys(payload, env = process.env) {
+  const ppid = hookCacheKey(payload);
+  if (ppid === process.ppid || hostKind(payload, env) === "cursor") return { ppid };
+  return { ppid, legacyPpid: process.ppid };
 }
 
 /** Coerce a hook payload's various field names to a single shape. */

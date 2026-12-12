@@ -9,7 +9,7 @@ import {
   readStdin,
   parseJSON,
   getSessionContext,
-  hookCacheKey,
+  cacheKeys,
   payloadSessionId,
   payloadCwd,
   postRemember,
@@ -38,7 +38,8 @@ async function main() {
   // checkpoint from the last turn is what remains of this session.
   const events = readSessionEvents(sessionId);
   // Cache only: the namespace and settings this session has been running on.
-  let ctx = await getSessionContext({ cwd, ppid: hookCacheKey(payload), allowNetwork: "never" });
+  const keys = cacheKeys(payload);
+  let ctx = await getSessionContext({ cwd, ...keys, allowNetwork: "never" });
 
   deleteSessionBuffer(sessionId); // always, even when no digest is written
   deleteLastRecallState(sessionId); // one of the other per-session state files
@@ -52,7 +53,8 @@ async function main() {
   // record behind, and those are bounded by their TTLs (SESSION_CWD_TTL_MS /
   // HANDSHAKE_TTL_MS).
   deleteSessionCwd(process.ppid);
-  deleteCachedHandshake(hookCacheKey(payload));
+  deleteCachedHandshake(keys.ppid);
+  if (keys.legacyPpid !== undefined) deleteCachedHandshake(keys.legacyPpid);
 
   // No buffered events → nothing to digest; a bare end marker is just noise.
   // No session identity → no write either: a digest tagged session_id:"unknown"

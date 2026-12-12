@@ -116,10 +116,13 @@ export {
   performHandshake,
   handshakeCachePath,
   readCachedHandshake,
+  lookupCachedHandshake,
   writeCachedHandshake,
   deleteCachedHandshake,
   invalidateAllHandshakes,
   HANDSHAKE_TTL_MS,
+  HANDSHAKE_STALE_MAX_MS,
+  type HandshakeCacheMiss,
   type HandshakeResult,
 } from "./handshake.js";
 

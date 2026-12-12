@@ -10,7 +10,7 @@ import {
   parseJSON,
   getSessionContext,
   hostKind,
-  hookCacheKey,
+  cacheKeys,
   payloadSessionId,
   payloadCwd,
   postRemember,
@@ -37,7 +37,7 @@ async function main() {
   deleteLastRecallState(sessionId);
   deleteInjectedState(sessionId);
 
-  const ctx = await getSessionContext({ cwd, ppid: hookCacheKey(payload), allowNetwork: "on-miss", timeoutMs: 2000 });
+  const ctx = await getSessionContext({ cwd, ...cacheKeys(payload), allowNetwork: "on-miss", timeoutMs: 2000 });
   const project = ctx.namespace;
 
   const digest = buildSessionDigest(readSessionEvents(sessionId), project);

@@ -23,7 +23,7 @@ import {
   parseJSON,
   getSessionContext,
   hostKind,
-  hookCacheKey,
+  cacheKeys,
   payloadSessionId,
   payloadCwd,
   writeSessionCwd,
@@ -165,7 +165,7 @@ async function main() {
   // lapse) pays a live handshake. Stop fires once per assistant turn, so this
   // is also what keeps the shared cache fresh for the network-free hot-path
   // hooks (Pre/PostToolUse) through a long session.
-  const ctx = await getSessionContext({ cwd, ppid: hookCacheKey(payload), allowNetwork: "on-miss", timeoutMs: 2000 });
+  const ctx = await getSessionContext({ cwd, ...cacheKeys(payload), allowNetwork: "on-miss", timeoutMs: 2000 });
   const project = ctx.namespace;
 
   // Refresh this session's recorded project dir. Stop fires once per assistant

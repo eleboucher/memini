@@ -21,7 +21,7 @@ import {
   parseJSON,
   getSessionContext,
   hostKind,
-  hookCacheKey,
+  cacheKeys,
   payloadSessionId,
   payloadCwd,
   postSearch,
@@ -69,22 +69,31 @@ async function main() {
   const cwd = payloadCwd(payload);
 
   // Hot path: resolve the namespace + settings from the per-session handshake
-  // cache ONLY — this hook fires on every prompt, so a live handshake here
-  // would tax every turn and reintroduce the PR-#111 cross-session race.
-  // Resolved ABOVE the shape gates now (it used to sit below them): the prompt
+  // cache — this hook fires on every prompt, so it never handshakes on its own
+  // account. "stale" accepts a cached entry past its TTL (up to
+  // HANDSHAKE_STALE_MAX_MS): the first prompt after a pause used to find the
+  // entry lapsed and recall nothing until the next Stop refreshed it. The one
+  // network case is a session that moved to another project, where a single
+  // handshake inside the recall budget replaces the entry.
+  // Resolved ABOVE the shape gates (it used to sit below them): the prompt
   // counter below must advance on EVERY prompt, and it lives behind the
-  // settings ctx resolves. The "never" posture keeps this free — still zero
-  // network on a short/command prompt, exactly as before.
-  const ctx = await getSessionContext({ cwd, ppid: hookCacheKey(payload), allowNetwork: "never" });
+  // settings ctx resolves.
+  const ctx = await getSessionContext({
+    cwd,
+    ...cacheKeys(payload),
+    allowNetwork: "stale",
+    timeoutMs: deadline === undefined ? undefined : Math.max(1, deadline - Date.now()),
+  });
   const project = ctx.namespace;
 
   if (DEBUG) console.error(`[memini] UserPromptSubmit project=${project} source=${ctx.source} session=${sessionId}`);
 
-  // Degraded: SessionStart never got a server handshake. `project` is a local
-  // guess, not the server's authority — recalling against a possibly-wrong
-  // namespace is the "recall looks where writes don't land" hazard, so skip
-  // recall entirely and stay network-free. Stop refreshes the cache each turn,
-  // so this self-heals. Same policy as pre-tool-use. (Also skips the counter
+  // Degraded: this session has no usable server handshake (SessionStart never
+  // got one, or the cached one is older than the stale bound). `project` is a
+  // local guess, not the server's authority — recalling against a
+  // possibly-wrong namespace is the "recall looks where writes don't land"
+  // hazard, so skip recall entirely. Stop refreshes the cache each turn, so
+  // this self-heals. Same policy as pre-tool-use. (Also skips the counter
   // bump: a degraded turn we never act on shouldn't advance the window.)
   if (ctx.degraded) return;
 

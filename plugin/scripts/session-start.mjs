@@ -19,7 +19,7 @@ import {
   getSessionContext,
   getBriefing,
   hostKind,
-  hookCacheKey,
+  cacheKeys,
   payloadSessionId,
   payloadCwd,
   cleanStaleBuffers,
@@ -272,7 +272,7 @@ async function main() {
   // writing the per-session cache every other hook reads. On failure this
   // degrades to local derivation and writes no cache — the ABSENCE of a cache
   // entry is the degraded signal Pre/PostToolUse depend on.
-  let ctx = await getSessionContext({ cwd, ppid: hookCacheKey(payload), allowNetwork: "always", timeoutMs: 3000 });
+  let ctx = await getSessionContext({ cwd, ...cacheKeys(payload), allowNetwork: "always", timeoutMs: 3000 });
   let project = ctx.namespace;
 
   // Mirror the API key into the 0600 credentials file the MCP headersHelper
@@ -348,7 +348,7 @@ async function main() {
       // headersHelper (all of which read the per-session cache this rewrites)
       // run on the pin's namespace THIS session — not next session, after a
       // silent one-session gap where writes land where recall doesn't look.
-      ctx = await getSessionContext({ cwd, ppid: hookCacheKey(payload), allowNetwork: "always", timeoutMs: 3000 });
+      ctx = await getSessionContext({ cwd, ...cacheKeys(payload), allowNetwork: "always", timeoutMs: 3000 });
       project = ctx.namespace;
     }
   }

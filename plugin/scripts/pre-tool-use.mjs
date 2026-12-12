@@ -20,7 +20,7 @@ import {
   parseJSON,
   getSessionContext,
   hostKind,
-  hookCacheKey,
+  cacheKeys,
   postSearch,
   recallDeadline,
   readToolCall,
@@ -73,20 +73,28 @@ async function main() {
   const args = payload.tool_input ?? payload.toolArgs ?? {};
 
   // Hot path: resolve the namespace + settings from the per-session handshake
-  // cache ONLY — allowNetwork "never" means this hook makes ZERO network calls
-  // to resolve. A live handshake here would add latency to every tool call and
-  // reintroduce the PR-#111 cross-session race the cache exists to prevent.
-  const ctx = await getSessionContext({ cwd, ppid: hookCacheKey(payload), allowNetwork: "never" });
+  // cache — this hook never handshakes on its own account. "stale" accepts a
+  // cached entry past its TTL (up to HANDSHAKE_STALE_MAX_MS), so recall does
+  // not stop ten minutes into a long turn. The one network case is a session
+  // that moved to another project, where a single handshake inside the recall
+  // budget replaces the entry.
+  const ctx = await getSessionContext({
+    cwd,
+    ...cacheKeys(payload),
+    allowNetwork: "stale",
+    timeoutMs: deadline === undefined ? undefined : Math.max(1, deadline - Date.now()),
+  });
   const project = ctx.namespace;
 
   if (DEBUG)
     console.error(`[memini] PreToolUse tool=${toolName} project=${project} source=${ctx.source} session=${sessionId}`);
 
-  // Degraded: SessionStart never got a server handshake (server down at start,
-  // or the 10-min cache TTL lapsed). `project` is a local guess, not the
-  // server's authority — recalling against a possibly-wrong namespace is the
-  // "recall looks where writes don't land" hazard, so skip recall entirely and
-  // stay network-free. Stop refreshes the cache each turn, so this self-heals.
+  // Degraded: this session has no usable server handshake (server down at
+  // start, or the cached one is older than the stale bound). `project` is a
+  // local guess, not the server's authority — recalling against a
+  // possibly-wrong namespace is the "recall looks where writes don't land"
+  // hazard, so skip recall entirely and stay network-free. Stop refreshes the
+  // cache each turn, so this self-heals.
   if (ctx.degraded) return;
 
   // The master recall switch (MEMINI_RECALL env > server > default true) — the

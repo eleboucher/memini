@@ -11,8 +11,8 @@
 //
 // The config-handshake redesign inverts namespace resolution to the server:
 // SessionStart POSTs /v1/handshake and caches the result per session
-// (pid-<ppid>.handshake.json); every other hook reads that cache. The hot-path
-// hooks (Pre/PostToolUse) are network-free — cache-only.
+// (pid-<key>.handshake.json, key derived from the session id); every other hook
+// reads that cache. PostToolUse is network-free — cache-only.
 //
 // No external network, no real embeddings. CI-friendly.
 
@@ -153,6 +153,16 @@ async function primeCache(cache, cwd, hs, extraEnv = {}) {
   const env = { ...process.env, XDG_CACHE_HOME: cache, ...extraEnv };
   const facts = mod.gatherFacts(cwd, env);
   mod.writeCachedHandshake(process.pid, cwd, facts, hs, env);
+}
+
+// Seed the handshake cache under the session-id key the hooks use (see
+// hookCacheKey), optionally backdated by `ageMs`. primeCache above seeds the
+// older pid key, which the hooks still read as a fallback.
+async function primeSessionCache(cache, cwd, hs, sessionId, ageMs = 0) {
+  const mod = await import("./_client.gen.mjs");
+  const { hookCacheKey } = await import("./_shared.mjs");
+  const env = { ...process.env, XDG_CACHE_HOME: cache };
+  mod.writeCachedHandshake(hookCacheKey({ session_id: sessionId }), cwd, mod.gatherFacts(cwd, env), hs, env, Date.now() - ageMs);
 }
 
 // Run `fn` with process.env overrides applied (undefined deletes), restoring
@@ -1714,6 +1724,16 @@ test("session-end.mjs: deletes the per-session handshake cache on clean exit", a
       { MEMINI_BASE_URL: url, XDG_CACHE_HOME: cache },
     );
     assert.equal(existsSync(cacheFile), false, "session-end must drop the handshake cache so a recycled pid can't read it");
+
+    // The session-keyed entry goes too.
+    await primeSessionCache(cache, __dirname, mkHS({ namespace: "memini" }), "hs-del");
+    assert.equal(readdirSync(join(cache, "memini", "sessions")).length, 1, "precondition: session-keyed cache primed");
+    await runHook(
+      "session-end.mjs",
+      JSON.stringify({ session_id: "hs-del", cwd: __dirname, reason: "user_exit" }),
+      { MEMINI_BASE_URL: url, XDG_CACHE_HOME: cache },
+    );
+    assert.deepEqual(readdirSync(join(cache, "memini", "sessions")), []);
   } finally {
     await close();
   }
@@ -7975,6 +7995,123 @@ test("session-end.mjs: local cleanup is done before the network, so a killed hoo
     child.kill("SIGKILL");
     await new Promise((r) => child.on("close", r));
     assert.deepEqual(readdirSync(sessions), [], "buffer, state files and the handshake cache are already gone");
+  } finally {
+    await close();
+  }
+});
+
+// ─── handshake cache: session key, stale serving, directory changes ───────
+
+const PROMPT = "what did we decide about auth tokens";
+
+// A mock answering the handshake with `hs` and every search with one hit;
+// `calls` records each request path in order.
+function recallMock(calls, hs) {
+  return startMockServer((req, res) => {
+    calls.push(req.url);
+    res.setHeader("Content-Type", "application/json");
+    if (req.url === "/v1/handshake") return res.end(JSON.stringify(hs));
+    res.end(JSON.stringify(searchBody([sm({ id: "m1", content: "auth tokens are PASETO v4" }, 0.9)])));
+  });
+}
+
+test("hot-path recall survives a lapsed handshake TTL and a move into a subdirectory", async () => {
+  // The review's reproduction: the cache is 11 minutes old (past the 10-minute
+  // TTL) and the agent has cd'd below the repository root.
+  const cache = freshCache();
+  await primeSessionCache(cache, __dirname, mkHS({ namespace: "memini" }), "stale1", 11 * 60 * 1000);
+  const subdir = resolve(__dirname, "..", "hooks");
+  const calls = [];
+  const { url, close } = await recallMock(calls, mkHS({ namespace: "should-not-handshake" }));
+  try {
+    const env = { MEMINI_BASE_URL: url, XDG_CACHE_HOME: cache, MEMINI_INJECT_TELEMETRY: "0" };
+    const prompt = await runHook("user-prompt-submit.mjs", JSON.stringify({ session_id: "stale1", cwd: subdir, prompt: PROMPT }), env);
+    assert.match(prompt.stdout, /PASETO/, "per-prompt recall still injects");
+    const pretool = await runHook(
+      "pre-tool-use.mjs",
+      JSON.stringify({ session_id: "stale1", cwd: subdir, tool_name: "Read", tool_input: { file_path: "auth.go" } }),
+      { ...env, MEMINI_INJECT_DEDUPE: "0" },
+    );
+    assert.match(pretool.stdout, /PASETO/, "pre-tool recall still injects");
+    assert.deepEqual(calls, ["/v1/search", "/v1/search"], "served from the stale cache, no handshake on the hot path");
+  } finally {
+    await close();
+  }
+});
+
+test("hot-path recall stops once the cached handshake is older than the stale bound", async () => {
+  const cache = freshCache();
+  await primeSessionCache(cache, __dirname, mkHS({ namespace: "memini" }), "stale2", 61 * 60 * 1000);
+  const calls = [];
+  const { url, close } = await recallMock(calls, mkHS({ namespace: "memini" }));
+  try {
+    const { stdout } = await runHook(
+      "user-prompt-submit.mjs",
+      JSON.stringify({ session_id: "stale2", cwd: __dirname, prompt: PROMPT }),
+      { MEMINI_BASE_URL: url, XDG_CACHE_HOME: cache },
+    );
+    assert.equal(stdout, "");
+    assert.deepEqual(calls, [], "too stale to trust, and the hot path does not revalidate");
+  } finally {
+    await close();
+  }
+});
+
+test("Stop refreshes a handshake past its TTL, which is what keeps the stale window short", async () => {
+  const cache = freshCache();
+  await primeSessionCache(cache, __dirname, mkHS({ namespace: "old" }), "stale3", 11 * 60 * 1000);
+  const calls = [];
+  const { url, close } = await recallMock(calls, mkHS({ namespace: "fresh" }));
+  try {
+    const env = { MEMINI_BASE_URL: url, XDG_CACHE_HOME: cache, MEMINI_INJECT_TELEMETRY: "0" };
+    await runHook("stop.mjs", JSON.stringify({ session_id: "stale3", cwd: __dirname }), env);
+    assert.deepEqual(calls, ["/v1/handshake"]);
+    const { stderr } = await runHook("user-prompt-submit.mjs", JSON.stringify({ session_id: "stale3", cwd: __dirname, prompt: PROMPT }), env);
+    assert.match(stderr, /project=fresh /, "the next prompt runs on the refreshed handshake");
+  } finally {
+    await close();
+  }
+});
+
+test("outside a repository a directory change re-handshakes instead of silencing recall", async () => {
+  const cache = freshCache();
+  const a = tmpDir("proj-a");
+  const b = tmpDir("proj-b");
+  await primeSessionCache(cache, a, mkHS({ namespace: "proj-a" }), "move1");
+  const calls = [];
+  const { url, close } = await recallMock(calls, mkHS({ namespace: "proj-b" }));
+  try {
+    const env = { MEMINI_BASE_URL: url, XDG_CACHE_HOME: cache, MEMINI_INJECT_TELEMETRY: "0" };
+    const payload = JSON.stringify({ session_id: "move1", cwd: b, prompt: PROMPT });
+    let r = await runHook("user-prompt-submit.mjs", payload, env);
+    assert.match(r.stdout, /PASETO/);
+    assert.match(r.stderr, /project=proj-b /, "recall runs under the namespace of the new directory");
+    assert.deepEqual(calls, ["/v1/handshake", "/v1/search"]);
+    // The new handshake was cached: the next prompt in that directory is network-free again.
+    calls.length = 0;
+    r = await runHook("user-prompt-submit.mjs", JSON.stringify({ session_id: "move1", cwd: b, prompt: `${PROMPT} again` }), env);
+    assert.ok(!calls.includes("/v1/handshake"));
+  } finally {
+    await close();
+  }
+});
+
+test("session-start.mjs: caches the handshake under the session key and, on Claude, the pid key the MCP helper reads", async () => {
+  const cache = freshCache();
+  const { hookCacheKey } = await import("./_shared.mjs");
+  const { url, close } = await startMockServer(
+    withHandshake(mkHS({ namespace: "memini" }), (req, res) => {
+      res.setHeader("Content-Type", "application/json");
+      res.end(JSON.stringify(briefingBody()));
+    }),
+  );
+  try {
+    await runHook("session-start.mjs", JSON.stringify({ session_id: "key1", cwd: __dirname, source: "startup" }), {
+      MEMINI_BASE_URL: url,
+      XDG_CACHE_HOME: cache,
+    });
+    const files = readdirSync(join(cache, "memini", "sessions")).filter((f) => f.endsWith(".handshake.json")).sort();
+    assert.deepEqual(files, [`pid-${hookCacheKey({ session_id: "key1" })}.handshake.json`, `pid-${process.pid}.handshake.json`].sort());
   } finally {
     await close();
   }

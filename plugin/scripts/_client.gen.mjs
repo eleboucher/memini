@@ -538,6 +538,7 @@ function resolveNamespace(boot, facts, hs) {
 import fs4 from "node:fs";
 import path5 from "node:path";
 var HANDSHAKE_TTL_MS = 10 * 60 * 1e3;
+var HANDSHAKE_STALE_MAX_MS = 60 * 60 * 1e3;
 async function performHandshake(boot, facts, opts = {}) {
   assertBearerTransportSafe(boot.baseUrl, boot.apiKey, {
     MEMINI_REQUIRE_HTTPS: boot.requireHttps ? "1" : "0"
@@ -564,6 +565,25 @@ async function performHandshake(boot, facts, opts = {}) {
     return void 0;
   } finally {
     clearTimeout(timer);
+  }
+}
+function cacheScope(cwd, facts) {
+  if (!facts.toplevel_path) return `dir:${path5.resolve(cwd)}:${factsFingerprint(facts)}`;
+  return `repo:${factsFingerprint({ ...facts, cwd_basename: "" })}`;
+}
+function lookupCachedHandshake(ppid, cwd, facts, opts = {}) {
+  try {
+    const raw = fs4.readFileSync(handshakeCachePath(ppid, opts.env ?? process.env), "utf8");
+    const rec = JSON.parse(raw);
+    if (!rec || typeof rec !== "object") return { miss: "absent" };
+    if (typeof rec.writtenAt !== "number" || !Number.isFinite(rec.writtenAt)) return { miss: "absent" };
+    if (!rec.result || typeof rec.result !== "object") return { miss: "absent" };
+    const age = (opts.now ?? Date.now()) - rec.writtenAt;
+    if (age < 0 || age > (opts.maxAgeMs ?? HANDSHAKE_TTL_MS)) return { miss: "expired" };
+    const matches = typeof rec.scope === "string" ? rec.scope === cacheScope(cwd, facts) : typeof rec.cwd === "string" && path5.resolve(rec.cwd) === path5.resolve(cwd) && rec.factsHash === factsFingerprint(facts);
+    return matches ? { result: rec.result } : { miss: "project" };
+  } catch {
+    return { miss: "absent" };
   }
 }
 function handshakeCachePath(ppid, env = process.env) {
@@ -593,7 +613,8 @@ function writeCachedHandshake(ppid, cwd, facts, result, env = process.env, now =
       result,
       cwd: path5.resolve(cwd),
       factsHash: factsFingerprint(facts),
-      writtenAt: now
+      writtenAt: now,
+      scope: cacheScope(cwd, facts)
     };
     const tmp = `${p}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`;
     try {
@@ -857,6 +878,7 @@ export {
   CREDENTIALS_VERSION,
   DEFAULT_RECALL_BUDGET_MS,
   DEFAULT_TIMEOUT_MS,
+  HANDSHAKE_STALE_MAX_MS,
   HANDSHAKE_TTL_MS,
   MAX_INJECTED_IDS,
   MAX_NAMESPACE_BYTES,
@@ -897,6 +919,7 @@ export {
   isPlaintextBearerUnsafe,
   isSensitive,
   looksLikePluginRoot,
+  lookupCachedHandshake,
   memoryHandle,
   mergeInjectedStates,
   normInjectedEntry,

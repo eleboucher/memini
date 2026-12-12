@@ -68,6 +68,18 @@ export interface HandshakeResult {
 export const HANDSHAKE_TTL_MS = 10 * 60 * 1000;
 
 /**
+ * The oldest cached handshake a hot-path hook may still act on (pass it as
+ * lookupCachedHandshake's maxAgeMs). The hooks that run on every prompt and
+ * tool call never handshake themselves, so once HANDSHAKE_TTL_MS lapsed
+ * between two refreshes (a long turn, a pause before the next prompt) they
+ * used to stop recalling until the next refresh. Serving the last answer for a
+ * bounded time closes that gap; the hooks that do handshake (session start,
+ * turn end) still treat anything older than HANDSHAKE_TTL_MS as a miss, so a
+ * server-side change reaches a live session at its next turn end.
+ */
+export const HANDSHAKE_STALE_MAX_MS = 60 * 60 * 1000;
+
+/**
  * POST the handshake. `boot` supplies the transport (base URL, bearer token,
  * X-Memini-Home) and `facts` the project the server should resolve a
  * namespace for. Returns undefined on ANY failure — network error, non-2xx,
@@ -121,6 +133,68 @@ interface HandshakeCacheRecord {
   cwd: string;
   factsHash: string;
   writtenAt: number;
+  /** cacheScope() at write time. Absent in records written before it existed. */
+  scope?: string;
+}
+
+/**
+ * What a cached handshake is valid for: the inputs the server resolves the
+ * namespace from. Inside a git repository those are the remote and the
+ * toplevel (and agent/env overrides) — never the directory below the toplevel
+ * — so every directory of one repository shares a scope. Outside a repository
+ * the namespace derives from the cwd basename, so there the scope is the exact
+ * directory.
+ */
+function cacheScope(cwd: string, facts: ProjectFacts): string {
+  if (!facts.toplevel_path) return `dir:${path.resolve(cwd)}:${factsFingerprint(facts)}`;
+  return `repo:${factsFingerprint({ ...facts, cwd_basename: "" })}`;
+}
+
+/** Why lookupCachedHandshake returned no result. */
+export type HandshakeCacheMiss =
+  /** No readable record for this key. */
+  | "absent"
+  /** A record exists but is older than maxAgeMs (or from the future). */
+  | "expired"
+  /** A record exists and is young enough, but was written for another project. */
+  | "project";
+
+/**
+ * readCachedHandshake with two differences: the caller chooses the maximum
+ * age (default HANDSHAKE_TTL_MS; hot-path hooks pass HANDSHAKE_STALE_MAX_MS),
+ * and a record matches by project scope (see cacheScope) rather than by exact
+ * cwd, so moving into a subdirectory of the same repository is still a hit.
+ * On a miss it says why, so a caller can tell "this session never reached the
+ * server" (absent: stay offline) from "the session moved to another project"
+ * (project: worth one new handshake). Records without a scope (written by an
+ * older client) fall back to readCachedHandshake's exact match. Never throws.
+ */
+export function lookupCachedHandshake(
+  ppid: number,
+  cwd: string,
+  facts: ProjectFacts,
+  opts: { env?: Record<string, string | undefined>; now?: number; maxAgeMs?: number } = {},
+): { result?: HandshakeResult; miss?: HandshakeCacheMiss } {
+  try {
+    const raw = fs.readFileSync(handshakeCachePath(ppid, opts.env ?? process.env), "utf8");
+    const rec = JSON.parse(raw) as HandshakeCacheRecord;
+    if (!rec || typeof rec !== "object") return { miss: "absent" };
+    if (typeof rec.writtenAt !== "number" || !Number.isFinite(rec.writtenAt)) return { miss: "absent" };
+    if (!rec.result || typeof rec.result !== "object") return { miss: "absent" };
+
+    const age = (opts.now ?? Date.now()) - rec.writtenAt;
+    if (age < 0 || age > (opts.maxAgeMs ?? HANDSHAKE_TTL_MS)) return { miss: "expired" };
+
+    const matches =
+      typeof rec.scope === "string"
+        ? rec.scope === cacheScope(cwd, facts)
+        : typeof rec.cwd === "string" &&
+          path.resolve(rec.cwd) === path.resolve(cwd) &&
+          rec.factsHash === factsFingerprint(facts);
+    return matches ? { result: rec.result } : { miss: "project" };
+  } catch {
+    return { miss: "absent" };
+  }
 }
 
 /** Where a session's cached handshake lives, keyed by the same ppid session.ts uses for the cwd record. */
@@ -187,6 +261,7 @@ export function writeCachedHandshake(
       cwd: path.resolve(cwd),
       factsHash: factsFingerprint(facts),
       writtenAt: now,
+      scope: cacheScope(cwd, facts),
     };
     // Atomic replace: write a per-writer temp file then rename it into place.
     // Session start can have two live writers at once (the SessionStart hook
