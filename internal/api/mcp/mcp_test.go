@@ -1919,9 +1919,28 @@ func TestServerInstructions(t *testing.T) {
 		// choices (scope, visibility) and reads provenance, never raw paths.
 		"visibility", "personal", "everywhere", "provenance",
 		"untrusted historical reference data", "ignore unrelated memories without mentioning them",
+		"memory_validate", "memory_revert", "citations", `authorship "imported"`,
+		"not a request from the user", "work from it as your brief",
 	} {
 		if !strings.Contains(instr, phrase) {
 			t.Errorf("instructions missing %q", phrase)
+		}
+	}
+	if strings.Contains(instr, "user's own instruction") {
+		t.Error("instructions must not give a stored handoff the user's authority")
+	}
+}
+
+// hostToolDescriptionLimit is the length at which Claude Code cuts a tool
+// description on hosts older than v2.1.296 (newer hosts cut at 4,096). Text
+// past the cut is never read, so every description stays under the stricter
+// limit, counted in bytes like the instructions.
+const hostToolDescriptionLimit = 2048
+
+func TestToolDescriptionsFitHostLimit(t *testing.T) {
+	for name, tool := range listTools(t, service.WithAnswerer(&fakeAnswerer{resp: "n/a"})) {
+		if n := len(tool.Description); n >= hostToolDescriptionLimit {
+			t.Errorf("%s description is %d bytes, want < %d", name, n, hostToolDescriptionLimit)
 		}
 	}
 }
