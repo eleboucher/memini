@@ -1196,6 +1196,8 @@ export interface components {
             admin: boolean;
             /** @description Whether this key is a read-only credential: it may issue reads (GET/HEAD, plus the read-shaped POSTs /v1/search, /v1/answer and /v1/handshake) and every mutating request is refused with 403, across both the REST and MCP surfaces. Independent of admin — an admin key that is also read_only may enumerate keys but not change them. Note this bounds what the key may CHANGE, not what it may SEE: a read-only key can still name any namespace and read it. */
             read_only: boolean;
+            /** @description The key's namespace allowlist: when present the key may only address namespaces equal to or below one of these entries (plus its bound home). Omitted when the key is not restricted, which is the default. */
+            namespaces?: string[];
             source: components["schemas"]["ApiKeySource"];
             /** @description Per-key behavioral settings override; fields left unset inherit the server's global defaults. */
             settings?: components["schemas"]["ClientSettings"];
@@ -1228,6 +1230,8 @@ export interface components {
              * @default false
              */
             read_only: boolean;
+            /** @description Limit the key to these namespaces and everything below them (see ApiKey.namespaces). Omitted or empty leaves it unrestricted. Entries are normalized like any namespace and may not contain "*". 400 when combined with admin=true or with a default_namespace outside the list. */
+            namespaces?: string[];
         };
         UpdateApiKeyRequest: {
             /** @description Omit to leave the current binding unchanged; an explicit empty string clears it. */
@@ -1240,6 +1244,8 @@ export interface components {
             admin?: boolean;
             /** @description Omit to leave the current read-only capability unchanged; impose it with true, lift it with false. A named key cannot impose read_only on itself (read_only=true targeting the key that authenticated the request) — that returns 409, because a read-only credential can no longer reach this endpoint to undo it; use the admin env key, another admin key, or the CLI. */
             read_only?: boolean;
+            /** @description Omit to leave the current namespace allowlist unchanged; a list replaces it and an empty list removes it. 400 when the result would combine an allowlist with admin=true or with a default_namespace outside it. */
+            namespaces?: string[];
             /** @description Omit to leave the key's settings override unchanged; present fields replace the corresponding stored value (fields left unset within it continue to inherit the server's global defaults). */
             settings?: components["schemas"]["ClientSettings"];
         };
@@ -1256,6 +1262,8 @@ export interface components {
             home?: string;
             /** @description The key's bound default namespace, if any. */
             default_namespace?: string;
+            /** @description The key's namespace allowlist, if any (see ApiKey.namespaces). Absent means the caller may address any namespace. */
+            namespaces?: string[];
         };
         /** @description Behavioral/injection settings, resolved by merging built-in defaults with any server global defaults and any per-key override. Every field is optional in the schema — absent means "inherit from the next layer down" — but a fully resolved ClientSettings (as returned by /v1/handshake, /v1/self, and GET /v1/settings/defaults) always carries every field. */
         ClientSettings: {

@@ -241,6 +241,11 @@ function KeyRow({ k, globalDefaults, onChanged, onError, onSecret }: RowProps) {
             read-only
           </span>
         )}
+        {k.namespaces && k.namespaces.length > 0 && (
+          <span class="chip limited mono" title="Limited to these namespaces and everything below them; anything else is refused">
+            only {k.namespaces.join(', ')}
+          </span>
+        )}
         <button
           class="icon-btn"
           aria-label={expanded ? `Collapse settings for ${k.name}` : `Edit settings for ${k.name}`}
@@ -425,6 +430,7 @@ function CreateKeyForm({
   const [defaultNS, setDefaultNS] = useState('')
   const [admin, setAdmin] = useState(bootstrapping)
   const [readOnly, setReadOnly] = useState(false)
+  const [namespaces, setNamespaces] = useState('')
   const [busy, setBusy] = useState(false)
 
   const submit = async (e: Event) => {
@@ -433,6 +439,10 @@ function CreateKeyForm({
     if (!target || busy) return
     setBusy(true)
     onError(null)
+    const allow = namespaces
+      .split(',')
+      .map((n) => n.trim())
+      .filter(Boolean)
     try {
       const created = await api.createKey({
         name: target,
@@ -441,7 +451,9 @@ function CreateKeyForm({
         disabled: false,
         admin,
         read_only: readOnly,
+        namespaces: allow.length > 0 ? allow : undefined,
       })
+      setNamespaces('')
       setName('')
       setHome('')
       setDefaultNS('')
@@ -477,6 +489,14 @@ function CreateKeyForm({
         placeholder="default namespace (optional)"
         value={defaultNS}
         onInput={(e) => setDefaultNS((e.target as HTMLInputElement).value)}
+        style={{ flex: '1 1 160px' }}
+      />
+      <input
+        class="input"
+        placeholder="limit to namespaces (optional, comma-separated)"
+        title="Limit this key to these namespaces and everything below them. Leave empty for any namespace. Cannot be combined with admin."
+        value={namespaces}
+        onInput={(e) => setNamespaces((e.target as HTMLInputElement).value)}
         style={{ flex: '1 1 160px' }}
       />
       <label

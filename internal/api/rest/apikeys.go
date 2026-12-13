@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -66,6 +67,9 @@ func apiKeyModel(k store.APIKey, source ApiKeySource) ApiKey {
 		s := clientSettingsToAPI(k.Settings)
 		out.Settings = &s
 	}
+	if len(k.Namespaces) > 0 {
+		out.Namespaces = &k.Namespaces
+	}
 	return out
 }
 
@@ -90,6 +94,9 @@ func apiKeyWithSecretModel(k store.APIKey, source ApiKeySource, secret string) A
 	if k.Settings != (store.ClientSettings{}) {
 		s := clientSettingsToAPI(k.Settings)
 		out.Settings = &s
+	}
+	if len(k.Namespaces) > 0 {
+		out.Namespaces = &k.Namespaces
 	}
 	return out
 }
@@ -212,6 +219,14 @@ func (h *Server) CreateApiKey(w http.ResponseWriter, r *http.Request) {
 		httputil.Error(w, http.StatusBadRequest, derr.Error())
 		return
 	}
+	namespaces, nerr := apiauth.NormalizeNamespaceAllowlist(deref(req.Namespaces))
+	if nerr == nil {
+		nerr = apiauth.ValidateKeyNamespaces(namespaces, deref(req.Admin), defaultNS)
+	}
+	if nerr != nil {
+		httputil.Error(w, http.StatusBadRequest, nerr.Error())
+		return
+	}
 	secret, err := apiauth.GenerateSecret()
 	if err != nil {
 		writeError(w, r, http.StatusInternalServerError, err)
@@ -225,6 +240,8 @@ func (h *Server) CreateApiKey(w http.ResponseWriter, r *http.Request) {
 		Disabled:  deref(req.Disabled),
 		Admin:     deref(req.Admin),
 		ReadOnly:  deref(req.ReadOnly),
+
+		Namespaces: namespaces,
 		// Stamped here rather than left zero for PutAPIKey to fill in, so the
 		// echoed response is accurate without a second round trip — the same
 		// reasoning as PutLink. Both drivers honour a non-zero CreatedAt.
@@ -256,6 +273,9 @@ func (h *Server) CreateApiKey(w http.ResponseWriter, r *http.Request) {
 	if key.ReadOnly {
 		h.logCapabilityEvent(r.Context(), name, eventDetailReadOnly, true)
 	}
+	if len(key.Namespaces) > 0 {
+		h.logCapabilityEvent(r.Context(), name, eventDetailNamespaces, key.Namespaces)
+	}
 	// Deliberately no read-back. The response is built from the row we just
 	// wrote, because every field apiKeyWithSecretModel renders is already known
 	// here. Reading it back could only fail, and failing here meant returning
@@ -267,11 +287,27 @@ func (h *Server) CreateApiKey(w http.ResponseWriter, r *http.Request) {
 // logCapabilityEvent records a per-key authorization change as a
 // store.EventSettings activity entry (no new EventKind — the same reuse as the
 // per-key settings edit at UpdateApiKey), with detail {key_name, <field>: value}
-// where field is eventDetailAdmin or eventDetailReadOnly. Called only when a
-// create grants a capability or an update flips one, so the activity log carries
-// an audit trail of every change to what a credential may do.
-func (h *Server) logCapabilityEvent(ctx context.Context, name, field string, value bool) {
+// where field is eventDetailAdmin, eventDetailReadOnly or eventDetailNamespaces
+// (whose value is the new allowlist, empty when it was removed). Called only
+// when a create grants a capability or an update changes one, so the activity
+// log carries an audit trail of every change to what a credential may do.
+func (h *Server) logCapabilityEvent(ctx context.Context, name, field string, value any) {
 	h.svc.LogConfigEvent(ctx, store.EventSettings, "", map[string]any{eventDetailKeyName: name, field: value})
+}
+
+// applyKeyNamespaces sets k's namespace allowlist from a PATCH (nil leaves it
+// unchanged) and validates the resulting key. The check runs on the result,
+// not only when the list itself is sent: granting admin to a restricted key, or
+// moving its default namespace outside its list, is refused the same way.
+func applyKeyNamespaces(k *store.APIKey, requested *[]string) error {
+	if requested != nil {
+		namespaces, err := apiauth.NormalizeNamespaceAllowlist(*requested)
+		if err != nil {
+			return err
+		}
+		k.Namespaces = namespaces
+	}
+	return apiauth.ValidateKeyNamespaces(k.Namespaces, k.Admin, k.DefaultNS)
 }
 
 // UpdateApiKey implements PATCH /v1/keys/{name}: preserve-unspecified
@@ -363,6 +399,11 @@ func (h *Server) UpdateApiKey(w http.ResponseWriter, r *http.Request, name strin
 	if req.ReadOnly != nil {
 		updated.ReadOnly = *req.ReadOnly
 	}
+	if nerr := applyKeyNamespaces(&updated, req.Namespaces); nerr != nil {
+		httputil.Error(w, http.StatusBadRequest, nerr.Error())
+		return
+	}
+	namespacesChanged := !slices.Equal(updated.Namespaces, existing.Namespaces)
 	// Whether this PATCH actually flipped the admin capability (grant or
 	// revoke), used below to emit an audit event only on a real change — a
 	// no-op admin=true against an already-admin key writes nothing.
@@ -406,6 +447,9 @@ func (h *Server) UpdateApiKey(w http.ResponseWriter, r *http.Request, name strin
 	}
 	if readOnlyFlipped {
 		h.logCapabilityEvent(r.Context(), name, eventDetailReadOnly, updated.ReadOnly)
+	}
+	if namespacesChanged {
+		h.logCapabilityEvent(r.Context(), name, eventDetailNamespaces, updated.Namespaces)
 	}
 	httputil.JSON(w, http.StatusOK, apiKeyModel(updated, Db))
 }

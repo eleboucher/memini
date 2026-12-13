@@ -53,6 +53,10 @@ const eventDetailAdmin = "admin"
 // (bool) on a grant/revoke, alongside eventDetailKeyName.
 const eventDetailReadOnly = "read_only"
 
+// eventDetailNamespaces is their sibling for the namespace allowlist: the detail
+// key carrying the key's new list of namespaces.
+const eventDetailNamespaces = "namespaces"
+
 // pinStore type-asserts the backing store to store.PinStore, the
 // optional capability the pins surface needs (keyStore/linkStore's
 // precedent). Returns false — a 501 to the caller — for a driver that predates
@@ -200,6 +204,9 @@ func (h *Server) identityFor(r *http.Request) CallerIdentity {
 		if p.DefaultNS != "" {
 			def := p.DefaultNS
 			id.DefaultNamespace = &def
+		}
+		if p.Restricted() {
+			id.Namespaces = &p.Namespaces
 		}
 		return id
 	}

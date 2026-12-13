@@ -2288,6 +2288,14 @@ components:
             admin key that is also read_only may enumerate keys but not change
             them. Note this bounds what the key may CHANGE, not what it may
             SEE: a read-only key can still name any namespace and read it.
+        namespaces:
+          type: array
+          items: { type: string }
+          description: >
+            The key's namespace allowlist: when present the key may only
+            address namespaces equal to or below one of these entries (plus
+            its bound home). Omitted when the key is not restricted, which is
+            the default.
         source: { $ref: "#/components/schemas/ApiKeySource" }
         settings:
           allOf:
@@ -2336,6 +2344,15 @@ components:
           description: >
             Create the key as a read-only credential (see ApiKey.read_only).
             Defaults to false — a key that may write.
+        namespaces:
+          type: array
+          items: { type: string }
+          description: >
+            Limit the key to these namespaces and everything below them (see
+            ApiKey.namespaces). Omitted or empty leaves it unrestricted.
+            Entries are normalized like any namespace and may not contain
+            "*". 400 when combined with admin=true or with a default_namespace
+            outside the list.
     UpdateApiKeyRequest:
       type: object
       properties:
@@ -2368,6 +2385,14 @@ components:
             request) — that returns 409, because a read-only credential can no
             longer reach this endpoint to undo it; use the admin env key,
             another admin key, or the CLI.
+        namespaces:
+          type: array
+          items: { type: string }
+          description: >
+            Omit to leave the current namespace allowlist unchanged; a list
+            replaces it and an empty list removes it. 400 when the result
+            would combine an allowlist with admin=true or with a
+            default_namespace outside it.
         settings:
           allOf:
             - $ref: "#/components/schemas/ClientSettings"
@@ -2407,6 +2432,12 @@ components:
         default_namespace:
           type: string
           description: The key's bound default namespace, if any.
+        namespaces:
+          type: array
+          items: { type: string }
+          description: >
+            The key's namespace allowlist, if any (see ApiKey.namespaces).
+            Absent means the caller may address any namespace.
     ClientSettings:
       type: object
       description: >

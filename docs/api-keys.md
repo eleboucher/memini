@@ -557,6 +557,22 @@ Entries are normalized like any namespace (`/acme//team-a/` is `acme/team-a`)
 and cannot contain `*`. An empty or omitted list means no restriction; there is
 no way to write "no namespaces at all" (disable the key instead).
 
+A database key gets the same list from the CLI, the key API or the admin UI's
+create form:
+
+```console
+$ memini key add team-a-agent --default-namespace acme/team-a --namespaces acme/team-a
+$ curl -X POST "$MEMINI_URL/v1/keys" -H "Authorization: Bearer $MEMINI_API_KEY" \
+    -d '{"name":"team-a-agent","default_namespace":"acme/team-a","namespaces":["acme/team-a"]}'
+```
+
+`PATCH /v1/keys/{name}` with `namespaces` replaces the list and `[]` removes
+it; `memini key add <name> --namespaces ""` does the same from the CLI. Rotating
+a key keeps its list. The list is shown by `memini key ls`, `GET /v1/keys` and
+the Keys view, and a key can read its own in `GET /v1/self` and the handshake
+(`identity.namespaces`). Setting, changing or removing a list is recorded in the
+activity log like an `admin` or `read_only` change.
+
 The env `MEMINI_API_KEY` and a server with no keys are never restricted. An
 `admin` key cannot carry an allowlist, because it could remove it through the
 key API. A key's `default_namespace` must be inside its allowlist.

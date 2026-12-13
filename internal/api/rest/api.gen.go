@@ -704,6 +704,9 @@ type ApiKey struct {
 	Home *string `json:"home,omitempty"`
 	Name string  `json:"name"`
 
+	// Namespaces The key's namespace allowlist: when present the key may only address namespaces equal to or below one of these entries (plus its bound home). Omitted when the key is not restricted, which is the default.
+	Namespaces *[]string `json:"namespaces,omitempty"`
+
 	// ReadOnly Whether this key is a read-only credential: it may issue reads (GET/HEAD, plus the read-shaped POSTs /v1/search, /v1/answer and /v1/handshake) and every mutating request is refused with 403, across both the REST and MCP surfaces. Independent of admin — an admin key that is also read_only may enumerate keys but not change them. Note this bounds what the key may CHANGE, not what it may SEE: a read-only key can still name any namespace and read it.
 	ReadOnly bool `json:"read_only"`
 
@@ -732,6 +735,9 @@ type ApiKeyWithSecret struct {
 	// Home Bound home namespace; omitted/empty means unbound.
 	Home *string `json:"home,omitempty"`
 	Name string  `json:"name"`
+
+	// Namespaces The key's namespace allowlist: when present the key may only address namespaces equal to or below one of these entries (plus its bound home). Omitted when the key is not restricted, which is the default.
+	Namespaces *[]string `json:"namespaces,omitempty"`
 
 	// ReadOnly Whether this key is a read-only credential: it may issue reads (GET/HEAD, plus the read-shaped POSTs /v1/search, /v1/answer and /v1/handshake) and every mutating request is refused with 403, across both the REST and MCP surfaces. Independent of admin — an admin key that is also read_only may enumerate keys but not change them. Note this bounds what the key may CHANGE, not what it may SEE: a read-only key can still name any namespace and read it.
 	ReadOnly bool `json:"read_only"`
@@ -823,6 +829,9 @@ type CallerIdentity struct {
 
 	// KeyName Name of the API key that authenticated the request; absent for the admin key or dev mode (no named principal).
 	KeyName *string `json:"key_name,omitempty"`
+
+	// Namespaces The key's namespace allowlist, if any (see ApiKey.namespaces). Absent means the caller may address any namespace.
+	Namespaces *[]string `json:"namespaces,omitempty"`
 
 	// ReadOnly Effective read-only capability: true only for a named key with read_only=true. False for the admin env key and dev mode, which authenticate with no named principal and so carry no capability bits. When true, every mutating request is refused with 403 — clients should skip writes rather than attempt and log them.
 	ReadOnly bool `json:"read_only"`
@@ -954,6 +963,9 @@ type CreateApiKeyRequest struct {
 	// Home Bind the key to a home namespace.
 	Home *string `json:"home,omitempty"`
 	Name string  `json:"name"`
+
+	// Namespaces Limit the key to these namespaces and everything below them (see ApiKey.namespaces). Omitted or empty leaves it unrestricted. Entries are normalized like any namespace and may not contain "*". 400 when combined with admin=true or with a default_namespace outside the list.
+	Namespaces *[]string `json:"namespaces,omitempty"`
 
 	// ReadOnly Create the key as a read-only credential (see ApiKey.read_only). Defaults to false — a key that may write.
 	ReadOnly *bool `json:"read_only,omitempty"`
@@ -1628,6 +1640,9 @@ type UpdateApiKeyRequest struct {
 
 	// Home Omit to leave the current binding unchanged; an explicit empty string clears it.
 	Home *string `json:"home,omitempty"`
+
+	// Namespaces Omit to leave the current namespace allowlist unchanged; a list replaces it and an empty list removes it. 400 when the result would combine an allowlist with admin=true or with a default_namespace outside it.
+	Namespaces *[]string `json:"namespaces,omitempty"`
 
 	// ReadOnly Omit to leave the current read-only capability unchanged; impose it with true, lift it with false. A named key cannot impose read_only on itself (read_only=true targeting the key that authenticated the request) — that returns 409, because a read-only credential can no longer reach this endpoint to undo it; use the admin env key, another admin key, or the CLI.
 	ReadOnly *bool `json:"read_only,omitempty"`
