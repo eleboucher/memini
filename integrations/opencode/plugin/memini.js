@@ -1528,6 +1528,15 @@ export const MeminiPlugin = async ({ client, worktree, directory }, options) => 
       });
     }),
 
+    // Compaction replaces the messages that carried the recalled blocks with a
+    // summary, so what this session was shown is no longer in its context:
+    // forget it, and the next prompt may recall those memories again instead
+    // of holding them back for the rest of the cooldown. A host without this
+    // hook never calls it.
+    "experimental.session.compacting": guard("experimental.session.compacting", async (input) => {
+      if (input && input.sessionID) injectedBySession.delete(input.sessionID);
+    }),
+
     event: guard("event", async ({ event }) => {
       // Auto-update check: fires once per process on the first session.created
       if (

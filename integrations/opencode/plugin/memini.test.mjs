@@ -919,6 +919,52 @@ test("per-session injected-id window is bounded (oldest ids age out)", async () 
   }
 });
 
+test("compaction forgets what the session was shown, so recall can serve it again", async () => {
+  const realFetch = globalThis.fetch;
+  const searches = [];
+  globalThis.fetch = async (url, init) => {
+    if (String(url).endsWith("/v1/search")) searches.push(JSON.parse(init.body));
+    return {
+      ok: true,
+      async json() {
+        return { results: [{ score: 0.9, memory: { id: "m1", tier: "semantic", summary: "prior note" } }] };
+      },
+      async text() { return ""; },
+    };
+  };
+  const msg = (id) => ({ parts: [{ type: "text", text: "query", sessionID: "s1", messageID: id }] });
+  try {
+    const hooks = await MeminiPlugin(
+      { client: {}, worktree: "/tmp/proj", directory: "/tmp/proj" },
+      { base_url: "http://localhost:8080" },
+    );
+    const first = msg("m1");
+    await hooks["chat.message"]({ sessionID: "s1" }, first);
+    assert.equal(first.parts.length, 2, "the first prompt injects the memory");
+    const second = msg("m2");
+    await hooks["chat.message"]({ sessionID: "s1" }, second);
+    assert.equal(second.parts.length, 1, "inside the cooldown it is held back");
+    assert.deepEqual(searches[1].exclude_ids, ["m1"]);
+
+    await hooks["experimental.session.compacting"]({ sessionID: "other" }, { context: [] });
+    const other = msg("m3");
+    await hooks["chat.message"]({ sessionID: "s1" }, other);
+    assert.equal(other.parts.length, 1, "another session's compaction changes nothing here");
+
+    const output = { context: [] };
+    await hooks["experimental.session.compacting"]({ sessionID: "s1" }, output);
+    assert.deepEqual(output, { context: [] }, "the compaction prompt is left alone");
+    const third = msg("m4");
+    await hooks["chat.message"]({ sessionID: "s1" }, third);
+    assert.equal(searches.at(-1).exclude_ids, undefined);
+    assert.equal(third.parts.length, 2, "after compaction the memory is recalled again");
+    // A malformed call must not throw into the host.
+    await hooks["experimental.session.compacting"](undefined, undefined);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
 // Already-shown ids ride to the server as exclude_ids; an older server that
 // 400s on the unknown field gets one retry without it, then it stops.
 test("recall sends exclude_ids and falls back when the server rejects them", async () => {

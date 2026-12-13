@@ -874,3 +874,7 @@ The Codex hooks file now registers `SessionEnd` (Codex releases from July 2026 o
 ### Codex: opt-in turn capture from the hook payloads
 
 New client environment variable `MEMINI_CODEX_CAPTURE_TURNS` (default off). With it set to `1`, the Codex hooks store each user and assistant turn as an episodic memory, as the Claude Code plugin does, without reading Codex's transcript: the prompt is set aside at `UserPromptSubmit` and paired with the `last_assistant_message` of the `Stop` that carries the same `turn_id`. `MEMINI_CAPTURE`, `MEMINI_CAPTURE_TURNS`, `MEMINI_MIN_CAPTURE_CHARS`, the capture length limits, the capture pause and `<private>` stripping all apply. Unset, nothing is captured or set aside and Codex behaves as before.
+
+### opencode 1.x: recall starts fresh after a compaction
+
+The opencode 1.x plugin now listens to `experimental.session.compacting` and forgets which memories the compacted session was shown. Before, a memory injected shortly before a compaction stayed suppressed for the rest of its cooldown (30 minutes and 3 prompts by default) although the compaction had removed it from the context; now the next prompt can recall it again. The compaction prompt is not changed, nothing is sent to the server, and an opencode build without the hook is unaffected.

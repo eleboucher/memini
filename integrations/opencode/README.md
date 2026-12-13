@@ -19,6 +19,12 @@ What it wires (two hooks; these are the opencode 1.x names, see
   completed user/assistant turn back into memini (tagged with the session id) so
   it can be recalled later.
 
+The 1.x plugin also listens to `experimental.session.compacting`: compaction
+replaces the messages that carried recalled memories with a summary, so the
+plugin forgets what that session was shown and the next prompt can recall those
+memories again instead of holding them back for the rest of the cooldown. It
+does not change the compaction prompt. opencode 2.x has no such hook.
+
 ### Install
 
 opencode 2.x (the current release) loads plugins from the `plugins` array of
