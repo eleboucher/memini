@@ -1,0 +1,145 @@
+{
+  "config": {
+    "suite": "locomo-sessions",
+    "dataset": "locomo-sessions",
+    "holdout": "all",
+    "session_doc": "full",
+    "ingest_mode": "upsert",
+    "ks": [5, 10],
+    "concurrency": 8,
+    "fusion_alpha": 0.5,
+    "embed_base_url": "http://127.0.0.1:11601/v1",
+    "embed_model": "all-minilm",
+    "embed_dims": 384,
+    "git_commit": "48672d91",
+    "backend": "sqlite"
+  },
+  "results": [
+    {
+      "system": "memini-hybrid",
+      "dataset": "locomo-sessions",
+      "k": 5,
+      "questions": 1981,
+      "recall_at_k": 0.906108026249369,
+      "recall_all_at_k": 0.8096920747097426,
+      "mrr": 0.738658926468113,
+      "p50_ms": 2.76,
+      "p95_ms": 5.046,
+      "ingest_ms": 2324.407,
+      "tokens_injected_mean": 3650.8869257950532,
+      "token_efficiency": 0.01868589187230683,
+      "per_category": {
+        "1": 0.8794326241134752,
+        "2": 0.9,
+        "3": 0.7608695652173914,
+        "4": 0.9215219976218787,
+        "5": 0.9282511210762332
+      }
+    },
+    {
+      "system": "memini-hybrid",
+      "dataset": "locomo-sessions",
+      "k": 10,
+      "questions": 1981,
+      "recall_at_k": 0.9656739020696617,
+      "recall_all_at_k": 0.9000504795557799,
+      "mrr": 0.738658926468113,
+      "p50_ms": 2.76,
+      "p95_ms": 5.046,
+      "ingest_ms": 2324.407,
+      "tokens_injected_mean": 7249.785966683493,
+      "token_efficiency": 0.03710570045696888,
+      "per_category": {
+        "1": 0.9574468085106383,
+        "2": 0.946875,
+        "3": 0.8804347826086957,
+        "4": 0.9797859690844233,
+        "5": 0.9753363228699552
+      }
+    },
+    {
+      "system": "memini-vector",
+      "dataset": "locomo-sessions",
+      "k": 5,
+      "questions": 1981,
+      "recall_at_k": 0.6395759717314488,
+      "recall_all_at_k": 0.541140837960626,
+      "mrr": 0.4522018701473529,
+      "p50_ms": 0.386,
+      "p95_ms": 0.688,
+      "ingest_ms": 0,
+      "tokens_injected_mean": 3513.0373548712773,
+      "token_efficiency": 0.017980353128083843,
+      "per_category": {
+        "1": 0.7375886524822695,
+        "2": 0.625,
+        "3": 0.5,
+        "4": 0.6397146254458977,
+        "5": 0.6165919282511211
+      }
+    },
+    {
+      "system": "memini-vector",
+      "dataset": "locomo-sessions",
+      "k": 10,
+      "questions": 1981,
+      "recall_at_k": 0.7910146390711762,
+      "recall_all_at_k": 0.7021706208985361,
+      "mrr": 0.4522018701473529,
+      "p50_ms": 0.386,
+      "p95_ms": 0.688,
+      "ingest_ms": 0,
+      "tokens_injected_mean": 7009.736496718829,
+      "token_efficiency": 0.03587708436150121,
+      "per_category": {
+        "1": 0.900709219858156,
+        "2": 0.790625,
+        "3": 0.6739130434782609,
+        "4": 0.7740784780023782,
+        "5": 0.7780269058295964
+      }
+    },
+    {
+      "system": "memini-keyword",
+      "dataset": "locomo-sessions",
+      "k": 5,
+      "questions": 1981,
+      "recall_at_k": 0.9262998485613326,
+      "recall_all_at_k": 0.828874305906108,
+      "mrr": 0.7937982260041815,
+      "p50_ms": 0.464,
+      "p95_ms": 0.666,
+      "ingest_ms": 0,
+      "tokens_injected_mean": 3770.6870267541644,
+      "token_efficiency": 0.0192990502029571,
+      "per_category": {
+        "1": 0.8829787234042553,
+        "2": 0.9125,
+        "3": 0.7391304347826086,
+        "4": 0.9524375743162902,
+        "5": 0.952914798206278
+      }
+    },
+    {
+      "system": "memini-keyword",
+      "dataset": "locomo-sessions",
+      "k": 10,
+      "questions": 1981,
+      "recall_at_k": 0.9676930843008581,
+      "recall_all_at_k": 0.900555275113579,
+      "mrr": 0.7937982260041815,
+      "p50_ms": 0.464,
+      "p95_ms": 0.666,
+      "ingest_ms": 0,
+      "tokens_injected_mean": 7533.330641090359,
+      "token_efficiency": 0.03855693278342098,
+      "per_category": {
+        "1": 0.9432624113475178,
+        "2": 0.953125,
+        "3": 0.8260869565217391,
+        "4": 0.9892984542211652,
+        "5": 0.9820627802690582
+      }
+    }
+  ]
+}

@@ -1,0 +1,145 @@
+{
+  "config": {
+    "suite": "locomo",
+    "dataset": "locomo",
+    "holdout": "all",
+    "session_doc": "full",
+    "ingest_mode": "upsert",
+    "ks": [5, 10],
+    "concurrency": 8,
+    "fusion_alpha": 0.5,
+    "embed_base_url": "http://127.0.0.1:11601/v1",
+    "embed_model": "all-minilm",
+    "embed_dims": 384,
+    "git_commit": "48672d91",
+    "backend": "sqlite"
+  },
+  "results": [
+    {
+      "system": "memini-hybrid",
+      "dataset": "locomo",
+      "k": 5,
+      "questions": 1982,
+      "recall_at_k": 0.5918264379414733,
+      "recall_all_at_k": 0.4939455095862765,
+      "mrr": 0.41533844281069393,
+      "p50_ms": 6.032,
+      "p95_ms": 10.528,
+      "ingest_ms": 3069.97,
+      "tokens_injected_mean": 212.2300706357215,
+      "token_efficiency": 0.0008976558118815596,
+      "per_category": {
+        "1": 0.5354609929078015,
+        "2": 0.6479750778816199,
+        "3": 0.3804347826086957,
+        "4": 0.6480380499405469,
+        "5": 0.5246636771300448
+      }
+    },
+    {
+      "system": "memini-hybrid",
+      "dataset": "locomo",
+      "k": 10,
+      "questions": 1982,
+      "recall_at_k": 0.6927346115035318,
+      "recall_all_at_k": 0.5822401614530777,
+      "mrr": 0.41533844281069393,
+      "p50_ms": 6.032,
+      "p95_ms": 10.528,
+      "ingest_ms": 3069.97,
+      "tokens_injected_mean": 420.87638748738647,
+      "token_efficiency": 0.0017801536520253036,
+      "per_category": {
+        "1": 0.6773049645390071,
+        "2": 0.7071651090342679,
+        "3": 0.4673913043478261,
+        "4": 0.7384066587395958,
+        "5": 0.6524663677130045
+      }
+    },
+    {
+      "system": "memini-vector",
+      "dataset": "locomo",
+      "k": 5,
+      "questions": 1982,
+      "recall_at_k": 0.4147325933400605,
+      "recall_all_at_k": 0.3329969727547931,
+      "mrr": 0.28378061281693945,
+      "p50_ms": 0.574,
+      "p95_ms": 0.735,
+      "ingest_ms": 0,
+      "tokens_injected_mean": 209.2255297679112,
+      "token_efficiency": 0.0008849476995770838,
+      "per_category": {
+        "1": 0.4148936170212766,
+        "2": 0.48598130841121495,
+        "3": 0.2717391304347826,
+        "4": 0.4768133174791914,
+        "5": 0.2757847533632287
+      }
+    },
+    {
+      "system": "memini-vector",
+      "dataset": "locomo",
+      "k": 10,
+      "questions": 1982,
+      "recall_at_k": 0.5227043390514632,
+      "recall_all_at_k": 0.42230070635721495,
+      "mrr": 0.28378061281693945,
+      "p50_ms": 0.574,
+      "p95_ms": 0.735,
+      "ingest_ms": 0,
+      "tokens_injected_mean": 414.96720484359236,
+      "token_efficiency": 0.0017551599641478864,
+      "per_category": {
+        "1": 0.5638297872340425,
+        "2": 0.5794392523364486,
+        "3": 0.3695652173913043,
+        "4": 0.5862068965517241,
+        "5": 0.36771300448430494
+      }
+    },
+    {
+      "system": "memini-keyword",
+      "dataset": "locomo",
+      "k": 5,
+      "questions": 1982,
+      "recall_at_k": 0.5872855701311807,
+      "recall_all_at_k": 0.4934409687184662,
+      "mrr": 0.4479111607643398,
+      "p50_ms": 2.861,
+      "p95_ms": 5.718,
+      "ingest_ms": 0,
+      "tokens_injected_mean": 214.87941473259335,
+      "token_efficiency": 0.0009088615713628026,
+      "per_category": {
+        "1": 0.48936170212765956,
+        "2": 0.6542056074766355,
+        "3": 0.34782608695652173,
+        "4": 0.6278240190249703,
+        "5": 0.5739910313901345
+      }
+    },
+    {
+      "system": "memini-keyword",
+      "dataset": "locomo",
+      "k": 10,
+      "questions": 1982,
+      "recall_at_k": 0.670534813319879,
+      "recall_all_at_k": 0.5660948536831484,
+      "mrr": 0.4479111607643398,
+      "p50_ms": 2.861,
+      "p95_ms": 5.718,
+      "ingest_ms": 0,
+      "tokens_injected_mean": 425.8824419778002,
+      "token_efficiency": 0.0018013274371277402,
+      "per_category": {
+        "1": 0.599290780141844,
+        "2": 0.7258566978193146,
+        "3": 0.41304347826086957,
+        "4": 0.7051129607609988,
+        "5": 0.6636771300448431
+      }
+    }
+  ]
+}

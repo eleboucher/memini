@@ -1,0 +1,151 @@
+{
+  "config": {
+    "suite": "longmemeval",
+    "dataset": "longmemeval",
+    "holdout": "all",
+    "session_doc": "full",
+    "ingest_mode": "upsert",
+    "ks": [5, 10],
+    "concurrency": 8,
+    "fusion_alpha": 0.5,
+    "embed_base_url": "http://127.0.0.1:11601/v1",
+    "embed_model": "all-minilm",
+    "embed_dims": 384,
+    "git_commit": "48672d91",
+    "backend": "sqlite"
+  },
+  "results": [
+    {
+      "system": "memini-hybrid",
+      "dataset": "longmemeval",
+      "k": 5,
+      "questions": 500,
+      "recall_at_k": 0.982,
+      "recall_all_at_k": 0.888,
+      "mrr": 0.9325690476190475,
+      "p50_ms": 34.363,
+      "p95_ms": 55.377,
+      "ingest_ms": 111014.979,
+      "tokens_injected_mean": 15784.952,
+      "token_efficiency": 0.0002554575511928132,
+      "per_category": {
+        "knowledge-update": 1,
+        "multi-session": 0.9924812030075187,
+        "single-session-assistant": 1,
+        "single-session-preference": 0.9,
+        "single-session-user": 0.9714285714285714,
+        "temporal-reasoning": 0.9774436090225563
+      }
+    },
+    {
+      "system": "memini-hybrid",
+      "dataset": "longmemeval",
+      "k": 10,
+      "questions": 500,
+      "recall_at_k": 0.992,
+      "recall_all_at_k": 0.95,
+      "mrr": 0.9325690476190475,
+      "p50_ms": 34.363,
+      "p95_ms": 55.377,
+      "ingest_ms": 111014.979,
+      "tokens_injected_mean": 30372.736,
+      "token_efficiency": 0.000491540599020244,
+      "per_category": {
+        "knowledge-update": 1,
+        "multi-session": 1,
+        "single-session-assistant": 1,
+        "single-session-preference": 0.9333333333333333,
+        "single-session-user": 1,
+        "temporal-reasoning": 0.9849624060150376
+      }
+    },
+    {
+      "system": "memini-vector",
+      "dataset": "longmemeval",
+      "k": 5,
+      "questions": 500,
+      "recall_at_k": 0.928,
+      "recall_all_at_k": 0.754,
+      "mrr": 0.8038238095238095,
+      "p50_ms": 0.479,
+      "p95_ms": 0.5,
+      "ingest_ms": 0,
+      "tokens_injected_mean": 14951.968,
+      "token_efficiency": 0.00024197686067042236,
+      "per_category": {
+        "knowledge-update": 0.9871794871794872,
+        "multi-session": 0.9699248120300752,
+        "single-session-assistant": 0.9821428571428571,
+        "single-session-preference": 0.8333333333333334,
+        "single-session-user": 0.8142857142857143,
+        "temporal-reasoning": 0.9097744360902256
+      }
+    },
+    {
+      "system": "memini-vector",
+      "dataset": "longmemeval",
+      "k": 10,
+      "questions": 500,
+      "recall_at_k": 0.954,
+      "recall_all_at_k": 0.872,
+      "mrr": 0.8038238095238095,
+      "p50_ms": 0.479,
+      "p95_ms": 0.5,
+      "ingest_ms": 0,
+      "tokens_injected_mean": 28853.162,
+      "token_efficiency": 0.0004669484017873182,
+      "per_category": {
+        "knowledge-update": 1,
+        "multi-session": 0.9849624060150376,
+        "single-session-assistant": 0.9821428571428571,
+        "single-session-preference": 0.9,
+        "single-session-user": 0.8571428571428571,
+        "temporal-reasoning": 0.9473684210526315
+      }
+    },
+    {
+      "system": "memini-keyword",
+      "dataset": "longmemeval",
+      "k": 5,
+      "questions": 500,
+      "recall_at_k": 0.976,
+      "recall_all_at_k": 0.868,
+      "mrr": 0.9220714285714283,
+      "p50_ms": 27.202,
+      "p95_ms": 47.536,
+      "ingest_ms": 0,
+      "tokens_injected_mean": 15970.532,
+      "token_efficiency": 0.00025846090605574607,
+      "per_category": {
+        "knowledge-update": 1,
+        "multi-session": 0.9924812030075187,
+        "single-session-assistant": 1,
+        "single-session-preference": 0.8666666666666667,
+        "single-session-user": 1,
+        "temporal-reasoning": 0.9473684210526315
+      }
+    },
+    {
+      "system": "memini-keyword",
+      "dataset": "longmemeval",
+      "k": 10,
+      "questions": 500,
+      "recall_at_k": 0.99,
+      "recall_all_at_k": 0.922,
+      "mrr": 0.9220714285714283,
+      "p50_ms": 27.202,
+      "p95_ms": 47.536,
+      "ingest_ms": 0,
+      "tokens_injected_mean": 31113.23,
+      "token_efficiency": 0.0005035244671950077,
+      "per_category": {
+        "knowledge-update": 1,
+        "multi-session": 0.9924812030075187,
+        "single-session-assistant": 1,
+        "single-session-preference": 0.9333333333333333,
+        "single-session-user": 1,
+        "temporal-reasoning": 0.9849624060150376
+      }
+    }
+  ]
+}
