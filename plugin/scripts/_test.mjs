@@ -8952,3 +8952,21 @@ test("hooks: Claude Code runs Stop as a synchronous decision plus an async captu
   assert.equal(cursor.length, 1);
   assert.match(cursor[0].command, /stop\.mjs"$/);
 });
+
+test("stop.mjs --capture: the detached process caches a handshake under the session key only, never under a process id", async () => {
+  const cache = freshCache();
+  const { hookCacheKey } = await import("./_shared.mjs");
+  const { url, close, writes } = await startWriteMock();
+  try {
+    const tp = turnTranscript(cache, "c3.jsonl", "a turn with no cached handshake yet", "ok", "msg_c3");
+    await runHookArgs("stop.mjs", ["--capture"], JSON.stringify({ hook_event_name: "Stop", session_id: "cap3", cwd: __dirname, transcript_path: tp }), {
+      MEMINI_BASE_URL: url,
+      XDG_CACHE_HOME: cache,
+    });
+    await waitFor(() => writes.some((w) => w.body?.metadata?.format === "turn"), "the turn capture");
+    const files = readdirSync(join(cache, "memini", "sessions")).filter((f) => f.endsWith(".handshake.json"));
+    assert.deepEqual(files, [`pid-${hookCacheKey({ session_id: "cap3" })}.handshake.json`]);
+  } finally {
+    await close();
+  }
+});

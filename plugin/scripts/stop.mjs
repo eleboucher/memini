@@ -214,6 +214,9 @@ async function main() {
   // session_id match), so cross-session rows would echo into each other. No
   // identity → no server writes; local buffer bookkeeping is unaffected.
   const hasSessionIdentity = sessionId !== "unknown";
+  // Every capture write needs a session identity; without one the capture half
+  // has nothing to do.
+  if (CAPTURE_ONLY && !hasSessionIdentity) return;
   const cwd = payloadCwd(payload);
 
   // Cache-first namespace + settings: a valid per-session handshake is reused;
@@ -223,7 +226,10 @@ async function main() {
   // hooks (Pre/PostToolUse) through a long session.
   // acceptStale: when that live handshake fails but an older one is on disk,
   // its namespace is used so the turn can be queued instead of dropped.
-  const ctx = await getSessionContext({ cwd, ...cacheKeys(payload), allowNetwork: "on-miss", timeoutMs: 2000, acceptStale: true });
+  // The detached capture process is not a child of the harness, so its parent
+  // pid is no session's legacy cache key: it reads and writes the session key only.
+  const keys = DETACHED ? { ppid: cacheKeys(payload).ppid } : cacheKeys(payload);
+  const ctx = await getSessionContext({ cwd, ...keys, allowNetwork: "on-miss", timeoutMs: 2000, acceptStale: true });
   const project = ctx.namespace;
 
   // Refresh this session's recorded project dir. Stop fires once per assistant
