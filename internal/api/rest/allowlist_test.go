@@ -102,8 +102,7 @@ func wantCode(t *testing.T, rec *httptest.ResponseRecorder, code int, what strin
 	}
 }
 
-// A key with no allowlist behaves exactly as before: any namespace, any
-// cross-namespace read.
+// A key with no allowlist may use any namespace and any cross-namespace read.
 func TestKeyWithoutAllowlistIsUnrestricted(t *testing.T) {
 	h := newAllowlistServer(t)
 	for _, tok := range []string{openTok, envTok} {

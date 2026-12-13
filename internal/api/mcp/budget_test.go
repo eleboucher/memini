@@ -103,7 +103,7 @@ func hasKey(t *testing.T, res *mcpsdk.CallToolResult, key string) bool {
 	return ok
 }
 
-// TestMCPOutputUnchangedWithoutSettings pins today's behaviour for a server
+// TestMCPOutputUnchangedWithoutSettings pins the default output of a server
 // built with no output options: no token budget, no cap on memory_list's limit
 // or on memory_history, and text content that is the structured JSON.
 func TestMCPOutputUnchangedWithoutSettings(t *testing.T) {

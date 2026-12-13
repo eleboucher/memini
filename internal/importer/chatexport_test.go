@@ -195,8 +195,9 @@ func TestLoadClaudeCodeMemoryReadsTopicFiles(t *testing.T) {
 	}
 }
 
-// The new sources go through the same pipeline as the others: provenance tag
-// and metadata, the caller's namespace, dry-run, and idempotent re-import.
+// The ChatGPT, Claude and Claude Code memory sources go through the same
+// pipeline as the others: provenance tag and metadata, the caller's namespace,
+// dry-run, and idempotent re-import.
 func TestNewSourcesGoThroughTheImportPipeline(t *testing.T) {
 	ctx := context.Background()
 	memDir := t.TempDir()

@@ -42,14 +42,14 @@ func TestSQLitePathUnsetKeepsExistingFileInWorkingDirectory(t *testing.T) {
 	}
 	xdg := t.TempDir()
 	t.Setenv("XDG_DATA_HOME", xdg)
-	// Unset and set-but-empty behaved the same before; both must still.
+	// Unset and set-but-empty must behave the same.
 	for _, unset := range []bool{true, false} {
 		t.Setenv("MEMINI_SQLITE_PATH", "")
 		if unset {
 			os.Unsetenv("MEMINI_SQLITE_PATH") //nolint:errcheck
 		}
 		cfg := loadIn(t, cwd)
-		// The literal relative path the old default produced, not an absolute one.
+		// The literal relative path, not an absolute one.
 		if cfg.SQLitePath != "memini.db" || cfg.SQLitePathSrc != config.SQLitePathFromCwd {
 			t.Errorf("unset=%v: got %q (%s)", unset, cfg.SQLitePath, cfg.SQLitePathSrc)
 		}

@@ -17,8 +17,8 @@ type keyOut struct {
 	Namespaces []string `json:"namespaces"`
 }
 
-// Creating a key with no namespaces is unchanged: no field on the response and
-// an unrestricted key.
+// A key created with no namespaces has no namespaces field on the response and
+// is unrestricted.
 func TestCreateApiKeyWithoutNamespaces(t *testing.T) {
 	h, ks := newKeysTestServer(t, "admin-secret", "")
 	rec := do(t, h, http.MethodPost, "/v1/keys", "", "admin-secret", map[string]any{"name": "plain"})

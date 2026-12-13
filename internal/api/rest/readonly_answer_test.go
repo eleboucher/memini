@@ -44,7 +44,7 @@ func TestReadOnlyDenyAnswer(t *testing.T) {
 			t.Errorf("read-only key on %s: want 403 naming the read-only credential, got %d (%s)", path, rec.Code, rec.Body)
 		}
 	}
-	// Everything else a read-only key could do before still works.
+	// Everything else a read-only key may do still works.
 	if rec := do(t, h, http.MethodPost, "/v1/search", "proj", "tok-ci", map[string]any{"query": "x"}); rec.Code != http.StatusOK {
 		t.Errorf("read-only key on /v1/search: want 200, got %d (%s)", rec.Code, rec.Body)
 	}

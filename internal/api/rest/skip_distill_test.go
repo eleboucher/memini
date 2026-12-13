@@ -17,7 +17,7 @@ import (
 )
 
 // POST /v1/memories builds facts from a new capture unless the request says
-// skip_distill. A request without the field behaves as it always has.
+// skip_distill.
 func TestRememberSkipDistill(t *testing.T) {
 	const capture = "user: which db?\nassistant: We decided to use Postgres instead of SQLite because we need concurrent writes."
 	for _, tc := range []struct {

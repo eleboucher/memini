@@ -261,8 +261,8 @@ func TestDedupSignatureUsesEffectiveOptions(t *testing.T) {
 	}
 }
 
-// A pass that tombstones something is followed by a full one, as before, and
-// the one-shot Dedup neither reads nor writes the watermark.
+// A pass that tombstones something is followed by a full one, and the one-shot
+// Dedup neither reads nor writes the watermark.
 func TestDedupWatermarkOnlyAfterACleanPassAndOnlyForTheJob(t *testing.T) {
 	ctx := context.Background()
 	f := newWMFixture(t)

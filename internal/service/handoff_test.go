@@ -668,7 +668,7 @@ func handoffReads(t *testing.T, svc *Service, ctx context.Context, id string) ma
 }
 
 // TestHandoffSameKeyOnlyOffByDefault pins that without the setting every
-// credential reads every handoff, as before.
+// credential reads every handoff.
 func TestHandoffSameKeyOnlyOffByDefault(t *testing.T) {
 	svc := sameKeySvc(t, false)
 	m := handoffAs(t, svc, "alice", "key", nil)

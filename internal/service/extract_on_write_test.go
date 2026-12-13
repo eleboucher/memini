@@ -84,7 +84,7 @@ func TestExtractOnWrite(t *testing.T) {
 		}
 	})
 
-	// One marker word in a long paragraph: today's extractor keeps it, the
+	// One marker word in a long paragraph: the default extractor keeps it, the
 	// strict one does not.
 	const narration = "I looked through the importer and the service packages to see how records flow from the " +
 		"command line into the store. The reader walks every file and hands each exchange to the writer, which " +

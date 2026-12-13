@@ -6,8 +6,8 @@ import (
 	"testing"
 )
 
-// TestTypedModes pins what each mode keeps. The loose column is today's
-// behaviour and must not move; the strict column is the opt-in mode.
+// TestTypedModes pins what each mode keeps. The loose column is the default
+// mode and must not move; the strict column is the opt-in mode.
 func TestTypedModes(t *testing.T) {
 	narration := "I looked through the importer and the service packages to see how records flow from the " +
 		"command line into the store. The reader walks every file, groups lines by session, and hands each " +
