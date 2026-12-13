@@ -39,7 +39,7 @@ server deployment. Treat the rest as tuning you reach for when you have a reason
 | [`MEMINI_LOG_LEVEL`](#memini_log_level) | `info` | [Logging](#logging) |
 | [`MEMINI_LOG_FORMAT`](#memini_log_format) | `json` | [Logging](#logging) |
 | [`MEMINI_BACKEND`](#memini_backend) | `sqlite` | [Storage](#storage) |
-| [`MEMINI_SQLITE_PATH`](#memini_sqlite_path) | `memini.db` | [Storage](#storage) |
+| [`MEMINI_SQLITE_PATH`](#memini_sqlite_path) | none | [Storage](#storage) |
 | [`MEMINI_POSTGRES_DSN`](#memini_postgres_dsn) | none | [Storage](#storage) |
 | [`MEMINI_POSTGRES_KEYWORD_RANK`](#memini_postgres_keyword_rank) | `ts_rank` | [Storage](#storage) |
 | [`MEMINI_POSTGRES_KEYWORD_RANK_NORMALIZATION`](#memini_postgres_keyword_rank_normalization) | `0` | [Storage](#storage) |
@@ -234,9 +234,9 @@ string, default `sqlite`. Set by `Config.Backend`.
 
 ### `MEMINI_SQLITE_PATH`
 
-string, default `memini.db`. Set by `Config.SQLitePath`.
+string, default none. Set by `Config.SQLitePath`.
 
-`MEMINI_SQLITE_PATH` is where the embedded database file lives. Give it a path on a volume that survives restarts; the default is relative to the working directory, which in a container usually means it does not.
+`MEMINI_SQLITE_PATH` is where the embedded database file lives. When unset, a memini.db already present in the working directory is used (the default before this setting had a data-directory default, so an existing store is never left behind); otherwise the file is memini/memini.db under $XDG_DATA_HOME, or under ~/.local/share when that is unset, on every platform. With no home directory to resolve, it falls back to memini.db in the working directory. In a container, give it a path on a volume that survives restarts.
 
 ### `MEMINI_POSTGRES_DSN`
 

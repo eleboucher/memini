@@ -139,10 +139,17 @@ type Config struct {
 	// external dependency) or postgres (pgvector/VectorChord, for a shared
 	// deployment). Postgres additionally requires PostgresDSN.
 	Backend Backend `env:"MEMINI_BACKEND" envDefault:"sqlite"`
-	// SQLitePath is where the embedded database file lives. Give it a path on a
-	// volume that survives restarts; the default is relative to the working
-	// directory, which in a container usually means it does not.
-	SQLitePath string `env:"MEMINI_SQLITE_PATH" envDefault:"memini.db"`
+	// SQLitePath is where the embedded database file lives. When unset, a
+	// memini.db already present in the working directory is used (the default
+	// before this setting had a data-directory default, so an existing store is
+	// never left behind); otherwise the file is memini/memini.db under
+	// $XDG_DATA_HOME, or under ~/.local/share when that is unset, on every
+	// platform. With no home directory to resolve, it falls back to memini.db in
+	// the working directory. In a container, give it a path on a volume that
+	// survives restarts.
+	SQLitePath string `env:"MEMINI_SQLITE_PATH"`
+	// SQLitePathSrc records how SQLitePath was chosen; resolved in Load().
+	SQLitePathSrc SQLitePathSource
 	// PostgresDSN is the connection string used when Backend is postgres, e.g.
 	// postgres://user:pass@host:5432/memini?sslmode=disable. Required in that
 	// mode; the server refuses to start without it.
@@ -1190,6 +1197,7 @@ func Load() (*Config, error) {
 	if err := env.Parse(c); err != nil {
 		return nil, fmt.Errorf("parsing config from environment: %w", err)
 	}
+	c.resolveSQLitePath()
 	ns, src := resolveDefaultNamespace()
 	c.DefaultNamespace = ns
 	c.NamespaceSrc = src

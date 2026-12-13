@@ -374,6 +374,22 @@ The periodic dedup pass (`MEMINI_DEDUP_INTERVAL`) ran one vector search per live
 
 What a pass tombstones is meant to be the same as before. The digest covers every live memory's id, tier, content, updated-at and repair state, and the number of rows in the namespace, so it changes on any write, restore, move, supersede, expiry or delete, whichever server made it; an older release sharing the database needs no knowledge of it. A namespace is recorded only when every live memory had a stored vector, and the record is discarded when the dedup settings, the embedding model name or the embedding width change. One case is not detected: vectors rewritten in place for unchanged content under the same model name. A pass on Postgres that missed a pair because the vector index is approximate also no longer gets a second attempt at it until the namespace changes, and neither a reindex nor a change of `MEMINI_POSTGRES_VCHORD_PROBES` or `MEMINI_POSTGRES_VCHORD_LISTS` discards the record. The one-shot dedup (`POST /v1/dedup`, `memini doctor --fix`, the pass after `memini import`) is unchanged and always clusters. Deleting the `dedup_watermark` row forces a full pass.
 
+### The default SQLite path is a per-user data directory when no `memini.db` is in the working directory
+
+Only when `MEMINI_SQLITE_PATH` is unset. If you set it, nothing changes.
+
+Before, an unset path meant `memini.db` in whatever directory the process was started from, so starting memini from another directory opened another, empty database. Now:
+
+- If a `memini.db` file exists in the working directory, it is still used, exactly as before. Each process that opens it logs one line saying so, with the two ways to make the choice permanent: set `MEMINI_SQLITE_PATH` to the file's absolute path, or stop memini and move `memini.db` (with `memini.db-wal` and `memini.db-shm` if present) to the data directory below.
+- Otherwise the database is `memini/memini.db` under `$XDG_DATA_HOME`, or under `~/.local/share` when that variable is unset or not an absolute path. The same layout is used on macOS. The directory is created on first use.
+- With no home directory to resolve (no `HOME`, as in a bare system service), the old working-directory default still applies.
+
+Every command resolves the path the same way: the server, `memini mcp`, `doctor`, `import`, `export`, `migrate` and the rest.
+
+What to check: if you ran memini with no path set from several directories, each has its own `memini.db`, and each keeps being used from its own directory. A directory with no `memini.db` now opens the shared data-directory store instead of creating a new empty one there.
+
+The container image sets `MEMINI_SQLITE_PATH=/home/nonroot/memini.db`, the path it already used, so a container's data does not move. The Helm chart already set `/data/memini.db`.
+
 ## Planned default changes
 
 Nothing in this section has changed yet. These are defaults that are expected to change in a later release, listed so you can try the new value early or pin the current one. Each change waits on evidence that does not exist yet, so none has a date. When one is scheduled, the release before it will say so at boot and here.

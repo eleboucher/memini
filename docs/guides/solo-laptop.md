@@ -39,11 +39,12 @@ width, and unlike the model name that cannot be migrated in place afterwards
 (see [`MEMINI_EMBED_DIMS`](../reference/configuration.md#memini_embed_dims)).
 Check the model card, set the number, and only then start writing memories.
 
-**`MEMINI_SQLITE_PATH` defaults to `memini.db` relative to the working
-directory.** For a long-lived laptop install that is a trap: launch memini from a
-different directory and it opens a different, empty database. Give it an absolute
-path under `~/.local/share` (or wherever you keep application state) and forget
-about it.
+**`MEMINI_SQLITE_PATH` is optional.** Unset, the database is
+`~/.local/share/memini/memini.db` (or under `$XDG_DATA_HOME`), whatever directory
+you launch memini from. The one exception is a `memini.db` already sitting in the
+working directory: that file is used instead, with a log line saying so, because
+it is where older versions put the database. Setting the variable, as above,
+removes the question.
 
 **The admin UI is on by default** at `/`, on the same port as the API and the MCP
 endpoint. On a laptop with no `MEMINI_API_KEY` set, the server runs in dev mode:

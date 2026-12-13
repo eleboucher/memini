@@ -2,6 +2,7 @@ package config_test
 
 import (
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -47,6 +48,8 @@ func TestLoadDefaults(t *testing.T) {
 		t.Setenv(k, "") // records the original for restoration
 		_ = os.Unsetenv(k)
 	}
+	dataHome := t.TempDir()
+	t.Setenv("XDG_DATA_HOME", dataHome)
 
 	cfg, err := config.Load()
 	if err != nil {
@@ -58,8 +61,9 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.Backend != config.BackendSQLite {
 		t.Errorf("Backend = %q, want sqlite", cfg.Backend)
 	}
-	if cfg.SQLitePath != "memini.db" {
-		t.Errorf("SQLitePath = %q, want memini.db", cfg.SQLitePath)
+	// No memini.db in the working directory, so the data directory is used.
+	if want := filepath.Join(dataHome, "memini", "memini.db"); cfg.SQLitePath != want {
+		t.Errorf("SQLitePath = %q, want %q", cfg.SQLitePath, want)
 	}
 	if cfg.EmbedDims != 1536 {
 		t.Errorf("EmbedDims = %d, want 1536", cfg.EmbedDims)

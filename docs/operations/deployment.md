@@ -184,7 +184,7 @@ tar -xzf memini_0.7.18_linux_amd64.tar.gz
 sudo install -m 0755 memini_0.7.18_linux_amd64/memini /usr/local/bin/memini
 ```
 
-**The trap to know about first:** `MEMINI_SQLITE_PATH` defaults to `memini.db` **relative to the working directory**. Under systemd, an unconfigured service starts in `/`, so the default either fails to create the database (read-only `/`) or, with a permissive setup, drops it somewhere you will not look. Always set an absolute path under `/var/lib/memini`, and a matching `WorkingDirectory` for defense in depth.
+**The trap to know about first:** an unset `MEMINI_SQLITE_PATH` depends on the environment the service runs in. With a home directory it resolves to `~/.local/share/memini/memini.db` of the service user; with no `HOME` in the service's environment it is `memini.db` **relative to the working directory**, which under systemd is `/` unless the unit says otherwise, so it either fails to create the database (read-only `/`) or drops it somewhere you will not look. Always set an absolute path under `/var/lib/memini`, and a matching `WorkingDirectory` for defense in depth.
 
 `/etc/systemd/system/memini.service`:
 

@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -623,6 +624,28 @@ func injectMinScore(cfg *config.Config) *float64 {
 	return &cfg.AnchoredInjectMinScore
 }
 
+// prepareSQLitePath acts on how the default database path was resolved (see
+// config.resolveSQLitePath): it creates the per-user data directory the first
+// time it is used, and says so when the working directory's memini.db is used
+// because it already exists.
+func prepareSQLitePath(cfg *config.Config) error {
+	switch cfg.SQLitePathSrc {
+	case config.SQLitePathFromDataDir:
+		if err := os.MkdirAll(filepath.Dir(cfg.SQLitePath), 0o700); err != nil {
+			return fmt.Errorf("creating the data directory for %s: %w (set MEMINI_SQLITE_PATH to choose another path)",
+				cfg.SQLitePath, err)
+		}
+	case config.SQLitePathFromCwd:
+		msg := "using memini.db in the working directory because it exists; " +
+			"set MEMINI_SQLITE_PATH to its absolute path to use it from any directory"
+		if dst := config.DataDirSQLitePath(); dst != "" {
+			msg += ", or stop memini and move memini.db (with any memini.db-wal and memini.db-shm) to " + dst
+		}
+		logging.New(cfg.LogLevel, cfg.LogFormat).Info(msg)
+	}
+	return nil
+}
+
 // openStore opens the configured store without the embed-model guard.
 func openStore(ctx context.Context, cfg *config.Config) (store.Store, error) {
 	switch cfg.Backend {
@@ -630,6 +653,9 @@ func openStore(ctx context.Context, cfg *config.Config) (store.Store, error) {
 		var opts []sqlitevec.Option
 		if cfg.RankingMode == config.RankingAnchored {
 			opts = append(opts, sqlitevec.WithStopwordFilter())
+		}
+		if err := prepareSQLitePath(cfg); err != nil {
+			return nil, err
 		}
 		return sqlitevec.Open(ctx, cfg.SQLitePath, cfg.EmbedDims, opts...)
 	case config.BackendPostgres:
