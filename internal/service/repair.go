@@ -605,7 +605,7 @@ func (s *Service) SweepRepairs(ctx context.Context) error {
 	}
 
 	if s.adoptScanDue(ctx, now) {
-		n, err := s.adoptUnmarked(ctx, rs)
+		n, listed, err := s.adoptUnmarked(ctx, rs)
 		if err != nil {
 			return err
 		}
@@ -613,7 +613,12 @@ func (s *Service) SweepRepairs(ctx context.Context) error {
 			slog.InfoContext(ctx, "repair sweep: adopted memories that owed a vector but carried no repair state",
 				"count", n)
 			s.kickRepair()
-		} else {
+		}
+		// Clean means no memory carries the marker at all. Adopting nothing is
+		// not enough: the scan reads a bounded batch per namespace, and rows
+		// that already have repair state (an outage's backlog) can fill it and
+		// hide a legacy row behind them.
+		if listed == 0 {
 			s.recordAdoptScanClean(ctx, now)
 		}
 	}
@@ -625,9 +630,10 @@ func (s *Service) SweepRepairs(ctx context.Context) error {
 // forever is a cost with nothing to find on a store that has been swept. It
 // cannot be switched off for good, though: a server older than the repair
 // columns (before 0.7.16) sharing the database during an upgrade, or one run
-// against it after a downgrade, still writes the bare marker. So a clean scan
-// is trusted for a bounded time, and such a row is adopted within that time
-// instead of on the next tick. It stays keyword-searchable meanwhile.
+// against it after a downgrade, still writes the bare marker, and an import
+// can carry the marker in from an export. So a clean scan is trusted for a
+// bounded time, and such a row is adopted within that time instead of on the
+// next tick. It stays keyword-searchable meanwhile.
 const adoptRecheckAfter = 24 * time.Hour
 
 // adoptScanDue reports whether this sweep should scan for legacy markers: always
@@ -670,35 +676,37 @@ func (s *Service) recordAdoptScanClean(ctx context.Context, now time.Time) {
 // large legacy backlog does not turn one sweep into a single enormous
 // transaction. A scan that finds nothing still reads every namespace, which is
 // why SweepRepairs runs it only when adoptScanDue says so.
-func (s *Service) adoptUnmarked(ctx context.Context, rs store.RepairStore) (int64, error) {
+//
+// It returns how many rows it adopted and how many carried the marker.
+func (s *Service) adoptUnmarked(ctx context.Context, rs store.RepairStore) (adopted int64, listed int, err error) {
 	namespaces, err := s.store.ListNamespaces(ctx)
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 	filter := store.Filter{
 		Metadata: map[string]string{memory.PendingEmbedKey: memory.PendingEmbedValue},
 		Now:      s.now(),
 	}
-	var adopted int64
 	for _, ns := range namespaces {
 		mems, err := s.store.List(ctx, ns, filter, adoptBatch)
 		if err != nil {
-			return adopted, err
+			return adopted, listed, err
 		}
 		if len(mems) == 0 {
 			continue
 		}
+		listed += len(mems)
 		ids := make([]string, 0, len(mems))
 		for _, m := range mems {
 			ids = append(ids, m.ID)
 		}
 		n, err := rs.MarkRepairNeeded(ctx, ns, ids, store.RepairPending)
 		if err != nil {
-			return adopted, err
+			return adopted, listed, err
 		}
 		adopted += n
 	}
-	return adopted, nil
+	return adopted, listed, nil
 }
 
 // adoptBatch bounds one namespace's legacy-marker scan per sweep.

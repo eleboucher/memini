@@ -568,15 +568,18 @@ func TestSweepSkipsLegacyScanAfterACleanOne(t *testing.T) {
 		}
 	}
 
-	// A store that has marked rows is not clean: the sweep that adopts them
-	// records nothing, because the per-namespace batch may have left more.
+	// A store that has marked rows is not clean, whether the sweep adopted
+	// them or found them already queued: the per-namespace batch may have left
+	// more behind them.
 	legacyPending(t, st, "legacy-1")
-	sweep()
-	if got := stateOf("legacy-1"); got != store.RepairPending {
-		t.Fatalf("legacy-1 state = %q, want adopted", got)
-	}
-	if v, err := st.Meta(ctx, store.MetaRepairAdoptCleanAt); err != nil || v != "" {
-		t.Fatalf("clean mark after an adopting sweep = %q, %v; want none", v, err)
+	for _, pass := range []string{"adopting", "already queued"} {
+		sweep()
+		if got := stateOf("legacy-1"); got != store.RepairPending {
+			t.Fatalf("legacy-1 state = %q, want adopted", got)
+		}
+		if v, err := st.Meta(ctx, store.MetaRepairAdoptCleanAt); err != nil || v != "" {
+			t.Fatalf("clean mark after the %s sweep = %q, %v; want none", pass, v, err)
+		}
 	}
 	if _, err := svc.DrainRepairs(ctx); err != nil {
 		t.Fatalf("drain: %v", err)
