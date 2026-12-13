@@ -235,9 +235,11 @@ func (s *Service) liveHandoffs(ctx context.Context, namespace, slot string) ([]*
 	}, 0)
 }
 
-// WithHandoffSameKeyOnly makes every handoff read (the briefing pointer, get,
-// list, history, and recall with IncludeHandoffs) return only handoffs written
-// by the credential that is reading. Off by default.
+// WithHandoffSameKeyOnly makes handoff reads (the briefing pointer, Get, List,
+// History, and Recall with IncludeHandoffs) return only handoffs written by
+// the credential that is reading; Update, which reads first, is refused with
+// them. Slot supersession, Forget and the activity feed are not covered. Off
+// by default.
 func WithHandoffSameKeyOnly(on bool) Option {
 	return func(s *Service) { s.handoffSameKeyOnly = on }
 }

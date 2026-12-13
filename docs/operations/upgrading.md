@@ -403,11 +403,18 @@ Wording change, no setting. The MCP server instructions used to tell an agent to
 
 To support that, a handoff write now records its author in two metadata keys the server sets itself, `handoff_author` and `handoff_author_kind`, and the MCP briefing pointer gains `author`, `author_kind` and `author_is_caller`. All additive: nothing stored is rewritten and no existing field changed.
 
-What you may notice: handoffs stored before this release have no recorded author, so agents ask before resuming them. Writing the handoff again clears that. With one credential for writing and reading (the admin key, one named key, or none at all) new handoffs resume without a question, as before. The author table is in [handoffs.md](../handoffs.md#who-wrote-it).
+What you may notice:
+
+- Handoffs stored before this release have no recorded author, so agents ask before resuming them. Writing the handoff again clears that.
+- An agent that reads the pointer from the MCP `memory_briefing` tool, with one credential for writing and reading (the admin key, one named key, or none at all), resumes new handoffs without a question, as before.
+- An agent that reads the pointer from a plugin's session-start hook is asked to confirm every time. The hook gets the pointer from the REST briefing, which does not carry `author_is_caller` yet, and an absent field means "confirm".
+- A local `memini import` keeps the author recorded in the file. An import through the REST API records the importing key as the author.
+
+The author table is in [handoffs.md](../handoffs.md#who-wrote-it).
 
 ### Five `memory_remember` parameters are marked deprecated
 
-Description change only. `id`, `level`, `ttl_seconds`, `valid_from` and `valid_to` on the MCP tool `memory_remember` now start their description with a deprecation note. All five still work exactly as before and nothing was removed; the REST API is unaffected. The note is there to steer agents toward `memory_update` for changing an existing memory, and to announce that a later release may drop the rarely used ones from this tool's schema to shorten it.
+Description change only. `id`, `level`, `ttl_seconds`, `valid_from` and `valid_to` on the MCP tool `memory_remember` now start their description with a deprecation note. All five still work exactly as before and nothing was removed; the REST API is unaffected. The note steers agents toward `memory_update` for changing an existing memory and away from parameters they rarely need.
 
 ## New opt-in settings
 
@@ -415,13 +422,15 @@ Each of these is off unless you set it. Leaving them unset keeps the behaviour y
 
 ### Handoffs readable only by the key that wrote them
 
-[`MEMINI_HANDOFF_SAME_KEY_ONLY=true`](../reference/configuration.md#memini_handoff_same_key_only) makes every handoff read return only handoffs written with the credential that is reading: the briefing pointer, `memory_get` / `GET /v1/memories/{id}`, `memory_list`, `memory_history`, and search with `include_handoffs`, on REST and MCP alike. A hidden handoff answers exactly like one that does not exist.
+[`MEMINI_HANDOFF_SAME_KEY_ONLY=true`](../reference/configuration.md#memini_handoff_same_key_only) makes these reads return only handoffs written with the credential that is reading, on REST and MCP alike: the briefing pointer, get by id, list, history, and search with `include_handoffs`. A hidden handoff answers exactly like one that does not exist, and updating it (which reads it first) is refused the same way.
 
 Before turning it on:
 
-- Handoffs stored before this release have no recorded author and become invisible to every API caller, the admin UI included. Write them again first, or leave the setting off until they have been replaced.
+- Handoffs stored before this release have no recorded author and become invisible to every API caller. The admin UI is an API caller like any other. Write them again first, or leave the setting off until they have been replaced.
 - The admin key reads only handoffs written with the admin key, and a session with no credential (stdio, or a server with no key configured) only those written with none. The full table is in [handoffs.md](../handoffs.md#who-wrote-it).
-- Writes are not restricted. A key that writes to a slot still supersedes the handoff another key left there, without being able to read it, and can delete it by id.
+- Superseding and deleting are not restricted. A key that writes to a slot still supersedes the handoff another key left there, without being able to read it, and can delete it by id.
+- The activity feed still shows a hidden handoff's summary line and id to anyone who can read the feed, and `memini export` on the server exports everything.
+- An import through the REST API records the importing key as the author, so a restore done that way leaves every handoff readable by that key only. A local `memini import` keeps the recorded authors.
 - During a rolling upgrade a pod on the previous release neither records authors nor applies the restriction.
 
 ### A token budget for MCP recall, briefing and list
