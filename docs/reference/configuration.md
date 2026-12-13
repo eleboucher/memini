@@ -919,25 +919,25 @@ How much the MCP tools return. All of these are off by default and none of them 
 
 int, default `0`. Set by `Config.MCPMaxTokens`.
 
-`MEMINI_MCP_MAX_TOKENS` is the token budget the MCP tools memory_recall, memory_briefing and memory_list apply when a call passes no max_tokens of its own. Once it is spent the remaining items are dropped whole and counted in the result's omitted field; the first item always ships, and a briefing's handoff pointers are never dropped. The count is the same word-based estimate the REST max_tokens uses, over memory content only, so treat it as approximate. A call's own positive max_tokens replaces it, upward or downward. 0 (the default) applies no budget. Read by /mcp over HTTP; the stdio transport (`memini mcp`) ignores it. REST is unaffected.
+`MEMINI_MCP_MAX_TOKENS` is the token budget the MCP tools memory_recall, memory_briefing and memory_list apply when a call passes no max_tokens of its own. Once it is spent the remaining items are dropped whole and counted in the result's omitted field; the first item always ships, and a briefing's handoff pointers are never dropped. The count is the same word-based estimate the REST max_tokens uses, over memory content only, so treat it as approximate. A call's own positive max_tokens replaces it, upward or downward. 0 (the default) applies no budget. Read by MCP over HTTP and stdio. REST is unaffected.
 
 ### `MEMINI_MCP_LIST_MAX_LIMIT`
 
 int, default `0`. Set by `Config.MCPListMaxLimit`.
 
-`MEMINI_MCP_LIST_MAX_LIMIT` caps the limit argument of the MCP tool memory_list, and its default of 20 when the cap is lower. A capped call says so in the result's note, and offset still pages through everything. 0 (the default) leaves it uncapped, as it has always been: a caller may ask for any number of full memories in one result. Read by /mcp over HTTP; the stdio transport ignores it. REST is unaffected.
+`MEMINI_MCP_LIST_MAX_LIMIT` caps the limit argument of the MCP tool memory_list, and its default of 20 when the cap is lower. A capped call says so in the result's note, and offset still pages through everything. 0 (the default) leaves it uncapped, as it has always been: a caller may ask for any number of full memories in one result. Read by MCP over HTTP and stdio. REST is unaffected.
 
 ### `MEMINI_MCP_HISTORY_MAX`
 
 int, default `0`. Set by `Config.MCPHistoryMax`.
 
-`MEMINI_MCP_HISTORY_MAX` caps how many versions the MCP tool memory_history returns. A longer lineage is cut to its newest versions, with the number left out in the result's omitted field and a note saying so. 0 (the default) returns the whole lineage, as it always has. Read by /mcp over HTTP; the stdio transport ignores it. REST is unaffected.
+`MEMINI_MCP_HISTORY_MAX` caps how many versions the MCP tool memory_history returns. A longer lineage is cut to its newest versions, with the number left out in the result's omitted field and a note saying so. 0 (the default) returns the whole lineage, as it always has. Read by MCP over HTTP and stdio. REST is unaffected.
 
 ### `MEMINI_MCP_COMPACT_TEXT`
 
 bool, default `false`. Set by `Config.MCPCompactText`.
 
-`MEMINI_MCP_COMPACT_TEXT` changes the text content of the MCP tools memory_recall, memory_briefing, memory_list and memory_history. Every tool result carries its output twice, as structured content and as a JSON copy of it in a text block. When this is on, those four tools put a plain-text rendering in the text block instead: one or two lines per memory with its full id, tier, date and content, plus the namespace of anything from outside the session's namespace, handoff pointers, and the omitted and degraded notices. The structured content is unchanged. It saves tokens only on a host that gives the model the text block; a host that gives it the structured content sees no difference. It leaves out fields the JSON carries (content hash, level, confidence, metadata, access counts), so a client that parses the text block as JSON must stay on the default. Off by default. Read by /mcp over HTTP; the stdio transport ignores it.
+`MEMINI_MCP_COMPACT_TEXT` changes the text content of the MCP tools memory_recall, memory_briefing, memory_list and memory_history. Every tool result carries its output twice, as structured content and as a JSON copy of it in a text block. When this is on, those four tools put a plain-text rendering in the text block instead: one or two lines per memory with its full id, tier, date and content, plus the namespace of anything from outside the session's namespace, handoff pointers, and the omitted and degraded notices. The structured content is unchanged. It saves tokens only on a host that gives the model the text block; a host that gives it the structured content sees no difference. It leaves out fields the JSON carries (content hash, level, confidence, metadata, access counts), so a client that parses the text block as JSON must stay on the default. Off by default. Read by MCP over HTTP and stdio.
 
 ## Namespaces
 

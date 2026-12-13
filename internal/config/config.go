@@ -888,22 +888,22 @@ type Config struct {
 	// briefing's handoff pointers are never dropped. The count is the same
 	// word-based estimate the REST max_tokens uses, over memory content only,
 	// so treat it as approximate. A call's own positive max_tokens replaces it,
-	// upward or downward. 0 (the default) applies no budget. Read by /mcp over
-	// HTTP; the stdio transport (`memini mcp`) ignores it. REST is unaffected.
+	// upward or downward. 0 (the default) applies no budget. Read by MCP over
+	// HTTP and stdio. REST is unaffected.
 	MCPMaxTokens int `env:"MEMINI_MCP_MAX_TOKENS" envDefault:"0"`
 
 	// MCPListMaxLimit caps the limit argument of the MCP tool memory_list, and
 	// its default of 20 when the cap is lower. A capped call says so in the
 	// result's note, and offset still pages through everything. 0 (the
 	// default) leaves it uncapped, as it has always been: a caller may ask for
-	// any number of full memories in one result. Read by /mcp over HTTP; the
-	// stdio transport ignores it. REST is unaffected.
+	// any number of full memories in one result. Read by MCP over HTTP and
+	// stdio. REST is unaffected.
 	MCPListMaxLimit int `env:"MEMINI_MCP_LIST_MAX_LIMIT" envDefault:"0"`
 	// MCPHistoryMax caps how many versions the MCP tool memory_history
 	// returns. A longer lineage is cut to its newest versions, with the number
 	// left out in the result's omitted field and a note saying so. 0 (the
-	// default) returns the whole lineage, as it always has. Read by /mcp over
-	// HTTP; the stdio transport ignores it. REST is unaffected.
+	// default) returns the whole lineage, as it always has. Read by MCP over
+	// HTTP and stdio. REST is unaffected.
 	MCPHistoryMax int `env:"MEMINI_MCP_HISTORY_MAX" envDefault:"0"`
 
 	// MCPCompactText changes the text content of the MCP tools memory_recall,
@@ -918,7 +918,7 @@ type Config struct {
 	// the structured content sees no difference. It leaves out fields the JSON
 	// carries (content hash, level, confidence, metadata, access counts), so a
 	// client that parses the text block as JSON must stay on the default. Off
-	// by default. Read by /mcp over HTTP; the stdio transport ignores it.
+	// by default. Read by MCP over HTTP and stdio.
 	MCPCompactText bool `env:"MEMINI_MCP_COMPACT_TEXT" envDefault:"false"`
 
 	// ClientDefaultsRaw (MEMINI_CLIENT_DEFAULTS; optional; config-handshake

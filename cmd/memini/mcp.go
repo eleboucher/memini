@@ -61,5 +61,5 @@ func runMCP(cmd *cobra.Command, _ []string) error {
 	defer joinWorkers()
 
 	log.Info("serving MCP over stdio")
-	return mcpapi.RunStdio(ctx, svc, cfg.DefaultNamespace, cfg.Home)
+	return mcpapi.RunStdio(ctx, svc, cfg.DefaultNamespace, cfg.Home, mcpOutputOptions(cfg)...)
 }

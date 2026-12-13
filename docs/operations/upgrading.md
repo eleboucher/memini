@@ -416,10 +416,6 @@ The author table is in [handoffs.md](../handoffs.md#who-wrote-it).
 
 Description change only. `id`, `level`, `ttl_seconds`, `valid_from` and `valid_to` on the MCP tool `memory_remember` now start their description with a deprecation note. All five still work exactly as before and nothing was removed; the REST API is unaffected. The note steers agents toward `memory_update` for changing an existing memory and away from parameters they rarely need.
 
-## New opt-in settings
-
-Each of these is off unless you set it. Leaving them unset keeps the behaviour you have today.
-
 ### Handoffs readable only by the key that wrote them
 
 [`MEMINI_HANDOFF_SAME_KEY_ONLY=true`](../reference/configuration.md#memini_handoff_same_key_only) makes these reads return only handoffs written with the credential that is reading, on REST and MCP alike: the briefing pointer, get by id, list, history, and search with `include_handoffs`. A hidden handoff answers exactly like one that does not exist, and updating it (which reads it first) is refused the same way.
@@ -437,7 +433,7 @@ Before turning it on:
 
 The REST API has honoured `max_tokens` for a while; the MCP tools never set it, so a `memory_recall`, `memory_briefing` or `memory_list` result was as large as its items happened to be. Two additions, both optional:
 
-- [`MEMINI_MCP_MAX_TOKENS`](../reference/configuration.md#memini_mcp_max_tokens) sets a budget those three tools apply to every call over `/mcp`. Items past the budget are dropped whole and counted in a new `omitted` field; the first item always ships and a briefing's handoff pointers are never dropped. The count is the word-based estimate REST uses, over memory content only, so it is approximate. `0`, the default, applies none. The stdio transport (`memini mcp`) does not read it.
+- [`MEMINI_MCP_MAX_TOKENS`](../reference/configuration.md#memini_mcp_max_tokens) sets a budget those three tools apply to every call, over HTTP and stdio. Items past the budget are dropped whole and counted in a new `omitted` field; the first item always ships and a briefing's handoff pointers are never dropped. The count is the word-based estimate REST uses, over memory content only, so it is approximate. `0`, the default, applies none. The stdio transport (`memini mcp`) does not read it.
 - The three tools accept an optional `max_tokens` argument, which replaces the server budget for that call, and `memory_briefing` and `memory_list` accept the `response_format` (`concise` or `detailed`) that `memory_recall` already had. An agent can use both whether or not the server setting is on.
 
 Nothing changes for a client that sends neither argument to a server with the setting unset. The tools' input and output schemas gain the optional fields.
@@ -449,7 +445,7 @@ Today `memory_list` returns 20 memories by default but accepts any `limit`, and 
 - [`MEMINI_MCP_LIST_MAX_LIMIT`](../reference/configuration.md#memini_mcp_list_max_limit) caps `limit` (and the default of 20, when the cap is lower). `offset` still pages through everything.
 - [`MEMINI_MCP_HISTORY_MAX`](../reference/configuration.md#memini_mcp_history_max) keeps the newest versions of a lineage and reports the rest in `omitted`.
 
-A capped result carries a `note` saying so. Both default to `0`, which is no cap. The stdio transport does not read them.
+A capped result carries a `note` saying so. Both default to `0`, which is no cap. Both apply over HTTP and stdio.
 
 ### Compact text for MCP read tools
 

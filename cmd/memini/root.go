@@ -245,8 +245,13 @@ func newServer(
 // mcpServerOptions maps the MCP settings onto the options every MCP server is
 // built with.
 func mcpServerOptions(cfg *config.Config) []mcpapi.ServerOption {
+	return append([]mcpapi.ServerOption{mcpapi.WithToolTimeout(cfg.RequestTimeout)}, mcpOutputOptions(cfg)...)
+}
+
+// mcpOutputOptions are the MCP output settings shared by the HTTP and stdio
+// servers. The tool timeout is not among them: stdio has never had one.
+func mcpOutputOptions(cfg *config.Config) []mcpapi.ServerOption {
 	return []mcpapi.ServerOption{
-		mcpapi.WithToolTimeout(cfg.RequestTimeout),
 		mcpapi.WithDefaultMaxTokens(cfg.MCPMaxTokens),
 		mcpapi.WithListMaxLimit(cfg.MCPListMaxLimit),
 		mcpapi.WithHistoryMax(cfg.MCPHistoryMax),
