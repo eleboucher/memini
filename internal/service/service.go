@@ -412,9 +412,9 @@ type Service struct {
 	// asymmetric instruction mode of instruction-tuned embedders. Documents are
 	// always embedded bare.
 	queryPrefix string
-	// scoreFusionAlpha selects the hybrid fusion strategy: >= 0 (the default) uses
-	// convex-combination score fusion with this vector-vs-keyword weight; < 0
-	// falls back to rank fusion (RRF).
+	// scoreFusionAlpha is the vector leg's weight in convex-combination score
+	// fusion; the keyword leg gets 1 - alpha. Bench builds also accept < 0 for
+	// rank fusion (RRF, see rankFusion).
 	scoreFusionAlpha float64
 	// anchoredRanking selects the anchored ranking mode (see fuseAndRankAnchored);
 	// it only applies with score fusion. anchoredMinScore is that mode's
@@ -781,16 +781,12 @@ func WithTurnEchoWindow(d time.Duration) Option { return func(s *Service) { s.tu
 // Documents keep bare embeddings; the keyword leg keeps the raw query.
 func WithQueryPrefix(p string) Option { return func(s *Service) { s.queryPrefix = p } }
 
-// WithScoreFusion sets the hybrid fusion weight: the vector leg by alpha and
-// the keyword leg by 1-alpha (score fusion). alpha < 0 selects rank fusion
-// (RRF). The package default is score fusion at DefaultFusionAlpha.
-func WithScoreFusion(alpha float64) Option { return func(s *Service) { s.scoreFusionAlpha = alpha } }
-
 // WithAnchoredRanking turns on the anchored ranking mode: recall fuses all
 // namespaces' hits once on an absolute score scale instead of min-max
 // normalising each list, and the composite uses that absolute score as
 // relevance. minScore is the mode's fused-score floor (0 disables it), used in
-// place of WithRecallMinScore's. Ignored with RRF (a negative WithScoreFusion).
+// place of WithRecallMinScore's. Ignored with bench-only RRF (a negative
+// WithScoreFusion).
 func WithAnchoredRanking(minScore float64) Option {
 	return func(s *Service) { s.anchoredRanking, s.anchoredMinScore = true, minScore }
 }
@@ -1028,7 +1024,7 @@ func New(st store.Store, e embed.Embedder, opts ...Option) *Service {
 		rerankTimeout:         defaultRerankTimeout,
 		rerankPrompt:          true,
 		distillTimeout:        distillOnWriteTimeout,
-		scoreFusionAlpha:      search.DefaultFusionAlpha, // convex score fusion by default; negative selects RRF
+		scoreFusionAlpha:      search.DefaultFusionAlpha,
 		reservePromoteRatio:   defaultReservePromoteRatio,
 		reserveTopAnchor:      defaultReserveTopAnchor,
 		importancePoolReserve: defaultImportancePoolReserve,

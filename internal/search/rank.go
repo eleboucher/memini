@@ -8,22 +8,6 @@ import (
 	"github.com/eleboucher/memini/internal/store"
 )
 
-// RerankWeights weights the composite ranking signals. Relevance (query
-// similarity) dominates; the rest are secondary. Quality folds salience
-// (tier+importance), corroboration (confidence), reinforcement (access) and
-// recency into one number (Memory.Quality), and is the production secondary
-// signal; Recency/Importance are retained as separable terms for the tuning
-// bench. Weights need not sum to 1 — only relative ordering matters.
-//
-// The quality term is relevance-modulated (it scales the candidate's own
-// relevance rather than adding a flat bonus), like the temporal boost: an
-// off-topic memory has little score to amplify, so tier salience reorders
-// comparably-relevant candidates without lifting irrelevant durables into
-// low-signal windows.
-type RerankWeights struct {
-	Relevance, Recency, Importance, Quality float64
-}
-
 // DefaultRerankWeights is the production composite: relevance plus a single
 // normalized quality term. On a freshly-ingested, single-tier corpus every
 // memory has equal salience/confidence/access and uniform recency, so the
@@ -87,14 +71,11 @@ func rerank(results []store.Scored, now time.Time, w RerankWeights, absolute boo
 		} else if maxRel > 0 {
 			relevance = r.Score / maxRel
 		}
-		recency := r.Memory.Recency(now)
-		importance := r.Memory.EffectiveImportance()
 		quality := 0.0
 		if maxQuality > 0 {
 			quality = qualities[i] / maxQuality
 		}
-		composite := relevance*(w.Relevance+w.Quality*quality) +
-			w.Recency*recency + w.Importance*importance
+		composite := w.addSeparable(relevance*(w.Relevance+w.Quality*quality), r.Memory, now)
 		out[i] = ranked{sc: r.WithScore(composite), score: composite, pos: i}
 	}
 

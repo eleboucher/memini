@@ -175,7 +175,7 @@ harness runs the sweep directly — per threshold it reports positive recall@k
 (foreign-namespace noise that sneaks through):
 
 ```sh
-go run ./cmd/bench -suite longmemeval -data ./longmemeval_s.json \
+go run -tags bench ./cmd/bench -suite longmemeval -data ./longmemeval_s.json \
   -rerank-url http://reranker:8002/v1 -rerank-model your-reranker \
   -rerank-gate "0.05,0.1,0.2,0.3,0.5" -rerank-gate-pool 20
 ```

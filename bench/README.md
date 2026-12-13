@@ -6,11 +6,14 @@ measure how well a system retrieves the gold supporting memories.
 The Go eval harnesses in this directory (`*_test.go`) live behind the `bench`
 build tag, so they stay out of the default `go test ./...` (they need a live
 embedder and take minutes). Run them with `-tags bench`, as shown below; a plain
-`go test ./bench/` reports "no test files" by design.
+`go test ./bench/` reports "no test files" by design. `cmd/bench` builds only
+with the tag too, which keeps its bench-only ranking modes (rank fusion with
+`-fusion` < 0, the separable recency/importance weights of `-rerank`) out of the
+server binary.
 
 ```sh
 mise run bench                 # offline sample, local embedder
-go run ./cmd/bench -k 5        # same, explicit K
+go run -tags bench ./cmd/bench -k 5  # same, explicit K
 ```
 
 Against a real embeddings model and a real dataset:
@@ -23,12 +26,12 @@ export MEMINI_EMBED_MODEL=bge-m3 MEMINI_EMBED_DIMS=1024
 # Measured on Qwen3-Embedding-8B: +6.0pp R@5 on the LongMemEval vector leg
 # (91.2% -> 97.2%), +1.0pp MRR on the fused ranking on both datasets.
 export MEMINI_EMBED_QUERY_PREFIX=$'Instruct: Given a user query, retrieve relevant memories that answer it\nQuery:'
-go run ./cmd/bench -suite longmemeval -data ./longmemeval_s.json -k 5
-go run ./cmd/bench -suite locomo      -data ./locomo.json        -k 5
+go run -tags bench ./cmd/bench -suite longmemeval -data ./longmemeval_s.json -k 5
+go run -tags bench ./cmd/bench -suite locomo      -data ./locomo.json        -k 5
 
 # Isolate the recency-aware re-ranker against pure RRF on the same candidates,
 # using each question's date as "now" (needs a timestamped dataset):
-go run ./cmd/bench -suite longmemeval -data ./longmemeval_s.json -rerank -k 5
+go run -tags bench ./cmd/bench -suite longmemeval -data ./longmemeval_s.json -rerank -k 5
 ```
 
 ## Full results
@@ -301,9 +304,9 @@ question — use `-limit`):
 
 ```sh
 # cross-encoder (fast; e.g. Qwen3-Reranker-0.6B via llama-server --rerank):
-go run ./cmd/bench -suite locomo -data ./locomo.json -rerank-url http://localhost:8002/v1 -rerank-model qwen3-reranker-0.6b -limit 100 -k 5,10
+go run -tags bench ./cmd/bench -suite locomo -data ./locomo.json -rerank-url http://localhost:8002/v1 -rerank-model qwen3-reranker-0.6b -limit 100 -k 5,10
 # LLM reranker (slow; MEMINI_LLM_*):
-go run ./cmd/bench -suite locomo -data ./locomo.json -llm-rerank -limit 100 -k 5,10
+go run -tags bench ./cmd/bench -suite locomo -data ./locomo.json -llm-rerank -limit 100 -k 5,10
 ```
 
 Measured on all-MiniLM-L6-v2 (cross-encoder = Qwen3-Reranker-0.6B, LLM =
@@ -412,8 +415,8 @@ DSN names and dropped at exit. Results go to `<dataset>-postgres.json`.
 ```sh
 docker compose up -d db
 export MEMINI_TEST_POSTGRES_DSN="postgres://postgres:memini@localhost:5432/memini?sslmode=disable"
-go run ./cmd/bench -backend postgres -suite longmemeval -data ./longmemeval_s.json -k 5,10
-go run ./cmd/bench -backend postgres -suite locomo      -data ./locomo.json        -k 5,10
+go run -tags bench ./cmd/bench -backend postgres -suite longmemeval -data ./longmemeval_s.json -k 5,10
+go run -tags bench ./cmd/bench -backend postgres -suite locomo      -data ./locomo.json        -k 5,10
 # offline smoke on the sample (fake embedder):
 go test -tags bench ./bench/ -run TestPostgresSystem -v
 ```
@@ -482,10 +485,10 @@ cross-namespace merge costs. They need upsert ingest. Results go to
 `<dataset>-<arm>.json`; with the small pools use a small K.
 
 ```sh
-go run ./cmd/bench -suite locomo      -data ./locomo.json        -arm readset           -k 5,10
-go run ./cmd/bench -suite locomo      -data ./locomo.json        -arm smallpool         -k 1,3
-go run ./cmd/bench -suite locomo      -data ./locomo.json        -arm readset-smallpool -k 1,3
-go run ./cmd/bench -suite longmemeval -data ./longmemeval_s.json -arm readset-smallpool -k 1,3
+go run -tags bench ./cmd/bench -suite locomo      -data ./locomo.json        -arm readset           -k 5,10
+go run -tags bench ./cmd/bench -suite locomo      -data ./locomo.json        -arm smallpool         -k 1,3
+go run -tags bench ./cmd/bench -suite locomo      -data ./locomo.json        -arm readset-smallpool -k 1,3
+go run -tags bench ./cmd/bench -suite longmemeval -data ./longmemeval_s.json -arm readset-smallpool -k 1,3
 # offline smoke (fake embedder):
 go test -tags bench ./bench/ -run 'TestReadSetArm|TestSmallPoolDataset' -v
 ```
@@ -505,8 +508,8 @@ scale. Run each arm twice, once per mode, with the same floor. No anchored run
 has been recorded.
 
 ```sh
-go run ./cmd/bench -suite locomo -data ./locomo.json -arm readset-smallpool -k 1,3 -semantic-floor 0.46
-go run ./cmd/bench -suite locomo -data ./locomo.json -arm readset-smallpool -k 1,3 -semantic-floor 0.46 -ranking-mode anchored
+go run -tags bench ./cmd/bench -suite locomo -data ./locomo.json -arm readset-smallpool -k 1,3 -semantic-floor 0.46
+go run -tags bench ./cmd/bench -suite locomo -data ./locomo.json -arm readset-smallpool -k 1,3 -semantic-floor 0.46 -ranking-mode anchored
 ```
 
 ### Longitudinal lifecycle (`longitudinal_test.go`)

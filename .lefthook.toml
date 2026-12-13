@@ -62,6 +62,7 @@ run = "go test ./..."
 # Compile-check the bench eval harnesses (behind the `bench` tag, so excluded
 # from `go test ./...` above). `-run=^$` matches no test, so it builds the files
 # but runs none — catching compile errors without triggering the minutes-long,
-# live-embedder eval run.
+# live-embedder eval run. cmd/bench and the bench-only branches in search and
+# service are tested for real.
 [pre-push.commands.bench-compile]
-run = "go test -tags bench -run=^$ ./bench/"
+run = "go test -tags bench -run=^$ ./bench/ && go test -tags bench ./cmd/bench/ ./internal/search/ ./internal/service/"

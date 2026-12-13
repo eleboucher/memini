@@ -189,15 +189,18 @@ run = "go run ./cmd/memini"
 
 [tasks.bench]
 description = "Run the retrieval benchmark (offline sample by default)"
-run = "go run ./cmd/bench"
+run = "go run -tags bench ./cmd/bench"
 
 [tasks.bench-compile]
-description = "Compile the bench eval harnesses without running them (CI gate)"
-run = "CGO_ENABLED=1 go test -race -count=1 -timeout 120s -run=^$ -tags bench ./bench/"
+description = "Compile the bench eval harnesses without running them, and test the bench-tagged code paths (CI gate)"
+run = """
+CGO_ENABLED=1 go test -race -count=1 -timeout 120s -run=^$ -tags bench ./bench/
+CGO_ENABLED=1 go test -race -count=1 -timeout 300s -tags bench ./cmd/bench/ ./internal/search/ ./internal/service/
+"""
 
 [tasks.bench-tables]
 description = "Regenerate the bench/README.md tables from bench/results/*.json"
-run = "go run ./cmd/bench -tables bench/README.md"
+run = "go run -tags bench ./cmd/bench -tables bench/README.md"
 
 [tasks.bench-tables-check]
 description = "Fail if the bench/README.md tables are stale against bench/results/*.json"

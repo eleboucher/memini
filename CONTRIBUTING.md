@@ -30,7 +30,7 @@ Note on the CLI: the server is bare `memini` — there is no `serve` subcommand.
 | `tidy`          | `go.{mod,sum}`          | `go mod tidy`, re-stages                                                |
 | drift gates     | each generator's inputs | the matching `mise run *-check` task from the table below (glob-scoped) |
 
-On push: `go test ./...`, plus a compile-only check of the bench harnesses (`go test -tags bench -run=^$ ./bench/` — builds them, runs nothing, so the minutes-long live-embedder eval never triggers accidentally).
+On push: `go test ./...`, plus a compile-only check of the bench harnesses (`go test -tags bench -run=^$ ./bench/` — builds them, runs nothing, so the minutes-long live-embedder eval never triggers accidentally) and the tests of the bench-tagged code (`go test -tags bench ./cmd/bench/ ./internal/search/ ./internal/service/`). `cmd/bench` builds only with `-tags bench`.
 
 ## Generated files and drift gates
 

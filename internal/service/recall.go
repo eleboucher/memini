@@ -475,7 +475,7 @@ func (s *Service) Recall(ctx context.Context, in RecallInput) ([]store.Scored, e
 // fuseAndRank turns the per-namespace vector and keyword legs (index-aligned,
 // already through the semantic gate) into one composite-ranked list.
 func (s *Service) fuseAndRank(in RecallInput, vres, kres [][]store.Scored) []store.Scored {
-	if s.anchoredRanking && s.scoreFusionAlpha >= 0 {
+	if s.anchoredRanking && !s.rankFusion() {
 		return s.fuseAndRankAnchored(in, vres, kres)
 	}
 	perNS := make([][]store.Scored, len(vres))
@@ -484,17 +484,11 @@ func (s *Service) fuseAndRank(in RecallInput, vres, kres [][]store.Scored) []sto
 	}
 
 	// Merge the per-namespace lists so each namespace's hits rank by their own
-	// position rather than their offset in a concatenated slice. Honor the
-	// configured fusion mode: score fusion (alpha >= 0) keeps scores in [0,1]
-	// so the min-score gate below is meaningful; RRF preserves rank-only
-	// fusion and is paired with a skipped gate.
-	var fused []store.Scored
-	if len(perNS) == 1 {
-		fused = perNS[0]
-	} else if s.scoreFusionAlpha >= 0 {
-		fused = search.FuseScores(perNS, nil, 0)
-	} else {
-		fused = search.Fuse(perNS, 0, search.DefaultRRFK)
+	// position rather than their offset in a concatenated slice. Score fusion
+	// keeps scores in [0,1] so the min-score gate below is meaningful.
+	fused := perNS[0]
+	if len(perNS) > 1 {
+		fused = s.fuseLists(perNS, nil)
 	}
 	// Absolute relevance gate: drop candidates whose fused score is below the
 	// threshold, preventing the "poison" problem where irrelevant memories are
@@ -505,7 +499,7 @@ func (s *Service) fuseAndRank(in RecallInput, vres, kres [][]store.Scored) []sto
 	// A per-call MinScore (set by the integration) overrides the server-wide
 	// default, so a hook can request a stricter floor without changing the
 	// global gate.
-	fused = applyRecallScoreFloor(fused, s.scoreFusionAlpha, s.recallMinScore, in.MinScore)
+	fused = applyRecallScoreFloor(fused, s.rankFusion(), s.recallMinScore, in.MinScore)
 	if s.temporalBoost > 0 && s.temporalAnchor != nil {
 		return search.RerankTemporal(fused, in.Query, s.now(),
 			search.DefaultRerankWeights, s.temporalAnchor, s.temporalBoost)
@@ -523,7 +517,7 @@ func (s *Service) fuseAndRank(in RecallInput, vres, kres [][]store.Scored) []sto
 func (s *Service) fuseAndRankAnchored(in RecallInput, vres, kres [][]store.Scored) []store.Scored {
 	fused := search.FuseAnchored(slices.Concat(vres...), slices.Concat(kres...),
 		in.Query, s.scoreFusionAlpha, s.recallMinSemanticScore)
-	fused = applyRecallScoreFloor(fused, s.scoreFusionAlpha, s.anchoredMinScore, in.MinScore)
+	fused = applyRecallScoreFloor(fused, s.rankFusion(), s.anchoredMinScore, in.MinScore)
 	if s.temporalBoost > 0 && s.temporalAnchor != nil {
 		return search.RerankTemporalAnchored(fused, in.Query, s.now(), s.temporalAnchor, s.temporalBoost)
 	}
@@ -531,9 +525,9 @@ func (s *Service) fuseAndRankAnchored(in RecallInput, vres, kres [][]store.Score
 }
 
 // applyRecallScoreFloor applies the fused-score floor only for score fusion.
-// RRF scores are not comparable to the [0,1] threshold.
-func applyRecallScoreFloor(fused []store.Scored, alpha, defaultFloor, overrideFloor float64) []store.Scored {
-	if !(alpha >= 0) {
+// RRF scores (bench-only rankFusion) are not comparable to the [0,1] threshold.
+func applyRecallScoreFloor(fused []store.Scored, rankFusion bool, defaultFloor, overrideFloor float64) []store.Scored {
+	if rankFusion {
 		return fused
 	}
 	floor := defaultFloor
@@ -594,14 +588,9 @@ func (s *Service) keywordSearchReadSet(ctx context.Context, primary, home, scope
 		return nil, err
 	}
 
-	var fused []store.Scored
-	switch {
-	case len(perNS) == 1:
-		fused = perNS[0]
-	case s.scoreFusionAlpha >= 0:
-		fused = search.FuseScores(perNS, nil, 0)
-	default:
-		fused = search.Fuse(perNS, 0, search.DefaultRRFK)
+	fused := perNS[0]
+	if len(perNS) > 1 {
+		fused = s.fuseLists(perNS, nil)
 	}
 	if len(fused) > k {
 		fused = fused[:k]
@@ -610,13 +599,9 @@ func (s *Service) keywordSearchReadSet(ctx context.Context, primary, home, scope
 }
 
 // fuseLegs fuses the vector and keyword legs of one namespace into a single
-// best-first list (RRF by default, or convex score fusion).
+// best-first list by convex score fusion.
 func (s *Service) fuseLegs(v, kw []store.Scored) []store.Scored {
-	if s.scoreFusionAlpha >= 0 {
-		return search.FuseScores([][]store.Scored{v, kw},
-			[]float64{s.scoreFusionAlpha, 1 - s.scoreFusionAlpha}, 0)
-	}
-	return search.Fuse([][]store.Scored{v, kw}, 0, search.DefaultRRFK)
+	return s.fuseLists([][]store.Scored{v, kw}, []float64{s.scoreFusionAlpha, 1 - s.scoreFusionAlpha})
 }
 
 // resolveSemanticFloor returns the per-call MinSemanticScore override when set,

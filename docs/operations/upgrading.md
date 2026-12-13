@@ -596,8 +596,8 @@ Unset, the query memini sends is the one it sent before. Neither function is BM2
 Whether any combination retrieves better than the default has not been measured. To compare on your own data, run the benchmark's Postgres backend once per setting, with a separate `-out` directory each so the result files do not overwrite each other:
 
 ```sh
-go run ./cmd/bench -backend postgres -suite locomo -data ./locomo.json -k 5,10 -out results-ts_rank
-go run ./cmd/bench -backend postgres -suite locomo -data ./locomo.json -k 5,10 -out results-cd \
+go run -tags bench ./cmd/bench -backend postgres -suite locomo -data ./locomo.json -k 5,10 -out results-ts_rank
+go run -tags bench ./cmd/bench -backend postgres -suite locomo -data ./locomo.json -k 5,10 -out results-cd \
   -pg-keyword-rank ts_rank_cd -pg-keyword-normalization 1
 ```
 
