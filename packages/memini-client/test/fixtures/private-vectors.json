@@ -2,9 +2,9 @@
   "_comment": [
     "Conformance vectors for stripPrivate, the rule that removes <private> spans",
     "from everything an integration captures or sends on its own. The client core",
-    "(packages/memini-client/src/capture.ts) is the canonical implementation; the",
-    "opencode plugin, hermes and the Open WebUI filter ship standalone and carry",
-    "their own copies, and every copy replays this file.",
+    "(packages/memini-client/src/capture.ts) is the canonical implementation;",
+    "hermes and the Open WebUI filter are Python and carry their own copies, and",
+    "every copy replays this file.",
     "",
     "Add a case here first, then make every implementation pass it. The whitespace",
     "and letter-case cases exist because JavaScript and Python regular expressions",

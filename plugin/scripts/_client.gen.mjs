@@ -5,7 +5,7 @@
 //
 // Source of truth: packages/memini-client/src/*.ts
 // This file is committed because the plugin ships as raw files with no
-// install-time build step — the hooks run under a bare `node`.
+// install-time build step.
 
 // src/redact.ts
 var SENSITIVE = /(^|_)(KEY|TOKEN|SECRET|PASSWORD|PASS|BEARER|DSN|CREDENTIALS?)$/i;

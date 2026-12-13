@@ -16,9 +16,11 @@
  *   - the Claude Code + Codex hooks import plugin/scripts/_client.gen.mjs, a
  *     committed, dependency-free bundle of this package (the plugin ships as raw
  *     files with no install-time build step, which is why its hooks are .mjs)
- *   - opencode/hermes/openwebui ship standalone (no install-time build step of
- *     their own either) and carry their own wire-shape-compatible copies of
- *     gatherFacts/performHandshake rather than importing this package
+ *   - opencode imports integrations/opencode/plugin/_client.gen.mjs, the same
+ *     bundle, for transport, capture and enforcement helpers; it keeps its own
+ *     copies of gatherFacts/performHandshake
+ *   - hermes/openwebui are Python and carry their own wire-shape-compatible
+ *     copies, pinned by the fixtures under test/fixtures/
  */
 
 export {

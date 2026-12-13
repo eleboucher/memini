@@ -13,6 +13,7 @@
     "index.js",
     "memini.js",
     "memini-v2.js",
+    "_client.gen.mjs",
     "README.md"
   ],
   "type": "module",

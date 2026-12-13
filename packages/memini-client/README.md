@@ -100,15 +100,18 @@ where a cached namespace would go stale the moment one was set.
   and runs under a bare `node` with no install step — the same constraint that made
   those hooks `.mjs` rather than `.ts`. Regenerate with `mise run build-client`; CI
   fails on drift via `mise run client-check`.
-- **opencode, hermes, and openwebui do not consume it, on purpose.** Each ships
-  standalone (opencode from npm via Bun, hermes/openwebui as Python) with no
-  install-time build step of its own, so pulling in this package (or a bundler,
-  for opencode) isn't an option. Each carries its own wire-shape-compatible copy
-  of `gatherFacts`/`performHandshake` instead, POSTing the same
-  `HandshakeRequest`/reading the same `HandshakeResponse` — the wire contract
-  (`api/openapi.yaml`) is the real cross-language contract, not this package.
+- **opencode** imports `integrations/opencode/plugin/_client.gen.mjs`, the same
+  committed bundle, for the transport guard, capture gating, `<private>`
+  stripping, capture truncation and the injection-enforcement helpers. It keeps
+  its own copy of `gatherFacts`/`performHandshake`.
+- **hermes and openwebui do not consume it.** They are Python, so each carries
+  its own wire-shape-compatible copy of `gatherFacts`/`performHandshake`,
+  POSTing the same `HandshakeRequest`/reading the same `HandshakeResponse` — the
+  wire contract (`api/openapi.yaml`) is the real cross-language contract, not
+  this package. Their capture, `<private>`, recall-budget and transport rules
+  replay the fixtures under `test/fixtures/`.
 - **The Go CLI** talks to the server directly (`memini doctor`, `memini
-namespace`); it does not read this package's override file.
+  namespace`); it does not read this package's override file.
 
 The namespace override (`override.ts`) is now **read-only**: every TypeScript
 integration's namespace command writes a server-side pin instead of a local

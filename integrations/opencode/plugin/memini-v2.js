@@ -84,6 +84,7 @@ import {
   postSearchWithFloor,
   resolveSessionAncestry,
   stripPrivate,
+  gateTurnCapture,
   createPlaintextBearerAuthGuard,
 } from "./memini.js";
 
@@ -547,15 +548,18 @@ export async function setup(ctx) {
     const pending = pendingBySession.get(sessionID);
     pendingBySession.delete(sessionID);
     if (!pending || !pending.userText || !pending.lastAid) return;
-    // <private> spans go before the cut. A user message that was private in
-    // full skips the turn.
-    const userText = stripPrivate(pending.userText);
-    if (!userText.trim()) return;
     const parts = pending.texts.get(pending.lastAid);
-    const assistantText = parts
-      ? stripPrivate([...parts.entries()].sort((a, b) => a[0] - b[0]).map(([, text]) => text).join("\n")).trim()
-      : "";
-    if (!assistantText) return;
+    const gated = gateTurnCapture({
+      capture: live.capture,
+      // As in memini.js: capture runs after the turn, so a failed handshake
+      // does not stop it.
+      degraded: false,
+      minCaptureChars: live.min_capture_chars,
+      userText: pending.userText,
+      assistantText: parts ? [...parts.entries()].sort((a, b) => a[0] - b[0]).map(([, text]) => text).join("\n") : "",
+    });
+    if ("skip" in gated) return;
+    const { userText, assistantText } = gated;
     const assistantID = pending.lastAid;
     if (!claimCapturedAssistant(assistantID)) return;
     const ancestry = await resolveSessionAncestry(

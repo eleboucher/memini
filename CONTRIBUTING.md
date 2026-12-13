@@ -38,13 +38,13 @@ Several committed files are generated. **Never hand-edit generated output** — 
 
 When you touch X, run Y:
 
-| When you touch                                                                    | Run                     | Regenerates                                                                                                                   | Gate              |
-| --------------------------------------------------------------------------------- | ----------------------- | ----------------------------------------------------------------------------------------------------------------------------- | ----------------- |
-| `internal/config/config.go` (env tags, doc comments), `api/openapi.yaml`          | `mise run docs`         | `docs/reference/` — `configuration.md`, `cli.md`, `mcp-tools.md`, `rest-api.md` (`env-vars.md` is the hand-written exception) | `docs-check`      |
-| `packages/memini-client/src/**/*.ts`, `packages/memini-client/scripts/bundle.mjs` | `mise run build-client` | `plugin/scripts/_client.gen.mjs` (the plugin ships as raw files run under bare `node`, so the bundle is committed)            | `client-check`    |
-| `api/openapi.yaml`, `internal/api/rest/oapi-codegen.yaml`                         | `mise run rest-check`   | `internal/api/rest/api.gen.go`                                                                                                | `rest-check`      |
-| `api/openapi.yaml`, `ui/scripts/gen-catalog.mjs`                                  | `mise run gen-api`      | `ui/src/settings-catalog.gen.ts`, `ui/src/api-schema.gen.ts`                                                                  | `gen-api-check`   |
-| `charts/memini/**` (values comments, `Chart.yaml`, `README.md.gotmpl`)            | `mise run helm-docs`    | `charts/memini/README.md`, `charts/memini/values.schema.json`                                                                 | `helm-docs-check` |
+| When you touch                                                                    | Run                     | Regenerates                                                                                                                                        | Gate              |
+| --------------------------------------------------------------------------------- | ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------- |
+| `internal/config/config.go` (env tags, doc comments), `api/openapi.yaml`          | `mise run docs`         | `docs/reference/` — `configuration.md`, `cli.md`, `mcp-tools.md`, `rest-api.md` (`env-vars.md` is the hand-written exception)                      | `docs-check`      |
+| `packages/memini-client/src/**/*.ts`, `packages/memini-client/scripts/bundle.mjs` | `mise run build-client` | `plugin/scripts/_client.gen.mjs` and `integrations/opencode/plugin/_client.gen.mjs` (both plugins ship as raw files, so the bundles are committed) | `client-check`    |
+| `api/openapi.yaml`, `internal/api/rest/oapi-codegen.yaml`                         | `mise run rest-check`   | `internal/api/rest/api.gen.go`                                                                                                                     | `rest-check`      |
+| `api/openapi.yaml`, `ui/scripts/gen-catalog.mjs`                                  | `mise run gen-api`      | `ui/src/settings-catalog.gen.ts`, `ui/src/api-schema.gen.ts`                                                                                       | `gen-api-check`   |
+| `charts/memini/**` (values comments, `Chart.yaml`, `README.md.gotmpl`)            | `mise run helm-docs`    | `charts/memini/README.md`, `charts/memini/values.schema.json`                                                                                      | `helm-docs-check` |
 
 **Warning — vendor the chart dependencies before `mise run helm-docs`.** The dependency archive under `charts/memini/charts/` is gitignored, so a fresh checkout does not have it. Run:
 

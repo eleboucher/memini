@@ -2,16 +2,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from "node:fs";
-import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
 import { join, basename, dirname } from "node:path";
 import {
   MeminiPlugin,
   resolveConfig,
   effectiveConfig,
-  truncateForCapture,
-  stripPrivate,
-  buildTurnCapture,
   memoizeAsync,
   buildFacts,
   deriveNamespace,
@@ -30,8 +26,6 @@ import {
   redactSecret,
   parseVersion,
   compareVersions,
-  injectedSuppressed,
-  injectedIdentity,
   resolveInstallContextFrom,
   prepareCacheUpdate,
 } from "./memini.js";
@@ -405,6 +399,47 @@ test("effectiveConfig settings fallback chain: option > env > server > built-in 
   assert.equal(optVsServer.recall_limit, 9);
 });
 
+test("min_capture_chars: option > env > server > 0", () => {
+  const bare = resolveConfig({}, undefined, "/r");
+  assert.equal(bare.min_capture_chars, 0);
+  const hs = { namespace: "r", namespace_source: "cwd", settings: { min_capture_chars: 40 } };
+  assert.equal(effectiveConfig(bare, hs).min_capture_chars, 40);
+  const fromEnv = resolveConfig({ MEMINI_MIN_CAPTURE_CHARS: "12" }, undefined, "/r");
+  assert.equal(effectiveConfig(fromEnv, hs).min_capture_chars, 12);
+  const fromOpt = resolveConfig({ MEMINI_MIN_CAPTURE_CHARS: "12" }, { min_capture_chars: 0 }, "/r");
+  assert.equal(effectiveConfig(fromOpt, hs).min_capture_chars, 0, "an explicit 0 option beats the server");
+});
+
+test("capture skips a turn whose user message is shorter than min_capture_chars", async () => {
+  const realFetch = globalThis.fetch;
+  const posts = [];
+  globalThis.fetch = async (url, init) => {
+    if (String(url).endsWith("/v1/memories")) posts.push(JSON.parse(init.body));
+    return { ok: true, async json() { return {}; }, async text() { return ""; } };
+  };
+  let turn = [];
+  const client = { session: { get: async () => ({ data: { id: "s1" } }), messages: async () => ({ data: turn }) } };
+  const mkTurn = (id, user, assistant) => [
+    { info: { role: "user" }, parts: [{ type: "text", text: user }] },
+    { info: { role: "assistant", id }, parts: [{ type: "text", text: assistant }] },
+  ];
+  const idle = { event: { type: "session.idle", properties: { sessionID: "s1" } } };
+  try {
+    const hooks = await MeminiPlugin(
+      { client, worktree: "/tmp/proj", directory: "/tmp/proj" },
+      { base_url: "http://localhost:8080", min_capture_chars: 10 },
+    );
+    turn = mkTurn("a1", "ok thanks", "you're welcome");
+    await hooks.event(idle);
+    assert.equal(posts.length, 0, "a 9-character prompt is under the minimum");
+    turn = mkTurn("a2", "how do I deploy this?", "run make deploy");
+    await hooks.event(idle);
+    assert.equal(posts.length, 1);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
 test("effectiveConfig capture caps: env > server > built-in default", () => {
   // An explicit env value beats the server's settings.
   const envExplicit = resolveConfig(
@@ -675,6 +710,11 @@ test("plaintext bearer guard is silent for loopback and for https", () => {
 
 test("plaintext bearer guard throws when MEMINI_REQUIRE_HTTPS=1", () => {
   const guard = createPlaintextBearerAuthGuard(() => {}, { MEMINI_REQUIRE_HTTPS: "1" });
+  assert.throws(() => guard("http://memini.example.com", "secret"), /plaintext HTTP/);
+});
+
+test("plaintext bearer guard reads MEMINI_REQUIRE_HTTPS like the hooks: true refuses", () => {
+  const guard = createPlaintextBearerAuthGuard(() => {}, { MEMINI_REQUIRE_HTTPS: "true" });
   assert.throws(() => guard("http://memini.example.com", "secret"), /plaintext HTTP/);
 });
 
@@ -1421,6 +1461,7 @@ test("resolveConfig parses recall_budget_ms: default, option > env, malformed fa
   // Number("") === 0, which would silently disable the race; an empty env var
   // must fall through to the default instead.
   assert.equal(resolveConfig({ MEMINI_RECALL_BUDGET_MS: "" }, undefined, "/r").recall_budget_ms, 2000);
+  assert.equal(resolveConfig({ MEMINI_RECALL_BUDGET_MS: "  " }, undefined, "/r").recall_budget_ms, 2000);
   assert.equal(resolveConfig({}, { recall_budget_ms: 0 }, "/r").recall_budget_ms, 0);
 });
 
@@ -1612,65 +1653,6 @@ test("event never rejects, even when client.session.messages throws", async () =
 
 // --- turn-capture truncation conformance ------------------------------------
 //
-// This plugin ships standalone (no build step), so it carries its own copy of
-// the client core's truncateForCapture. The copy is only useful if it IS the
-// same function, and it once was not: it and the core disagreed on a NaN cap
-// from birth, each passing its own tests. The shared fixture is what makes the
-// two the same function rather than two functions with the same name.
-const captureVectors = JSON.parse(
-  readFileSync(
-    join(
-      fileURLToPath(new URL(".", import.meta.url)),
-      "..",
-      "..",
-      "..",
-      "packages",
-      "memini-client",
-      "test",
-      "fixtures",
-      "capture-vectors.json",
-    ),
-    "utf8",
-  ),
-);
-
-for (const v of captureVectors.cases) {
-  test(`capture vector: ${v.name}`, () => {
-    assert.equal(truncateForCapture(v.text, v.max), v.expect);
-  });
-}
-
-test("capture vectors: the fixture's marker is this copy's marker", () => {
-  assert.equal(truncateForCapture("ab", 1), "a" + captureVectors.marker);
-});
-
-test("buildTurnCapture: 0 on a side captures it whole", () => {
-  assert.equal(buildTurnCapture("uuu", "aaa", 0, 2), "uuu\n\naa" + captureVectors.marker);
-});
-
-// The <private> rule, replayed from the shared fixture for the same reason.
-const privateVectors = JSON.parse(
-  readFileSync(
-    join(
-      fileURLToPath(new URL(".", import.meta.url)),
-      "..",
-      "..",
-      "..",
-      "packages",
-      "memini-client",
-      "test",
-      "fixtures",
-      "private-vectors.json",
-    ),
-    "utf8",
-  ),
-);
-
-for (const v of privateVectors.cases) {
-  test(`private vector: ${v.name}`, () => {
-    assert.equal(stripPrivate(v.text), v.expect);
-  });
-}
 
 test("private spans are removed from the recall query and the captured turn", async () => {
   const realFetch = globalThis.fetch;
@@ -1717,39 +1699,7 @@ test("private spans are removed from the recall query and the captured turn", as
   }
 });
 
-// --- windowed injection cooldown (enforce-core parity) ----------------------
-//
-// This plugin ships standalone, so it carries copies of the enforcement core's
-// injectedSuppressed / injectedIdentity (packages/memini-client/src/enforce/).
-// The shared golden vectors are what keep the copies the same functions —
-// replayed here for the two functions this plugin implements.
-const enforcementVectors = JSON.parse(
-  readFileSync(
-    join(
-      fileURLToPath(new URL(".", import.meta.url)),
-      "..",
-      "..",
-      "..",
-      "packages",
-      "memini-client",
-      "vectors",
-      "enforcement.json",
-    ),
-    "utf8",
-  ),
-);
-
-for (const v of enforcementVectors.filter((c) => c.fn === "injectedSuppressed")) {
-  test(`enforcement vector: injectedSuppressed / ${v.name}`, () => {
-    assert.equal(injectedSuppressed(v.input.entry, v.input.identity, v.input.opts), v.expected);
-  });
-}
-
-for (const v of enforcementVectors.filter((c) => c.fn === "injectedIdentity")) {
-  test(`enforcement vector: injectedIdentity / ${v.name}`, () => {
-    assert.equal(injectedIdentity(v.input.m), v.expected);
-  });
-}
+// --- windowed injection cooldown ---------------------------------------------
 
 test("resolveConfig resolves the inject cooldown knobs: option > env > default, explicit 0 respected", () => {
   const defaults = resolveConfig({}, undefined, "/repo");

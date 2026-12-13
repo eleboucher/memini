@@ -207,19 +207,19 @@ git diff --exit-code bench/README.md
 """
 
 [tasks.build-client]
-description = "Regenerate plugin/scripts/_client.gen.mjs from packages/memini-client"
-# The plugin ships as raw files (no install-time build), so the shared client
-# core is bundled to a committed .mjs the hooks can import under a bare `node`.
+description = "Regenerate the _client.gen.mjs bundles (hook plugin, opencode) from packages/memini-client"
+# The hook plugin and the opencode plugin ship as raw files (no install-time
+# build), so the shared client core is bundled to a committed .mjs in each.
 run = '''
 pnpm install --frozen-lockfile --filter @memini/client...
 pnpm --filter @memini/client run bundle
 '''
 
 [tasks.client-check]
-description = "Fail if the generated plugin client bundle is stale (CI gate)"
+description = "Fail if a generated client bundle is stale (CI gate)"
 run = '''
 mise run build-client
-git diff --exit-code plugin/scripts/_client.gen.mjs
+git diff --exit-code plugin/scripts/_client.gen.mjs integrations/opencode/plugin/_client.gen.mjs
 '''
 
 [tasks.tidy-check]

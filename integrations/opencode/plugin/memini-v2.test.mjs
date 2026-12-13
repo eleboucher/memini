@@ -507,6 +507,25 @@ test("capture writes the completed turn when the execution succeeds", async () =
   }
 });
 
+test("capture skips a turn whose user message is shorter than min_capture_chars", async () => {
+  BASE_ENV();
+  const { posts, restore } = installFetch();
+  try {
+    const { ctx, state } = makeCtx({ options: { namespace: "test-ns", min_capture_chars: 10 } });
+    state.emitted = [
+      ...turnEvents({ userText: "ok thanks", assistantText: "you're welcome", aid: "a1" }),
+      ...turnEvents({ userText: "how do I deploy this?", assistantText: "run make deploy", aid: "a2" }),
+    ];
+    const cleanup = await setup(ctx);
+    await drain();
+    assert.equal(posts.length, 1, "only the turn at or over the minimum is written");
+    assert.match(posts[0].content, /how do I deploy this\?/);
+    await cleanup();
+  } finally {
+    restore();
+  }
+});
+
 // Regression: next-17444 renamed session.input.admitted to
 // session.inbox.enqueued and moved the text from input.data to item.payload.
 // Reading only the old name left capture silently writing nothing.

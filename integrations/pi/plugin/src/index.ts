@@ -19,8 +19,8 @@
  * capability-gated answer endpoint), scoped by X-Memini-Namespace. Namespace
  * and behavioral settings come from the
  * config-handshake redesign (POST /v1/handshake, api/openapi.yaml): pi imports
- * @memini/client directly (unlike the standalone opencode/hermes/openwebui
- * plugins, which ship a wire-shape copy) and composes gatherFacts +
+ * @memini/client directly (unlike opencode/hermes/openwebui, which carry a
+ * wire-shape copy of the handshake) and composes gatherFacts +
  * performHandshake + resolveNamespace + effectiveSetting the same way the
  * Claude Code plugin's hooks do (plugin/scripts/_shared.mjs), adapted to pi's
  * long-lived, one-process-per-session model: the handshake is memoized

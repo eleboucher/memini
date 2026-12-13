@@ -21,6 +21,7 @@ rmSync(dist, { recursive: true, force: true });
 mkdirSync(dist, { recursive: true });
 cpSync(new URL("./memini.js", source), new URL("./memini.js", dist));
 cpSync(new URL("./memini-v2.js", source), new URL("./memini-v2.js", dist));
+cpSync(new URL("./_client.gen.mjs", source), new URL("./_client.gen.mjs", dist));
 // This nested manifest shadows the root one for everything under dist/, so it
 // must repeat "type": "module" — without it node reparses the ESM entrypoint as
 // CommonJS and warns on every load.

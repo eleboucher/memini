@@ -13,10 +13,9 @@ import {
 } from "../src/capture.js";
 
 // The truncation contract lives in test/fixtures/capture-vectors.json and is
-// replayed by every implementation of it (this one, the opencode plugin,
-// hermes, the Open WebUI filter) — see the fixture's own comment for why four
-// exist. Cases go in the fixture, not here, so a case added for one client is
-// automatically enforced on the other three.
+// replayed by every implementation of it (this one, hermes, the Open WebUI
+// filter). Cases go in the fixture, not here, so a case added for one client is
+// enforced on the others.
 //
 // __dirname isn't available under ESM; recover it from import.meta.url. The
 // fixture lives under the SOURCE test/ tree — tsc only compiles .ts, so from
@@ -105,8 +104,8 @@ test("buildTurnCapture strips generated context before applying bounds", () => {
 });
 
 // The <private> rule is replayed from test/fixtures/private-vectors.json by
-// every implementation of it (this one, the opencode plugin, hermes, the Open
-// WebUI filter). Cases go in the fixture.
+// every implementation of it (this one, hermes, the Open WebUI filter). Cases go
+// in the fixture.
 const privateFixture = JSON.parse(
   fs.readFileSync(path.join(__dirname, "..", "..", "test", "fixtures", "private-vectors.json"), "utf8"),
 ) as { cases: { name: string; text: string; expect: string }[] };

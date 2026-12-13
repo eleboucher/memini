@@ -136,10 +136,10 @@ jobs:
       - name: Test shared client core
         run: mise run test-client
 
-      # plugin/scripts/_client.gen.mjs is generated from packages/memini-client
-      # and committed, because the plugin ships as raw files with no
-      # install-time build step. Fail the build if it drifts from its source —
-      # same gate as docs-check.
+      # plugin/scripts/_client.gen.mjs and integrations/opencode/plugin/
+      # _client.gen.mjs are generated from packages/memini-client and committed,
+      # because both plugins ship as raw files with no install-time build step.
+      # Fail the build if either drifts from its source — same gate as docs-check.
       - name: Check generated plugin client bundle is current
         run: mise run client-check
 
