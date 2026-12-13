@@ -115,6 +115,15 @@ budget. A deployment can push the new value to every client at once by setting
 /v1/settings/defaults`, or the admin UI's Settings view) instead of asking each
 user to export the env var.
 
+Per-prompt recall has a tighter bound of its own: `MEMINI_RECALL_BUDGET_MS`
+(default `2000`) caps the automatic recall that runs before each prompt, so an
+unreachable or slow server never stalls the agent. A rerank that takes longer
+than that budget leaves the prompt without recall, while explicit
+`memory_recall` calls still wait for it. If your reranker routinely needs more
+than about a second and a half, either lower `MEMINI_RERANK_POOL` or
+`MEMINI_RERANK_MAX_BATCH_CHARS` so it finishes inside the budget, or raise the
+budget on the clients.
+
 **Reranking only helps where base recall has headroom.** From
 [the benchmarks](../../bench/README.md), on the same all-MiniLM-L6-v2 endpoint:
 
