@@ -677,31 +677,42 @@ class Filter:
                 payload["exclude_ids"] = in_cooldown[-MAX_INJECTED_PER_CHAT:]
         namespace = await self._namespace(__user__)
 
-        # Every attempt is bounded by what is left of the budget; one the
-        # budget cut short raises, and once it is spent nothing more is sent.
+        # Every attempt is bounded by what is left of the budget. An attempt
+        # the budget cut short, or one it leaves no time for, skips recall for
+        # this turn instead of failing it.
+        budget_expired = False
+
         async def search(p: dict) -> Optional[dict]:
+            nonlocal budget_expired
             timeout_ms = recall_attempt_timeout_ms(deadline, time.monotonic() * 1000.0, self.valves.timeout_ms)
             if timeout_ms == 0:
+                budget_expired = True
                 return None
-            return await self._post_json("/v1/search", p, namespace, timeout_ms)
+            try:
+                return await self._post_json("/v1/search", p, namespace, timeout_ms)
+            except asyncio.TimeoutError:
+                if timeout_ms >= self.valves.timeout_ms:
+                    raise
+                budget_expired = True
+                return None
 
-        try:
-            result = await search(payload)
-            # An older server 400s the whole request on the unknown exclude_ids
-            # field, degraded to None above — indistinguishable from a dead server,
-            # so retry once without the field. If THAT lands, the field was the
-            # problem: latch it off for this filter instance. Gate strictly on
-            # whether THIS request carried exclude_ids, so a transient failure on
-            # an exclude-less request can't latch spuriously.
-            if result is None and "exclude_ids" in payload and not self._exclude_ids_unsupported:
-                retry_payload = {k: v for k, v in payload.items() if k != "exclude_ids"}
-                result = await search(retry_payload)
-                if result is not None:
-                    self._exclude_ids_unsupported = True
-        except asyncio.TimeoutError:
-            if deadline is None or time.monotonic() * 1000.0 < deadline:
-                raise
-            return body
+        result = await search(payload)
+        # An older server 400s the whole request on the unknown exclude_ids
+        # field, degraded to None above — indistinguishable from a dead server,
+        # so retry once without the field. If THAT lands, the field was the
+        # problem: latch it off for this filter instance. Gate strictly on
+        # whether THIS request carried exclude_ids, so a transient failure on
+        # an exclude-less request can't latch spuriously.
+        if (
+            result is None
+            and not budget_expired
+            and "exclude_ids" in payload
+            and not self._exclude_ids_unsupported
+        ):
+            retry_payload = {k: v for k, v in payload.items() if k != "exclude_ids"}
+            result = await search(retry_payload)
+            if result is not None:
+                self._exclude_ids_unsupported = True
         results = (result or {}).get("results") or []
         # Belt-and-braces client-side drop (the only layer on the old-server
         # fallback path), judged PER HIT against its content identity: an
