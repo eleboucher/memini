@@ -158,8 +158,7 @@ func parseClaudeCodeReader(r io.Reader, fallbackID string, ns *nsResolver) ([]Re
 			return // assistant turn is just a transient API error — no knowledge to store
 		}
 		sid := firstNonEmpty(pending.sessionID, fallbackID)
-		content := "user: " + truncateRunes(user, maxExchangeBytes) +
-			"\nassistant: " + truncateRunes(asst, maxExchangeBytes)
+		content := exchangeContent(user, asst)
 		recs = append(recs, Record{
 			ID:        fmt.Sprintf("cc:%s:%04d", sid, emitted),
 			Namespace: ns.resolve(firstNonEmpty(pending.cwd, lastCWD)),

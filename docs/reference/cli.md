@@ -110,6 +110,8 @@ memini forget [flags]
 
 Bulk-load an export from another memory system (or memini's own format) into the local store or a remote server (--remote). Reads stdin when the path is "-" or omitted.
 
+The chatgpt and claude sources read the conversations.json of an account export and store each answered exchange as an episodic memory. claude-code-memory reads one Claude Code auto-memory directory (~/.claude/projects/&lt;project&gt;/memory) and stores each topic file as a durable memory. None of the three carries a namespace, so pass --namespace.
+
 ```
 memini import [file] [flags]
 ```
@@ -129,7 +131,7 @@ memini import [file] [flags]
 | `--no-dedup` |  | skip dedup of imported records: both the write-time exact-content skip and the post-import vector-cluster pass |
 | `--no-distill` |  | with --remote: ask the server to store the records without building facts from them at write time (no LLM distillation, no marker extraction); needs a server that knows skip_distill. A local import never distils |
 | `--remote` |  | target a running memini server (e.g. https://memini.example.com) instead of the local store |
-| `--source` | `memini` | export format: agentmemory\|claude-code\|mem0\|memini\|mnemory |
+| `--source` | `memini` | export format: agentmemory\|chatgpt\|claude\|claude-code\|claude-code-memory\|mem0\|memini\|mnemory |
 | `--token` |  | bearer token for the remote server (defaults to MEMINI_API_KEY) |
 | `--yes` |  | skip the confirmation prompt when --merge-into collapses multiple source namespaces |
 

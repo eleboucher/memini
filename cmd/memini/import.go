@@ -45,7 +45,11 @@ var importCmd = &cobra.Command{
 	Use:   "import [file]",
 	Short: "Bulk-load an export from another memory system",
 	Long: "Bulk-load an export from another memory system (or memini's own format) " +
-		"into the local store or a remote server (--remote). Reads stdin when the path is \"-\" or omitted.",
+		"into the local store or a remote server (--remote). Reads stdin when the path is \"-\" or omitted.\n\n" +
+		"The chatgpt and claude sources read the conversations.json of an account export and " +
+		"store each answered exchange as an episodic memory. claude-code-memory reads one " +
+		"Claude Code auto-memory directory (~/.claude/projects/<project>/memory) and stores each " +
+		"topic file as a durable memory. None of the three carries a namespace, so pass --namespace.",
 	Args: cobra.MaximumNArgs(1),
 	RunE: runImport,
 }
@@ -359,6 +363,14 @@ func loadRecords(
 			}
 			return recs, nil, err
 		}
+	}
+	if src == importer.SourceClaudeCodeMemory {
+		if path == "" || path == "-" {
+			return nil, nil, fmt.Errorf("import: %s needs the path of one project's memory directory, "+
+				"e.g. ~/.claude/projects/<project>/memory", src)
+		}
+		recs, err := importer.LoadClaudeCodeMemory(path)
+		return recs, nil, err
 	}
 	data, err := readInput(path)
 	if err != nil {

@@ -19,13 +19,16 @@ memini import --source agentmemory ./agentmemory-export.json
 
 ### Sources
 
-| `--source`         | What it reads                                     |
-| ------------------ | ------------------------------------------------- |
-| `memini` (default) | memini's own portable JSON, from `memini export`. |
-| `agentmemory`      | `rohitg00/agentmemory` export bundle.             |
-| `mem0`             | `mem0ai/mem0` `get_all` / export output.          |
-| `mnemory`          | `cognisrun/mnemory` export output.                |
-| `claude-code`      | Your Claude Code session transcripts.             |
+| `--source`           | What it reads                                     |
+| -------------------- | ------------------------------------------------- |
+| `memini` (default)   | memini's own portable JSON, from `memini export`. |
+| `agentmemory`        | `rohitg00/agentmemory` export bundle.             |
+| `mem0`               | `mem0ai/mem0` `get_all` / export output.          |
+| `mnemory`            | `cognisrun/mnemory` export output.                |
+| `claude-code`        | Your Claude Code session transcripts.             |
+| `claude-code-memory` | One Claude Code auto-memory directory.            |
+| `chatgpt`            | `conversations.json` from a ChatGPT data export.  |
+| `claude`             | `conversations.json` from a Claude data export.   |
 
 Each source's fields map onto memini's tiers (agentmemory `workflow` becomes
 procedural, mem0 facts become semantic, and so on) and onto a namespace
@@ -41,6 +44,39 @@ directory, or all projects. IDs are deterministic, so re-importing is idempotent
 ```sh
 memini import --source claude-code ~/.claude/projects
 ```
+
+The `chatgpt` and `claude` sources read the `conversations.json` inside the
+archive each product sends when you export your account data. Unzip the archive
+and pass that one file. Each answered user/assistant exchange becomes one
+episodic memory, as with `claude-code`; system messages, tool calls and their
+output, reasoning, images and attachments are left out. A ChatGPT conversation
+is stored as a tree (editing a prompt or regenerating a reply adds a branch):
+only the branch you last saw is imported. IDs are built from the conversation id
+and the exchange's position, so importing a newer export of the same account
+adds only what is new. Neither vendor publishes a schema for these files; the
+importer reads the fields the public open-source converters agree on and skips
+what it does not recognise. The other files in the archives (projects, saved
+memories, user details) are not read.
+
+```sh
+memini import --source chatgpt --namespace personal ./conversations.json
+memini import --source claude  --namespace personal --extract ./conversations.json
+```
+
+The `claude-code-memory` source reads the notes Claude Code keeps for one
+project, by default in `~/.claude/projects/<project>/memory/`. Each topic file
+becomes one durable (semantic) memory, stored as written; the `MEMORY.md` index
+is skipped because it only points at the topic files. Importing again skips
+unchanged files; an edited file imports as a new memory beside the old one.
+
+```sh
+memini import --source claude-code-memory --namespace my-project \
+  ~/.claude/projects/<project>/memory
+```
+
+None of these three sources carries a namespace, so pass `--namespace`:
+without it the records land in the default namespace resolved from the
+directory you run the command in. Preview with `--dry-run` first.
 
 ### Quality gates
 

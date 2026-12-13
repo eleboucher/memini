@@ -23,6 +23,13 @@ const (
 	// SourceClaudeCode is a Claude Code session transcript (JSONL), reconstructed
 	// into per-exchange episodic memories.
 	SourceClaudeCode Source = "claude-code"
+	// SourceChatGPT is the conversations.json of a ChatGPT account export.
+	SourceChatGPT Source = "chatgpt"
+	// SourceClaude is the conversations.json of a Claude account export.
+	SourceClaude Source = "claude"
+	// SourceClaudeCodeMemory is a Claude Code auto-memory directory (the notes
+	// Claude Code keeps per project), read by LoadClaudeCodeMemory.
+	SourceClaudeCodeMemory Source = "claude-code-memory"
 )
 
 // Sources lists the supported import sources, sorted.
@@ -30,6 +37,7 @@ func Sources() []string {
 	out := []string{
 		string(SourceMemini), string(SourceAgentMemory),
 		string(SourceMem0), string(SourceMnemory), string(SourceClaudeCode),
+		string(SourceChatGPT), string(SourceClaude), string(SourceClaudeCodeMemory),
 	}
 	sort.Strings(out)
 	return out
@@ -48,6 +56,12 @@ func Parse(src Source, data []byte) ([]Record, error) {
 		return parseMnemory(data)
 	case SourceClaudeCode:
 		return parseClaudeCode(data)
+	case SourceChatGPT:
+		return parseChatGPT(data)
+	case SourceClaude:
+		return parseClaude(data)
+	case SourceClaudeCodeMemory:
+		return nil, fmt.Errorf("import: %s reads a directory, not a file: pass the memory directory as the path", src)
 	default:
 		return nil, fmt.Errorf("import: unknown source %q (want one of %s)",
 			src, strings.Join(Sources(), ", "))
