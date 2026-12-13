@@ -80,7 +80,7 @@ func (s *Service) BackfillEmbeddings(ctx context.Context) (int, error) {
 
 	backfilled := 0
 	for i, m := range pending {
-		vec, err := s.embedForBackfill(ctx, m.Content)
+		vec, err := s.embedForBackfill(ctx, s.indexText(m.Content))
 		if err != nil {
 			if i == 0 {
 				slog.WarnContext(ctx, "embed backfill: embedder unavailable, deferring tick",

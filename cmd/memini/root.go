@@ -436,6 +436,7 @@ func buildServiceStack(
 		service.WithDistillBatch(cfg.DistillBatchTokens, cfg.DistillBatchMaxAge),
 		service.WithExtractOnWrite(cfg.DistillOnWrite),
 		service.WithExtractStrict(cfg.ExtractStrict),
+		service.WithFactKeys(cfg.EmbedFactKeys),
 		service.WithMetrics(metricsImpl),
 	)
 	// Spaced-repetition stability is a process-global tuning constant (peer to
@@ -755,7 +756,7 @@ func reconcileEmbedModel(
 	log.Warn("embedding model changed; re-embedding every memory at startup "+
 		"(MEMINI_REEMBED_ON_MODEL_CHANGE is set) — this blocks startup and calls the embeddings endpoint once per memory",
 		"from", recorded, "to", cfg.EmbedModel)
-	rep, err := maintenance.Reembed(ctx, st, embedder, nil, 0, nil)
+	rep, err := maintenance.Reembed(ctx, st, embedder, nil, 0, reembedIndexText(cfg), nil)
 	if err != nil {
 		return fmt.Errorf("auto re-embed after model change: %w", err)
 	}

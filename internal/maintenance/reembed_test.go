@@ -2,6 +2,7 @@ package maintenance_test
 
 import (
 	"context"
+	"slices"
 	"testing"
 
 	"github.com/eleboucher/memini/internal/maintenance"
@@ -33,7 +34,7 @@ func TestReembedRewritesVectors(t *testing.T) {
 		}
 	}
 
-	rep, err := maintenance.Reembed(ctx, st, emb, nil, 2, nil)
+	rep, err := maintenance.Reembed(ctx, st, emb, nil, 2, nil, nil)
 	if err != nil {
 		t.Fatalf("reembed: %v", err)
 	}
@@ -76,7 +77,7 @@ func TestReembedIncludesTombstoned(t *testing.T) {
 		t.Fatalf("supersede: %v", err)
 	}
 
-	rep, err := maintenance.Reembed(ctx, st, emb, []string{dedupTestNS}, 0, nil)
+	rep, err := maintenance.Reembed(ctx, st, emb, []string{dedupTestNS}, 0, nil, nil)
 	if err != nil {
 		t.Fatalf("reembed: %v", err)
 	}
@@ -92,5 +93,38 @@ func TestReembedIncludesTombstoned(t *testing.T) {
 	}
 	if len(hits) == 0 || hits[0].Memory.ID != "dead" {
 		t.Errorf("tombstoned row not re-embedded: hits=%v", hits)
+	}
+}
+
+// TestReembedUsesIndexText verifies a non-nil indexText decides what each
+// vector is built from, while the stored content stays as it was.
+func TestReembedUsesIndexText(t *testing.T) {
+	ctx := context.Background()
+	st, emb := openStoreAndFake(t)
+	ts := nowFixed(t)
+	m := &memory.Memory{
+		ID: "a", Namespace: dedupTestNS, Tier: memory.TierSemantic, Content: "the sky is blue",
+		CreatedAt: ts, UpdatedAt: ts, LastAccessedAt: ts, Embedding: make([]float32, emb.Dims()),
+	}
+	if err := st.Upsert(ctx, m); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	keyed := func(content string) string { return content + "\n\nkeyed" }
+	if _, err := maintenance.Reembed(ctx, st, emb, nil, 0, keyed, nil); err != nil {
+		t.Fatalf("reembed: %v", err)
+	}
+	got, err := st.GetEmbedding(ctx, dedupTestNS, "a")
+	if err != nil {
+		t.Fatalf("get embedding: %v", err)
+	}
+	want, err := emb.Embed(ctx, []string{keyed(m.Content)})
+	if err != nil {
+		t.Fatalf("embed: %v", err)
+	}
+	if !slices.Equal(got, want[0]) {
+		t.Fatal("vector was not built from the index text")
+	}
+	if stored, err := st.Get(ctx, dedupTestNS, "a"); err != nil || stored.Content != m.Content {
+		t.Fatalf("stored content changed: %v %v", stored, err)
 	}
 }

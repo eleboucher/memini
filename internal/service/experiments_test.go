@@ -6,6 +6,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/eleboucher/memini/internal/embed/embedtest"
+	"github.com/eleboucher/memini/internal/extract"
+	"github.com/eleboucher/memini/internal/memory"
 	"github.com/eleboucher/memini/internal/service"
 	"github.com/eleboucher/memini/internal/service/recalltest"
 	"github.com/eleboucher/memini/internal/store/sqlitevec"
@@ -31,9 +34,9 @@ func sortedIDs(s string) string {
 	return strings.Join(ids, " ")
 }
 
-func TestMMROffLeavesFixedCorpusUnchanged(t *testing.T) {
+func TestExperimentsOffLeaveFixedCorpusUnchanged(t *testing.T) {
 	base := runFixedWith(t)
-	off := runFixedWith(t, service.WithMMR(0))
+	off := runFixedWith(t, service.WithMMR(0), service.WithFactKeys(false), service.WithChunkHeaders(false))
 	for _, q := range recalltest.FixedQueries {
 		if off[q.Name] != base[q.Name] {
 			t.Errorf("%s: got %q, want %q", q.Name, off[q.Name], base[q.Name])
@@ -62,5 +65,54 @@ func TestMMROnReordersWithoutChangingMembership(t *testing.T) {
 	}
 	if !changed {
 		t.Fatal("MMR on reordered no query of the fixed corpus")
+	}
+}
+
+func rememberFactKeyed(t *testing.T, opts ...service.Option) (sent []string, recalled string) {
+	t.Helper()
+	st, err := sqlitevec.Open(t.Context(), filepath.Join(t.TempDir(), "fk.db"), recalltest.Dims)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	rec := &recordingEmbedder{Embedder: embedtest.New(recalltest.Dims)}
+	svc := service.New(st, rec, append([]service.Option{service.WithSyncReinforce()}, opts...)...)
+	if _, err := svc.Remember(t.Context(), service.RememberInput{
+		Namespace: "alice", Tier: memory.TierSemantic, Content: factKeyContent,
+	}); err != nil {
+		t.Fatalf("remember: %v", err)
+	}
+	sent = rec.texts
+	got, err := svc.Recall(t.Context(), service.RecallInput{Namespace: "alice", Query: "postgres replicas", Limit: 1})
+	if err != nil || len(got) != 1 {
+		t.Fatalf("recall: %v (%d hits)", err, len(got))
+	}
+	return sent, got[0].Memory.Content
+}
+
+const factKeyContent = "notes from the call\n\n" +
+	"We decided to use Postgres instead of SQLite because we need concurrent writes from multiple replicas."
+
+func TestFactKeysOffEmbedsContent(t *testing.T) {
+	sent, recalled := rememberFactKeyed(t)
+	if len(sent) != 1 || sent[0] != factKeyContent {
+		t.Fatalf("embedder got %q, want the content alone", sent)
+	}
+	if recalled != factKeyContent {
+		t.Fatalf("recall returned %q", recalled)
+	}
+}
+
+func TestFactKeysOnEmbedsContentPlusFactsAndReturnsContent(t *testing.T) {
+	sent, recalled := rememberFactKeyed(t, service.WithFactKeys(true))
+	want := extract.IndexText(factKeyContent, false)
+	if want == factKeyContent {
+		t.Fatal("fixture has no extractable fact")
+	}
+	if len(sent) != 1 || sent[0] != want {
+		t.Fatalf("embedder got %q, want %q", sent, want)
+	}
+	if recalled != factKeyContent {
+		t.Fatalf("recall returned %q, want the stored content", recalled)
 	}
 }

@@ -17,14 +17,14 @@ type ReembedReport struct {
 }
 
 // Reembed recomputes and rewrites every memory's vector with emb, migrating a
-// store to a new embedding model in place. It embeds memory content (the text
-// the write path embeds), including expired and superseded rows so the vector
-// index stays consistent. Dims can't change here (the store rejects mismatched
+// store to a new embedding model in place. It embeds indexText(content), the
+// text the write path embeds (nil means the content itself), including expired
+// and superseded rows so the vector index stays consistent. Dims can't change here (the store rejects mismatched
 // widths). namespaces restricts the pass when non-empty. Callers that changed
 // the model should record it with store.SetEmbedModel afterwards.
 func Reembed(
 	ctx context.Context, st store.Store, emb embed.Embedder,
-	namespaces []string, batchSize int, onProgress func(done, total int),
+	namespaces []string, batchSize int, indexText func(string) string, onProgress func(done, total int),
 ) (ReembedReport, error) {
 	if batchSize <= 0 {
 		batchSize = 128
@@ -64,6 +64,9 @@ func Reembed(
 			texts := make([]string, len(batch))
 			for i, m := range batch {
 				texts[i] = m.Content
+				if indexText != nil {
+					texts[i] = indexText(m.Content)
+				}
 			}
 			vecs, err := emb.Embed(embed.WithBackground(ctx), texts)
 			if err != nil {

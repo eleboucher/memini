@@ -7,6 +7,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/eleboucher/memini/internal/config"
+	"github.com/eleboucher/memini/internal/extract"
 	"github.com/eleboucher/memini/internal/logging"
 	"github.com/eleboucher/memini/internal/maintenance"
 	"github.com/eleboucher/memini/internal/store"
@@ -92,7 +93,7 @@ func runReembed(cmd *cobra.Command, _ []string) error {
 			fmt.Fprintf(w, "\r\033[Kre-embedding... %d/%d", done, total) //nolint:errcheck
 		}
 	}
-	rep, err := maintenance.Reembed(cmd.Context(), st, embedder, namespaces, reembedBatch, onProgress)
+	rep, err := maintenance.Reembed(cmd.Context(), st, embedder, namespaces, reembedBatch, reembedIndexText(cfg), onProgress)
 	if isTerminal(w) {
 		fmt.Fprint(w, "\r\033[K") //nolint:errcheck
 	}
@@ -145,4 +146,14 @@ func countMemories(ctx context.Context, st store.Store, namespaces []string) (in
 		n += len(mems)
 	}
 	return n, nil
+}
+
+// reembedIndexText is the text a re-embed builds each vector from, matching
+// the server's write path: content plus extracted facts with
+// MEMINI_EMBED_FACT_KEYS on, else nil (the content itself).
+func reembedIndexText(cfg *config.Config) func(string) string {
+	if !cfg.EmbedFactKeys {
+		return nil
+	}
+	return func(content string) string { return extract.IndexText(content, cfg.ExtractStrict) }
 }

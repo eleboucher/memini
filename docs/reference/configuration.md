@@ -52,6 +52,7 @@ server deployment. Treat the rest as tuning you reach for when you have a reason
 | [`MEMINI_EMBED_DIMS`](#memini_embed_dims) | `1536` | [Embeddings](#embeddings) |
 | [`MEMINI_EMBED_DIMS_STRICT`](#memini_embed_dims_strict) | `false` | [Embeddings](#embeddings) |
 | [`MEMINI_EMBED_QUERY_PREFIX`](#memini_embed_query_prefix) | none | [Embeddings](#embeddings) |
+| [`MEMINI_EMBED_FACT_KEYS`](#memini_embed_fact_keys) | `false` | [Embeddings](#embeddings) |
 | [`MEMINI_EMBED_DOC_PREFIX`](#memini_embed_doc_prefix) | none | [Embeddings](#embeddings) |
 | [`MEMINI_EMBED_MAX_BATCH`](#memini_embed_max_batch) | `20` | [Embeddings](#embeddings) |
 | [`MEMINI_EMBED_MAX_BATCH_CHARS`](#memini_embed_max_batch_chars) | `24000` | [Embeddings](#embeddings) |
@@ -317,6 +318,12 @@ bool, default `false`. Set by `Config.EmbedDimsStrict`.
 string, default none. Set by `Config.EmbedQueryPrefix`.
 
 `MEMINI_EMBED_QUERY_PREFIX` is prepended to recall queries before embedding, for instruction-tuned asymmetric embedders (e.g. Qwen3-Embedding, bge). Documents use `MEMINI_EMBED_DOC_PREFIX` instead. Empty disables.
+
+### `MEMINI_EMBED_FACT_KEYS`
+
+bool, default `false`. Set by `Config.EmbedFactKeys`.
+
+`MEMINI_EMBED_FACT_KEYS` builds each memory's vector from its content followed by the facts the no-LLM extractor finds in it (decisions, preferences, problems, one "kind: fact" line each), instead of from the content alone. Recall still returns the stored content; only what the vector matches on changes. MEMINI_EXTRACT_STRICT picks the extractor's mode. Facts that LLM distillation writes later are separate memories and are not added. It applies to every vector the server builds for a memory (writes, repairs, consolidation, merges, promotion) except the periodic dedup pass's merges; existing memories keep their vectors until memini reembed, which also uses it. Facts appended past MEMINI_EMBED_MAX_ITEM_CHARS are cut off with the rest of the text. The vector is also what write-time dedup, corroboration and contradiction compare, so their matches shift with it. Off by default. Experimental: it has not been benchmarked.
 
 ### `MEMINI_EMBED_DOC_PREFIX`
 

@@ -86,6 +86,9 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.ChunkContextHeaders {
 		t.Error("ChunkContextHeaders should default to off")
 	}
+	if cfg.EmbedFactKeys {
+		t.Error("EmbedFactKeys should default to off")
+	}
 	if cfg.KeyMaxInFlight != 0 || cfg.KeyRatePerMinute != 0 {
 		t.Errorf("KeyMaxInFlight = %d, KeyRatePerMinute = %d; want both 0 (no limit)", cfg.KeyMaxInFlight, cfg.KeyRatePerMinute)
 	}
@@ -607,7 +610,7 @@ var meminiEnvKeys = []string{
 	"MEMINI_HTTP_ADDR", "MEMINI_SHUTDOWN_TIMEOUT", "MEMINI_LOG_LEVEL", "MEMINI_LOG_FORMAT",
 	"MEMINI_BACKEND", "MEMINI_SQLITE_PATH", "MEMINI_POSTGRES_DSN",
 	"MEMINI_EMBED_BASE_URL", "MEMINI_EMBED_API_KEY", "MEMINI_EMBED_MODEL", "MEMINI_EMBED_MODEL_ALIASES", "MEMINI_EMBED_DIMS",
-	"MEMINI_EMBED_QUERY_PREFIX",
+	"MEMINI_EMBED_QUERY_PREFIX", "MEMINI_EMBED_FACT_KEYS",
 	"MEMINI_WRITE_DEDUP_SCORE", "MEMINI_WRITE_DEDUP_ACTION",
 	"MEMINI_LLM_BASE_URL", "MEMINI_LLM_API_KEY", "MEMINI_LLM_MODEL", "MEMINI_DISTILL_MODEL",
 	"MEMINI_RERANK", "MEMINI_RERANK_MODEL", "MEMINI_RERANK_API_KEY",

@@ -367,6 +367,8 @@ type Service struct {
 	extractOnWrite bool
 	// extractStrict selects extract.TypedStrict for every heuristic extraction.
 	extractStrict bool
+	// factKeys embeds content plus its extracted facts (see WithFactKeys).
+	factKeys bool
 	// distiller is optional; when set, RunPromoter distills frequently-accessed
 	// episodic memories into durable semantic facts.
 	distiller        llm.Distiller

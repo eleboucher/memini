@@ -270,7 +270,7 @@ func failedEpisode(m *memory.Memory) bool {
 func (s *Service) stampPromoted(ctx context.Context, batch []*memory.Memory, now time.Time) []*memory.Memory {
 	texts := make([]string, len(batch))
 	for i, m := range batch {
-		texts[i] = m.Content
+		texts[i] = s.indexText(m.Content)
 	}
 	vecs, err := s.embedder.Embed(embed.WithBackground(ctx), texts)
 	if err != nil {
@@ -364,7 +364,7 @@ func (s *Service) retierWorkingToEpisodic(ctx context.Context, ns string, mems [
 			}
 		}
 		// Re-embed: List omits embeddings, and Upsert's dim check needs one.
-		vecs, err := s.embedder.Embed(embed.WithBackground(ctx), []string{m.Content})
+		vecs, err := s.embedder.Embed(embed.WithBackground(ctx), []string{s.indexText(m.Content)})
 		if err != nil {
 			slog.WarnContext(ctx, "promote: retier embed", "namespace", ns, "id", m.ID, "err", err)
 			continue

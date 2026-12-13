@@ -10,6 +10,7 @@ import (
 
 	"github.com/eleboucher/memini/internal/chunk"
 	"github.com/eleboucher/memini/internal/embed"
+	"github.com/eleboucher/memini/internal/extract"
 	"github.com/eleboucher/memini/internal/llm"
 	"github.com/eleboucher/memini/internal/memory"
 	"github.com/eleboucher/memini/internal/service"
@@ -107,6 +108,10 @@ type SystemOpts struct {
 	// ChunkHeaders prefixes each chunk's embedding text with the memory's
 	// summary or first line and its tags (MEMINI_CHUNK_CONTEXT_HEADERS).
 	ChunkHeaders bool
+	// FactKeys builds each memory's vector from its content plus the facts the
+	// heuristic extractor finds in it (MEMINI_EMBED_FACT_KEYS), in both ingest
+	// modes.
+	FactKeys bool
 	// MMRLambda > 0 re-orders recall's final window by maximal marginal
 	// relevance (MEMINI_RECALL_MMR_LAMBDA).
 	MMRLambda float64
@@ -137,6 +142,7 @@ type meminiBackend struct {
 	// queryRewrite enables LLM query expansion on the hybrid Recall path.
 	queryRewrite bool
 	chunk        bool
+	factKeys     bool
 	// alias maps stored memory ID -> the dataset item IDs that landed on it
 	// (write mode only; built once during ingest, read-only afterwards).
 	alias  map[string][]string
@@ -170,7 +176,7 @@ func newMeminiBackend(st store.Store, e embed.Embedder, o SystemOpts) *meminiBac
 	b := &meminiBackend{
 		store: st, embedder: e, queryPrefix: o.QueryPrefix, concurrency: o.Concurrency,
 		mode: o.Mode, distiller: o.Distiller, dated: o.Dated, recallNow: o.RecallNow,
-		queryRewrite: o.QueryRewrite, chunk: o.Chunk,
+		queryRewrite: o.QueryRewrite, chunk: o.Chunk, factKeys: o.FactKeys,
 	}
 	// When dated, the service reads a mutable clock: ingest advances it per item,
 	// then parks it at effectiveNow for the recall phase. Undated runs keep the
@@ -188,6 +194,9 @@ func newMeminiBackend(st store.Store, e embed.Embedder, o SystemOpts) *meminiBac
 	}
 	if o.Anchored {
 		opts = append(opts, service.WithAnchoredRanking(0))
+	}
+	if o.FactKeys {
+		opts = append(opts, service.WithFactKeys(true))
 	}
 	if o.MMRLambda > 0 {
 		opts = append(opts, service.WithMMR(o.MMRLambda))
@@ -318,6 +327,9 @@ func (b *meminiBackend) ingestUpsert(ctx context.Context, items []Item) {
 			texts := make([]string, len(window))
 			for i, it := range window {
 				texts[i] = dp + it.Content
+				if b.factKeys {
+					texts[i] = dp + extract.IndexText(it.Content, false)
+				}
 			}
 			vecs, err := b.embedder.Embed(ctx, texts)
 			if err != nil {

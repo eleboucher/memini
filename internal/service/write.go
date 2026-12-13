@@ -301,7 +301,7 @@ func (s *Service) embedForRemember(ctx context.Context, in *RememberInput, exist
 		return vec, nil
 	}
 	if s.writeEmbedTimeout <= 0 {
-		vec, err := embed.EmbedOne(ctx, s.embedder, in.Content)
+		vec, err := embed.EmbedOne(ctx, s.embedder, s.indexText(in.Content))
 		if err != nil {
 			return nil, fmt.Errorf("remember: embed: %w", err)
 		}
@@ -310,7 +310,7 @@ func (s *Service) embedForRemember(ctx context.Context, in *RememberInput, exist
 	}
 	ectx, cancel := context.WithTimeout(embed.WithFallback(ctx), s.writeEmbedTimeout)
 	defer cancel()
-	vec, err := embed.EmbedOne(ectx, s.embedder, in.Content)
+	vec, err := embed.EmbedOne(ectx, s.embedder, s.indexText(in.Content))
 	if err == nil {
 		// Clear a pre-existing pending_embed flag: this row is being
 		// re-embedded (e.g. memory_update after the embedder recovered) and
@@ -770,7 +770,7 @@ func (s *Service) dedupLLMMerge(
 		if err != nil {
 			return nil, ""
 		}
-		vec, err := s.embedBounded(ctx, content)
+		vec, err := s.embedBounded(ctx, s.indexText(content))
 		if err != nil {
 			return nil, ""
 		}

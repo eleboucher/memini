@@ -484,7 +484,7 @@ func (s *Service) repairEmbed(ctx context.Context, rs store.RepairStore, row sto
 		return s.advanceToEnrich(ctx, rs, row)
 	}
 
-	fresh, err := s.embedForRepair(ctx, row.Content)
+	fresh, err := s.embedForRepair(ctx, s.indexText(row.Content))
 	if err != nil {
 		return err
 	}

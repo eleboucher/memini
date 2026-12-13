@@ -59,6 +59,8 @@ func run() error {
 	ceRerankURL := flag.String("rerank-url", "",
 		"rerank tier with a cross-encoder /rerank endpoint at this base URL (e.g. http://localhost:8002/v1)")
 	ceRerankModel := flag.String("rerank-model", "", "cross-encoder model name for -rerank-url")
+	factKeys := flag.Bool("fact-keys", false,
+		"embed each memory's content plus its heuristically extracted facts (MEMINI_EMBED_FACT_KEYS)")
 	mmrLambda := flag.Float64("mmr", 0,
 		"re-order the final window by maximal marginal relevance with this lambda (MEMINI_RECALL_MMR_LAMBDA); 0 = off")
 	chunkEmbed := flag.Bool("chunk", false,
@@ -201,7 +203,7 @@ func run() error {
 	opts := bench.SystemOpts{
 		Concurrency: *concurrency, QueryPrefix: queryPrefix, FusionAlpha: *fusionAlpha,
 		PoolFactor: *poolFactor, PoolFloor: *poolFloor, Mode: ingestMode, Distiller: distiller,
-		Anchored: anchored, SemanticFloor: *semanticFloor, MMRLambda: *mmrLambda,
+		Anchored: anchored, SemanticFloor: *semanticFloor, MMRLambda: *mmrLambda, FactKeys: *factKeys,
 	}
 	if *rewrite {
 		client, err := llm.New(llm.API(os.Getenv("MEMINI_LLM_API")), llm.Config{
@@ -269,6 +271,7 @@ func run() error {
 		GitCommit: gitCommit(), Backend: *backend, Arm: *arm,
 		RankingMode: strings.TrimPrefix(*rankingMode, config.RankingLegacy), SemanticFloor: *semanticFloor,
 		MMRLambda: *mmrLambda, ChunkHeaders: *chunkEmbed && *chunkHeaders,
+		FactKeys: *factKeys,
 	}
 	return writeReport(*outDir, ds.Name, cfg, results)
 }
@@ -308,6 +311,7 @@ type runConfig struct {
 	SemanticFloor float64 `json:"semantic_floor,omitempty"`
 	MMRLambda     float64 `json:"mmr_lambda,omitempty"`
 	ChunkHeaders  bool    `json:"chunk_headers,omitempty"`
+	FactKeys      bool    `json:"fact_keys,omitempty"`
 	PoolFactor    int     `json:"pool_factor,omitempty"`
 	PoolFloor     int     `json:"pool_floor,omitempty"`
 	EmbedBaseURL  string  `json:"embed_base_url,omitempty"`

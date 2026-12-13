@@ -743,6 +743,21 @@ type Config struct {
 	// promotion without an LLM, and to `memini import --extract`. Facts already
 	// extracted are not revisited. Has no effect on LLM distillation.
 	ExtractStrict bool `env:"MEMINI_EXTRACT_STRICT" envDefault:"false"`
+	// EmbedFactKeys builds each memory's vector from its content followed by
+	// the facts the no-LLM extractor finds in it (decisions, preferences,
+	// problems, one "kind: fact" line each), instead of from the content
+	// alone. Recall still returns the stored content; only what the vector
+	// matches on changes. MEMINI_EXTRACT_STRICT picks the extractor's mode.
+	// Facts that LLM distillation writes later are separate memories and are
+	// not added. It applies to every vector the server builds for a memory
+	// (writes, repairs, consolidation, merges, promotion) except the
+	// periodic dedup pass's merges; existing memories keep their vectors until
+	// memini reembed, which also uses it. Facts appended past
+	// MEMINI_EMBED_MAX_ITEM_CHARS are cut off with the rest of the text. The
+	// vector is also what write-time dedup, corroboration and contradiction
+	// compare, so their matches shift with it. Off by default. Experimental:
+	// it has not been benchmarked.
+	EmbedFactKeys bool `env:"MEMINI_EMBED_FACT_KEYS" envDefault:"false"`
 
 	// DistillBatchTokens batches distill-on-write per session: captures
 	// accumulate until roughly this many (estimated) tokens, then distill as

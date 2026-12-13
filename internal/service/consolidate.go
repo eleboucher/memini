@@ -394,7 +394,7 @@ func (s *Service) applyUpdate(ctx context.Context, m *memory.Memory, dec llm.Dec
 	// depend on the target's stored state, so doing it first keeps the slow
 	// network call out of the target's read-modify-write window (Get → mutate →
 	// Upsert then stays in-memory).
-	vec, err := s.embedBounded(ctx, content)
+	vec, err := s.embedBounded(ctx, s.indexText(content))
 	if err != nil {
 		// This bypassed the write path's degrade contract entirely: a flaky
 		// embedder that answered the first embed and failed this one turned a
@@ -501,7 +501,7 @@ func (s *Service) consolidateOne(ctx context.Context, job consolidateJob) {
 	}
 	// Get omits the embedding; re-embed to search for candidates. The embedder
 	// cache makes this near-free (the vector was just computed on the write).
-	if m.Embedding, err = s.embedBounded(ctx, m.Content); err != nil {
+	if m.Embedding, err = s.embedBounded(ctx, s.indexText(m.Content)); err != nil {
 		slog.WarnContext(ctx, "consolidate: re-embed", "err", err)
 		s.metrics.ConsolidateResult("error")
 		return
@@ -568,7 +568,7 @@ func (s *Service) asyncUpdate(ctx context.Context, m *memory.Memory, dec llm.Dec
 	}
 	// Embed before reading the target so the target's read-modify-write window
 	// (Get → mutate → Upsert) holds no slow network call.
-	vec, err := s.embedBounded(ctx, content)
+	vec, err := s.embedBounded(ctx, s.indexText(content))
 	if err != nil {
 		slog.WarnContext(ctx, "consolidate: re-embed", "err", err)
 		s.metrics.ConsolidateResult("error")
