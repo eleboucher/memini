@@ -747,6 +747,20 @@ type Config struct {
 	// to keep captures without creating facts at write time. Usage-driven
 	// promotion still runs independently.
 	DistillOnWrite bool `env:"MEMINI_DISTILL_ON_WRITE" envDefault:"true"`
+	// DistillPersonalToHome copies personal preferences into the writer's home
+	// namespace. Each captured turn records the home of the key that wrote it,
+	// and the distiller marks each fact as personal (about the user, true in
+	// any project) or project. A fact that is both personal and a preference is
+	// stored in the namespace it came from, as always, and copied into that
+	// home, but only when every turn it was distilled from was written with
+	// the same home. Copies name their source in copied_from_namespace and
+	// copied_from_id, and appear in the home's activity feed. Needs an LLM and
+	// a home per key (a key's bound home or MEMINI_HOME on the client); does
+	// nothing for writes with no home. Only turns captured after the setting
+	// was first enabled on the store are trusted to name a home. Off by
+	// default. Experimental: the model's personal/project call has not been
+	// measured.
+	DistillPersonalToHome bool `env:"MEMINI_DISTILL_PERSONAL_TO_HOME" envDefault:"false"`
 	// ExtractStrict tightens the no-LLM heuristic extractor, which by default
 	// turns any paragraph over 200 bytes with one marker word ("error",
 	// "instead of") into a durable fact. Strict mode reads each turn on

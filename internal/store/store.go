@@ -1304,6 +1304,10 @@ const (
 	// that must never be kept over them. Its value is the target, as JSON
 	// {"model":..,"dims":..}; "" when no switch is under way.
 	MetaVectorSwitch = "vector_switch"
+	// MetaPersonalToHomeSince is the RFC 3339 time MEMINI_DISTILL_PERSONAL_TO_HOME
+	// was first enabled on this store. Captures created before it are not
+	// trusted to name a home.
+	MetaPersonalToHomeSince = "personal_to_home_since"
 )
 
 // EventKind names an operation the activity log records. Reads and writes are

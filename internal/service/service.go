@@ -367,6 +367,11 @@ type Service struct {
 	extractOnWrite bool
 	// extractStrict selects extract.TypedStrict for every heuristic extraction.
 	extractStrict bool
+	// personalToHome copies distilled personal preferences into the home of
+	// the key that captured their sources (see WithPersonalFactsToHome).
+	// personalToHomeSince is when the option was first enabled on this store.
+	personalToHome      bool
+	personalToHomeSince time.Time
 	// factKeys embeds content plus its extracted facts (see WithFactKeys).
 	factKeys bool
 	// distiller is optional; when set, RunPromoter distills frequently-accessed
@@ -872,6 +877,23 @@ func WithExtractOnWrite(on bool) Option {
 
 // WithExtractStrict makes the heuristic extractor (write-time and promotion)
 // use its strict rules. See extract.TypedStrict.
+// WithPersonalFactsToHome records, on each short-term capture, the home
+// namespace of the key that wrote it, asks the distiller to mark each fact as
+// personal or project, and copies a personal preference into that home when
+// every source of the batch was captured by keys with the same home. The fact
+// is still written to the namespace it came from. MEMINI_DISTILL_PERSONAL_TO_HOME.
+//
+// since is when the option was first enabled on this store; the zero time
+// leaves it off. Only captures created at or after it are trusted: an earlier
+// release stored whatever capture_home a client sent, and a capture's
+// creation time is always the server's clock.
+func WithPersonalFactsToHome(since time.Time) Option {
+	return func(s *Service) {
+		s.personalToHome = !since.IsZero()
+		s.personalToHomeSince = since
+	}
+}
+
 func WithExtractStrict(on bool) Option {
 	return func(s *Service) { s.extractStrict = on }
 }

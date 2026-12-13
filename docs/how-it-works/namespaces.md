@@ -78,6 +78,8 @@ Both transports normalize identically: leading and trailing whitespace and slash
 
 A write always lands in exactly one namespace: the resolved primary, unless `visibility` routes a durable memory elsewhere (`"personal"` to the caller's home, or an ancestor's name up the chain). Episodic and working writes never leave the primary namespace regardless of `visibility` — the tier clamp is silent and by design, so session chatter cannot pollute a shared ancestor. The clamp, the ancestor-matching rules, and the error vocabulary are covered in [scopes.md](../scopes.md#data-flow-write); the full write pipeline is [the write path](./write-path.md).
 
+One opt-in exception copies rather than routes. With [`MEMINI_DISTILL_PERSONAL_TO_HOME`](../reference/configuration.md#memini_distill_personal_to_home) and an LLM, a captured turn records its writer's home, the distiller marks each fact it draws from captured turns as personal or project, and a personal preference is stored in the project as usual and also copied to that home, when every turn it came from was written with the same home. The copy carries `copied_from_namespace` and `copied_from_id`. A caller cannot choose that home: the server sets it from the request and drops any value sent in metadata.
+
 ## Source map
 
 | Area                                                           | Where                                                                                                                                           |

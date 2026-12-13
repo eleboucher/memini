@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"log/slog"
+	"maps"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -145,9 +146,11 @@ func (s *Service) promote(ctx context.Context, ns string, batch []*memory.Memory
 		}
 		episodes[i] = e
 	}
+	home := s.sharedCaptureHome(stamped, ns)
 	facts, err := s.distiller.Distill(ctx, llm.DistillInput{
-		Episodes: episodes,
-		Now:      now.UTC().Format(time.DateOnly),
+		Episodes:      episodes,
+		Now:           now.UTC().Format(time.DateOnly),
+		PersonalScope: home != "",
 	})
 	if err != nil {
 		s.releaseForRetry(ctx, ns, stamped)
@@ -183,13 +186,58 @@ func (s *Service) promote(ctx context.Context, ns string, batch []*memory.Memory
 			Level: memory.LevelDeduced, Metadata: meta, Confidence: f.Confidence,
 			AssessedImportance: f.Importance,
 		}
-		if _, err := s.Remember(ctx, in); err != nil {
+		stored, err := s.Remember(ctx, in)
+		if err != nil {
 			slog.WarnContext(ctx, "promote: store fact", "err", err)
 			continue
 		}
 		written++
+		if home != "" && personalPreference(f) {
+			s.copyToHome(ctx, home, ns, stored, in)
+		}
 	}
 	return written, nil
+}
+
+// sharedCaptureHome returns the home every source in batch was captured
+// with (MetaCaptureHome), or "" when the option is off, a source has none, the
+// sources disagree, a source predates the option, or the home is ns itself.
+func (s *Service) sharedCaptureHome(batch []*memory.Memory, ns string) string {
+	if !s.personalToHome || len(batch) == 0 {
+		return ""
+	}
+	home, _ := batch[0].Metadata[MetaCaptureHome].(string)
+	for _, m := range batch {
+		if h, _ := m.Metadata[MetaCaptureHome].(string); h != home || m.CreatedAt.Before(s.personalToHomeSince) {
+			return ""
+		}
+	}
+	if home == ns {
+		return ""
+	}
+	return home
+}
+
+// personalPreference reports whether a distilled fact is one to copy to the
+// home: a preference the model marked as personal.
+func personalPreference(f llm.Fact) bool {
+	return strings.EqualFold(strings.TrimSpace(f.Scope), "personal") &&
+		strings.EqualFold(strings.TrimSpace(f.Category), "preference")
+}
+
+// copyToHome writes a copy of a distilled personal preference into home. The
+// copy names the fact it was copied from, so it can be traced and removed.
+func (s *Service) copyToHome(ctx context.Context, home, ns string, stored *memory.Memory, in RememberInput) {
+	meta := maps.Clone(in.Metadata)
+	meta["copied_from_namespace"] = ns
+	if stored != nil {
+		meta["copied_from_id"] = stored.ID
+	}
+	in.Namespace = home
+	in.Metadata = meta
+	if _, err := s.Remember(ctx, in); err != nil {
+		slog.WarnContext(ctx, "promote: copy personal fact to home", "home", home, "err", err)
+	}
 }
 
 // DefaultPromoteWholeMaxChars bounds whole-content heuristic promotion, in

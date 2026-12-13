@@ -584,6 +584,14 @@ A limited key is stored under a marked hash (`restricted:` in front of the usual
 
 Every start re-marks a limited key whose hash is unmarked, so a limited key whose secret an older release rotated is marked again on the next start of this release.
 
+### Personal preferences can be copied to the writer's home
+
+[`MEMINI_DISTILL_PERSONAL_TO_HOME=true`](../reference/configuration.md#memini_distill_personal_to_home) (default `false`, needs an LLM) copies a distilled fact into the home namespace of the key that captured its source turns when the model marks it as a personal preference, such as "prefers short commit messages". The fact is still stored in the project. Only facts whose source turns were all written with the same home are copied, and only preferences: decisions, procedures and facts about the project stay where they are. Copies carry `copied_from_namespace` and `copied_from_id` and appear in the home's activity feed, so a wrong copy can be found and forgotten.
+
+Mind what a copy reaches. A home is read by recall in every project its owner works in, including, by design, from keys limited to other namespaces. A fact the model wrongly marks as personal therefore shows up in those projects. The model's personal/project call has not been measured; review the home's activity feed for a while after turning this on.
+
+With the setting on, each captured turn stores the writer's home in its metadata as `capture_home`. The server sets this key and discards any value a client sends. A previous release stored whatever a client sent, so only turns created after the setting was first turned on are trusted: the server records that time in the store on its first boot with the setting, and a batch with an older turn is not copied anywhere. Do not run a previous release against the store while the setting is on: it would accept a `capture_home` from any client.
+
 ### Namespace-limited keys can be kept out of parents and links
 
 [`MEMINI_KEY_NAMESPACES_STRICT=true`](../reference/configuration.md#memini_key_namespaces_strict) (default `false`) stops a key with a namespace allowlist from reading the parents of its request namespace and the targets of links stored on it when those lie outside the allowlist. Its bound home is still read. Without the setting nothing changes: such a key reads the durable memories of those parents and links, as described in [API keys](../api-keys.md#what-a-restricted-key-can-still-read-outside-its-allowlist). A previous release ignores the setting, so roll back only where those reads are acceptable.

@@ -85,7 +85,7 @@ func (c *AnthropicClient) Distill(ctx context.Context, in DistillInput) ([]Fact,
 	if err != nil {
 		return nil, err
 	}
-	content, err := distiller.chat(ctx, distillPrompt, string(payload), true)
+	content, err := distiller.chat(ctx, distillPromptFor(in), string(payload), true)
 	if err != nil {
 		return nil, err
 	}

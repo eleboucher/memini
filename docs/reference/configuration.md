@@ -121,6 +121,7 @@ server deployment. Treat the rest as tuning you reach for when you have a reason
 | [`MEMINI_CONSOLIDATE_MODE`](#memini_consolidate_mode) | `async` | [Consolidation and promotion](#consolidation-and-promotion) |
 | [`MEMINI_CONSOLIDATE_MIN_SCORE`](#memini_consolidate_min_score) | `0.3` | [Consolidation and promotion](#consolidation-and-promotion) |
 | [`MEMINI_DISTILL_ON_WRITE`](#memini_distill_on_write) | `true` | [Consolidation and promotion](#consolidation-and-promotion) |
+| [`MEMINI_DISTILL_PERSONAL_TO_HOME`](#memini_distill_personal_to_home) | `false` | [Consolidation and promotion](#consolidation-and-promotion) |
 | [`MEMINI_EXTRACT_STRICT`](#memini_extract_strict) | `false` | [Consolidation and promotion](#consolidation-and-promotion) |
 | [`MEMINI_DISTILL_BATCH_TOKENS`](#memini_distill_batch_tokens) | `1024` | [Consolidation and promotion](#consolidation-and-promotion) |
 | [`MEMINI_DISTILL_BATCH_MAX_AGE`](#memini_distill_batch_max_age) | `10m` | [Consolidation and promotion](#consolidation-and-promotion) |
@@ -789,6 +790,12 @@ float64, default `0.3`. Set by `Config.ConsolidateMinScore`.
 bool, default `true`. Set by `Config.DistillOnWrite`.
 
 `MEMINI_DISTILL_ON_WRITE` builds durable facts from fresh short-term captures using the LLM, or the heuristic extractor when no LLM is configured. Set false to keep captures without creating facts at write time. Usage-driven promotion still runs independently.
+
+### `MEMINI_DISTILL_PERSONAL_TO_HOME`
+
+bool, default `false`. Set by `Config.DistillPersonalToHome`.
+
+`MEMINI_DISTILL_PERSONAL_TO_HOME` copies personal preferences into the writer's home namespace. Each captured turn records the home of the key that wrote it, and the distiller marks each fact as personal (about the user, true in any project) or project. A fact that is both personal and a preference is stored in the namespace it came from, as always, and copied into that home, but only when every turn it was distilled from was written with the same home. Copies name their source in copied_from_namespace and copied_from_id, and appear in the home's activity feed. Needs an LLM and a home per key (a key's bound home or MEMINI_HOME on the client); does nothing for writes with no home. Only turns captured after the setting was first enabled on the store are trusted to name a home. Off by default. Experimental: the model's personal/project call has not been measured.
 
 ### `MEMINI_EXTRACT_STRICT`
 

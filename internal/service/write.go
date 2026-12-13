@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"math"
 	"strings"
 	"time"
@@ -367,6 +368,7 @@ func (s *Service) Remember(ctx context.Context, in RememberInput) (*memory.Memor
 	in = s.stampClassifiedTier(in, tier)
 	in = stampAuthor(in)
 	in = stampHandoff(ctx, in)
+	in = s.stampCaptureHome(in, tier)
 
 	// Scrub live credentials before anything persists them — content, the
 	// embedding, and the dedup fingerprint are all computed on the redacted
@@ -961,6 +963,32 @@ func stampAuthor(in RememberInput) RememberInput {
 		in.Metadata = map[string]any{}
 	}
 	in.Metadata["author"] = in.Author
+	return in
+}
+
+// MetaCaptureHome records, on a short-term capture, the home namespace of the
+// key that wrote it, for WithPersonalFactsToHome. The server sets it from the
+// request and discards any value a caller sends: promotion writes into the
+// namespace it names.
+const MetaCaptureHome = "capture_home"
+
+// stampCaptureHome drops any caller-sent MetaCaptureHome and, with
+// WithPersonalFactsToHome on, records the caller's home on a short-term write
+// made from another namespace. in.Home is a namespace the caller may write to:
+// the key's bound home, or a home header the API layer has already checked.
+func (s *Service) stampCaptureHome(in RememberInput, tier memory.Tier) RememberInput {
+	if _, ok := in.Metadata[MetaCaptureHome]; ok {
+		in.Metadata = maps.Clone(in.Metadata)
+		delete(in.Metadata, MetaCaptureHome)
+	}
+	if !s.personalToHome || tier.Term() != memory.ShortTerm || in.Home == "" || in.Home == in.Namespace {
+		return in
+	}
+	in.Metadata = maps.Clone(in.Metadata)
+	if in.Metadata == nil {
+		in.Metadata = map[string]any{}
+	}
+	in.Metadata[MetaCaptureHome] = in.Home
 	return in
 }
 

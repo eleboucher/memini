@@ -223,3 +223,22 @@ func TestSwitchSettingOff(t *testing.T) {
 		t.Fatalf("kept sets with the setting off = %+v", sets)
 	}
 }
+
+// The first boot with MEMINI_DISTILL_PERSONAL_TO_HOME records the time; later
+// boots read it back unchanged, and the setting off returns zero.
+func TestPersonalToHomeSince(t *testing.T) {
+	ctx := context.Background()
+	st := openModelStore(t)
+	if got, err := personalToHomeSince(ctx, st, &config.Config{}); err != nil || !got.IsZero() {
+		t.Fatalf("off: %v (%v), want zero", got, err)
+	}
+	on := &config.Config{DistillPersonalToHome: true}
+	first, err := personalToHomeSince(ctx, st, on)
+	if err != nil || first.IsZero() {
+		t.Fatalf("first boot: %v (%v)", first, err)
+	}
+	again, err := personalToHomeSince(ctx, st, on)
+	if err != nil || !again.Equal(first) {
+		t.Fatalf("second boot: %v (%v), want %v", again, err, first)
+	}
+}

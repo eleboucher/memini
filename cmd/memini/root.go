@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"syscall"
+	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/spf13/cobra"
@@ -329,6 +330,11 @@ func buildServiceStack(
 		}
 	}
 
+	homeSince, err := personalToHomeSince(ctx, st, cfg)
+	if err != nil {
+		_ = st.Close()
+		return nil, nil, nil, nil, nil, err
+	}
 	var svcOpts []service.Option
 	var chatClient llm.Client
 	if cfg.LLMEnabled() {
@@ -440,6 +446,7 @@ func buildServiceStack(
 		service.WithDistillBatch(cfg.DistillBatchTokens, cfg.DistillBatchMaxAge),
 		service.WithExtractOnWrite(cfg.DistillOnWrite),
 		service.WithExtractStrict(cfg.ExtractStrict),
+		service.WithPersonalFactsToHome(homeSince),
 		service.WithFactKeys(cfg.EmbedFactKeys),
 		service.WithMetrics(metricsImpl),
 	)
@@ -681,6 +688,32 @@ func openStore(ctx context.Context, cfg *config.Config) (store.Store, error) {
 	default:
 		return nil, fmt.Errorf("unknown backend %q", cfg.Backend)
 	}
+}
+
+// personalToHomeSince returns when MEMINI_DISTILL_PERSONAL_TO_HOME was first
+// enabled on st, recording now on the first boot with it on. Zero when the
+// setting is off.
+func personalToHomeSince(ctx context.Context, st store.Store, cfg *config.Config) (time.Time, error) {
+	if !cfg.DistillPersonalToHome {
+		return time.Time{}, nil
+	}
+	ms, ok := st.(store.MetaStore)
+	if !ok {
+		return time.Time{}, errors.New("MEMINI_DISTILL_PERSONAL_TO_HOME needs a store that keeps metadata")
+	}
+	v, err := ms.Meta(ctx, store.MetaPersonalToHomeSince)
+	if err != nil {
+		return time.Time{}, err
+	}
+	if v != "" {
+		t, err := time.Parse(time.RFC3339Nano, v)
+		if err != nil {
+			return time.Time{}, fmt.Errorf("malformed %s %q: %w", store.MetaPersonalToHomeSince, v, err)
+		}
+		return t, nil
+	}
+	now := time.Now().UTC()
+	return now, ms.SetMeta(ctx, store.MetaPersonalToHomeSince, now.Format(time.RFC3339Nano))
 }
 
 // guardEmbedModel records the configured embedding model on a fresh store and,
