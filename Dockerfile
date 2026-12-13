@@ -54,6 +54,11 @@ LABEL org.opencontainers.image.url="https://git.erwanleboucher.dev/eleboucher/me
 LABEL org.opencontainers.image.documentation="https://git.erwanleboucher.dev/eleboucher/memini"
 LABEL org.opencontainers.image.licenses="AGPL-3.0-only"
 COPY --from=build /out/memini /usr/local/bin/memini
+# The path the image has always used: the binary's old default, memini.db, in
+# the base image's working directory. Set explicitly so the binary's default
+# can change without moving a container's data. Mount a volume and override
+# this (see docs/operations/deployment.md) to keep the database.
+ENV MEMINI_SQLITE_PATH=/home/nonroot/memini.db
 EXPOSE 8080
 USER 65532:65532
 ENTRYPOINT ["/usr/local/bin/memini"]
