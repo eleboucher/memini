@@ -33,7 +33,7 @@ func newAllowlistMCP(t *testing.T) (http.Handler, map[string]string) {
 	ids := map[string]string{}
 	for _, ns := range []string{
 		"acme", "acme/team", "acme/team/app", "acme/team/app/sub", "acme/other", "acme-evil",
-		"other", "default", "people/alice", "people/bob", "shared/lib",
+		"other", "default", "people", "people/alice", "people/alice/notes", "people/bob", "shared/lib",
 	} {
 		m, err := svc.Remember(ctx, service.RememberInput{Namespace: ns, Content: "zebra fact stored in " + ns, Tier: memory.TierSemantic})
 		if err != nil || m == nil {
@@ -96,6 +96,10 @@ func TestMCPAllowlistOnNamespaceHeader(t *testing.T) {
 			res, cerr := cs.CallTool(context.Background(), &mcpsdk.CallToolParams{Name: "memory_list", Arguments: map[string]any{}})
 			t.Errorf("namespace header %q outside the allowlist: want the session refused, got a connection (list: %v, %v)", ns, res, cerr)
 		}
+	}
+	// A bound home is a read leg, not a namespace the key can work in.
+	if _, err := connectHTTP(t, h, "people/alice", "", "tok-bound"); err == nil {
+		t.Error("bound key with its home as the namespace header: want the session refused")
 	}
 	for _, ns := range []string{"acme/team", "acme/team/app", " /acme//team/app/ "} {
 		cs := mustConnect(t, h, ns, "", "tok-team")

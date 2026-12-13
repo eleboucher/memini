@@ -477,7 +477,7 @@ A read-only key may call `POST /v1/answer` and the `memory_answer` MCP tool, bec
 
 `MEMINI_API_KEY` and a server with no keys have no key name, so all such callers share one bucket. The counts live in memory in each server process: with several replicas every replica allows the configured amount, and a restart resets them. Both default to 0, which applies no limit.
 
-The bundled integrations treat a refused automatic recall as no memory for that turn and do not show an error. The Hermes, opencode, OpenClaw and Open WebUI ones first retry once without their newer optional fields, because they cannot tell a 429 from an older server rejecting those fields; if that retry gets through they stop sending the fields for the rest of the session. Keep the limits loose enough that ordinary per-turn recall never reaches them.
+The bundled integrations treat a refused automatic recall as no memory for that turn and do not show an error. The pi, OpenClaw and Open WebUI ones raise the error instead when their `fallback_on_error` option has been turned off. The Hermes, opencode, OpenClaw and Open WebUI ones first retry once without their newer optional fields, because they cannot tell a 429 from an older server rejecting those fields; if that retry gets through they stop sending the fields for the rest of the session. Keep the limits loose enough that ordinary per-turn recall never reaches them.
 
 ### A key can be limited to namespaces
 

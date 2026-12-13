@@ -27,7 +27,7 @@ const (
 var allowlistSeed = []string{
 	"acme", "acme/team", "acme/team/app", "acme/team/app/sub",
 	"acme/other", "acme-evil", "acme/teammate", "other", "default",
-	"people/alice", "people/bob", "shared/lib",
+	"people", "people/alice", "people/alice/notes", "people/bob", "shared/lib",
 }
 
 // newAllowlistServer seeds allowlistSeed and a link acme/team/app -> shared/lib
@@ -187,8 +187,8 @@ var allowlistRouteGuard = map[string]string{
 	"GET /v1/settings/defaults":        "header (admin only)",
 	"PUT /v1/settings/defaults":        "header (admin only)",
 	"GET /v1/pins":                     "free: result filtered",
-	"PUT /v1/pins":                     "free: namespace and any pin it replaces checked",
-	"DELETE /v1/pins":                  "free: the pins it removes checked",
+	"PUT /v1/pins":                     "header, and refused outright",
+	"DELETE /v1/pins":                  "header, and refused outright",
 }
 
 func TestAllowlistCoversEverySpecEndpoint(t *testing.T) {
@@ -339,8 +339,9 @@ func TestAllowlistOnHomeHeader(t *testing.T) {
 	if rec.Code == http.StatusCreated || rec.Code == http.StatusOK {
 		t.Fatalf("visibility=personal with a home outside the allowlist: want a refusal, got %d (%s)", rec.Code, rec.Body)
 	}
-	// The bound home is the key's own: read, and written with visibility=personal,
-	// whatever the header says. It is not addressable as a subtree.
+	// The bound home is the key's own: read as the home leg, and written with
+	// visibility=personal, whatever the header says. It is not addressable: as a
+	// request namespace it would bring its parents and subtree into reach.
 	rec = search(boundTok, "people/bob")
 	if got := namespacesIn(t, rec); !slices.Contains(got, "people/alice") || slices.Contains(got, "people/bob") {
 		t.Errorf("bound key: got %v, want people/alice and not people/bob", got)
@@ -350,9 +351,18 @@ func TestAllowlistOnHomeHeader(t *testing.T) {
 	if got := namespacesIn(t, rec); rec.Code != http.StatusCreated || !slices.Equal(got, []string{"people/alice"}) {
 		t.Errorf("bound key visibility=personal: got %d %v, want 201 in people/alice", rec.Code, got)
 	}
-	wantCode(t, do(t, h, http.MethodGet, "/v1/memories", "people/alice", boundTok, nil), http.StatusOK, "bound key addressing its home")
+	for name, call := range readVariants("people/alice") {
+		want403(t, call(t, h, boundTok, ""), "bound key addressing its home, "+name)
+	}
 	want403(t, do(t, h, http.MethodGet, "/v1/memories", "people/alice/notes", boundTok, nil), "bound key addressing below its home")
-	want403(t, do(t, h, http.MethodGet, "/v1/memories", "people/alice", teamTok, nil), "another key addressing that home")
+	want403(t, do(t, h, http.MethodGet, "/v1/memories", "people", boundTok, nil), "bound key addressing above its home")
+	for _, entry := range []string{"people/alice", "people/alice/*"} {
+		want403(t, do(t, h, http.MethodPost, "/v1/search", "acme/team/app", boundTok, map[string]any{"query": "zebra", "namespaces": []string{entry}}),
+			"bound key naming its home in a read set: "+entry)
+	}
+	want403(t, do(t, h, http.MethodPost, "/v1/links", "acme/team/app", boundTok, map[string]any{"dst": "people/alice"}), "bound key linking to its home")
+	want403(t, do(t, h, http.MethodPost, "/v1/namespaces/move", "acme/team/app", boundTok, map[string]any{"to": "people/alice", "dry_run": true}),
+		"bound key moving a namespace onto its home")
 }
 
 func TestAllowlistOnExplicitNamespaces(t *testing.T) {
@@ -468,25 +478,29 @@ func TestAllowlistOnNamespaceFreeRoutes(t *testing.T) {
 		want403(t, handshake(env), "handshake resolving to "+env)
 	}
 
+	// Pins route every client of a project, so a restricted key reads the ones
+	// that point inside its namespaces and changes none.
 	pin := func(tok, method, ns, path string) *httptest.ResponseRecorder {
 		body := map[string]any{"toplevel_path": path}
 		if method == http.MethodPut {
 			body["namespace"] = ns
 		}
-		return do(t, h, method, "/v1/pins", "", tok, body)
+		return do(t, h, method, "/v1/pins", "acme/team/app", tok, body)
 	}
 	wantCode(t, pin(envTok, http.MethodPut, "other", "/src/theirs"), http.StatusOK, "seed a pin outside")
-	wantCode(t, pin(teamTok, http.MethodPut, "acme/team/app", "/src/ours"), http.StatusOK, "pin inside the allowlist")
-	want403(t, pin(teamTok, http.MethodPut, "other", "/src/new"), "pin pointing outside the allowlist")
-	want403(t, pin(teamTok, http.MethodPut, "acme/team/app", "/src/theirs"), "taking over a pin that points outside")
+	wantCode(t, pin(envTok, http.MethodPut, "acme/team/app", "/src/ours"), http.StatusOK, "seed a pin inside")
+	want403(t, pin(teamTok, http.MethodPut, "acme/team/app", "/src/new"), "creating a pin, even one pointing inside")
+	want403(t, pin(teamTok, http.MethodPut, "other", "/src/new2"), "creating a pin pointing outside")
+	want403(t, pin(teamTok, http.MethodPut, "acme/team/app", "/src/theirs"), "taking over a pin")
 	want403(t, pin(teamTok, http.MethodDelete, "", "/src/theirs"), "deleting a pin that points outside")
+	want403(t, pin(teamTok, http.MethodDelete, "", "/src/ours"), "deleting a pin that points inside")
 	rec = do(t, h, http.MethodGet, "/v1/pins", "", teamTok, nil)
 	if got := namespacesIn(t, rec); !slices.Equal(got, []string{"acme/team/app"}) {
-		t.Errorf("pin listing for a restricted key: got %v, want only its own", got)
+		t.Errorf("pin listing for a restricted key: got %v, want only the one inside", got)
 	}
 	rec = do(t, h, http.MethodGet, "/v1/pins", "", envTok, nil)
-	if got := namespacesIn(t, rec); !slices.Equal(got, []string{"acme/team/app", "other"}) {
-		t.Errorf("pins after the refused changes: got %v, want both untouched", got)
+	if got := namespacesIn(t, rec); !slices.Equal(got, []string{"acme/team/app", "other"}) || strings.Contains(rec.Body.String(), "/src/new") {
+		t.Errorf("pins after the refused changes: %s; want the two seeded pins untouched", rec.Body)
 	}
-	wantCode(t, pin(teamTok, http.MethodDelete, "", "/src/ours"), http.StatusNoContent, "deleting its own pin")
+	wantCode(t, pin(openTok, http.MethodDelete, "", "/src/ours"), http.StatusNoContent, "an unrestricted key still manages pins")
 }

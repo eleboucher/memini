@@ -56,3 +56,21 @@ func TestMCPRateLimitPerKey(t *testing.T) {
 		t.Errorf("memory_list is not limited, got %q", resultText(res))
 	}
 }
+
+// A call refused for another reason spends none of the key's quota, as on REST.
+func TestMCPRefusedAnswerSpendsNoQuota(t *testing.T) {
+	h := newMCPWithKeys(t, answerTestKeys,
+		meminimcp.WithReadOnlyDenyAnswer(true), meminimcp.WithLimiter(apiauth.NewLimiter(0, 1)))
+	for range 3 {
+		res := callToolHTTP(t, h, "tok-ci", "memory_answer", recallArgs)
+		if !res.IsError || !strings.Contains(strings.ToLower(resultText(res)), "read-only") {
+			t.Fatalf("read-only memory_answer: want the read-only refusal, got %q", resultText(res))
+		}
+	}
+	if res := callToolHTTP(t, h, "tok-ci", "memory_recall", recallArgs); res.IsError {
+		t.Fatalf("recall after refused answers must still have its quota, got %q", resultText(res))
+	}
+	if res := callToolHTTP(t, h, "tok-ci", "memory_recall", recallArgs); !res.IsError {
+		t.Fatal("the second recall is over the limit and must be refused")
+	}
+}

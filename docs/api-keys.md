@@ -580,7 +580,10 @@ key API. A key's `default_namespace` must be inside its allowlist.
 ### What is refused
 
 Anything outside the allowlist is refused with a 403 that names the key and its
-namespaces (an error tool result on MCP), at every place a namespace comes in:
+namespaces, at every place a namespace comes in. On MCP a request whose
+namespace header or default is outside the allowlist gets the same HTTP 403
+before any tool runs, and a tool's own `namespace` argument or `visibility`
+gets an error tool result:
 
 - the request namespace: the `X-Memini-Namespace` header on REST and MCP, and
   the key's or the server's default when there is no header;
@@ -591,16 +594,18 @@ namespaces (an error tool result on MCP), at every place a namespace comes in:
 - `all_namespaces` on list, stats, activity and dedup. List and activity accept
   it when every `namespace=` filter is inside the allowlist;
 - write targets: the `to` of a namespace move or a memory reassign, the `dst` of
-  a new link, the namespace of a pin, and a `visibility` that names a parent
-  namespace above the allowlist;
+  a new link, and a `visibility` that names a parent namespace above the
+  allowlist;
+- `PUT /v1/pins` and `DELETE /v1/pins`. A pin decides which namespace every
+  client working in that project resolves to, whichever key that client holds,
+  so a restricted key changes none, not even one pointing inside its allowlist;
 - `POST /v1/fsck` and `POST /v1/namespaces/split`, which act on every namespace
   or on namespaces chosen by stored metadata;
 - a handshake that resolves to a namespace outside the allowlist.
 
 `GET /v1/namespaces` and `GET /v1/pins` return only the entries inside the
-allowlist. A restricted key cannot change or delete a pin that points outside
-it. Memory ids do not cross namespaces: an id from another namespace reads as
-not found.
+allowlist. Memory ids do not cross namespaces: an id from another namespace
+reads as not found.
 
 ### What a restricted key can still read outside its allowlist
 
@@ -616,9 +621,12 @@ durable tiers as for any caller, and set up by someone other than the key:
 - **Links that already exist** on the request namespace. The key cannot create
   a link to a namespace outside its allowlist, but it reads through one that an
   unrestricted key put there, and it can delete it.
-- **Its bound home.** A key with `home` set reads that namespace and writes to
-  it with `visibility: "personal"`, and may address it directly, even when it
-  is outside the allowlist. Only that exact namespace, not what is below it.
+- **Its bound home.** A key with `home` set reads that namespace as the home
+  leg of recall, briefing and answer, and writes to it with
+  `visibility: "personal"`, even when it is outside the allowlist. It cannot
+  address the home directly (as the request namespace, in `namespaces`, or as a
+  move or link target) unless the allowlist covers it: that would bring the
+  home's own parents, links and sub-namespaces into reach.
 
 Everything else that widens a read is closed. An `X-Memini-Home` header naming
 a namespace outside the allowlist is dropped (the response carries

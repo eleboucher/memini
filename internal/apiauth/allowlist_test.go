@@ -54,14 +54,13 @@ func TestUnrestrictedPrincipalAllowsEverything(t *testing.T) {
 	}
 }
 
-func TestBoundHomeIsAllowedExactlyAndOnlyItself(t *testing.T) {
+// The bound home is a read leg the transports add, never an addressable
+// namespace: addressing it would pull in its parents, links and subtree.
+func TestBoundHomeIsNotAddressable(t *testing.T) {
 	p := apiauth.Principal{Name: "k", HomeNS: "people/alice", Namespaces: []string{"acme"}}
-	if !p.AllowsNamespace("people/alice") {
-		t.Error("the key's bound home must be allowed")
-	}
-	for _, ns := range []string{"people", "people/alice/notes", "people/bob", "people/alice2"} {
-		if p.AllowsNamespace(ns) {
-			t.Errorf("AllowsNamespace(%q) = true: only the bound home itself is added to the allowlist", ns)
+	for _, ns := range []string{"people/alice", "people", "people/alice/notes", "people/bob"} {
+		if p.AllowsNamespace(ns) || p.AllowsReadPattern(ns) || p.AllowsReadPattern(ns+"/*") {
+			t.Errorf("%q must not be addressable by a key whose allowlist does not cover it", ns)
 		}
 	}
 }

@@ -228,14 +228,17 @@ func NewServer(svc *service.Service, defaultNS, home, author, authorKind string,
 	for _, opt := range opts {
 		opt(&cfg)
 	}
+	// The limiter goes on before the read-only refusals: each
+	// AddReceivingMiddleware call wraps the handlers added so far, so the
+	// refusals run first and a call they turn away spends none of the key's quota.
+	if cfg.limiter != nil {
+		s.AddReceivingMiddleware(limitMiddleware(cfg.limiter, author))
+	}
 	if cfg.readOnly {
 		s.AddReceivingMiddleware(readOnlyMiddleware)
 		if cfg.denyAnswer {
 			s.AddReceivingMiddleware(denyAnswerMiddleware)
 		}
-	}
-	if cfg.limiter != nil {
-		s.AddReceivingMiddleware(limitMiddleware(cfg.limiter, author))
 	}
 	if cfg.toolTimeout > 0 {
 		s.AddReceivingMiddleware(toolTimeoutMiddleware(cfg.toolTimeout))
@@ -495,7 +498,7 @@ func HTTPHandlerWithAuth(svc *service.Service, nsHeader, defaultNS, homeHeader s
 		// A key with a namespace allowlist and no bound home may not pick a
 		// home outside it: the home leg is dropped. The outer handler puts the
 		// warning on the response.
-		if home != "" && !p.AllowsNamespace(home) {
+		if p.HomeNS == "" && home != "" && !p.AllowsNamespace(home) {
 			slog.DebugContext(r.Context(), "X-Memini-Home ignored: outside the request key's namespaces",
 				"key", p.Name, "header_home", home)
 			home = ""

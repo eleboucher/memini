@@ -37,7 +37,8 @@ func NormalizeNamespaceAllowlist(in []string) ([]string, error) {
 // its (already normalized) allowlist. An admin key cannot carry one, because it
 // could lift it through the key API. The default namespace must be inside it,
 // or every request that names no namespace would be refused. The bound home is
-// not checked: it is allowed in addition to the list (see AllowsNamespace).
+// not checked: whoever creates the key chooses it, and it only ever serves as
+// the home leg (see AllowsNamespace).
 func ValidateKeyNamespaces(allow []string, admin bool, defaultNS string) error {
 	if len(allow) == 0 {
 		return nil
@@ -66,15 +67,18 @@ func namespaceUnder(prefixes []string, ns string) bool {
 // Restricted reports whether the key carries a namespace allowlist.
 func (p Principal) Restricted() bool { return len(p.Namespaces) > 0 }
 
-// AllowsNamespace reports whether the key may address ns. An unrestricted key
-// may address anything. A restricted key may address a namespace equal to or
-// below one of its allowlist entries, plus exactly its bound home namespace,
-// which whoever created the key chose for it.
+// AllowsNamespace reports whether the key may address ns: as the request
+// namespace, in an explicit read set, or as the target of a write. An
+// unrestricted key may address anything. A restricted key may address a
+// namespace equal to or below one of its allowlist entries.
+//
+// The key's bound home (HomeNS) is deliberately not added. It stays the home
+// leg of the key's reads and the target of its visibility=personal writes,
+// which the transports apply without asking here, but it cannot be addressed
+// directly: as a request namespace it would bring its own parents, links and
+// subtree into reach.
 func (p Principal) AllowsNamespace(ns string) bool {
-	if !p.Restricted() {
-		return true
-	}
-	return namespaceUnder(p.Namespaces, ns) || (p.HomeNS != "" && ns == p.HomeNS)
+	return !p.Restricted() || namespaceUnder(p.Namespaces, ns)
 }
 
 // AllowsReadPattern is AllowsNamespace for an explicit read-set entry, which

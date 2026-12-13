@@ -55,6 +55,9 @@ func (h *Server) PutPin(w http.ResponseWriter, r *http.Request) {
 		httputil.Error(w, http.StatusNotImplemented, "pins are not supported by this storage backend")
 		return
 	}
+	if !allowPinWrite(w, r) {
+		return
+	}
 	var req PinPutRequest
 	if !decode(w, r, &req) {
 		return
@@ -75,22 +78,6 @@ func (h *Server) PutPin(w http.ResponseWriter, r *http.Request) {
 	if len(keys) == 0 {
 		httputil.Error(w, http.StatusBadRequest, "at least one of remote_url or toplevel_path is required")
 		return
-	}
-	// A pin decides which namespace every client working in that project
-	// resolves to, so a key with an allowlist may neither point one outside its
-	// namespaces nor take over one that points there now.
-	if _, ok := restrictedPrincipal(r); ok {
-		if !allowTarget(w, r, ns) {
-			return
-		}
-		existing, err := pms.GetPins(r.Context(), keys)
-		if err != nil {
-			writeError(w, r, http.StatusInternalServerError, err)
-			return
-		}
-		if !allowTarget(w, r, pinNamespaces(existing)...) {
-			return
-		}
 	}
 	createdBy := ""
 	if p, ok := principalFromContext(r.Context()); ok {
@@ -141,6 +128,9 @@ func (h *Server) DeletePin(w http.ResponseWriter, r *http.Request) {
 		httputil.Error(w, http.StatusNotImplemented, "pins are not supported by this storage backend")
 		return
 	}
+	if !allowPinWrite(w, r) {
+		return
+	}
 	var req PinDeleteRequest
 	if !decode(w, r, &req) {
 		return
@@ -160,9 +150,6 @@ func (h *Server) DeletePin(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(existing) == 0 {
 		httputil.Error(w, http.StatusNotFound, "no pin matches the given remote_url/toplevel_path")
-		return
-	}
-	if !allowTarget(w, r, pinNamespaces(existing)...) {
 		return
 	}
 	n, err := pms.DeletePins(r.Context(), keys)
@@ -186,10 +173,10 @@ func (h *Server) DeletePin(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-func pinNamespaces(pins []store.Pin) []string {
-	out := make([]string, len(pins))
-	for i, p := range pins {
-		out[i] = p.Namespace
-	}
-	return out
+// allowPinWrite refuses pin changes from a key with a namespace allowlist. A
+// pin decides which namespace every client working in that project resolves
+// to, whatever key that client holds, so writing one reaches past the key's own
+// namespaces even when the pin points inside them.
+func allowPinWrite(w http.ResponseWriter, r *http.Request) bool {
+	return allowUnscoped(w, r, "changing pins (a pin redirects every client of that project)")
 }

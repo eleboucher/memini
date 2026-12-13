@@ -26,8 +26,6 @@ var namespaceFreeRoutes = map[string]bool{
 	"POST /v1/handshake":    true,
 	"GET /v1/namespaces":    true,
 	"GET /v1/pins":          true,
-	"PUT /v1/pins":          true,
-	"DELETE /v1/pins":       true,
 }
 
 // allowlistMiddleware enforces a key's namespace allowlist
@@ -87,7 +85,7 @@ func allowReadPatterns(w http.ResponseWriter, r *http.Request, entries []string)
 }
 
 // allowTarget checks a namespace named in a request body or query (a move or
-// reassign target, a link destination, a pin's namespace). Unrestricted callers
+// reassign target, a link destination). Unrestricted callers
 // pass.
 func allowTarget(w http.ResponseWriter, r *http.Request, namespaces ...string) bool {
 	p, ok := restrictedPrincipal(r)
