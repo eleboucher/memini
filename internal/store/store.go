@@ -1227,6 +1227,10 @@ const (
 	// MetaRepairAdoptCleanAt is the RFC 3339 time of the last repair sweep that
 	// found no legacy pending-embed marker to adopt.
 	MetaRepairAdoptCleanAt = "repair_adopt_clean_at"
+	// MetaDedupWatermark is the periodic dedup pass's record of which
+	// namespaces it found nothing to do in, as JSON: the options it ran under
+	// and, per namespace, a digest of the rows it clustered.
+	MetaDedupWatermark = "dedup_watermark"
 )
 
 // EventKind names an operation the activity log records. Reads and writes are

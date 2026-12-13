@@ -59,6 +59,10 @@ type DedupOptions struct {
 	// clusters would exceed token limits). Clusters larger than this are
 	// merged in chunks or skipped. 0 defaults to 10.
 	MaxMergeClusterSize int
+
+	// watermark, set only by the periodic job, lets a pass skip a namespace it
+	// already found clean in its present state. Nil clusters every namespace.
+	watermark *dedupWatermark
 }
 
 // ClusterAction describes one near-duplicate cluster found by a pass and the
@@ -203,10 +207,19 @@ func dedupNamespace(ctx context.Context, st store.Store, emb embed.Embedder, ns 
 	}
 	res.memoriesSeen = len(mems)
 
-	vecs, err := anchorVectors(ctx, st, emb, ns, mems)
+	digest, skip, err := opts.watermark.check(ctx, st, ns, mems)
+	if err != nil || skip {
+		return res, err
+	}
+
+	vecs, embedded, err := anchorVectors(ctx, st, emb, ns, mems)
 	if err != nil {
 		return res, err
 	}
+	// A pass is conclusive for the watermark only when every row had a stored
+	// vector and every anchor was searched: a row without one cannot be found
+	// as a neighbour, and a skipped anchor was not compared with anything.
+	conclusive := embedded == 0
 
 	// Union-find over the similarity graph: two memories with cosine score >=
 	// opts.Similarity share a root. Processing order doesn't matter — the
@@ -218,6 +231,7 @@ func dedupNamespace(ctx context.Context, st store.Store, emb embed.Embedder, ns 
 		}
 		if i >= len(vecs) || len(vecs[i]) == 0 || len(vecs[i]) != emb.Dims() {
 			log.WarnContext(ctx, "dedup: skipping anchor with invalid embedding", "namespace", ns, "id", anchor.ID)
+			conclusive = false
 			continue
 		}
 		cands, err := st.VectorSearch(ctx, ns, vecs[i], f, opts.NeighboursPerAnchor)
@@ -282,14 +296,15 @@ func dedupNamespace(ctx context.Context, st store.Store, emb embed.Embedder, ns 
 			res.tombstoned++
 		}
 	}
+	opts.watermark.settle(ns, digest, conclusive, res.clustersFound, opts.DryRun)
 	return res, nil
 }
 
 // anchorVectors returns one vector per memory, index-aligned with mems. It
 // reads the vectors the store already holds (written by the same embedder from
 // the same content) and embeds only the memories that have none, so a pass over
-// an unchanged store makes no embedder calls.
-func anchorVectors(ctx context.Context, st store.Store, emb embed.Embedder, ns string, mems []*memory.Memory) ([][]float32, error) {
+// an unchanged store makes no embedder calls. The int is how many it embedded.
+func anchorVectors(ctx context.Context, st store.Store, emb embed.Embedder, ns string, mems []*memory.Memory) ([][]float32, int, error) {
 	vecs := make([][]float32, len(mems))
 	ids := idsOf(mems)
 	var missing []int
@@ -297,7 +312,7 @@ func anchorVectors(ctx context.Context, st store.Store, emb embed.Embedder, ns s
 		end := min(start+dedupVectorBatch, len(mems))
 		stored, err := st.GetEmbeddings(ctx, ns, ids[start:end])
 		if err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 		for i := start; i < end; i++ {
 			if v, ok := stored[ids[i]]; ok {
@@ -308,7 +323,7 @@ func anchorVectors(ctx context.Context, st store.Store, emb embed.Embedder, ns s
 		}
 	}
 	if len(missing) == 0 {
-		return vecs, nil
+		return vecs, 0, nil
 	}
 	texts := make([]string, len(missing))
 	for j, i := range missing {
@@ -316,14 +331,14 @@ func anchorVectors(ctx context.Context, st store.Store, emb embed.Embedder, ns s
 	}
 	embedded, err := emb.Embed(embed.WithBackground(ctx), texts)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	for j, i := range missing {
 		if j < len(embedded) {
 			vecs[i] = embedded[j]
 		}
 	}
-	return vecs, nil
+	return vecs, len(missing), nil
 }
 
 // mergeCluster merges a cluster's content into the representative via LLM when
@@ -479,10 +494,14 @@ func (d *DedupJob) pass(ctx context.Context) {
 	opts := d.opts
 	opts.Log = d.log
 	opts.Now = time.Now().UTC()
+	opts.watermark = loadDedupWatermark(ctx, d.store, dedupSignature(ctx, d.store, d.embedder, opts))
 	rep, err := Dedup(ctx, d.store, d.embedder, opts)
 	if err != nil {
 		d.log.WarnContext(ctx, "dedup pass failed", "error", err)
 		return
+	}
+	if opts.watermark != nil {
+		opts.watermark.save(ctx, d.store, d.log)
 	}
 	if rep.Tombstoned > 0 {
 		d.metrics.DedupTombstoned(rep.Tombstoned)

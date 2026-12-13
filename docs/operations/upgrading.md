@@ -368,6 +368,12 @@ Releases before 0.7.16 marked a memory stored without a vector only in its metad
 
 Nothing changes for memories written by 0.7.16 or later: they carry their repair state from the moment they are written and are retried within the minute, as before. The one difference is a memory written without a vector by a server older than 0.7.16, running against the same database during an upgrade or after a downgrade: it used to get its vector within a minute of the embedder being reachable and can now wait up to 24 hours. It stays findable by keyword in the meantime. The scan is not switched off for good for that reason. An older release ignores the new key.
 
+### The periodic dedup pass skips namespaces it has already found clean
+
+The periodic dedup pass (`MEMINI_DEDUP_INTERVAL`) ran one vector search per live memory in every namespace on every pass, changed or not. It now records, in the store's `meta` table under the key `dedup_watermark`, a digest of each namespace it clustered and found no duplicates in, and skips the clustering of a namespace whose digest is unchanged. A skipped namespace is still listed once to compute the digest; its stored vectors are not read and no vector search runs.
+
+What a pass tombstones is meant to be the same as before. The digest covers every live memory's id, tier, content, updated-at and repair state, and the number of rows in the namespace, so it changes on any write, restore, move, supersede, expiry or delete, whichever server made it; an older release sharing the database needs no knowledge of it. A namespace is recorded only when every live memory had a stored vector, and the record is discarded when the dedup settings, the embedding model name or the embedding width change. One case is not detected: vectors rewritten in place for unchanged content under the same model name. A pass on Postgres that missed a pair because the vector index is approximate also no longer gets a second attempt at it until the namespace changes. The one-shot dedup (`POST /v1/dedup`, `memini doctor --fix`, the pass after `memini import`) is unchanged and always clusters. Deleting the `dedup_watermark` row forces a full pass.
+
 ## Planned default changes
 
 Nothing in this section has changed yet. These are defaults that are expected to change in a later release, listed so you can try the new value early or pin the current one. Each change waits on evidence that does not exist yet, so none has a date. When one is scheduled, the release before it will say so at boot and here.
