@@ -8743,3 +8743,52 @@ test("SubagentStart: a server that does not answer costs at most the recall budg
     await close();
   }
 });
+
+test("CwdChanged: a move into another project refreshes the cached handshake; a move inside the project does not; nothing is printed", async () => {
+  const cache = freshCache();
+  const other = tmpDir("cwd-other");
+  const calls = [];
+  const { url, close } = await startMockServer((req, res, body) => {
+    calls.push(req.url);
+    res.setHeader("Content-Type", "application/json");
+    res.end(JSON.stringify(req.url === "/v1/handshake" ? mkHS({ namespace: JSON.parse(body).project.cwd_basename }) : searchBody([])));
+  });
+  const env = { MEMINI_BASE_URL: url, XDG_CACHE_HOME: cache };
+  const moved = (new_cwd) =>
+    runHook("cwd-changed.mjs", JSON.stringify({ hook_event_name: "CwdChanged", session_id: "cd1", cwd: new_cwd, old_cwd: __dirname, new_cwd }), env);
+  try {
+    await primeSessionCache(cache, __dirname, mkHS({ namespace: "memini" }), "cd1");
+    let r = await moved(resolve(__dirname, ".."));
+    assert.equal(r.stdout, "");
+    assert.deepEqual(calls, [], "same repository: the cached handshake stands");
+
+    r = await moved(other);
+    assert.equal(r.stdout, "");
+    assert.deepEqual(calls, ["/v1/handshake"]);
+    // The next prompt in the new directory finds the new project's entry: no handshake of its own.
+    calls.length = 0;
+    await runHook("user-prompt-submit.mjs", JSON.stringify({ hook_event_name: "UserPromptSubmit", session_id: "cd1", cwd: other, prompt: "what do we know about this other project" }), env);
+    assert.ok(!calls.includes("/v1/handshake"));
+
+    // A session that never reached the server stays offline.
+    calls.length = 0;
+    await runHook("cwd-changed.mjs", JSON.stringify({ hook_event_name: "CwdChanged", session_id: "cd-none", cwd: other, old_cwd: __dirname, new_cwd: other }), env);
+    assert.deepEqual(calls, []);
+  } finally {
+    await close();
+  }
+  const entry = claudeHooks().CwdChanged[0];
+  assert.equal(entry.matcher, undefined, "the event takes no matcher");
+  assert.equal(entry.hooks[0].async, true);
+  assert.match(entry.hooks[0].command, /cwd-changed\.mjs/);
+});
+
+test("CwdChanged: an unreachable server and a malformed payload exit 0 with no output", async () => {
+  const cache = freshCache();
+  await primeSessionCache(cache, __dirname, mkHS({ namespace: "memini" }), "cd2");
+  const env = { MEMINI_BASE_URL: DEAD_URL, XDG_CACHE_HOME: cache };
+  let r = await runHook("cwd-changed.mjs", JSON.stringify({ hook_event_name: "CwdChanged", session_id: "cd2", new_cwd: tmpDir("cwd-dead") }), env);
+  assert.equal(r.stdout, "");
+  r = await runHook("cwd-changed.mjs", "not json", env);
+  assert.equal(r.stdout, "");
+});
