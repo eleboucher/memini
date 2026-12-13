@@ -142,7 +142,7 @@ The extension has two configuration layers:
 | ------------------------- | ----------------------- | -------------------------------------------------------------------------------------------------------- |
 | `MEMINI_BASE_URL`         | `http://localhost:8080` | memini REST base URL.                                                                                    |
 | `MEMINI_API_KEY`          | unset                   | Bearer token.                                                                                            |
-| `MEMINI_REQUIRE_HTTPS`    | off                     | Set to `1` to refuse a bearer token over non-loopback plaintext HTTP.                                    |
+| `MEMINI_REQUIRE_HTTPS`    | off                     | `1` (or `true`, `yes`, `on`) refuses a bearer token over non-loopback plaintext HTTP.                    |
 | `MEMINI_HOME`             | unset                   | Personal namespace sent as `X-Memini-Home`; unset means no personal read leg.                            |
 | `MEMINI_NAMESPACE`        | unset                   | Declared namespace fact and offline machine-local fallback; a server pin still wins.                     |
 | `MEMINI_NAMESPACE_PREFIX` | unset                   | Prefix applied only to derived namespaces, online and in degraded fallback.                              |

@@ -872,6 +872,14 @@ Run `/reload-plugins` after updating.
 
 The opencode plugin (both generations), the Pi extension, the OpenClaw plugin, the Hermes provider and the Open WebUI filter now remove text wrapped in `<private>…</private>` from what they send on their own: the per-prompt recall query and both sides of the captured turn, on Pi the shell commands listed in a pre-compaction checkpoint or session digest, and on Hermes the mirrored `MEMORY.md` / `USER.md` entries (an entry that is private in full is no longer mirrored). The rule is the one the Claude Code, Codex and Cursor plugin applies ([above](#private-spans-are-stripped-before-capture)); in addition, a prompt that is private in full is not searched, and a turn whose reply is private in full is not captured. Explicit memory tool calls are not filtered, and the message itself still reaches the model.
 
+### opencode and Hermes now honour `min_capture_chars`
+
+The opencode plugin (both generations) and the Hermes provider captured every turn whatever `min_capture_chars` said; the hook plugin, Pi and OpenClaw already skipped a turn whose user message is shorter than it. Both now do the same, reading the server setting, `MEMINI_MIN_CAPTURE_CHARS`, and on opencode the `min_capture_chars` option. The default is `0`, so nothing changes unless you set it. If your server already sets `min_capture_chars`, opencode and Hermes stop storing turns whose user message is shorter than that.
+
+### `MEMINI_REQUIRE_HTTPS=true` now refuses on every integration
+
+The opencode plugin, Pi, OpenClaw and Hermes refused to send an API key over plaintext HTTP to a remote host only when `MEMINI_REQUIRE_HTTPS` was exactly `1`; any other value only logged a warning. They now read it like the hook plugin does: `1`, `true`, `yes` and `on` (any case) all refuse. If you set it to `true` and point an agent at a plaintext `http://` server other than localhost, that agent now stops sending requests instead of warning. Use HTTPS, or unset the variable.
+
 ### Codex: the session digest is written at `SessionEnd`
 
 The Codex hooks file now registers `SessionEnd` (added to Codex in July 2026; a Codex without the event ignores the entry). When a thread is torn down the plugin deletes the session's local state and writes the same final session digest it writes on Claude Code, replacing that session's `Stop` checkpoint. Codex gives the hook at most 3 seconds: the digest is queued before it is sent, so one that is cut off is delivered by the next session. Codex lists one more hook under `/hooks` to review and trust; until it is trusted nothing changes. `MEMINI_SESSION_DIGEST=0` (or the server setting) still turns the digest off.
