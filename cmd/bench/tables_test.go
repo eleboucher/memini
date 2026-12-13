@@ -34,9 +34,14 @@ func writeResult(t *testing.T, dir, name, model string, base float64) {
 	rs := make([]bench.Result, 0, 6)
 	for i, sys := range []string{"memini-hybrid", "memini-vector", "memini-keyword"} {
 		for _, k := range []int{5, 10} {
+			// MRR is cut at K, so the K=5 value is lower; the table reads K=10.
+			mrr := base / 2
+			if k == 5 {
+				mrr -= 0.1
+			}
 			rs = append(rs, bench.Result{
 				System: sys, Dataset: name, K: k, Questions: 4,
-				RecallAtK: base + float64(i)/10 + float64(k)/1000, MRR: base / 2,
+				RecallAtK: base + float64(i)/10 + float64(k)/1000, MRR: mrr,
 				P50Millis: float64(i) + 0.25,
 			})
 		}
@@ -102,10 +107,10 @@ func TestRenderTablesFromResults(t *testing.T) {
 		t.Fatalf("hand-written table survived:\n%s", got)
 	}
 	for _, want := range []string{
-		// hybrid: recall 0.505 @5, 0.510 @10, MRR 0.25; locomo turn-level has no file.
+		// hybrid: recall 0.505 @5, 0.510 @10, MRR@10 0.25; locomo turn-level has no file.
 		"| **hybrid** (default, production path) | 50.5 / 51.0 / 25.0",
 		"| pending ",
-		// keyword on locomo-sessions: 0.25+0.2+0.005, 0.25+0.2+0.010, MRR 0.125.
+		// keyword on locomo-sessions: 0.25+0.2+0.005, 0.25+0.2+0.010, MRR@10 0.125.
 		"45.5 / 46.0 / 12.5",
 		"`minilm` (384-d)",
 		"abc1234",

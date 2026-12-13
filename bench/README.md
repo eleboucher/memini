@@ -43,7 +43,7 @@ go run -tags bench ./cmd/bench -suite longmemeval -data ./longmemeval_s.json -re
 Everything this harness measures, in one table, all on the **same
 all-MiniLM-L6-v2** (384-d) endpoint. Every memini number in this file was
 measured on the **sqlite-vec backend only**; nothing here has been run on
-Postgres + VectorChord. Cells are `recall_any@5 / @10 / MRR` (%); `p50` is in-process recall
+Postgres + VectorChord. Cells are `recall_any@5 / @10 / MRR@10` (%); `p50` is in-process recall
 latency (rerank rows show the added cost). The detailed per-dataset sections
 below explain the methodology, sweeps, and caveats behind each column.
 

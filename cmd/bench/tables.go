@@ -109,7 +109,9 @@ func fullResultsTable(files map[string]resultFile) string {
 				cells = append(cells, pending)
 				continue
 			}
-			cells = append(cells, fmt.Sprintf("%.1f / %.1f / %.1f", at5.RecallAtK*100, at10.RecallAtK*100, at5.MRR*100))
+			// MRR is cut at each result's K, so the cell reads it at the
+			// largest K, 10: the rank of the first hit anywhere in the list.
+			cells = append(cells, fmt.Sprintf("%.1f / %.1f / %.1f", at5.RecallAtK*100, at10.RecallAtK*100, at10.MRR*100))
 			p50s = append(p50s, at5.P50Millis)
 		}
 		rows = append(rows, append(cells, p50Range(p50s)))
