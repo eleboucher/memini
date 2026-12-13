@@ -609,8 +609,10 @@ Two ingest modes (`-ingest`):
 
 The rule, enforced by `mise run bench-gate` (which sets `MEMINI_BENCH_GATE`; a
 plain `go test ./bench/` skips the gate): any drop
-in recall fails; MRR may drop by 0.005; tokens injected may rise by 10%; harm
-counts may not rise. A failure names the questions that regressed.
+in recall (`recall_at_k` or `recall_all_at_k`) fails; MRR may drop by 0.005;
+tokens injected may rise by 10%; harm counts may not rise. A failure names the
+questions that regressed, except a `recall_all_at_k` drop, because a question
+records only the rank of its first gold hit.
 
 The limit to keep in mind: the offline embedder is a bag of words and cannot see
 paraphrase, so the gate catches ranking, fusion, budget and staleness

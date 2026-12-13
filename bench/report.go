@@ -346,6 +346,9 @@ func (d *Diff) compareResult(base, cur *Report, b, c Result, tol Tolerance) {
 	d.add(reg("recall_at_k", b.RecallAtK, c.RecallAtK, tol.Recall, func(br, cr int) bool {
 		return br >= 0 && br < k && (cr < 0 || cr >= k)
 	}))
+	// recall_all_at_k is gated like recall. A question's rank records only its
+	// first gold hit, so a drop here cannot name the questions that lost one.
+	d.add(reg("recall_all_at_k", b.RecallAllAtK, c.RecallAllAtK, tol.Recall, nil))
 	d.add(reg("mrr", b.MRR, c.MRR, tol.MRR, func(br, cr int) bool {
 		return br >= 0 && br < k && (cr < 0 || cr > br)
 	}))
