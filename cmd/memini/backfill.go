@@ -19,6 +19,11 @@ var backfillCmd = &cobra.Command{
 	Long: "Walk every namespace and seed ConfidenceSeedImported on durable " +
 		"(semantic / procedural) memories written before the confidence field " +
 		"existed, so they enter the decay + demotion lifecycle. Idempotent.",
+	// Hidden keeps it out of help and the generated CLI reference; Deprecated
+	// makes cobra print the notice on every run. The command still works.
+	Hidden: true,
+	Deprecated: "it will be removed in a later major release. " +
+		"`memini doctor --fix --yes` seeds the same memories as one step of its wider remediation.",
 	RunE: runBackfill,
 }
 

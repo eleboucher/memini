@@ -14,7 +14,6 @@ flags below belong to the subcommands only. See the
 | Command | Does |
 | --- | --- |
 | [`memini assess`](#memini-assess) | Backfill LLM-assessed importance on durable memories, on demand |
-| [`memini backfill`](#memini-backfill) | Seed nil confidence on legacy durable memories (pre-0.0.11 recovery) |
 | [`memini doctor`](#memini-doctor) | Diagnose namespace mismatches and store health |
 | [`memini export`](#memini-export) | Export memories to memini's portable JSON (re-importable for backup/migration) |
 | [`memini forget`](#memini-forget) | Bulk-delete memories by tag (e.g. undo a bad import) |
@@ -55,18 +54,6 @@ memini assess [flags]
 | `--max-per-run` | `0` | cap rows touched by this pass (0 uses MEMINI_ASSESS_MAX_PER_RUN) |
 | `--min-age` | `0s` | skip memories younger than this (0 uses MEMINI_ASSESS_MIN_AGE) |
 | `--yes` |  | spend LLM calls and write the assessments (default is a dry-run count) |
-
-## `memini backfill`
-
-Walk every namespace and seed ConfidenceSeedImported on durable (semantic / procedural) memories written before the confidence field existed, so they enter the decay + demotion lifecycle. Idempotent.
-
-```
-memini backfill [flags]
-```
-
-| Flag | Default | Does |
-| --- | --- | --- |
-| `--yes` |  | apply the backfill (default is a dry-run report) |
 
 ## `memini doctor`
 

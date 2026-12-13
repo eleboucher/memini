@@ -358,6 +358,10 @@ Default behaviour change, no setting. During an embedder outage the repair worke
 
 What you may notice: during an outage the embedder sees one small probe a minute instead of repeated attempts per memory and `memini_repair_results_total{result="parked"}` no longer climbs because of an outage.
 
+### `memini backfill` is deprecated
+
+`memini backfill` (the pre-0.0.11 recovery that seeds a confidence on durable memories that have none) is no longer listed in `memini --help` or the CLI reference, and prints a deprecation notice each time it runs. It still works and its output is unchanged; it will be removed in a later major release. `memini doctor --fix --yes` runs the same seeding as one step of a wider remediation (it also splits catch-all pools, purges expired memories, scrubs junk, demotes stale durable memories and deduplicates), so it is not a like-for-like replacement if the seeding is all you want. A script that parses the command's standard error will see the extra line.
+
 ## New opt-in settings
 
 Each of these is off, or set to the value that was built in, until you change it. Leaving them unset keeps the behaviour of the previous release.

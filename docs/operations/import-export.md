@@ -233,6 +233,12 @@ skipped, and it reports how many of each.
 You need this only if the store is old. On a store created after 0.0.11 it
 reports zero seeded.
 
+The command is deprecated: it is no longer listed in `memini --help`, prints a
+notice when it runs, and will be removed in a later major release. It still
+works. `memini doctor --fix --yes` runs the same seeding, but as one step of a
+wider remediation that also splits catch-all pools, purges expired memories,
+scrubs junk, demotes stale durable memories and deduplicates.
+
 ## `memini forget`
 
 Bulk-deletes every memory in a namespace carrying an exact tag. Its reason to

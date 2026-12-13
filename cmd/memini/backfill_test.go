@@ -1,8 +1,10 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -87,5 +89,44 @@ func TestBackfillApplySeedsAndIsIdempotent(t *testing.T) {
 	}
 	if second.Skipped != 1 {
 		t.Errorf("second run skipped = %d, want 1", second.Skipped)
+	}
+}
+
+// The command is deprecated in favour of `doctor --fix`: it is absent from
+// help, prints a notice naming the replacement, and still does its work.
+func TestBackfillIsHiddenDeprecatedAndStillRuns(t *testing.T) {
+	t.Setenv("MEMINI_BACKEND", "sqlite")
+	t.Setenv("MEMINI_SQLITE_PATH", filepath.Join(t.TempDir(), "m.db"))
+
+	var help bytes.Buffer
+	rootCmd.SetOut(&help)
+	rootCmd.SetErr(&help)
+	rootCmd.SetArgs([]string{"--help"})
+	if err := rootCmd.Execute(); err != nil {
+		t.Fatalf("help: %v", err)
+	}
+	if strings.Contains(help.String(), "backfill") {
+		t.Errorf("help still lists backfill:\n%s", help.String())
+	}
+
+	var out, errOut bytes.Buffer
+	rootCmd.SetOut(&out)
+	rootCmd.SetErr(&errOut)
+	rootCmd.SetArgs([]string{"backfill"})
+	t.Cleanup(func() {
+		rootCmd.SetOut(nil)
+		rootCmd.SetErr(nil)
+		rootCmd.SetArgs(nil)
+	})
+	if err := rootCmd.Execute(); err != nil {
+		t.Fatalf("backfill: %v", err)
+	}
+	// cobra prints the notice to the out writer when one is set, else to stderr.
+	printed := out.String() + errOut.String()
+	if !strings.Contains(printed, "deprecated") || !strings.Contains(printed, "doctor --fix") {
+		t.Errorf("no deprecation notice naming doctor --fix: %q", printed)
+	}
+	if !strings.Contains(out.String(), "backfill confidence: preview") {
+		t.Errorf("backfill did not run: %q", out.String())
 	}
 }
