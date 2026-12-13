@@ -200,6 +200,12 @@ user turn — these match anywhere, so they catch structured markers an integrat
 mid-reply (e.g. a tool-invocation block like `type: image generation task`) that would
 otherwise be captured verbatim as a durable "fact".
 
+Text wrapped in `<private>…</private>` is removed from the recall query and from
+both sides of a captured turn before anything is sent, ahead of the filters
+above. An unclosed `<private>` removes everything after it; a prompt that is
+private in full is not searched, and a turn whose user message or reply is private
+in full is not captured. The message still reaches the model.
+
 **Relevance is floored server-side, not here.** Recall requests carry
 `min_rank_score`, which floors the final composite score — the value the
 response `score` field and the activity feed show — after re-ranking.

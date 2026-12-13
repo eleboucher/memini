@@ -2044,3 +2044,49 @@ test("a genuinely new write carries no reinforced flag", async () => {
   const out = await byName.memory_remember.execute("id", { content: "novel fact" });
   assert.equal("reinforced" in JSON.parse(out.content[0].text), false);
 });
+
+test("private spans are removed from the recall query and the captured turn", async () => {
+  const hooks = {};
+  const requests = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = withHandshakeFailure(async (url, init) => {
+    requests.push({ url: String(url), body: JSON.parse(init.body) });
+    const body = String(url).endsWith("/v1/search") ? { results: [] } : { id: `m${requests.length}` };
+    return { ok: true, async json() { return body; }, async text() { return ""; } };
+  });
+  const searches = () => requests.filter((r) => r.url.endsWith("/v1/search"));
+  const writes = () => requests.filter((r) => r.url.endsWith("/v1/memories"));
+  const turn = (user, assistant) =>
+    hooks.agent_end(
+      { success: true, messages: [{ role: "user", content: user }, { role: "assistant", content: assistant }] },
+      { sessionId: "sess-1" },
+    );
+  try {
+    await plugin.register({
+      pluginConfig: { enabled: true, namespace_per_agent: false },
+      registerMemoryCapability() {}, registerHook() {},
+      on(name, handler) {
+        hooks[name] = handler;
+      },
+      logger: { warn() {} },
+      registerTool() {},
+    });
+
+    await hooks.before_prompt_build({ prompt: "deploy with <private>token abc123</private> to staging" }, {});
+    assert.equal(searches().length, 1);
+    assert.equal(searches()[0].body.query, "deploy with  to staging");
+    await hooks.before_prompt_build({ prompt: "<private>only a secret</private>" }, {});
+    assert.equal(searches().length, 1, "a prompt that is private in full is not searched");
+
+    await turn("the key is <private>abc123</private> ok", "stored <private>abc123</private> for you");
+    assert.equal(writes().length, 1);
+    assert.equal(writes()[0].body.content, "the key is  ok\n\nstored  for you");
+    await turn("<private>all secret</private>", "a reply about the secret");
+    await turn("a question", "<private>never closed");
+    assert.equal(writes().length, 1, "a side that is private in full skips the turn");
+    await turn("plain question", "plain answer");
+    assert.equal(writes()[1].body.content, "plain question\n\nplain answer");
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});

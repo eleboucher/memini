@@ -65,6 +65,7 @@ import {
   assertBearerTransportSafe,
   isPlaintextBearerUnsafe,
   stripInjectedContext,
+  stripPrivate,
   escapeMeminiTags,
   type Bootstrap,
   type ProjectFacts,
@@ -2063,7 +2064,9 @@ const plugin: {
     const recallHandler = async (event: any, hookCtx: any) => {
       const live = await sessionLive(sessionCtx);
       if (!live.enabled) return;
-      const prompt = typeof event?.prompt === "string" ? stripInjectedContext(event.prompt).trim() : "";
+      // <private> spans are removed from the query too: it is sent to the server
+      // and recorded in its activity feed.
+      const prompt = typeof event?.prompt === "string" ? stripPrivate(stripInjectedContext(event.prompt)).trim() : "";
       if (!prompt) return;
       if (shouldSkipSystemTurn(live, hookCtx)) return;
       // Per-agent recall override; the explicit tools are unaffected.
@@ -2173,12 +2176,16 @@ const plugin: {
       if (!agentPolicy(live, hookCtx).capture) return;
       // Drop OpenClaw runtime plumbing from the captured turn: untrusted-metadata
       // preambles, and subagent task delegations (framing, not conversation).
-      const captureUser = stripRuntimePreambles(stripInjectedContext(userText));
-      if (!captureUser || startsWithNoisePrefix(captureUser)) return;
+      // <private> spans go before every gate and the cut. A side that was
+      // private in full skips the turn.
+      const captureUser = stripPrivate(stripRuntimePreambles(stripInjectedContext(userText)));
+      const captureAssistant = stripPrivate(assistantText);
+      if (captureAssistant !== assistantText && !captureAssistant.trim()) return;
+      if (!captureUser.trim() || startsWithNoisePrefix(captureUser)) return;
       if (captureUser.length < live.min_capture_chars) return;
       // Operator noise markers can appear in either side of the turn (e.g. a
       // tool-invocation block in the assistant reply), so match the combined text.
-      if (matchesSkipPattern(`${captureUser}\n${assistantText}`, live.capture_skip_patterns)) return;
+      if (matchesSkipPattern(`${captureUser}\n${captureAssistant}`, live.capture_skip_patterns)) return;
       const ns = effectiveNamespace(live, hookCtx);
       if (ns == null) return;
       // A capture without a session_id can never be excluded by the pre-turn
@@ -2189,7 +2196,7 @@ const plugin: {
       const metadata: any = { source: "openclaw", format: "turn", session_id: session };
       if (!event?.success) metadata.failed = true;
       const writeResult = await client.postJson("/v1/memories", {
-        content: buildTurnCapture(captureUser, assistantText, live.capture_user_max_chars, live.capture_assistant_max_chars),
+        content: buildTurnCapture(captureUser, captureAssistant, live.capture_user_max_chars, live.capture_assistant_max_chars),
         tags: ["openclaw"],
         metadata,
       }, ns);
