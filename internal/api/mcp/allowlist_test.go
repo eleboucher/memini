@@ -28,7 +28,14 @@ var allowlistKeys = []store.APIKey{
 // namespace) and a link acme/team/app -> shared/lib.
 func newAllowlistMCP(t *testing.T) (http.Handler, map[string]string) {
 	t.Helper()
-	h, svc := newMCPAndService(t, allowlistKeys)
+	return newAllowlistMCPStrict(t, false)
+}
+
+// newAllowlistMCPStrict is newAllowlistMCP with MEMINI_KEY_NAMESPACES_STRICT
+// set to strict.
+func newAllowlistMCPStrict(t *testing.T, strict bool) (http.Handler, map[string]string) {
+	t.Helper()
+	h, svc := newMCPAndServiceStrict(t, allowlistKeys, strict)
 	ctx := context.Background()
 	ids := map[string]string{}
 	for _, ns := range []string{
@@ -275,5 +282,44 @@ func TestMCPAllowlistOnRememberVisibility(t *testing.T) {
 	}
 	if res := call(t, open, "memory_list", map[string]any{"namespace": "people/alice"}); !strings.Contains(resultText(res), "alice prefers tabs") {
 		t.Errorf("bound key visibility=personal did not land in its bound home: %q", resultText(res))
+	}
+}
+
+// With MEMINI_KEY_NAMESPACES_STRICT the MCP read tools of a limited key draw
+// only on its allowlist and its bound home.
+func TestMCPAllowlistStrictReadSet(t *testing.T) {
+	h, _ := newAllowlistMCPStrict(t, true)
+	for tok, extra := range map[string][]string{"tok-team": nil, "tok-bound": {"people/alice"}} {
+		cs := mustConnect(t, h, "acme/team/app", "people/bob", tok)
+		for _, tc := range []struct {
+			tool string
+			args map[string]any
+		}{
+			{"memory_recall", map[string]any{"query": "zebra", "limit": 50}},
+			{"memory_recall", map[string]any{"query": "zebra", "limit": 50, "scope": "everywhere"}},
+			{"memory_briefing", map[string]any{}},
+			{"memory_answer", map[string]any{"query": "zebra"}},
+		} {
+			res := call(t, cs, tc.tool, tc.args)
+			if res.IsError {
+				t.Errorf("%s %s %v: %q", tok, tc.tool, tc.args, resultText(res))
+				continue
+			}
+			for _, ns := range resultNamespaces(t, res) {
+				inside := ns == "acme/team" || strings.HasPrefix(ns, "acme/team/")
+				if !inside && !slices.Contains(extra, ns) {
+					t.Errorf("%s %s %v: strict result draws on %q", tok, tc.tool, tc.args, ns)
+				}
+			}
+		}
+	}
+	cs := mustConnect(t, h, "acme/team/app", "", "tok-team")
+	got := resultNamespaces(t, call(t, cs, "memory_recall", map[string]any{"query": "zebra", "limit": 50}))
+	if !slices.Contains(got, "acme/team") || slices.Contains(got, "acme") || slices.Contains(got, "shared/lib") {
+		t.Errorf("strict recall from acme/team/app: got %v, want acme/team and neither acme nor shared/lib", got)
+	}
+	cs = mustConnect(t, h, "acme/team/app", "", "tok-bound")
+	if got := resultNamespaces(t, call(t, cs, "memory_recall", map[string]any{"query": "zebra", "limit": 50})); !slices.Contains(got, "people/alice") {
+		t.Errorf("strict recall with a bound home: got %v, want people/alice", got)
 	}
 }

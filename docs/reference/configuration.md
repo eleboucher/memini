@@ -146,6 +146,7 @@ server deployment. Treat the rest as tuning you reach for when you have a reason
 | [`MEMINI_API_KEY`](#memini_api_key) | none | [Authentication](#authentication) |
 | [`MEMINI_API_KEYS_FILE`](#memini_api_keys_file) | none | [Authentication](#authentication) |
 | [`MEMINI_HANDOFF_SAME_KEY_ONLY`](#memini_handoff_same_key_only) | `false` | [Authentication](#authentication) |
+| [`MEMINI_KEY_NAMESPACES_STRICT`](#memini_key_namespaces_strict) | `false` | [Authentication](#authentication) |
 | [`MEMINI_ADMIN_ONLY_MAINTENANCE`](#memini_admin_only_maintenance) | `false` | [Authentication](#authentication) |
 | [`MEMINI_READ_ONLY_DENY_ANSWER`](#memini_read_only_deny_answer) | `false` | [Authentication](#authentication) |
 | [`MEMINI_KEY_MAX_IN_FLIGHT`](#memini_key_max_in_flight) | `0` | [Authentication](#authentication) |
@@ -977,6 +978,12 @@ Boot validation is fail-loud: malformed YAML, a missing name, both or neither of
 bool, default `false`. Set by `Config.HandoffSameKeyOnly`.
 
 `MEMINI_HANDOFF_SAME_KEY_ONLY` makes handoff reads (the briefing pointer, get, list, history, and search with include_handoffs) return only handoffs written by the credential that is reading, on REST and MCP alike. A handoff written by a named key is then readable with that key alone; one written with the admin key by the admin key; one written with no credential by callers with none. A handoff stored before authors were recorded is hidden from every API caller until it is written again. Updating, deleting or superseding a hidden handoff answers as if it did not exist, a new handoff supersedes only the caller's own in its slot, and the activity feed still shows its summary line. Off by default: every key reads every handoff, and the briefing pointer's author_is_caller tells an agent whether to confirm with the user before acting on one.
+
+### `MEMINI_KEY_NAMESPACES_STRICT`
+
+bool, default `false`. Set by `Config.KeyNamespacesStrict`.
+
+`MEMINI_KEY_NAMESPACES_STRICT` makes a key with a namespace allowlist read nothing outside it but its bound home. Without it, recall, briefing and answer also read the durable memories of the request namespace's parents and of any link stored on it, even when those lie outside the allowlist. With it those legs are left out unless the allowlist covers them. Writes and everything the allowlist already refuses are unchanged, and keys without an allowlist are not affected. Off by default.
 
 ### `MEMINI_ADMIN_ONLY_MAINTENANCE`
 

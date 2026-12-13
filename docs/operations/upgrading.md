@@ -584,6 +584,10 @@ A limited key is stored under a marked hash (`restricted:` in front of the usual
 
 Every start re-marks a limited key whose hash is unmarked, so a limited key whose secret an older release rotated is marked again on the next start of this release.
 
+### Namespace-limited keys can be kept out of parents and links
+
+[`MEMINI_KEY_NAMESPACES_STRICT=true`](../reference/configuration.md#memini_key_namespaces_strict) (default `false`) stops a key with a namespace allowlist from reading the parents of its request namespace and the targets of links stored on it when those lie outside the allowlist. Its bound home is still read. Without the setting nothing changes: such a key reads the durable memories of those parents and links, as described in [API keys](../api-keys.md#what-a-restricted-key-can-still-read-outside-its-allowlist). A previous release ignores the setting, so roll back only where those reads are acceptable.
+
 ### A strict mode for the no-LLM extractor
 
 Without an LLM, memini builds durable facts from captures with a marker heuristic. It keeps any paragraph over 200 bytes that contains one marker word ("error", "instead of", "to run"), ignores hedging, and stores a `user:`/`assistant:` exchange whole, so agent narration can end up as durable facts. [`MEMINI_EXTRACT_STRICT=true`](../reference/configuration.md#memini_extract_strict) tightens it:

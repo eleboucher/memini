@@ -42,6 +42,20 @@ type Principal struct {
 	// Namespaces is the key's namespace allowlist (store.APIKey.Namespaces).
 	// Empty means the key is not restricted. See AllowsNamespace.
 	Namespaces []string
+	// StrictNamespaces is set on a key with Namespaces when the server runs
+	// with MEMINI_KEY_NAMESPACES_STRICT: reads then leave out parent
+	// namespaces and links outside the allowlist. See ReadFilter.
+	StrictNamespaces bool
+}
+
+// ReadFilter returns the namespace test a read's parent and link legs must
+// pass for this key, or nil when they are not filtered (an unrestricted key,
+// or MEMINI_KEY_NAMESPACES_STRICT off).
+func (p Principal) ReadFilter() func(string) bool {
+	if !p.Restricted() || !p.StrictNamespaces {
+		return nil
+	}
+	return p.AllowsNamespace
 }
 
 // keyTableCacheTTL bounds how stale the "does the api_keys table hold any
@@ -74,6 +88,7 @@ type Config struct {
 	KeyStore store.APIKeyStore // nil disables table auth entirely
 	fileKeys *FileKeySet       // nil disables file-key auth entirely (MEMINI_API_KEYS_FILE unset)
 	cache    *tableCache
+	strictNS bool // MEMINI_KEY_NAMESPACES_STRICT; see Principal.StrictNamespaces
 }
 
 // New builds a Config ready to Authenticate. ks may be nil — no table
@@ -90,6 +105,14 @@ func New(apiKey string, ks store.APIKeyStore) Config {
 // same as never calling WithFileKeys at all.
 func (c Config) WithFileKeys(fk *FileKeySet) Config {
 	c.fileKeys = fk
+	return c
+}
+
+// WithStrictNamespaces returns a copy of c whose namespace-limited keys read
+// nothing outside their allowlist but their bound home
+// (MEMINI_KEY_NAMESPACES_STRICT).
+func (c Config) WithStrictNamespaces(on bool) Config {
+	c.strictNS = on
 	return c
 }
 
@@ -155,7 +178,7 @@ func (c Config) Authenticate(ctx context.Context, token string) (p *Principal, o
 			if key.Disabled {
 				return nil, false, nil
 			}
-			return principalOf(key), true, nil
+			return c.stamp(principalOf(key)), true, nil
 		}
 	}
 	if token != "" && c.KeyStore != nil {
@@ -164,7 +187,7 @@ func (c Config) Authenticate(ctx context.Context, token string) (p *Principal, o
 			return nil, false, gerr
 		}
 		if key != nil && !key.Disabled {
-			return principalOf(*key), true, nil
+			return c.stamp(principalOf(*key)), true, nil
 		}
 		return nil, false, nil
 	}
@@ -252,4 +275,10 @@ func (c Config) Invalidate() {
 	c.cache.mu.Lock()
 	defer c.cache.mu.Unlock()
 	c.cache.at = time.Time{}
+}
+
+// stamp applies the server-wide settings that are part of a principal.
+func (c Config) stamp(p *Principal) *Principal {
+	p.StrictNamespaces = c.strictNS
+	return p
 }

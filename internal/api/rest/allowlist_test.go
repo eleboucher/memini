@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/eleboucher/memini/internal/api/rest"
+	"github.com/eleboucher/memini/internal/apiauth"
 	"github.com/eleboucher/memini/internal/service"
 	"github.com/eleboucher/memini/internal/store"
 )
@@ -34,7 +36,18 @@ var allowlistSeed = []string{
 // with the env key, and creates the keys named by the token constants.
 func newAllowlistServer(t *testing.T) http.Handler {
 	t.Helper()
-	h, ks := newServerWithAuth(t, envTok, nil, service.WithAnswerer(answerStub{resp: "an answer"}))
+	return newAllowlistServerStrict(t, false)
+}
+
+// newAllowlistServerStrict is newAllowlistServer with MEMINI_KEY_NAMESPACES_STRICT
+// set to strict.
+func newAllowlistServerStrict(t *testing.T, strict bool) http.Handler {
+	t.Helper()
+	mutate := func(c *rest.AuthConfig) {
+		k := apiauth.New(c.APIKey, c.APIKeyStore).WithStrictNamespaces(strict)
+		c.KeyAuth = &k
+	}
+	h, ks := newServerWithAuth(t, envTok, mutate, service.WithAnswerer(answerStub{resp: "an answer"}))
 	putKeys(t, ks,
 		store.APIKey{Name: "team", Hash: hashOf(teamTok), Namespaces: []string{"acme/team"}},
 		store.APIKey{Name: "bound", Hash: hashOf(boundTok), Namespaces: []string{"acme/team"}, HomeNS: "people/alice"},
@@ -99,6 +112,46 @@ func wantCode(t *testing.T, rec *httptest.ResponseRecorder, code int, what strin
 	t.Helper()
 	if rec.Code != code {
 		t.Errorf("%s: want %d, got %d (%s)", what, code, rec.Code, strings.TrimSpace(rec.Body.String()))
+	}
+}
+
+// With MEMINI_KEY_NAMESPACES_STRICT a limited key's reads draw only on its
+// allowlist and its bound home: the parent and the link target of the
+// non-strict exceptions are gone, on every read endpoint.
+func TestAllowlistStrictReadSet(t *testing.T) {
+	h := newAllowlistServerStrict(t, true)
+	documented := map[string][]string{
+		teamTok:  nil,
+		boundTok: {"people/alice"},
+	}
+	for tok, extra := range documented {
+		for name, call := range readVariants("acme/team/app") {
+			rec := call(t, h, tok, "people/bob")
+			if rec.Code != http.StatusOK {
+				t.Errorf("%s %s: want 200, got %d (%s)", tok, name, rec.Code, rec.Body)
+				continue
+			}
+			for _, ns := range namespacesIn(t, rec) {
+				inside := ns == "acme/team" || strings.HasPrefix(ns, "acme/team/")
+				if !inside && !slices.Contains(extra, ns) {
+					t.Errorf("%s %s: strict response draws on %q", tok, name, ns)
+				}
+			}
+		}
+	}
+	rec := do(t, h, http.MethodPost, "/v1/search", "acme/team/app", teamTok, map[string]any{"query": "zebra", "limit": 50})
+	got := namespacesIn(t, rec)
+	if !slices.Contains(got, "acme/team") || slices.Contains(got, "acme") || slices.Contains(got, "shared/lib") {
+		t.Errorf("strict search from acme/team/app: got %v, want the parent inside the allowlist and not acme or shared/lib", got)
+	}
+	rec = do(t, h, http.MethodPost, "/v1/search", "acme/team/app", boundTok, map[string]any{"query": "zebra", "limit": 50})
+	if got := namespacesIn(t, rec); !slices.Contains(got, "people/alice") {
+		t.Errorf("strict search with a bound home: got %v, want the home people/alice", got)
+	}
+	// An unrestricted key is not affected by the setting.
+	rec = do(t, h, http.MethodPost, "/v1/search", "acme/team/app", openTok, map[string]any{"query": "zebra", "limit": 50})
+	if got := namespacesIn(t, rec); !slices.Contains(got, "acme") || !slices.Contains(got, "shared/lib") {
+		t.Errorf("strict mode, unrestricted key: got %v, want the parent and the link as before", got)
 	}
 }
 

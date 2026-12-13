@@ -7,6 +7,7 @@ import (
 
 	"github.com/eleboucher/memini/internal/apiauth"
 	"github.com/eleboucher/memini/internal/httputil"
+	"github.com/eleboucher/memini/internal/service"
 )
 
 // namespaceFreeRoutes are the operations that do not act on the request
@@ -37,6 +38,11 @@ var namespaceFreeRoutes = map[string]bool{
 func (a AuthConfig) allowlistMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p, ok := restrictedPrincipal(r)
+		if ok {
+			if allow := p.ReadFilter(); allow != nil {
+				r = r.WithContext(service.WithReadFilter(r.Context(), allow))
+			}
+		}
 		if !ok || namespaceFreeRoutes[r.Method+" "+strings.TrimSuffix(r.URL.Path, "/")] {
 			next.ServeHTTP(w, r)
 			return

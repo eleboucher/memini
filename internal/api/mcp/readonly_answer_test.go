@@ -27,6 +27,15 @@ func newMCPWithKeys(t *testing.T, keys []store.APIKey, opts ...meminimcp.ServerO
 
 func newMCPAndService(t *testing.T, keys []store.APIKey, opts ...meminimcp.ServerOption) (http.Handler, *service.Service) {
 	t.Helper()
+	return newMCPAndServiceStrict(t, keys, false, opts...)
+}
+
+// newMCPAndServiceStrict is newMCPAndService with MEMINI_KEY_NAMESPACES_STRICT
+// set to strict.
+func newMCPAndServiceStrict(
+	t *testing.T, keys []store.APIKey, strict bool, opts ...meminimcp.ServerOption,
+) (http.Handler, *service.Service) {
+	t.Helper()
 	ctx := context.Background()
 	st, err := sqlitevec.Open(ctx, filepath.Join(t.TempDir(), "mcp-keys.db"), dims)
 	if err != nil {
@@ -40,7 +49,7 @@ func newMCPAndService(t *testing.T, keys []store.APIKey, opts ...meminimcp.Serve
 	}
 	svc := service.New(st, embedtest.New(dims), service.WithAnswerer(&fakeAnswerer{resp: "an answer"}))
 	return meminimcp.HTTPHandlerWithAuth(svc, "X-Memini-Namespace", "default", "X-Memini-Home",
-		apiauth.New("env-key", st), opts...), svc
+		apiauth.New("env-key", st).WithStrictNamespaces(strict), opts...), svc
 }
 
 func callAnswer(t *testing.T, h http.Handler, token string) *mcpsdk.CallToolResult {

@@ -191,7 +191,7 @@ func newServer(
 	// accepting unauthenticated requests for up to keyTableCacheTTL after the
 	// first key is created via REST. Building it once here and passing this
 	// exact value to both keeps the cache (and Invalidate's reach) shared.
-	keyAuth := apiauth.New(cfg.APIKey, keyStore).WithFileKeys(fileKeys)
+	keyAuth := apiauth.New(cfg.APIKey, keyStore).WithFileKeys(fileKeys).WithStrictNamespaces(cfg.KeyNamespacesStrict)
 
 	// Asked of the auth policy itself rather than of cfg.APIKey: a keys file
 	// or a named key in the store closes the API just as the env key does.

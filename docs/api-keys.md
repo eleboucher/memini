@@ -628,6 +628,14 @@ durable tiers as for any caller, and set up by someone other than the key:
   move or link target) unless the allowlist covers it: that would bring the
   home's own parents, links and sub-namespaces into reach.
 
+To close the first two, set
+[`MEMINI_KEY_NAMESPACES_STRICT=true`](reference/configuration.md#memini_key_namespaces_strict)
+on the server. A limited key then reads parents and links only where its
+allowlist covers them, so `acme/team` with an allowlist of `acme/team` reads
+nothing from `acme` and nothing through a link to `shared/lib`. Its bound home
+is still read, and keys without an allowlist are not affected. The setting is
+server-wide; it changes nothing a limited key may write.
+
 Everything else that widens a read is closed. An `X-Memini-Home` header naming
 a namespace outside the allowlist is dropped (the response carries
 `X-Memini-Warning`), so a shared client config that always sends one keeps

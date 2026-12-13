@@ -1020,6 +1020,14 @@ type Config struct {
 	// author_is_caller tells an agent whether to confirm with the user before
 	// acting on one.
 	HandoffSameKeyOnly bool `env:"MEMINI_HANDOFF_SAME_KEY_ONLY" envDefault:"false"`
+	// KeyNamespacesStrict makes a key with a namespace allowlist read nothing
+	// outside it but its bound home. Without it, recall, briefing and answer
+	// also read the durable memories of the request namespace's parents and of
+	// any link stored on it, even when those lie outside the allowlist. With it
+	// those legs are left out unless the allowlist covers them. Writes and
+	// everything the allowlist already refuses are unchanged, and keys
+	// without an allowlist are not affected. Off by default.
+	KeyNamespacesStrict bool `env:"MEMINI_KEY_NAMESPACES_STRICT" envDefault:"false"`
 
 	// MCPMaxTokens is the token budget the MCP tools memory_recall,
 	// memory_briefing and memory_list apply when a call passes no max_tokens of

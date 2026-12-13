@@ -159,8 +159,36 @@ func (s *Service) resolveReadSet(ctx context.Context, sc readScope) ([]scopeEntr
 	if err != nil {
 		return nil, err
 	}
+	entries = dropUnreadable(ctx, entries, sc.home)
 	entries = primaryFirst(entries, sc.primary)
 	return clampReadSet(ctx, entries), nil
+}
+
+type readFilterKey struct{}
+
+// WithReadFilter returns a context in which a read's cascade legs (parent
+// namespaces and stored links) are kept only when allow accepts their
+// namespace. The API layer sets it for a namespace-limited key under
+// MEMINI_KEY_NAMESPACES_STRICT. The request namespace, an explicit read set
+// and the caller's home are not filtered: the API layer has already checked
+// the first two against the key, and the home is the key's own.
+func WithReadFilter(ctx context.Context, allow func(ns string) bool) context.Context {
+	return context.WithValue(ctx, readFilterKey{}, allow)
+}
+
+// dropUnreadable removes the ancestor and link legs the context's read filter
+// refuses. The home is kept even when it was added under another origin.
+func dropUnreadable(ctx context.Context, entries []scopeEntry, home string) []scopeEntry {
+	allow, _ := ctx.Value(readFilterKey{}).(func(string) bool)
+	if allow == nil {
+		return entries
+	}
+	return slices.DeleteFunc(entries, func(e scopeEntry) bool {
+		if e.origin != OriginAncestor && e.origin != OriginLink {
+			return false
+		}
+		return e.ns != home && !allow(e.ns)
+	})
 }
 
 // ancestorsOf returns every proper path prefix of ns, nearest first:

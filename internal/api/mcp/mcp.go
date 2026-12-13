@@ -580,6 +580,9 @@ func HTTPHandlerWithAuth(svc *service.Service, nsHeader, defaultNS, homeHeader s
 				w.Header().Set(httputil.WarningHeader, p.HomeDenied(home))
 			}
 			r = r.WithContext(context.WithValue(r.Context(), mcpPrincipalKey, *p))
+			if allow := p.ReadFilter(); allow != nil {
+				r = r.WithContext(service.WithReadFilter(r.Context(), allow))
+			}
 			// Surface a home-header override on the response, as REST does: the
 			// getServer callback above logs it but never sees the ResponseWriter.
 			if warn := httputil.HomeConflictWarning(p.Name, p.HomeNS,
