@@ -127,6 +127,11 @@ export {
   type HandshakeResult,
 } from "./handshake.js";
 
+// Request and response types generated from api/openapi.yaml by
+// `mise run gen-api`. They describe the current server; HandshakeResult above
+// stays hand-written because it must also accept older servers' responses.
+export type { components, operations, paths } from "./api.gen.js";
+
 export {
   isContentHash,
   injectedIdentity,

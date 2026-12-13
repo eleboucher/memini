@@ -235,12 +235,14 @@ git diff --exit-code internal/api/rest/api.gen.go
 '''
 
 [tasks.gen-api]
-description = "Regenerate the UI's settings catalog and API schema from api/openapi.yaml"
+description = "Regenerate the UI's settings catalog and API schema, and the client package's API types, from api/openapi.yaml"
 dir = "ui"
-# --ignore-workspace: see the `ui` task.
+# --ignore-workspace: see the `ui` task. The client package's types reuse the
+# UI's pinned openapi-typescript so the two never come from different versions.
 run = '''
 pnpm install --ignore-workspace --frozen-lockfile
 pnpm run gen-api
+pnpm exec openapi-typescript ../api/openapi.yaml -o ../packages/memini-client/src/api.gen.ts
 '''
 
 [tasks.gen-api-check]
@@ -248,7 +250,7 @@ description = "Fail if the generated UI API files are stale (CI gate)"
 dir = "ui"
 run = '''
 mise run gen-api
-git diff --exit-code src/settings-catalog.gen.ts src/api-schema.gen.ts
+git diff --exit-code src/settings-catalog.gen.ts src/api-schema.gen.ts ../packages/memini-client/src/api.gen.ts
 pnpm run typecheck
 '''
 

@@ -19,6 +19,7 @@ import {
 import { readBootstrap, type Bootstrap } from "../src/bootstrap.js";
 import { sessionCwdPath, writeSessionCwd } from "../src/session.js";
 import type { ProjectFacts } from "../src/facts.js";
+import type { components } from "../src/api.gen.js";
 
 function tmpCacheEnv(): Record<string, string> {
   return { XDG_CACHE_HOME: fs.mkdtempSync(path.join(os.tmpdir(), "memini-cache-")) };
@@ -363,4 +364,12 @@ test("lookup: a record written before scopes existed matches by exact cwd and fa
   assert.deepEqual(lookupCachedHandshake(7, "/work/phoenix/internal", repoFacts("internal"), { env, now: 2000 }), {
     miss: "project",
   });
+});
+
+test("HandshakeResult accepts what the current spec says /v1/handshake returns", () => {
+  // Compile-time check: tsc fails here when api/openapi.yaml and the
+  // hand-written HandshakeResult drift apart in a way a client would trip on.
+  const current = fakeResult() as unknown as components["schemas"]["HandshakeResponse"];
+  const accepted: HandshakeResult = current;
+  assert.equal(accepted, current);
 });
