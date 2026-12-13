@@ -423,6 +423,38 @@ go test -tags bench ./bench/ -run TestPostgresSystem -v
 | sqlite-vec        | see Full results      | see Full results    | see Full results       |
 | Postgres + VChord | pending               | pending             | pending                |
 
+### Consolidation gate sweep (`consolidate_gate_test.go`)
+
+`MEMINI_CONSOLIDATE_MIN_SCORE` decides which durable writes are sent to the LLM
+consolidator. Its default, 0.3, is below the lowest score unit-norm embeddings
+can produce (0.33), so it skips nothing. `TestConsolidateGateSweep` prices the
+alternatives on the 36 contradiction quads: per embedder and gate value it
+seeds the base facts, writes each probe class (restatement, update, distinct)
+through the service in sync consolidation mode, and reports how many writes
+reached the LLM and what it decided. A useful gate keeps restatements and
+updates reaching the LLM and stops most distinct facts.
+
+```sh
+# LLM-call rate only (the decisions are a stubbed "new"):
+MEMINI_SWEEP_EMBEDDERS="http://127.0.0.1:8001/v1|<model>|<dims>" \
+  go test -tags bench ./bench/ -run 'TestConsolidateGateSweep$' -v
+# with merge decisions from a real consolidator:
+MEMINI_LLM_BASE_URL=http://127.0.0.1:8080/v1 MEMINI_LLM_MODEL=<model> \
+  MEMINI_SWEEP_EMBEDDERS="..." go test -tags bench ./bench/ -run 'TestConsolidateGateSweep$' -v
+# offline check that the arm runs (fake embedder, not a measurement):
+go test -tags bench ./bench/ -run TestConsolidateGateSweepSmoke -v
+```
+
+| Gate | Restatement: LLM calls | Update: LLM calls | Distinct: LLM calls | Decisions |
+| ---- | ---------------------- | ----------------- | ------------------- | --------- |
+| 0.30 | pending                | pending           | pending             | pending   |
+| 0.40 | pending                | pending           | pending             | pending   |
+| 0.50 | pending                | pending           | pending             | pending   |
+| 0.55 | pending                | pending           | pending             | pending   |
+| 0.60 | pending                | pending           | pending             | pending   |
+| 0.65 | pending                | pending           | pending             | pending   |
+| 0.70 | pending                | pending           | pending             | pending   |
+
 ### Multi-namespace read set and small pools (`-arm`)
 
 The published suites keep every candidate for a question in one namespace of

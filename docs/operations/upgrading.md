@@ -519,7 +519,7 @@ To read a gate value, convert it to a cosine similarity for unit-norm embeddings
 | 0.6  | 0.78                                       |
 | 0.7  | 0.91                                       |
 
-That table is arithmetic, not a measurement. `0.5` to `0.6` is the range to try first: raise the gate, watch the pass share fall, and check that merges and supersedes you expect still happen (`memini_consolidate_results_total{result=~"update|supersede"}`). No value has been benchmarked. When a namespace holds no embedded durable memory, the nearest candidate comes from keyword search and its score is on the keyword scale, so the gate compares a different quantity for that write.
+That table is arithmetic, not a measurement. `0.5` to `0.6` is the range to try first: raise the gate, watch the pass share fall, and check that merges and supersedes you expect still happen (`memini_consolidate_results_total{result=~"update|supersede"}`). No value has been benchmarked: the benchmark has an arm for it, `TestConsolidateGateSweep` (see `bench/README.md`), which needs an embedding endpoint and has not been run. When a namespace holds no embedded durable memory, the nearest candidate comes from keyword search and its score is on the keyword scale, so the gate compares a different quantity for that write.
 
 ## The admin UI now requires signing in
 
