@@ -83,6 +83,7 @@ import {
   injectedSuppressed,
   postSearchWithFloor,
   resolveSessionAncestry,
+  stripPrivate,
 } from "./memini.js";
 
 const INJECT_PREAMBLE = "<memini-recall read-only>";
@@ -312,7 +313,9 @@ export async function setup(ctx) {
       try {
         const live = await currentConfig();
         if (!live.recall) return;
-        const query = extractQueryFromRequest(event);
+        // <private> spans are removed from the query too: it is sent to the
+        // server and recorded in its activity feed.
+        const query = stripPrivate(extractQueryFromRequest(event)).trim();
         if (!query) return;
         const sessionID = event.sessionID || event.sessionId || (event.session && event.session.id) || "";
         const seen = sessionID ? sessionSeen(sessionID) : null;
@@ -522,9 +525,13 @@ export async function setup(ctx) {
     const pending = pendingBySession.get(sessionID);
     pendingBySession.delete(sessionID);
     if (!pending || !pending.userText || !pending.lastAid) return;
+    // <private> spans go before the cut. A user message that was private in
+    // full skips the turn.
+    const userText = stripPrivate(pending.userText);
+    if (!userText.trim()) return;
     const parts = pending.texts.get(pending.lastAid);
     const assistantText = parts
-      ? [...parts.entries()].sort((a, b) => a[0] - b[0]).map(([, text]) => text).join("\n").trim()
+      ? stripPrivate([...parts.entries()].sort((a, b) => a[0] - b[0]).map(([, text]) => text).join("\n")).trim()
       : "";
     if (!assistantText) return;
     const assistantID = pending.lastAid;
@@ -547,7 +554,7 @@ export async function setup(ctx) {
     const stored = await rest.postJson(
       "/v1/memories",
       {
-        content: buildTurnCapture(pending.userText, assistantText, live.capture_user_max_chars, live.capture_assistant_max_chars),
+        content: buildTurnCapture(userText, assistantText, live.capture_user_max_chars, live.capture_assistant_max_chars),
         tags: ["opencode"],
         metadata,
       },

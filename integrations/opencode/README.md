@@ -157,6 +157,13 @@ skipped by default. Set `capture_child_sessions` (or
 `metadata.session_type` (`root`, `child`, or `unknown`) and child captures also
 include `metadata.parent_session_id`.
 
+Text wrapped in `<private>…</private>` is removed from the recall query and
+from both sides of a captured turn before anything is sent. An unclosed
+`<private>` removes everything after it; a prompt that is private in full is
+not searched, and a turn whose user message or reply is private in full is not
+captured. The message still reaches the model: the tag keeps text out of
+memory, not out of the conversation.
+
 ### Repeat-injection cooldown
 
 The two `inject_cooldown_*` knobs are the windowed **repeat-injection

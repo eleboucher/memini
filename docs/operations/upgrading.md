@@ -862,3 +862,7 @@ What you may notice:
 - The last captured turn and the scraped-block fingerprints moved from `<session>.savestate` to `<session>.capturestate` in `$XDG_CACHE_HOME/memini/sessions/`. The old fields are still read, so a session upgraded in place does not capture a turn twice.
 
 Run `/reload-plugins` after updating.
+
+### `<private>` spans are stripped by the other integrations too
+
+The opencode plugin (both generations) now removes text wrapped in `<private>…</private>` from what it sends on its own: the per-prompt recall query and both sides of the captured turn. The rule is the one the Claude Code, Codex and Cursor plugin applies: an unclosed `<private>` removes everything after it, a prompt that is private in full is not searched, and a turn whose user message or reply is private in full is not captured. Text that does not contain the tag is sent exactly as before. Explicit memory tool calls are not filtered. The message itself still reaches the model: the tag keeps text out of memory, not out of the conversation.

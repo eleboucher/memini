@@ -23,6 +23,7 @@ const drain = async () => {
 // is the results array returned by /v1/search; `posts` collects capture bodies.
 function installFetch({ search = [] } = {}) {
   const posts = [];
+  const searches = [];
   const original = globalThis.fetch;
   globalThis.fetch = async (url, init) => {
     const path = new URL(url).pathname;
@@ -30,14 +31,17 @@ function installFetch({ search = [] } = {}) {
       new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
     if (path.endsWith("/healthz")) return new Response("ok", { status: 200 });
     if (path.endsWith("/v1/handshake")) return json({});
-    if (path.endsWith("/v1/search")) return json({ results: search });
+    if (path.endsWith("/v1/search")) {
+      searches.push(JSON.parse(init.body));
+      return json({ results: search });
+    }
     if (path.endsWith("/v1/memories")) {
       posts.push(JSON.parse(init.body));
       return json({ id: "mem_test" });
     }
     return json({}, 404);
   };
-  return { posts, restore: () => (globalThis.fetch = original) };
+  return { posts, searches, restore: () => (globalThis.fetch = original) };
 }
 
 // makeMcpMock builds the ctx.mcp mock: a Map-backed server registry and a
@@ -523,6 +527,35 @@ test("capture reads the user text from either input event generation", async () 
     } finally {
       restore();
     }
+  }
+});
+
+test("private spans are removed from the recall query and the captured turn", async () => {
+  BASE_ENV();
+  const { posts, searches, restore } = installFetch();
+  try {
+    const { ctx, state } = makeCtx({ options: { namespace: "test-ns" } });
+    state.emitted = [
+      ...turnEvents({ aid: "a1", userText: "the key is <private>abc123</private> ok", assistantText: "stored <private>abc123</private> for you" }),
+      ...turnEvents({ aid: "a2", userText: "<private>all secret</private>", assistantText: "a reply about the secret" }),
+      ...turnEvents({ aid: "a3", userText: "a question", assistantText: "<private>never closed" }),
+      ...turnEvents({ aid: "a4", userText: "plain question", assistantText: "plain answer" }),
+    ];
+    const cleanup = await setup(ctx);
+    await drain();
+    assert.deepEqual(
+      posts.map((p) => p.content),
+      ["the key is  ok\n\nstored  for you", "plain question\n\nplain answer"],
+    );
+
+    await fireHook(state, turnEvent({ userID: "u1", text: "deploy with <private>token abc123</private> to staging" }));
+    assert.equal(searches.length, 1);
+    assert.equal(searches[0].query, "deploy with  to staging");
+    await fireHook(state, turnEvent({ userID: "u2", text: "<private>only a secret</private>" }));
+    assert.equal(searches.length, 1, "a prompt that is private in full is not searched");
+    await cleanup();
+  } finally {
+    restore();
   }
 });
 

@@ -806,6 +806,31 @@ export function truncateForCapture(s, max) {
 }
 
 /**
+ * Remove every `<private>…</private>` span: text the user (or the model) marked
+ * as not to be stored or sent to the server. Fails closed: an unclosed opener
+ * removes everything after it, nested spans are depth-counted, and a close with
+ * no opener removes only the tag. Mirrors @memini/client's stripPrivate (this
+ * plugin ships standalone); packages/memini-client/test/fixtures/
+ * private-vectors.json keeps the two the same function.
+ */
+export function stripPrivate(text) {
+  if (typeof text !== "string" || text.toLowerCase().indexOf("private") === -1) return text;
+  const tag = /<\s*(\/?)\s*private(?:\s[^>]*)?>/gi;
+  let out = "";
+  let depth = 0;
+  let last = 0;
+  let m;
+  while ((m = tag.exec(text)) !== null) {
+    if (depth === 0) out += text.slice(last, m.index);
+    if (m[1]) depth = Math.max(0, depth - 1);
+    else depth++;
+    last = tag.lastIndex;
+  }
+  if (depth === 0) out += text.slice(last);
+  return out;
+}
+
+/**
  * Assemble a captured turn's stored body from its two sides, each under its own
  * server-resolved bound. 0 on a side captures that side whole.
  */
@@ -1378,7 +1403,9 @@ export const MeminiPlugin = async ({ client, worktree, directory }, options) => 
     "chat.message": guard("chat.message", async (input, output) => {
       const live = await currentConfig();
       if (!live.recall) return;
-      const query = extractPartsText(output && output.parts);
+      // <private> spans are removed from the query too: it is sent to the
+      // server and recorded in its activity feed.
+      const query = stripPrivate(extractPartsText(output && output.parts)).trim();
       if (!query) return;
       // Borrow sessionID/messageID from the real parts when the hook input
       // omits them (messageID is optional in the contract), so the injected
@@ -1549,7 +1576,13 @@ export const MeminiPlugin = async ({ client, worktree, directory }, options) => 
       const ancestry = await resolveSessionAncestry(client.session, sessionID);
       if (ancestry.session_type !== "root" && !live.capture_child_sessions) return;
       const res = await client.session.messages({ path: { id: sessionID } });
-      const { userText, assistantText, assistantID } = extractLastTurn(res && res.data);
+      const turn = extractLastTurn(res && res.data);
+      // <private> spans go before the cut. A user message that was private in
+      // full skips the turn: the reply to it is about text the user asked not
+      // to keep.
+      const userText = stripPrivate(turn.userText).trim();
+      const assistantText = stripPrivate(turn.assistantText).trim();
+      const assistantID = turn.assistantID;
       if (!userText || !assistantText) return;
       if (assistantID && captured.has(assistantID)) return;
       const metadata = { source: "opencode", session_id: sessionID, format: "turn", ...ancestry };

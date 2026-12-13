@@ -10,6 +10,7 @@ import {
   resolveConfig,
   effectiveConfig,
   truncateForCapture,
+  stripPrivate,
   buildTurnCapture,
   memoizeAsync,
   buildFacts,
@@ -1599,6 +1600,75 @@ test("capture vectors: the fixture's marker is this copy's marker", () => {
 
 test("buildTurnCapture: 0 on a side captures it whole", () => {
   assert.equal(buildTurnCapture("uuu", "aaa", 0, 2), "uuu\n\naa" + captureVectors.marker);
+});
+
+// The <private> rule, replayed from the shared fixture for the same reason.
+const privateVectors = JSON.parse(
+  readFileSync(
+    join(
+      fileURLToPath(new URL(".", import.meta.url)),
+      "..",
+      "..",
+      "..",
+      "packages",
+      "memini-client",
+      "test",
+      "fixtures",
+      "private-vectors.json",
+    ),
+    "utf8",
+  ),
+);
+
+for (const v of privateVectors.cases) {
+  test(`private vector: ${v.name}`, () => {
+    assert.equal(stripPrivate(v.text), v.expect);
+  });
+}
+
+test("private spans are removed from the recall query and the captured turn", async () => {
+  const realFetch = globalThis.fetch;
+  const searches = [];
+  const posts = [];
+  globalThis.fetch = async (url, init) => {
+    if (String(url).endsWith("/v1/search")) searches.push(JSON.parse(init.body));
+    if (String(url).endsWith("/v1/memories")) posts.push(JSON.parse(init.body));
+    return { ok: true, async json() { return {}; }, async text() { return ""; } };
+  };
+  let turn = [];
+  const client = { session: { get: async () => ({ data: { id: "s1" } }), messages: async () => ({ data: turn }) } };
+  const msg = (text) => ({ parts: [{ type: "text", text, sessionID: "s1", messageID: "m1" }] });
+  const mkTurn = (id, user, assistant) => [
+    { info: { role: "user" }, parts: [{ type: "text", text: user }] },
+    { info: { role: "assistant", id }, parts: [{ type: "text", text: assistant }] },
+  ];
+  const idle = { event: { type: "session.idle", properties: { sessionID: "s1" } } };
+  try {
+    const hooks = await MeminiPlugin(
+      { client, worktree: "/tmp/proj", directory: "/tmp/proj" },
+      { base_url: "http://localhost:8080" },
+    );
+    await hooks["chat.message"]({ sessionID: "s1" }, msg("deploy with <private>token abc123</private> to staging"));
+    assert.equal(searches.length, 1);
+    assert.equal(searches[0].query, "deploy with  to staging");
+    await hooks["chat.message"]({ sessionID: "s1" }, msg("<private>only a secret</private>"));
+    assert.equal(searches.length, 1, "a prompt that is private in full is not searched");
+
+    turn = mkTurn("a1", "the key is <private>abc123</private> ok", "stored <private>abc123</private> for you");
+    await hooks.event(idle);
+    assert.equal(posts.length, 1);
+    assert.equal(posts[0].content, "the key is  ok\n\nstored  for you");
+    turn = mkTurn("a2", "<private>all secret</private>", "a reply about the secret");
+    await hooks.event(idle);
+    turn = mkTurn("a3", "a question", "<private>never closed");
+    await hooks.event(idle);
+    assert.equal(posts.length, 1, "a side that is private in full skips the turn");
+    turn = mkTurn("a4", "plain question", "plain answer");
+    await hooks.event(idle);
+    assert.equal(posts[1].content, "plain question\n\nplain answer", "text without a tag is stored as before");
+  } finally {
+    globalThis.fetch = realFetch;
+  }
 });
 
 // --- windowed injection cooldown (enforce-core parity) ----------------------
