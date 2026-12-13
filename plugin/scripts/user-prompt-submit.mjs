@@ -43,6 +43,10 @@ import {
   injectedReport,
   approxTokens,
   stripPrivate,
+  envEnabled,
+  capturePaused,
+  readCaptureState,
+  writeCaptureState,
   DEBUG,
 } from "./_shared.mjs";
 
@@ -56,6 +60,10 @@ const MIN_PROMPT_QUERY_CHARS = 12;
 // semantic query past the first couple thousand chars, and the server
 // truncates embed input anyway. The head carries the user's intent.
 const MAX_PROMPT_QUERY_CHARS = 2000;
+
+// Upper bound on a prompt set aside for Codex turn capture; the capture itself
+// is cut to capture_user_max_chars at Stop.
+const MAX_PENDING_PROMPT_CHARS = 32768;
 
 // Prompt shapes that are commands to the harness, not questions to the model:
 // "/" slash commands, "!" shell passthrough, "#" memory shortcut.
@@ -88,6 +96,21 @@ async function main() {
   const project = ctx.namespace;
 
   if (DEBUG) console.error(`[memini] UserPromptSubmit project=${project} source=${ctx.source} session=${sessionId}`);
+
+  // Codex turn capture (opt-in): Stop carries the reply but not the prompt, so
+  // the prompt is set aside here under its turn_id, with <private> spans gone.
+  if (
+    host === "codex" &&
+    sessionId &&
+    typeof payload.turn_id === "string" &&
+    payload.turn_id &&
+    envEnabled("MEMINI_CODEX_CAPTURE_TURNS", false) &&
+    !capturePaused({ sessionId, facts: ctx.facts, cwd })
+  )
+    writeCaptureState(sessionId, {
+      ...readCaptureState(sessionId),
+      pendingPrompt: { turnId: payload.turn_id, text: stripPrivate(prompt).trim().slice(0, MAX_PENDING_PROMPT_CHARS) },
+    });
 
   // Degraded: this session has no usable server handshake (SessionStart never
   // got one, or the cached one is older than the stale bound). `project` is a

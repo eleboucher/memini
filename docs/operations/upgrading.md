@@ -870,3 +870,7 @@ The opencode plugin (both generations), the Pi extension, the OpenClaw plugin, t
 ### Codex: the session digest is written at `SessionEnd`
 
 The Codex hooks file now registers `SessionEnd` (Codex releases from July 2026 on; an older Codex ignores the entry). When a thread is torn down the plugin deletes the session's local state and writes the same final session digest it writes on Claude Code, replacing that session's `Stop` checkpoint. Codex gives the hook at most 3 seconds: the digest is queued before it is sent, so one that is cut off is delivered by the next session. Codex lists one more hook under `/hooks` to review and trust; until it is trusted nothing changes. `MEMINI_SESSION_DIGEST=0` (or the server setting) still turns the digest off.
+
+### Codex: opt-in turn capture from the hook payloads
+
+New client environment variable `MEMINI_CODEX_CAPTURE_TURNS` (default off). With it set to `1`, the Codex hooks store each user and assistant turn as an episodic memory, as the Claude Code plugin does, without reading Codex's transcript: the prompt is set aside at `UserPromptSubmit` and paired with the `last_assistant_message` of the `Stop` that carries the same `turn_id`. `MEMINI_CAPTURE`, `MEMINI_CAPTURE_TURNS`, `MEMINI_MIN_CAPTURE_CHARS`, the capture length limits, the capture pause and `<private>` stripping all apply. Unset, nothing is captured or set aside and Codex behaves as before.

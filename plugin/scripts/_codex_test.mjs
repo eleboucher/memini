@@ -92,8 +92,9 @@ test("Codex SessionEnd stays inside the host's limit and cannot be async", () =>
   assert.match(handler.command, /session-end\.mjs"$/);
 });
 
-test("Codex SessionEnd writes the digest, clears the session buffer and prints nothing", async () => {
-  const cache = fs.mkdtempSync(path.join(os.tmpdir(), "memini-codex-end-"));
+// A local server that records every request, and a hook runner pointed at it.
+async function recordingServer(prefix, extraEnv = {}) {
+  const cache = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
   const requests = [];
   const server = http.createServer((req, res) => {
     let body = "";
@@ -105,7 +106,12 @@ test("Codex SessionEnd writes the digest, clears the session buffer and prints n
     });
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const env = { XDG_CACHE_HOME: cache, MEMINI_BASE_URL: `http://127.0.0.1:${server.address().port}`, MEMINI_TIMEOUT_MS: "2000" };
+  const env = {
+    XDG_CACHE_HOME: cache,
+    MEMINI_BASE_URL: `http://127.0.0.1:${server.address().port}`,
+    MEMINI_TIMEOUT_MS: "2000",
+    ...extraEnv,
+  };
   const run = (script, payload) =>
     new Promise((resolve) => {
       const child = spawn(process.execPath, [path.join(root, "scripts", script)], {
@@ -117,6 +123,11 @@ test("Codex SessionEnd writes the digest, clears the session buffer and prints n
       child.on("close", (status) => resolve({ status, stdout }));
       child.stdin.end(payload);
     });
+  return { cache, requests, server, run };
+}
+
+test("Codex SessionEnd writes the digest, clears the session buffer and prints nothing", async () => {
+  const { cache, requests, server, run } = await recordingServer("memini-codex-end-");
   try {
     await run("post-tool-use.mjs", fixture("post-tool-bash.json"));
     const buffer = path.join(cache, "memini", "sessions", "codex-tools.jsonl");
@@ -252,5 +263,59 @@ test("the slash commands are skills: no commands directory, and each name resolv
     const skill = fs.readFileSync(path.join(root, "skills", name, "SKILL.md"), "utf8");
     assert.match(skill, new RegExp(`^name: ${name}$`, "m"), `skills/${name} must keep the command's name`);
     assert.doesNotMatch(skill, /CLAUDE_PLUGIN_ROOT|\$ARGUMENTS/, `skills/${name} must stay host-neutral`);
+  }
+});
+
+const codexPrompt = (turnId, prompt) =>
+  JSON.stringify({ session_id: "codex-turns", cwd: ".", turn_id: turnId, hook_event_name: "UserPromptSubmit", prompt });
+const codexStop = (turnId, reply) =>
+  JSON.stringify({
+    session_id: "codex-turns",
+    cwd: ".",
+    turn_id: turnId,
+    hook_event_name: "Stop",
+    stop_hook_active: false,
+    last_assistant_message: reply,
+    transcript_path: "/must/not/be/read/codex.jsonl",
+  });
+const turnCaptures = (requests) =>
+  requests.filter((r) => r.url === "/v1/memories" && r.body?.metadata?.source === "turn_capture");
+
+test("Codex turn capture is off unless MEMINI_CODEX_CAPTURE_TURNS is set", async () => {
+  const { cache, requests, server, run } = await recordingServer("memini-codex-turn-off-");
+  try {
+    await run("user-prompt-submit.mjs", codexPrompt("t1", "how do we deploy the service to staging?"));
+    const stop = await run("stop.mjs", codexStop("t1", "Run make deploy."));
+    assert.deepEqual(JSON.parse(stop.stdout), {});
+    assert.equal(turnCaptures(requests).length, 0);
+    assert.equal(fs.existsSync(path.join(cache, "memini", "sessions", "codex-turns.capturestate")), false, "no prompt is set aside");
+  } finally {
+    server.close();
+  }
+});
+
+test("Codex turn capture pairs the prompt with last_assistant_message by turn_id", async () => {
+  const { requests, server, run } = await recordingServer("memini-codex-turn-on-", { MEMINI_CODEX_CAPTURE_TURNS: "1" });
+  try {
+    await run("user-prompt-submit.mjs", codexPrompt("t1", "how do we deploy with <private>token abc123</private> to staging?"));
+    const stop = await run("stop.mjs", codexStop("t1", "Run make deploy <private>abc123</private> first."));
+    assert.deepEqual(JSON.parse(stop.stdout), {});
+    assert.equal(turnCaptures(requests).length, 1);
+    assert.equal(turnCaptures(requests)[0].body.content, "how do we deploy with  to staging?\n\nRun make deploy  first.");
+    assert.equal(turnCaptures(requests)[0].body.metadata.session_id, "codex-turns");
+
+    // The same turn again (Stop fires more than once per turn) is not stored twice.
+    await run("stop.mjs", codexStop("t1", "Run make deploy <private>abc123</private> first."));
+    assert.equal(turnCaptures(requests).length, 1);
+    // A Stop for a turn whose prompt was never seen is not paired with the old prompt.
+    await run("stop.mjs", codexStop("t2", "An answer to something else."));
+    assert.equal(turnCaptures(requests).length, 1);
+    // A prompt that is private in full skips the turn.
+    await run("user-prompt-submit.mjs", codexPrompt("t3", "<private>all of this is secret</private>"));
+    await run("stop.mjs", codexStop("t3", "A reply about the secret."));
+    assert.equal(turnCaptures(requests).length, 1);
+    assert.doesNotMatch(JSON.stringify(requests), /abc123|all of this is secret|must\/not\/be\/read/);
+  } finally {
+    server.close();
   }
 });

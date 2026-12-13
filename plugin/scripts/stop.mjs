@@ -58,6 +58,7 @@ import {
   buildTurnCapture,
   stripPrivate,
   capturePaused,
+  envEnabled,
   flushRetryQueue,
   DEBUG,
 } from "./_shared.mjs";
@@ -146,18 +147,18 @@ function autoSaveReasonFor(payload, sessionId, project, ctx) {
  * Deduped on the assistant message id stored in the save-state, so the repeated
  * Stop firings of one turn write at most once. Never throws.
  */
-async function captureTurn(payload, sessionId, project, ctx) {
+async function captureTurn(payload, sessionId, project, ctx, hostTurn) {
   if (!ctx.setting("capture").value || !ctx.setting("capture_turns").value) return;
   // A save cycle (the agent re-run after an auto-save block) isn't a real user
   // turn — skip it so we don't capture the nudge handling as conversation.
   if (payload.stop_hook_active) return;
-  if (!payload.transcript_path) return;
+  if (!hostTurn && !payload.transcript_path) return;
   // "unknown" is the defensive fallback for a payload with no session id. A
   // capture tagged with it shares one exclusion bucket with every other
   // unknown-id session (pre-tool-use excludes by exact session_id match), so
   // cross-session turns would echo into each other. No identity → no capture.
   if (!sessionId || sessionId === "unknown") return;
-  const turn = extractLastTurn(readTranscript(payload.transcript_path));
+  const turn = hostTurn || extractLastTurn(readTranscript(payload.transcript_path));
   // <private> spans go before the length gate, the dedup key and the cut. A
   // user message that was private in full skips the turn: the reply to it is
   // about text the user asked not to keep.
@@ -195,6 +196,20 @@ async function captureTurn(payload, sessionId, project, ctx) {
   // Re-read: the <memory> scrape may have written its own field meanwhile.
   if (stored !== null)
     writeCaptureState(sessionId, { ...readCaptureState(sessionId), lastCapturedTurn: dedupKey, updatedAt: new Date().toISOString() });
+}
+
+/**
+ * A Codex turn without its transcript: the reply is the Stop payload's
+ * last_assistant_message and the prompt is the one UserPromptSubmit set aside
+ * for the same turn_id. Null when either is missing or they belong to
+ * different turns.
+ */
+function codexTurn(payload, sessionId) {
+  if (typeof payload.last_assistant_message !== "string") return null;
+  const pending = readCaptureState(sessionId).pendingPrompt;
+  if (!pending || typeof pending.text !== "string") return null;
+  if (!payload.turn_id || pending.turnId !== payload.turn_id) return null;
+  return { userText: pending.text, assistantText: payload.last_assistant_message, assistantId: payload.turn_id };
 }
 
 async function main() {
@@ -313,6 +328,16 @@ async function main() {
   }
 
   if (claudeHost && canWrite) await captureTurn(payload, sessionId, project, ctx);
+  // Codex, opt-in: the turn comes from the hook payloads, never the transcript.
+  if (canWrite && hostKind(payload) === "codex" && envEnabled("MEMINI_CODEX_CAPTURE_TURNS", false)) {
+    const turn = codexTurn(payload, sessionId);
+    if (turn) {
+      await captureTurn(payload, sessionId, project, ctx, turn);
+      // The prompt has served its turn; do not leave it on disk.
+      const { pendingPrompt: _used, ...rest } = readCaptureState(sessionId);
+      writeCaptureState(sessionId, rest);
+    }
+  }
 
   if (doDecision) {
     const reason = claudeHost && !paused ? autoSaveReasonFor(payload, sessionId, project, ctx) : null;
