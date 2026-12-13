@@ -332,3 +332,74 @@ func TestMCPListAndHistoryCaps(t *testing.T) {
 		t.Errorf("capped history ends at %s, want the live version %s", got, id)
 	}
 }
+
+// TestRememberDeprecatedParametersStillWork pins that the rarely used
+// memory_remember parameters carry a deprecation note and nothing else
+// changed: they are still in the schema and still honoured.
+func TestRememberDeprecatedParametersStillWork(t *testing.T) {
+	svc := service.New(openStore(t), embedtest.New(dims))
+	cs := connectAs(t, svc, "", "none")
+	tools, err := cs.ListTools(t.Context(), nil)
+	if err != nil {
+		t.Fatalf("list tools: %v", err)
+	}
+	var props map[string]struct {
+		Description string `json:"description"`
+	}
+	for _, tool := range tools.Tools {
+		if tool.Name != "memory_remember" {
+			continue
+		}
+		raw, err := json.Marshal(tool.InputSchema)
+		if err != nil {
+			t.Fatalf("marshal schema: %v", err)
+		}
+		var schema struct {
+			Properties json.RawMessage `json:"properties"`
+		}
+		if err := json.Unmarshal(raw, &schema); err != nil {
+			t.Fatalf("decode schema: %v", err)
+		}
+		if err := json.Unmarshal(schema.Properties, &props); err != nil {
+			t.Fatalf("decode properties: %v", err)
+		}
+	}
+	for _, name := range []string{"id", "level", "ttl_seconds", "valid_from", "valid_to"} {
+		if !strings.HasPrefix(props[name].Description, "Deprecated here") {
+			t.Errorf("%s: description %q lacks the deprecation note", name, props[name].Description)
+		}
+	}
+	for _, name := range []string{"content", "tier", "summary", "tags", "metadata", "importance", "confidence", "visibility"} {
+		if _, ok := props[name]; !ok || strings.Contains(props[name].Description, "Deprecated") {
+			t.Errorf("%s: missing or marked deprecated", name)
+		}
+	}
+
+	var out struct {
+		ID string `json:"id"`
+	}
+	structured(t, callTool(t, cs, "memory_remember", map[string]any{
+		"content": "the staging database was db-stg-1 until March", "tier": "semantic", "level": "explicit",
+		"ttl_seconds": -1, "valid_from": "2026-01-01T00:00:00Z", "valid_to": "2026-03-01T00:00:00Z",
+	}), &out)
+	var got struct {
+		Level     string `json:"level"`
+		ValidFrom string `json:"valid_from"`
+		ValidTo   string `json:"valid_to"`
+		ExpiresAt string `json:"expires_at"`
+	}
+	structured(t, callTool(t, cs, "memory_get", map[string]any{"id": out.ID}), &got)
+	if got.Level != "explicit" || got.ValidFrom != "2026-01-01T00:00:00Z" || got.ValidTo != "2026-03-01T00:00:00Z" || got.ExpiresAt != "" {
+		t.Errorf("deprecated parameters were not honoured: %+v", got)
+	}
+	structured(t, callTool(t, cs, "memory_remember", map[string]any{
+		"id": out.ID, "content": "the staging database was db-stg-1 until April", "tier": "semantic",
+	}), &out)
+	var after struct {
+		Content string `json:"content"`
+	}
+	structured(t, callTool(t, cs, "memory_get", map[string]any{"id": out.ID}), &after)
+	if !strings.Contains(after.Content, "April") {
+		t.Errorf("id upsert was not honoured: content %q", after.Content)
+	}
+}

@@ -677,19 +677,24 @@ func (t *tools) ns(arg string) (string, error) {
 type rememberArgs struct {
 	Content string `json:"content" jsonschema:"the fact to store — atomic and self-contained, readable without this conversation's context"`
 	Tier    string `json:"tier,omitempty" jsonschema:"working, episodic, semantic, or procedural (omit to auto-classify)"`
-	Level   string `json:"level,omitempty" jsonschema:"provenance: explicit = user-stated, deduced = LLM-inferred; omit to leave unset"`
+	//nolint:lll // the jsonschema description is agent-facing documentation and cannot be wrapped
+	Level   string `json:"level,omitempty" jsonschema:"Deprecated here (rarely needed; still honoured). Provenance: explicit = user-stated, deduced = LLM-inferred; omit to leave unset"`
 	Summary string `json:"summary,omitempty" jsonschema:"optional one-line summary"`
 	//nolint:lll // the jsonschema description is agent-facing documentation and cannot be wrapped
 	Tags []string `json:"tags,omitempty" jsonschema:"topic labels for filtering and keyword search; tag a critical always-relevant fact 'pinned' so it surfaces in every session briefing"`
 	//nolint:lll // the jsonschema description is agent-facing documentation and cannot be wrapped
 	Metadata map[string]any `json:"metadata,omitempty" jsonschema:"structured key/values for later filtering; set 'category' to a topic bucket (e.g. bug_fixes, architecture_decisions, coding_conventions)"`
 	//nolint:lll // the jsonschema description is agent-facing documentation and cannot be wrapped
-	Importance float64  `json:"importance,omitempty" jsonschema:"0..1 ranking/retention bias. Omit for ordinary facts: the tier seed (0.6 durable, 0.3 episodic) applies and the server may assess a value itself (assessed_importance). Set >= 0.75 only for an unusually load-bearing fact (standing directive, hard constraint, bug root cause, user correction); that reserved band is small and fixed, so inflating it crowds out what genuinely matters. An explicit value always wins and permanently clears the assessment"`
-	TTLSeconds *int     `json:"ttl_seconds,omitempty" jsonschema:"overrides the tier default TTL; negative means never expire"`
-	ID         string   `json:"id,omitempty" jsonschema:"upserts an existing memory when provided"`
+	Importance float64 `json:"importance,omitempty" jsonschema:"0..1 ranking/retention bias. Omit for ordinary facts: the tier seed (0.6 durable, 0.3 episodic) applies and the server may assess a value itself (assessed_importance). Set >= 0.75 only for an unusually load-bearing fact (standing directive, hard constraint, bug root cause, user correction); that reserved band is small and fixed, so inflating it crowds out what genuinely matters. An explicit value always wins and permanently clears the assessment"`
+	//nolint:lll // the jsonschema description is agent-facing documentation and cannot be wrapped
+	TTLSeconds *int `json:"ttl_seconds,omitempty" jsonschema:"Deprecated here (rarely needed; still honoured). Overrides the tier default TTL; negative means never expire"`
+	//nolint:lll // the jsonschema description is agent-facing documentation and cannot be wrapped
+	ID         string   `json:"id,omitempty" jsonschema:"Deprecated here (use memory_update; still honoured). Upserts an existing memory when provided"`
 	Confidence *float64 `json:"confidence,omitempty" jsonschema:"0..1 seed corroboration for a durable fact; omit for default"`
-	ValidFrom  string   `json:"valid_from,omitempty" jsonschema:"RFC3339 start of the fact's validity; backdate for as_of recall"`
-	ValidTo    string   `json:"valid_to,omitempty" jsonschema:"RFC3339 end of the fact's validity; omit if still true"`
+	//nolint:lll // the jsonschema description is agent-facing documentation and cannot be wrapped
+	ValidFrom string `json:"valid_from,omitempty" jsonschema:"Deprecated here (rarely needed; still honoured). RFC3339 start of the fact's validity; backdate for as_of recall"`
+	//nolint:lll // the jsonschema description is agent-facing documentation and cannot be wrapped
+	ValidTo string `json:"valid_to,omitempty" jsonschema:"Deprecated here (rarely needed; still honoured). RFC3339 end of the fact's validity; omit if still true"`
 	//nolint:lll // the jsonschema description is agent-facing documentation and cannot be wrapped
 	Visibility string `json:"visibility,omitempty" jsonschema:"who should remember this: 'project' (default, this project only), 'personal' (about the user, follows them everywhere), or an ancestor namespace name read off the briefing Scope line (e.g. the team or org level); for durable writes an unrecognized name errors listing the valid options. Episodic/working writes always stay in project regardless of this value (clamped silently, before name validation)."`
 }

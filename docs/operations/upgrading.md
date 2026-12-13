@@ -405,6 +405,10 @@ To support that, a handoff write now records its author in two metadata keys the
 
 What you may notice: handoffs stored before this release have no recorded author, so agents ask before resuming them. Writing the handoff again clears that. With one credential for writing and reading (the admin key, one named key, or none at all) new handoffs resume without a question, as before. The author table is in [handoffs.md](../handoffs.md#who-wrote-it).
 
+### Five `memory_remember` parameters are marked deprecated
+
+Description change only. `id`, `level`, `ttl_seconds`, `valid_from` and `valid_to` on the MCP tool `memory_remember` now start their description with a deprecation note. All five still work exactly as before and nothing was removed; the REST API is unaffected. The note is there to steer agents toward `memory_update` for changing an existing memory, and to announce that a later release may drop the rarely used ones from this tool's schema to shorten it.
+
 ## New opt-in settings
 
 Each of these is off unless you set it. Leaving them unset keeps the behaviour you have today.

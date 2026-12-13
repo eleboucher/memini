@@ -105,16 +105,16 @@ Store a fact, decision, preference, or event for later recall. Do not wait to be
 | --- | --- | --- | --- |
 | `content` | string | yes | the fact to store — atomic and self-contained, readable without this conversation's context |
 | `confidence` | number |  | 0..1 seed corroboration for a durable fact; omit for default |
-| `id` | string |  | upserts an existing memory when provided |
+| `id` | string |  | Deprecated here (use memory_update; still honoured). Upserts an existing memory when provided |
 | `importance` | number |  | 0..1 ranking/retention bias. Omit for ordinary facts: the tier seed (0.6 durable, 0.3 episodic) applies and the server may assess a value itself (assessed_importance). Set &gt;= 0.75 only for an unusually load-bearing fact (standing directive, hard constraint, bug root cause, user correction); that reserved band is small and fixed, so inflating it crowds out what genuinely matters. An explicit value always wins and permanently clears the assessment |
-| `level` | string |  | provenance: explicit = user-stated, deduced = LLM-inferred; omit to leave unset. One of `explicit`, `deduced`. |
+| `level` | string |  | Deprecated here (rarely needed; still honoured). Provenance: explicit = user-stated, deduced = LLM-inferred; omit to leave unset. One of `explicit`, `deduced`. |
 | `metadata` | object |  | structured key/values for later filtering; set 'category' to a topic bucket (e.g. bug_fixes, architecture_decisions, coding_conventions) |
 | `summary` | string |  | optional one-line summary |
 | `tags` | string[] |  | topic labels for filtering and keyword search; tag a critical always-relevant fact 'pinned' so it surfaces in every session briefing |
 | `tier` | string |  | working, episodic, semantic, or procedural (omit to auto-classify). One of `working`, `episodic`, `semantic`, `procedural`. |
-| `ttl_seconds` | integer |  | overrides the tier default TTL; negative means never expire |
-| `valid_from` | string |  | RFC3339 start of the fact's validity; backdate for as_of recall |
-| `valid_to` | string |  | RFC3339 end of the fact's validity; omit if still true |
+| `ttl_seconds` | integer |  | Deprecated here (rarely needed; still honoured). Overrides the tier default TTL; negative means never expire |
+| `valid_from` | string |  | Deprecated here (rarely needed; still honoured). RFC3339 start of the fact's validity; backdate for as_of recall |
+| `valid_to` | string |  | Deprecated here (rarely needed; still honoured). RFC3339 end of the fact's validity; omit if still true |
 | `visibility` | string |  | who should remember this: 'project' (default, this project only), 'personal' (about the user, follows them everywhere), or an ancestor namespace name read off the briefing Scope line (e.g. the team or org level); for durable writes an unrecognized name errors listing the valid options. Episodic/working writes always stay in project regardless of this value (clamped silently, before name validation). |
 
 ## `memory_answer`
