@@ -10,6 +10,7 @@ Running memini in anger: deploying it, upgrading it, and moving data through it.
 | [backup-restore.md](backup-restore.md) | You want the data to survive: backing up SQLite and Postgres, PVC snapshots, the portable export path, and why a restore can refuse to boot.                         |
 | [web-ui.md](web-ui.md)                 | You want the admin UI, or you want to know why exposing it hands out your API key.                                                                                   |
 | [import-export.md](import-export.md)   | Loading memories in from another system, backing them up, switching embedding models, or undoing a bad import.                                                       |
+| [distribution.md](distribution.md)     | You want releases on GitHub, GHCR, a Homebrew tap or the MCP registry, or an image without a shell. Nothing there is wired up yet.                                   |
 
 Related, elsewhere:
 
