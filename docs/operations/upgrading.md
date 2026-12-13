@@ -476,13 +476,13 @@ Description change only. `id`, `level`, `ttl_seconds`, `valid_from` and `valid_t
 
 ### Handoffs readable only by the key that wrote them
 
-[`MEMINI_HANDOFF_SAME_KEY_ONLY=true`](../reference/configuration.md#memini_handoff_same_key_only) makes these reads return only handoffs written with the credential that is reading, on REST and MCP alike: the briefing pointer, get by id, list, history, and search with `include_handoffs`. A hidden handoff answers exactly like one that does not exist, and updating it (which reads it first) is refused the same way.
+[`MEMINI_HANDOFF_SAME_KEY_ONLY=true`](../reference/configuration.md#memini_handoff_same_key_only) makes these reads return only handoffs written with the credential that is reading, on REST and MCP alike: the briefing pointer, get by id, list, history, and search with `include_handoffs`. A hidden handoff answers exactly like one that does not exist: updating it, deleting it by id, superseding it and deleting by tag all treat it as absent, and a new handoff in a slot replaces only the caller's own handoff there.
 
 Before turning it on:
 
 - Handoffs stored before this release have no recorded author and become invisible to every API caller. The admin UI is an API caller like any other. Write them again first, or leave the setting off until they have been replaced.
 - The admin key reads only handoffs written with the admin key, and a session with no credential (stdio, or a server with no key configured) only those written with none. The full table is in [handoffs.md](../handoffs.md#who-wrote-it).
-- Superseding and deleting are not restricted. A key that writes to a slot still supersedes the handoff another key left there, without being able to read it, and can delete it by id.
+- Two keys writing the same slot each keep their own live handoff there, and each sees only its own in the briefing.
 - The activity feed still shows a hidden handoff's summary line and id to anyone who can read the feed, and `memini export` on the server exports everything.
 - An import through the REST API records the importing key as the author, so a restore done that way leaves every handoff readable by that key only. A local `memini import` keeps the recorded authors.
 - During a rolling upgrade a pod on the previous release neither records authors nor applies the restriction.

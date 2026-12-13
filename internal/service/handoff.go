@@ -216,7 +216,7 @@ func (s *Service) priorHandoffIDs(ctx context.Context, m *memory.Memory, in Reme
 	}
 	ids := make([]string, 0, len(prev))
 	for _, p := range prev {
-		if p.ID != m.ID {
+		if p.ID != m.ID && s.handoffVisible(ctx, p) {
 			ids = append(ids, p.ID)
 		}
 	}
@@ -237,9 +237,10 @@ func (s *Service) liveHandoffs(ctx context.Context, namespace, slot string) ([]*
 
 // WithHandoffSameKeyOnly makes handoff reads (the briefing pointer, Get, List,
 // History, and Recall with IncludeHandoffs) return only handoffs written by
-// the credential that is reading; Update, which reads first, is refused with
-// them. Slot supersession, Forget and the activity feed are not covered. Off
-// by default.
+// the credential that is reading. Writes follow the same line: Update, Forget,
+// Supersede and ForgetByTag treat another credential's handoff as not found,
+// and a new handoff supersedes only the caller's own handoffs in its slot. The
+// activity feed is not covered. Off by default.
 func WithHandoffSameKeyOnly(on bool) Option {
 	return func(s *Service) { s.handoffSameKeyOnly = on }
 }

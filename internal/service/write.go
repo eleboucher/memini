@@ -1284,8 +1284,12 @@ func (s *Service) Forget(ctx context.Context, namespace, id string) error {
 	// forgotten" is not worth much. Best-effort — a failed read here must not
 	// block the delete.
 	var doomed *memory.Memory
-	if _, ok := s.eventLog(); ok {
+	if _, ok := s.eventLog(); ok || s.handoffSameKeyOnly {
 		doomed, _ = s.store.Get(ctx, namespace, id)
+	}
+	if doomed != nil && !s.handoffVisible(ctx, doomed) {
+		s.metrics.ForgetResult("not_found")
+		return store.ErrNotFound
 	}
 	// Accepted deletes are durable too: a disconnect must not leave the caller
 	// believing a forget failed when it was about to succeed.
@@ -1319,8 +1323,12 @@ func (s *Service) Supersede(ctx context.Context, namespace, id, supersededBy str
 	// Snapshot the memory as it was before the tombstone, so the feed can say
 	// what was replaced rather than just that something was.
 	var replaced *memory.Memory
-	if _, ok := s.eventLog(); ok {
+	if _, ok := s.eventLog(); ok || s.handoffSameKeyOnly {
 		replaced, _ = s.store.Get(ctx, namespace, id)
+	}
+	if replaced != nil && !s.handoffVisible(ctx, replaced) {
+		s.metrics.SupersedeResult("not_found")
+		return store.ErrNotFound
 	}
 	sctx, scancel := store.DurableCtx(ctx)
 	err := s.store.SetSuperseded(sctx, namespace, id, supersededBy)
@@ -1347,7 +1355,11 @@ func (s *Service) ForgetByTag(ctx context.Context, namespace, tag string) (int64
 	if strings.TrimSpace(tag) == "" {
 		return 0, invalidInputf("forget by tag: tag is required")
 	}
-	deleted, err := maintenance.ForgetByTag(ctx, s.store, namespace, tag)
+	var allow func(*memory.Memory) bool
+	if s.handoffSameKeyOnly {
+		allow = func(m *memory.Memory) bool { return s.handoffVisible(ctx, m) }
+	}
+	deleted, err := maintenance.ForgetByTagWhere(ctx, s.store, namespace, tag, allow)
 	if err != nil {
 		s.metrics.ForgetResult("error")
 		return deleted, err

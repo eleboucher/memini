@@ -13,11 +13,19 @@ import (
 // superseded and expired ones, and returns the count deleted. With the import
 // provenance tag (import:<source>:<date>) this undoes a single bulk import.
 func ForgetByTag(ctx context.Context, st store.Store, namespace, tag string) (int64, error) {
+	return ForgetByTagWhere(ctx, st, namespace, tag, nil)
+}
+
+// ForgetByTagWhere is ForgetByTag limited to the memories allow accepts; a nil
+// allow accepts every one.
+func ForgetByTagWhere(ctx context.Context, st store.Store, namespace, tag string,
+	allow func(*memory.Memory) bool,
+) (int64, error) {
 	var deleted int64
 	f := store.Filter{Tags: []string{tag}, IncludeSuperseded: true, IncludeExpired: true}
 	err := eachPage(ctx, st, namespace, f, func(page []*memory.Memory) error {
 		for _, m := range page {
-			if !slices.Contains(m.Tags, tag) {
+			if !slices.Contains(m.Tags, tag) || (allow != nil && !allow(m)) {
 				continue
 			}
 			if err := st.Delete(ctx, namespace, m.ID); err != nil {

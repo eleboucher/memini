@@ -743,3 +743,38 @@ func TestHandoffSameKeyOnlyLeavesOtherMemories(t *testing.T) {
 		t.Errorf("recall: err=%v, found=%v", err, containsID(res, m.ID))
 	}
 }
+
+// TestHandoffSameKeyOnlyCoversWrites pins that a credential which cannot read a
+// handoff cannot delete, supersede or replace it either.
+func TestHandoffSameKeyOnlyCoversWrites(t *testing.T) {
+	svc := sameKeySvc(t, true)
+	m := handoffAs(t, svc, "alice", "key", nil)
+	bob := WithActor(context.Background(), "bob", "key")
+	alice := WithActor(context.Background(), "alice", "key")
+
+	if err := svc.Forget(bob, "proj", m.ID); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("forget by another key: err = %v, want ErrNotFound", err)
+	}
+	if err := svc.Supersede(bob, "proj", m.ID, "x"); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("supersede by another key: err = %v, want ErrNotFound", err)
+	}
+	if n, err := svc.ForgetByTag(bob, "proj", maintenance.HandoffTag); err != nil || n != 0 {
+		t.Errorf("forget by tag by another key: n=%d err=%v, want 0 deleted", n, err)
+	}
+
+	// Bob writing the same slot leaves Alice's handoff live.
+	if _, err := svc.Remember(bob, RememberInput{
+		Namespace: "proj", Content: longPrompt("bob's plan"), Summary: "bob's plan",
+		Tags: []string{maintenance.HandoffTag},
+	}); err != nil {
+		t.Fatalf("remember bob's handoff: %v", err)
+	}
+	svc.bg.Wait()
+	if _, err := svc.Get(alice, "proj", m.ID); err != nil {
+		t.Errorf("alice's handoff after bob wrote the slot: %v", err)
+	}
+
+	if err := svc.Forget(alice, "proj", m.ID); err != nil {
+		t.Errorf("forget by its author: %v", err)
+	}
+}
