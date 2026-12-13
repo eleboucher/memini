@@ -69,7 +69,7 @@ func New(cfg Config) (*CrossEncoder, error) {
 	}
 	c := cfg.HTTPClient
 	if c == nil {
-		c = &http.Client{Timeout: defaultTimeout, Transport: httputil.NewBackendTransport()}
+		c = &http.Client{Timeout: defaultTimeout, Transport: httputil.ReplayablePOST(httputil.NewBackendTransport())}
 	}
 	return &CrossEncoder{
 		url:           strings.TrimRight(cfg.BaseURL, "/") + "/rerank",

@@ -287,9 +287,10 @@ type Config struct {
 	// reranker or LLM is kept for reuse. 30s suits hosted APIs, whose load
 	// balancers keep connections for a minute or more, so requests a few
 	// seconds apart do not each pay a new TLS handshake inside the recall
-	// budget. Lower it (for example 4s) for a local model server that closes
-	// idle sockets after a few seconds (llama-server at about 5s) if you see
-	// requests fail on reused connections.
+	// budget. Local model servers close idle sockets sooner (llama-server at
+	// about 5s); embedding and rerank requests are resent when they land on
+	// such a connection, so the default works there too. Lower it (for
+	// example 4s) if LLM calls to a local server fail on reused connections.
 	BackendIdleConnTimeout time.Duration `env:"MEMINI_BACKEND_IDLE_CONN_TIMEOUT" envDefault:"30s"`
 
 	// ChunkEmbed additionally embeds long memories in overlapping segments, so

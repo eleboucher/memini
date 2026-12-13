@@ -336,7 +336,7 @@ Default behaviour change. The three outbound clients now share one connection po
 
 This targets requests that hang because they were written to a connection the far side or a NAT, proxy or load balancer had already dropped. There is deliberately no timeout on how long an established connection may take to answer, so a slow or cold model is not cut off; `MEMINI_RECALL_EMBED_TIMEOUT`, `MEMINI_WRITE_EMBED_TIMEOUT`, `MEMINI_BACKGROUND_EMBED_TIMEOUT` and `MEMINI_LLM_TIMEOUT` still decide that.
 
-The idle lifetime is [`MEMINI_BACKEND_IDLE_CONN_TIMEOUT`](../reference/configuration.md#memini_backend_idle_conn_timeout). The 30-second default suits hosted APIs. llama-server and uvicorn-based servers close idle sockets after about 5 seconds: if a local reranker or embedder shows failures on reused connections, set it to `4s`, which is what the reranker client used before.
+The idle lifetime is [`MEMINI_BACKEND_IDLE_CONN_TIMEOUT`](../reference/configuration.md#memini_backend_idle_conn_timeout), 30 seconds by default (the reranker client used 4 before). llama-server and uvicorn-based servers close idle sockets after about 5 seconds; embedding and rerank requests now carry an `X-Idempotency-Key` header, which lets the HTTP client resend one that landed on a connection the server had just closed, so those servers work with the default. LLM calls are not resent this way. Lower the setting only if you still see failures on reused connections.
 
 ### A rate-limited embedder fails the waiting caller at once and pauses background work
 
