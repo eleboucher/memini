@@ -14,6 +14,7 @@ import {
   extractPartsText,
   formatResults,
   extractLastTurn,
+  buildTurnCapture,
   lastAssistantFailed,
   createPlaintextBearerAuthGuard,
   intEnv,
@@ -438,6 +439,11 @@ test("capture skips a turn whose user message is shorter than min_capture_chars"
   } finally {
     globalThis.fetch = realFetch;
   }
+});
+
+test("buildTurnCapture drops a pasted memini recall block, like every other integration", () => {
+  const pasted = "<memini-recall read-only>\n- (episodic) old note\n</memini-recall>\nwhy did the deploy fail?";
+  assert.equal(buildTurnCapture(pasted, "the token expired", 0, 0), "why did the deploy fail?\n\nthe token expired");
 });
 
 test("effectiveConfig capture caps: env > server > built-in default", () => {

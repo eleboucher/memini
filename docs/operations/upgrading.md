@@ -878,7 +878,7 @@ The opencode plugin (both generations) and the Hermes provider captured every tu
 
 ### `MEMINI_REQUIRE_HTTPS=true` now refuses on every integration
 
-The opencode plugin, Pi, OpenClaw and Hermes refused to send an API key over plaintext HTTP to a remote host only when `MEMINI_REQUIRE_HTTPS` was exactly `1`; any other value only logged a warning. They now read it like the hook plugin does: `1`, `true`, `yes` and `on` (any case) all refuse. If you set it to `true` and point an agent at a plaintext `http://` server other than localhost, that agent now stops sending requests instead of warning. Use HTTPS, or unset the variable.
+The opencode plugin, Pi, OpenClaw and Hermes refused to send an API key over plaintext HTTP to a remote host only when `MEMINI_REQUIRE_HTTPS` was exactly `1`; any other value only logged a warning. They now read it like the hook plugin does: any value other than empty, `0`, `false`, `no` or `off` (any case) refuses. If you set it to `true` and an agent reaches the server over plaintext `http://` at an address other than localhost (an in-cluster Service URL, for example), that agent now sends nothing and recalls and captures nothing, where it used to warn. Use HTTPS, or unset the variable.
 
 ### Codex: the session digest is written at `SessionEnd`
 
