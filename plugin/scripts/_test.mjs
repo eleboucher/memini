@@ -8792,3 +8792,163 @@ test("CwdChanged: an unreachable server and a malformed payload exit 0 with no o
   r = await runHook("cwd-changed.mjs", "not json", env);
   assert.equal(r.stdout, "");
 });
+
+// ─── Stop split: synchronous decision, background capture ─────────────────
+
+async function waitFor(cond, what, ms = 8000) {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    if (cond()) return;
+    await new Promise((r) => setTimeout(r, 25));
+  }
+  assert.fail(`timed out waiting for ${what}`);
+}
+
+// Run a hook script with extra argv (the stop.mjs modes).
+function runHookArgs(script, args, payload, env = {}) {
+  const base = { ...process.env };
+  for (const k of ["MEMINI_BASE_URL", "MEMINI_URL", "MEMINI_API_KEY", "MEMINI_TOKEN", "MEMINI_NAMESPACE", "MEMINI_HOME"]) delete base[k];
+  for (const k of Object.keys(base)) if (k.startsWith("CURSOR_")) delete base[k];
+  return new Promise((resolveProm, reject) => {
+    const child = spawn("node", [resolve(SCRIPTS, script), ...args], { env: { ...base, ...env }, stdio: ["pipe", "pipe", "pipe"] });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.on("data", (c) => (stdout += c));
+    child.stderr.on("data", (c) => (stderr += c));
+    child.on("close", (code) => (code === 0 ? resolveProm({ stdout, stderr }) : reject(new Error(`${script} exited ${code}\n${stderr}`))));
+    child.stdin.end(payload);
+  });
+}
+
+test("stop.mjs --decision: the same blocking decisions as the combined hook, and no server write", async () => {
+  const { url, close, writes } = await startWriteMock();
+  const run = async (args) => {
+    const cache = freshCache();
+    const env = { MEMINI_BASE_URL: url, XDG_CACHE_HOME: cache, MEMINI_AUTO_SAVE_INTERVAL: "5" };
+    const tp = join(cache, "t.jsonl");
+    const outs = [];
+    for (const [users, cmds] of [[3, []], [6, ["go build ./...", "go test ./..."]], [9, ["make lint"]], [10, []], [20, []]]) {
+      for (const command of cmds)
+        await runHook("post-tool-use.mjs", JSON.stringify({ hook_event_name: "PostToolUse", session_id: "dec1", cwd: __dirname, tool_name: "Bash", tool_input: { command } }), env);
+      writeTranscript(tp, users);
+      outs.push((await runHookArgs("stop.mjs", args, JSON.stringify({ hook_event_name: "Stop", session_id: "dec1", cwd: __dirname, transcript_path: tp }), env)).stdout);
+    }
+    return outs;
+  };
+  try {
+    const combined = await run([]);
+    writes.length = 0;
+    const decision = await run(["--decision"]);
+    assert.deepEqual(decision, combined, "byte-for-byte the same output at every Stop");
+    assert.ok(decision.some((o) => o.includes('"decision":"block"')), "the sequence does reach a nudge");
+    assert.deepEqual(writes.filter((w) => w.url !== "/v1/search"), [], "the decision hook writes nothing to the server");
+  } finally {
+    await close();
+  }
+});
+
+test("stop.mjs --capture: prints nothing, never blocks, and writes the checkpoint and the turn in the background", async () => {
+  const cache = freshCache();
+  const { url, close, writes } = await startWriteMock();
+  const env = { MEMINI_BASE_URL: url, XDG_CACHE_HOME: cache, MEMINI_AUTO_SAVE_INTERVAL: "1", MEMINI_AUTO_SAVE_MIN_EVENTS: "0" };
+  try {
+    await runHook("post-tool-use.mjs", JSON.stringify({ hook_event_name: "PostToolUse", session_id: "cap1", cwd: __dirname, tool_name: "Bash", tool_input: { command: "make all" } }), env);
+    const tp = turnTranscript(cache, "c1.jsonl", "please build everything", "built", "msg_c1");
+    const payload = JSON.stringify({ hook_event_name: "Stop", session_id: "cap1", cwd: __dirname, transcript_path: tp });
+    const r = await runHookArgs("stop.mjs", ["--capture"], payload, env);
+    assert.equal(r.stdout, "", "a background hook prints nothing, not even a due nudge");
+    assert.equal(r.stderr, "");
+    await waitFor(() => writes.filter((w) => w.url === "/v1/memories").length >= 2, "the checkpoint and the turn");
+    const mems = writes.filter((w) => w.url === "/v1/memories");
+    assert.ok(mems.some((w) => w.body.id === "stop:cap1"));
+    assert.equal(mems.filter((w) => w.body?.metadata?.format === "turn").length, 1);
+
+    // The same Stop again: the turn is already captured.
+    await runHookArgs("stop.mjs", ["--capture"], payload, env);
+    await waitFor(() => writes.filter((w) => w.body?.id === "stop:cap1").length >= 2, "the second checkpoint");
+    assert.equal(writes.filter((w) => w.body?.metadata?.format === "turn").length, 1);
+    assert.equal(existsSync(join(cache, "memini", "sessions", "cap1.savestate")), false, "the capture half never touches the nudge's state file");
+  } finally {
+    await close();
+  }
+});
+
+test("stop.mjs --capture: returns at once when the server does not answer", async () => {
+  const cache = freshCache();
+  const seen = [];
+  const { url, close } = await startMockServer(
+    withHandshake(mkHS({ namespace: "memini" }), (req) => {
+      seen.push(req.url); // never answers
+    }),
+  );
+  try {
+    const tp = turnTranscript(cache, "c2.jsonl", "a turn sent to a wedged server", "ok", "msg_c2");
+    const started = Date.now();
+    const r = await runHookArgs("stop.mjs", ["--capture"], JSON.stringify({ hook_event_name: "Stop", session_id: "cap2", cwd: __dirname, transcript_path: tp }), {
+      MEMINI_BASE_URL: url,
+      XDG_CACHE_HOME: cache,
+      MEMINI_TIMEOUT_MS: "4000",
+    });
+    assert.ok(Date.now() - started < 3000, `the hook took ${Date.now() - started} ms`);
+    assert.equal(r.stdout, "");
+    await waitFor(() => seen.includes("/v1/memories"), "the detached write to start");
+    // The request times out in the background and the turn lands in the queue.
+    await waitFor(() => queueFiles(cache).length === 1, "the timed-out turn to be queued", 15000);
+  } finally {
+    await close();
+  }
+});
+
+test("Stop split: both halves running on one Stop keep their own state; a session upgraded in place does not re-capture", async () => {
+  const cache = freshCache();
+  const { url, close, writes } = await startWriteMock();
+  const env = { MEMINI_BASE_URL: url, XDG_CACHE_HOME: cache, MEMINI_AUTO_SAVE_INTERVAL: "5", MEMINI_AUTO_SAVE_MIN_EVENTS: "0" };
+  const sessions = join(cache, "memini", "sessions");
+  try {
+    const tp = join(cache, "s.jsonl");
+    for (const users of [3, 9]) {
+      writeTranscript(tp, users);
+      const payload = JSON.stringify({ hook_event_name: "Stop", session_id: "both1", cwd: __dirname, transcript_path: tp });
+      const turnsBefore = writes.filter((w) => w.body?.metadata?.format === "turn").length;
+      const [dec] = await Promise.all([runHookArgs("stop.mjs", ["--decision"], payload, env), runHookArgs("stop.mjs", ["--capture"], payload, env)]);
+      await waitFor(() => writes.filter((w) => w.body?.metadata?.format === "turn").length > turnsBefore, "the turn capture");
+      if (users === 9) assert.equal(JSON.parse(dec.stdout).decision, "block");
+    }
+    await waitFor(() => existsSync(join(sessions, "both1.capturestate")), "the capture state");
+    const save = JSON.parse(readFileSync(join(sessions, "both1.savestate"), "utf8"));
+    const cap = JSON.parse(readFileSync(join(sessions, "both1.capturestate"), "utf8"));
+    assert.equal(save.lastSavedCount, 9, "the nudge baseline survived the concurrent capture");
+    assert.equal(save.lastCapturedTurn, undefined);
+    assert.ok(cap.lastCapturedTurn);
+    assert.equal(cap.lastSavedCount, undefined);
+
+    // Upgrade in place: the turn is recorded in the old location only.
+    writes.length = 0;
+    const tp2 = turnTranscript(cache, "u.jsonl", "a turn captured before the upgrade", "done", "msg_old");
+    mkdirSync(sessions, { recursive: true });
+    writeFileSync(join(sessions, "up1.savestate"), JSON.stringify({ lastCapturedTurn: "msg_old", lastSavedCount: 1, lastSaveToolCount: 0, lastActivityBaselineTs: Date.now() }));
+    await runHook("stop.mjs", JSON.stringify({ hook_event_name: "Stop", session_id: "up1", cwd: __dirname, transcript_path: tp2 }), env);
+    assert.equal(writes.filter((w) => w.body?.metadata?.format === "turn").length, 0);
+  } finally {
+    await close();
+  }
+});
+
+test("hooks: Claude Code runs Stop as a synchronous decision plus an async capture; Codex and Cursor keep the single hook", () => {
+  const stop = claudeHooks().Stop;
+  assert.equal(stop.length, 1);
+  const [decision, capture] = stop[0].hooks;
+  assert.equal(stop[0].hooks.length, 2);
+  assert.match(decision.command, /stop\.mjs" --decision$/);
+  assert.equal(decision.async, undefined, "the blocking decision stays synchronous");
+  assert.equal(decision.asyncRewake, undefined);
+  assert.match(capture.command, /stop\.mjs" --capture$/);
+  assert.equal(capture.async, true);
+  const hooksDir = resolve(SCRIPTS, "..", "hooks");
+  const codex = JSON.parse(readFileSync(join(hooksDir, "hooks.codex.json"), "utf8")).hooks.Stop[0].hooks;
+  assert.equal(codex.length, 1);
+  assert.match(codex[0].command, /stop\.mjs"$/);
+  const cursor = JSON.parse(readFileSync(join(hooksDir, "hooks.cursor.json"), "utf8")).hooks.stop;
+  assert.equal(cursor.length, 1);
+  assert.match(cursor[0].command, /stop\.mjs"$/);
+});

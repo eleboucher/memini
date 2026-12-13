@@ -1138,6 +1138,45 @@ export function writeSaveState(sessionId, state) {
   }
 }
 
+// --- Capture state ----------------------------------------------------------
+//
+// What the Stop hook's capture half has already stored for a session: the last
+// captured turn and the fingerprints of scraped <memory> blocks. Its own file,
+// not the save-state above: on Claude Code the capture half runs as a separate
+// background process next to the one that decides the auto-save nudge, and two
+// processes rewriting one file would lose each other's fields.
+
+function captureStatePath(sessionId) {
+  return join(bufferDir(), safeId(sessionId) + ".capturestate");
+}
+
+/**
+ * Read a session's capture state ({lastCapturedTurn, inlineExtracted}). A
+ * session upgraded in place has these fields in its save-state, where they
+ * used to live; they are read from there until the first write here.
+ */
+export function readCaptureState(sessionId) {
+  try {
+    const own = parseJSON(fs.readFileSync(captureStatePath(sessionId), "utf8"));
+    if (own && typeof own === "object") return own;
+  } catch {}
+  const legacy = readSaveState(sessionId);
+  const out = {};
+  if (legacy?.lastCapturedTurn) out.lastCapturedTurn = legacy.lastCapturedTurn;
+  if (Array.isArray(legacy?.inlineExtracted)) out.inlineExtracted = legacy.inlineExtracted;
+  return out;
+}
+
+/** Persist a session's capture state (best-effort). */
+export function writeCaptureState(sessionId, state) {
+  try {
+    fs.mkdirSync(bufferDir(), { recursive: true });
+    fs.writeFileSync(captureStatePath(sessionId), JSON.stringify(state));
+  } catch (e) {
+    if (DEBUG) console.error("[memini] writeCaptureState failed:", e?.message || e);
+  }
+}
+
 /** Delete a session's buffer file (best-effort). */
 export function deleteSessionBuffer(sessionId) {
   try {

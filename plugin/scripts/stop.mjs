@@ -15,9 +15,23 @@
 //
 // SubagentStop is deliberately left unwired: Stop fires only for the main
 // agent, so subagent sessions never trigger a nudge.
+//
+// Modes (argv). Claude Code wires this script twice on Stop:
+//   --decision  the synchronous hook: only job 2, the one thing that may block
+//               the agent. No server write.
+//   --capture   an async hook: only job 1 and the other server writes (turn
+//               capture, legacy <memory> blocks, the retry-queue flush), so
+//               the agent never waits on them. It hands the payload to a
+//               detached copy of itself and exits, because the host kills
+//               async hooks that are still running when a non-interactive
+//               session ends.
+//   (none)      both, in one process, in the order they always ran. Codex and
+//               Cursor use this.
 
 import fs from "node:fs";
 import crypto from "node:crypto";
+import { spawn } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import {
   readStdin,
   parseJSON,
@@ -32,6 +46,8 @@ import {
   buildSessionDigest,
   readSaveState,
   writeSaveState,
+  readCaptureState,
+  writeCaptureState,
   scanTranscriptStats,
   evaluateAutoSave,
   renderAutoSaveNudge,
@@ -46,8 +62,34 @@ import {
   DEBUG,
 } from "./_shared.mjs";
 
-// How many scraped <memory> block fingerprints the save-state keeps.
+// How many scraped <memory> block fingerprints the capture state keeps.
 const MAX_INLINE_EXTRACTED = 200;
+
+const DETACHED = process.argv.includes("--capture-detached");
+const CAPTURE_ONLY = DETACHED || process.argv.includes("--capture");
+const DECISION_ONLY = !CAPTURE_ONLY && process.argv.includes("--decision");
+
+/**
+ * Re-run this script's capture half as a detached process fed the same
+ * payload. Returns false when that could not be started, and the caller then
+ * captures in this process instead.
+ */
+function handOffCapture(raw) {
+  try {
+    const child = spawn(process.execPath, [fileURLToPath(import.meta.url), "--capture-detached"], {
+      detached: true,
+      stdio: ["pipe", "ignore", "ignore"],
+      windowsHide: true,
+    });
+    child.on("error", () => {});
+    child.stdin.on("error", () => {});
+    child.stdin.end(raw);
+    child.unref();
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 /**
  * Decide whether to block the agent with an auto-save nudge. Returns a reason
@@ -78,8 +120,7 @@ function autoSaveReasonFor(payload, sessionId, project, ctx) {
   const result = evaluateAutoSave({ state, stats, events, now: Date.now(), interval, minEvents });
 
   // Persist the re-baseline (baseline/suppress/nudge) if the heuristic asked for
-  // one. Spread the existing state so we don't clobber captureTurn's
-  // lastCapturedTurn, written earlier in this same Stop run. defer/none carry no
+  // one. Spread the existing state so other fields survive. defer/none carry no
   // nextState, so the deltas keep growing.
   if (result.nextState)
     writeSaveState(sessionId, { ...(state || {}), ...result.nextState, updatedAt: new Date().toISOString() });
@@ -130,7 +171,7 @@ async function captureTurn(payload, sessionId, project, ctx) {
   // turn on every Stop firing.
   const dedupKey =
     assistantId || crypto.createHash("sha256").update(`${userText}\n${assistantText}`).digest("hex").slice(0, 16);
-  const state = readSaveState(sessionId) || {};
+  const state = readCaptureState(sessionId);
   if (state.lastCapturedTurn === dedupKey) return; // already captured this turn
   // The bounds are server-resolved (capture_user_max_chars /
   // capture_assistant_max_chars), not baked in here: how much of a turn is
@@ -151,12 +192,17 @@ async function captureTurn(payload, sessionId, project, ctx) {
     metadata: { source: "turn_capture", session_id: sessionId, format: "turn" },
     queue: true,
   });
+  // Re-read: the <memory> scrape may have written its own field meanwhile.
   if (stored !== null)
-    writeSaveState(sessionId, { ...state, lastCapturedTurn: dedupKey, updatedAt: new Date().toISOString() });
+    writeCaptureState(sessionId, { ...readCaptureState(sessionId), lastCapturedTurn: dedupKey, updatedAt: new Date().toISOString() });
 }
 
 async function main() {
-  const payload = parseJSON(await readStdin()) || {};
+  const raw = await readStdin();
+  if (CAPTURE_ONLY && !DETACHED && handOffCapture(raw)) return;
+  const doCapture = !DECISION_ONLY;
+  const doDecision = !CAPTURE_ONLY;
+  const payload = parseJSON(raw) || {};
   // Transcript features (turn capture, inline <memory> scrape, the auto-save
   // nudge) stay Claude-only: Codex's transcript is outside its stable hook
   // contract, Cursor's is not Claude Code's JSONL, and Cursor's stop
@@ -186,7 +232,7 @@ async function main() {
   // pid reuse without ever expiring under a live session. Claude-only: its
   // reader is the Claude MCP headersHelper, and Cursor's per-hook parent pids
   // would litter one orphan crumb per turn.
-  if (claudeHost) writeSessionCwd(process.ppid, cwd);
+  if (claudeHost && doDecision) writeSessionCwd(process.ppid, cwd);
 
   const digest = buildSessionDigest(readSessionEvents(sessionId), project);
 
@@ -199,7 +245,7 @@ async function main() {
   // nudge is local and still runs.
   // Capture paused (the capture skill): no server write and no nudge to save.
   const paused = capturePaused({ sessionId, facts: ctx.facts, cwd });
-  const canWrite = hasSessionIdentity && !ctx.degraded && !paused;
+  const canWrite = doCapture && hasSessionIdentity && !ctx.degraded && !paused;
 
   // No buffered events → nothing to checkpoint; a bare marker is just noise.
   // session_digest off → no activity records at all (this checkpoint is the
@@ -234,7 +280,7 @@ async function main() {
     // The scrape rereads the whole transcript on every Stop, so remember which
     // blocks were already stored (by content fingerprint, in the save-state)
     // and post each one once per session.
-    const scraped = new Set(readSaveState(sessionId)?.inlineExtracted || []);
+    const scraped = new Set(readCaptureState(sessionId).inlineExtracted || []);
     let stored = false;
     for (const content of allBlocks) {
       const fp = crypto.createHash("sha256").update(content).digest("hex").slice(0, 16);
@@ -250,8 +296,8 @@ async function main() {
       stored = true;
     }
     if (stored)
-      writeSaveState(sessionId, {
-        ...(readSaveState(sessionId) || {}),
+      writeCaptureState(sessionId, {
+        ...readCaptureState(sessionId),
         inlineExtracted: [...scraped].slice(-MAX_INLINE_EXTRACTED),
         updatedAt: new Date().toISOString(),
       });
@@ -259,9 +305,11 @@ async function main() {
 
   if (claudeHost && canWrite) await captureTurn(payload, sessionId, project, ctx);
 
-  const reason = claudeHost && !paused ? autoSaveReasonFor(payload, sessionId, project, ctx) : null;
-  if (reason) process.stdout.write(JSON.stringify({ decision: "block", reason }));
-  else if (!claudeHost) process.stdout.write("{}");
+  if (doDecision) {
+    const reason = claudeHost && !paused ? autoSaveReasonFor(payload, sessionId, project, ctx) : null;
+    if (reason) process.stdout.write(JSON.stringify({ decision: "block", reason }));
+    else if (!claudeHost) process.stdout.write("{}");
+  }
 
   // Writes queued while the server was unreachable, now that it answered.
   if (canWrite) await flushRetryQueue({ budgetMs: 3000 });
@@ -269,5 +317,5 @@ async function main() {
 
 main().catch((e) => {
   if (DEBUG) console.error("[memini] Stop error:", e);
-  if (hostKind() !== "claude") process.stdout.write("{}");
+  if (!CAPTURE_ONLY && hostKind() !== "claude") process.stdout.write("{}");
 });

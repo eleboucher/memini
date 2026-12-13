@@ -37,6 +37,8 @@ Rather than POSTing a memory per tool call (noisy — recall ends up full of thi
 
 ### Automatic memory capture (Stop)
 
+On Claude Code the `Stop` event runs two hooks. The synchronous one only decides the auto-save nudge above and writes nothing to the server. The other is declared `async`, so the agent does not wait for it: it writes the checkpoint, the turn capture and legacy `<memory>` blocks, and delivers the [retry queue](#writes-that-fail-while-the-server-is-unreachable). It hands its payload to a detached copy of itself and exits at once, because Claude Code kills async hooks still running when a non-interactive (`claude -p`) session ends; the detached process is bounded by the request timeout (`MEMINI_TIMEOUT_MS`) per write. Codex and Cursor have no async hooks here and keep one hook that does both in order.
+
 Two layers run at every `Stop`, both **on by default** so the plugin produces real memories out of the box — not just session digests:
 
 - **Turn capture** (`MEMINI_CAPTURE_TURNS`): the last user→assistant turn is stored as an **episodic** memory (deduped on the assistant message id), the same automatic per-turn recall layer the opencode plugin gets from `session.idle`. Set to `0` to disable. The shared `capture` switch (`MEMINI_CAPTURE`) also turns it off, and `min_capture_chars` skips turns whose user message is too short.
@@ -168,7 +170,7 @@ Because pins are server-side, setting or clearing one needs the server reachable
 
 ```
 Install the memini plugin for persistent memory: run `/plugin marketplace add eleboucher/memini`
-then `/plugin install memini`. The plugin registers 7 hooks + 10 skills + the memini MCP server
+then `/plugin install memini`. The plugin registers 10 hook events + 11 skills + the memini MCP server
 so the agent has memory_remember / memory_recall / memory_get / memory_update / memory_forget /
 memory_list / memory_briefing (plus memory_answer, when an LLM is configured) without extra
 config. Verify with `curl http://localhost:8080/healthz`.

@@ -833,3 +833,16 @@ Cost: one briefing request per session every five minutes at most (the text is c
 ### Claude Code: a `cd` into another project refreshes the namespace at once
 
 When a shell command moved a Claude Code session into a different project, the cached handshake was replaced only by the next prompt or file recall, inside its 2 second budget. The plugin now handles `CwdChanged` as a background (`async`) hook and does that handshake as soon as the directory changes; a move inside the same repository does nothing. Nothing is injected and the shell command does not wait for it. The MCP tools still take their namespace when the MCP server connects, so they follow only after `/reload-plugins` or a reconnect, as before.
+
+### Claude Code: the Stop hook's server writes moved to a background hook
+
+The plugin's `Stop` hook did everything in one process: the checkpoint, the turn capture, the legacy `<memory>` scrape, then the auto-save decision. The agent waited for all of it, including a slow or unreachable server. On Claude Code it is now two hooks on the same event. The synchronous one makes the auto-save decision exactly as before and writes nothing to the server. The other is declared `async: true` and does the writes; it passes its payload to a detached process and exits, so the writes also complete when a `claude -p` session ends right after the turn. Codex and Cursor are unchanged.
+
+What you may notice:
+
+- Turn ends no longer wait on capture. With verbose output on, Claude Code lists a second, background Stop hook.
+- A short-lived `node` process outlives the turn (and, in `claude -p`, the session) by up to `MEMINI_TIMEOUT_MS` per write.
+- A turn capture can now arrive after the next prompt has started; recall already excludes the session's own fresh captures.
+- The last captured turn and the scraped-block fingerprints moved from `<session>.savestate` to `<session>.capturestate` in `$XDG_CACHE_HOME/memini/sessions/`. The old fields are still read, so a session upgraded in place does not capture a turn twice.
+
+Run `/reload-plugins` after updating.
