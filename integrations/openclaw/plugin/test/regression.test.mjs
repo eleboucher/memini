@@ -497,6 +497,80 @@ test("recall appends context when recall_position is append", async () => {
   }
 });
 
+test("recall_budget_ms: config wins, else MEMINI_RECALL_BUDGET_MS, else 2000", () => {
+  assert.equal(resolveConfig(undefined, {}).recall_budget_ms, 2000);
+  assert.equal(resolveConfig(undefined, { MEMINI_RECALL_BUDGET_MS: "500" }).recall_budget_ms, 500);
+  assert.equal(resolveConfig({ recall_budget_ms: 100 }, { MEMINI_RECALL_BUDGET_MS: "500" }).recall_budget_ms, 100);
+  assert.equal(resolveConfig({ recall_budget_ms: 0 }, { MEMINI_RECALL_BUDGET_MS: "500" }).recall_budget_ms, 0);
+  assert.equal(resolveConfig({ recall_budget_ms: -1 }, {}).recall_budget_ms, 2000);
+});
+
+// Recall against a server whose /v1/search answers after `delayMs` (Infinity:
+// never). The fake honours the request's abort signal the way fetch does.
+async function recallWithSlowSearch(pluginConfig, delayMs, run = (hooks) => hooks.before_prompt_build({ prompt: "what did we decide about budgets" }, {})) {
+  const hooks = {};
+  const tools = [];
+  const logged = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = withHandshakeFailure(async (_url, init) => {
+    await new Promise((resolve, reject) => {
+      if (Number.isFinite(delayMs)) setTimeout(resolve, delayMs);
+      init?.signal?.addEventListener("abort", () => reject(init.signal.reason), { once: true });
+    });
+    return {
+      ok: true,
+      async json() {
+        return { results: [{ memory: { id: "m1", content: "slow but useful note", summary: "slow but useful note", tier: "semantic" }, score: 0.9 }] };
+      },
+      async text() { return ""; },
+    };
+  });
+  try {
+    await plugin.register({
+      pluginConfig: { enabled: true, namespace_per_agent: false, recall_min_score: 0, ...pluginConfig },
+      registerMemoryCapability() {}, registerHook() {},
+      on(name, handler) { hooks[name] = handler; },
+      logger: { warn: (m) => logged.push(`warn ${m}`), error: (m) => logged.push(`error ${m}`), debug() {} },
+      registerTool: (factory) => tools.push(...[].concat(factory({}))),
+    });
+    const started = Date.now();
+    const out = await run(hooks, Object.fromEntries(tools.map((t) => [t.name, t])));
+    return { out, elapsed: Date.now() - started, logged };
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+}
+
+test("recall budget: a server that never answers search costs the prompt the budget, silently", async () => {
+  const { out, elapsed, logged } = await recallWithSlowSearch({ recall_budget_ms: 300 }, Infinity);
+  assert.equal(out, undefined, "no recall is injected");
+  assert.ok(elapsed < 1500, `prompt proceeded after ${elapsed}ms`);
+  assert.deepEqual(logged.filter((m) => /search|Timeout|abort/i.test(m)), [], "an expired budget is not reported");
+});
+
+test("recall budget: an expired budget is skipped, not thrown, with fallback_on_error off", async () => {
+  const { out, elapsed } = await recallWithSlowSearch({ recall_budget_ms: 300, fallback_on_error: false }, Infinity);
+  assert.equal(out, undefined);
+  assert.ok(elapsed < 1500, `prompt proceeded after ${elapsed}ms`);
+});
+
+test("recall budget: a search answered inside the budget is injected", async () => {
+  const { out } = await recallWithSlowSearch({ recall_budget_ms: 2000 }, 50);
+  assert.match(out.prependContext, /slow but useful note/);
+});
+
+test("recall budget: 0 waits for the request timeout as before", async () => {
+  const { out, elapsed } = await recallWithSlowSearch({ recall_budget_ms: 0 }, 2500);
+  assert.ok(elapsed >= 2400, `waited ${elapsed}ms`);
+  assert.match(out.prependContext, /slow but useful note/);
+});
+
+test("recall budget: an explicit memory_recall call keeps the request timeout", async () => {
+  const { out } = await recallWithSlowSearch({ recall_budget_ms: 300 }, 800, (_hooks, tools) =>
+    tools.memory_recall.execute("id", { query: "what did we decide about budgets" }));
+  assert.match(JSON.stringify(out), /slow but useful note/);
+});
+
 test("recall sends recall_limit, no min_score, and the default 0.5 min_rank_score on /v1/search", async () => {
   const hooks = {};
   const requests = [];

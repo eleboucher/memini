@@ -69,6 +69,8 @@ import {
   stripInjectedContext,
   stripPrivate,
   escapeMeminiTags,
+  envRecallBudgetMs,
+  recallAttemptTimeoutMs,
   type Bootstrap,
   type ProjectFacts,
   type HandshakeResult,
@@ -140,6 +142,7 @@ const typeboxConfigSchema = Type.Object(
     ),
     fallback_on_error: Type.Optional(Type.Boolean()),
     timeout_ms: Type.Optional(Type.Number()),
+    recall_budget_ms: Type.Optional(Type.Number()),
     expose_tools: Type.Optional(Type.Boolean()),
     recall_limit: Type.Optional(Type.Number()),
     recall_position: Type.Optional(Type.Union([Type.Literal("prepend"), Type.Literal("append")])),
@@ -339,6 +342,12 @@ export function resolveConfig(
     agents: normalizeAgentOverrides(c.agents),
     fallback_on_error: c.fallback_on_error !== false,
     timeout_ms: Number(c.timeout_ms || process.env.MEMINI_TIMEOUT_MS || DEFAULT_TIMEOUT_MS),
+    // How long per-prompt recall may hold up a turn; 0 = only timeout_ms
+    // applies. Config wins when set, else MEMINI_RECALL_BUDGET_MS.
+    recall_budget_ms:
+      Number.isFinite(c.recall_budget_ms) && c.recall_budget_ms >= 0
+        ? c.recall_budget_ms
+        : envRecallBudgetMs(env["MEMINI_RECALL_BUDGET_MS"]),
     // On by default. The memory slot's automatic recall/capture cannot express
     // the levers the tools carry — scope (how wide to read), visibility (who
     // should know a fact), and the session briefing with its ancestor Scope
@@ -769,7 +778,9 @@ export function fitByTokens(items: string[], maxTokens: number) {
 }
 
 interface MeminiClient {
-  postJson: (path: string, payload: any, ns?: string) => Promise<any>;
+  // timeoutMs replaces timeout_ms for this request; when it is the shorter of
+  // the two its expiry is thrown to the caller instead of logged.
+  postJson: (path: string, payload: any, ns?: string, timeoutMs?: number) => Promise<any>;
   getJson: (path: string, ns?: string) => Promise<any>;
   deleteJson: (path: string, ns?: string) => Promise<any>;
   // postJsonResult is postJson without the degrade-to-null: it hands back the
@@ -793,7 +804,7 @@ function createClient(cfg: ResolvedConfig, api: any): MeminiClient {
   const home = cfg.home;
   const guardPlaintextBearerAuth = createPlaintextBearerAuthGuard((m: any) => api.logger.warn?.(m));
 
-  async function postJson(path: string, payload: any, ns?: string) {
+  async function postJson(path: string, payload: any, ns?: string, requestTimeoutMs = timeoutMs) {
     guardPlaintextBearerAuth(baseUrl, secret);
     const headers: Record<string, string> = { "Content-Type": "application/json", "X-Memini-Namespace": ns || cfg.namespace };
     if (secret) headers.Authorization = `Bearer ${secret}`;
@@ -803,7 +814,7 @@ function createClient(cfg: ResolvedConfig, api: any): MeminiClient {
         method: "POST",
         headers,
         body: JSON.stringify(payload),
-        signal: AbortSignal.timeout(timeoutMs),
+        signal: AbortSignal.timeout(requestTimeoutMs),
       });
       if (!res.ok) {
         if (fallbackOnError) {
@@ -818,6 +829,7 @@ function createClient(cfg: ResolvedConfig, api: any): MeminiClient {
       return await res.json();
     } catch (error) {
       if (!fallbackOnError) throw error;
+      if (requestTimeoutMs < timeoutMs && (error as any)?.name === "TimeoutError") throw error;
       api.logger.warn?.(`memini: ${String(error)}`);
       return null;
     }
@@ -2010,22 +2022,27 @@ const plugin: {
     // 400 on the unknown field: when a request carrying it fails and the retry
     // without it succeeds, stop sending it. The client-side filters stay.
     let serverExcludeIds = true;
+    // `deadline` bounds every attempt (recallAttemptTimeoutMs). An attempt
+    // the budget cut short throws, whatever fallback_on_error says, and once
+    // the deadline has passed no further attempt is sent.
     const searchExcluding = async (
       ns: string,
       body: any,
       excludeIds: string[],
+      deadline: number | undefined,
     ): Promise<{ data: any; rankFloorStripped: boolean }> => {
+      const search = (payload: any) => {
+        const timeoutMs = recallAttemptTimeoutMs(deadline, Date.now(), sessionCtx.cfg.timeout_ms);
+        if (timeoutMs === 0) return Promise.resolve(null);
+        return client.postJson("/v1/search", payload, ns, timeoutMs);
+      };
       const rankFloorInBody = body.min_rank_score !== undefined;
       const withExcludeIds = serverExcludeIds && excludeIds.length > 0;
       if (!rankFloorInBody && !withExcludeIds) {
-        return { data: await client.postJson("/v1/search", body, ns), rankFloorStripped: false };
+        return { data: await search(body), rankFloorStripped: false };
       }
       try {
-        const result = await client.postJson(
-          "/v1/search",
-          withExcludeIds ? { ...body, exclude_ids: excludeIds } : body,
-          ns,
-        );
+        const result = await search(withExcludeIds ? { ...body, exclude_ids: excludeIds } : body);
         if (result !== null) return { data: result, rankFloorStripped: false };
       } catch {
         // With fallback_on_error=false the 400 arrives as a throw, not null.
@@ -2037,7 +2054,7 @@ const plugin: {
       const stripped = { ...body };
       delete stripped.min_rank_score;
       // Keep reinforce=false: retrying without it would count injection as use.
-      const retry = await client.postJson("/v1/search", stripped, ns);
+      const retry = await search(stripped);
       if (retry !== null && withExcludeIds) {
         serverExcludeIds = false;
         api.logger.warn?.("memini: server does not accept exclude_ids; using client-side dedupe only");
@@ -2046,6 +2063,8 @@ const plugin: {
     };
 
     const recallHandler = async (event: any, hookCtx: any) => {
+      const budgetMs = sessionCtx.cfg.recall_budget_ms;
+      const deadline = budgetMs > 0 ? Date.now() + budgetMs : undefined;
       const live = await sessionLive(sessionCtx);
       if (!live.enabled) return;
       // <private> spans are removed from the query too: it is sent to the server
@@ -2080,7 +2099,14 @@ const plugin: {
         ? injectedInWindow(session, live.inject_cooldown_ms, live.inject_cooldown_prompts)
         : new Set<string>();
       const excludeIds = [...inWindow, ...captured];
-      const searchResult = await searchExcluding(ns, body, excludeIds);
+      let searchResult;
+      try {
+        searchResult = await searchExcluding(ns, body, excludeIds, deadline);
+      } catch (error) {
+        if (deadline === undefined || Date.now() < deadline) throw error;
+        api.logger.debug?.(`memini: recall exceeded its ${budgetMs}ms budget; skipped`);
+        return;
+      }
       const result = searchResult.data;
       let results = Array.isArray(result?.results) ? result.results : [];
       // Client composite floor is a fallback ONLY: it runs when the knob was

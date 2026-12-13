@@ -880,11 +880,11 @@ The opencode plugin (both generations) and the Hermes provider captured every tu
 
 The opencode plugin, Pi, OpenClaw and Hermes refused to send an API key over plaintext HTTP to a remote host only when `MEMINI_REQUIRE_HTTPS` was exactly `1`; any other value only logged a warning. They now read it like the hook plugin does: any value other than empty, `0`, `false`, `no` or `off` (any case) refuses. If you set it to `true` and an agent reaches the server over plaintext `http://` at an address other than localhost (an in-cluster Service URL, for example), that agent now sends nothing and recalls and captures nothing, where it used to warn. Use HTTPS, or unset the variable.
 
-### Pi: per-prompt recall now has a 2 second limit
+### Pi and OpenClaw: per-prompt recall now has a 2 second limit
 
-Per-prompt recall on Pi used to wait up to the request timeout (`MEMINI_TIMEOUT_MS`, 30 s by default) when the server was slow or unreachable, so a remote server that stopped answering held up every prompt. It now gives up after `MEMINI_RECALL_BUDGET_MS` (default `2000`, the variable and default the hook plugin and opencode already use) and the prompt proceeds without recalled memories, with nothing reported. The session briefing, captures, checkpoints and explicit tool calls such as `memory_recall` keep `MEMINI_TIMEOUT_MS`.
+Per-prompt recall on Pi (`before_agent_start`) and OpenClaw (`before_prompt_build`) used to wait up to the request timeout (`MEMINI_TIMEOUT_MS` or OpenClaw's `timeout_ms`, 30 s by default; OpenClaw retried once, so up to 60 s) when the server was slow or unreachable, so a remote server that stopped answering held up every prompt. Both now give up after `MEMINI_RECALL_BUDGET_MS` (default `2000`, the variable and default the hook plugin and opencode already use) and the prompt proceeds without recalled memories, with nothing reported. On OpenClaw the new `recall_budget_ms` plugin option sets the same limit and wins over the variable. The session briefing, captures, checkpoints and explicit tool calls such as `memory_recall` keep their request timeout.
 
-If your server takes longer than 2 seconds to answer a search (a cross-encoder reranker, a cold model), per-prompt recall comes back empty after this update. Set `MEMINI_RECALL_BUDGET_MS` in the agent's environment above your search latency, or to `0` to wait for `MEMINI_TIMEOUT_MS` as before.
+If your server takes longer than 2 seconds to answer a search (a cross-encoder reranker, a cold model), per-prompt recall comes back empty after this update. Set `MEMINI_RECALL_BUDGET_MS` in the agent's or gateway's environment (or `recall_budget_ms` in the OpenClaw plugin config) above your search latency, or to `0` to wait for the request timeout as before.
 
 ### Codex: the session digest is written at `SessionEnd`
 

@@ -162,6 +162,15 @@ tail is dropped with a truncation footer). `recall_max_tokens` also reads
 `MEMINI_INJECT_RECALL_MAX_TOK`, and `MEMINI_INJECT_LABELS` (`tier`, `confidence`,
 `age`) toggles the per-bullet tag prefix.
 
+`recall_budget_ms` (config; also `MEMINI_RECALL_BUDGET_MS`, config wins,
+default **2000**) is how long automatic recall may hold up a turn. Past it the
+turn proceeds without recalled memories; set a value above your server's search
+latency if it reranks slowly, or `0` to wait for `timeout_ms`. Capture and the
+explicit tools keep `timeout_ms`. The host's own limit on `before_prompt_build`
+is `timeout_ms` (the plugin passes it when registering the hook); OpenClaw's
+`hooks.timeouts.before_prompt_build` or `hooks.timeoutMs` in the plugin entry
+override it.
+
 `recall_position` controls where automatic recall is placed. It defaults to
 `"prepend"`, preserving existing behavior. Set it to `"append"` to place recall
 after the current prompt, keeping the existing conversation prefix stable for

@@ -40,6 +40,7 @@
       },
       "fallback_on_error": { "type": "boolean" },
       "timeout_ms": { "type": "number" },
+      "recall_budget_ms": { "type": "number" },
       "expose_tools": { "type": "boolean" },
       "recall_limit": { "type": "number" },
       "recall_position": { "type": "string", "enum": ["prepend", "append"] },
