@@ -45,6 +45,8 @@ import {
   buildTurnCapture,
   stripPrivate,
   envRecallBudgetMs,
+  recallAttemptTimeoutMs,
+  gateTurnCapture,
   // enforce/ — identity
   isContentHash,
   injectedIdentity,
@@ -78,6 +80,7 @@ export {
   deleteSessionCwd,
   buildTurnCapture,
   stripPrivate,
+  gateTurnCapture,
   deleteCachedHandshake,
   invalidateAllHandshakes,
   isContentHash,
@@ -453,10 +456,9 @@ export async function postSearch(query, namespace, { limit = 5, tiers, exclude, 
   // it — a hook is a one-shot process, so a fetch left pending would keep it
   // (and the agent waiting on it) alive until the request timeout anyway.
   const search = () => {
-    if (deadline === undefined) return postJSONStatus("/v1/search", body, namespace);
-    const left = deadline - Date.now();
-    if (left <= 0) return { status: 0, json: null };
-    return postJSONStatus("/v1/search", body, namespace, Math.min(left, requestTimeoutMs));
+    const timeoutMs = recallAttemptTimeoutMs(deadline, Date.now(), requestTimeoutMs);
+    if (timeoutMs === 0) return { status: 0, json: null };
+    return postJSONStatus("/v1/search", body, namespace, timeoutMs);
   };
   let res = await search();
   // Newer-than-server optional fields: an older server's DisallowUnknownFields

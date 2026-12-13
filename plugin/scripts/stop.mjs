@@ -57,6 +57,7 @@ import {
   readTranscript,
   buildTurnCapture,
   stripPrivate,
+  gateTurnCapture,
   capturePaused,
   envEnabled,
   flushRetryQueue,
@@ -148,7 +149,7 @@ function autoSaveReasonFor(payload, sessionId, project, ctx) {
  * Stop firings of one turn write at most once. Never throws.
  */
 async function captureTurn(payload, sessionId, project, ctx, hostTurn) {
-  if (!ctx.setting("capture").value || !ctx.setting("capture_turns").value) return;
+  if (!ctx.setting("capture_turns").value) return;
   // A save cycle (the agent re-run after an auto-save block) isn't a real user
   // turn — skip it so we don't capture the nudge handling as conversation.
   if (payload.stop_hook_active) return;
@@ -159,14 +160,18 @@ async function captureTurn(payload, sessionId, project, ctx, hostTurn) {
   // cross-session turns would echo into each other. No identity → no capture.
   if (!sessionId || sessionId === "unknown") return;
   const turn = hostTurn || extractLastTurn(readTranscript(payload.transcript_path));
-  // <private> spans go before the length gate, the dedup key and the cut. A
-  // user message that was private in full skips the turn: the reply to it is
-  // about text the user asked not to keep.
-  const userText = stripPrivate(turn.userText).trim();
-  const assistantText = stripPrivate(turn.assistantText).trim();
+  // The gate strips <private> spans, so the dedup key and the cut below only
+  // ever see what may be stored.
+  const gated = gateTurnCapture({
+    capture: ctx.setting("capture").value,
+    degraded: ctx.degraded,
+    minCaptureChars: ctx.setting("min_capture_chars").value,
+    userText: turn.userText,
+    assistantText: turn.assistantText,
+  });
+  if ("skip" in gated) return;
+  const { userText, assistantText } = gated;
   const assistantId = turn.assistantId;
-  if (!userText || !assistantText) return;
-  if (userText.trim().length < ctx.setting("min_capture_chars").value) return;
   // Dedup key: the assistant message id when present, else a content hash — so a
   // transcript whose entries carry no id/uuid still can't re-capture the same
   // turn on every Stop firing.
