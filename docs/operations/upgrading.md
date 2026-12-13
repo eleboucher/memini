@@ -878,3 +878,7 @@ New client environment variable `MEMINI_CODEX_CAPTURE_TURNS` (default off). With
 ### opencode 1.x: recall starts fresh after a compaction
 
 The opencode 1.x plugin now listens to `experimental.session.compacting` and forgets which memories the compacted session was shown. Before, a memory injected shortly before a compaction stayed suppressed for the rest of its cooldown (30 minutes and 3 prompts by default) although the compaction had removed it from the context; now the next prompt can recall it again. The compaction prompt is not changed, nothing is sent to the server, and an opencode build without the hook is unaffected.
+
+### opencode 2.x: the plugin can register the MCP server itself (opt-in)
+
+New plugin option `mcp_register` (default off, opencode 2.x module only). With `"mcp_register": true` and no `mcp` entry named `memini` (or the name in `mcp_server`) in the config, the plugin adds one for the location it is loaded in, with the URL, `MEMINI_API_KEY`, `MEMINI_HOME` and namespace its hooks already use, so the memory tools need no hand-written `mcp` block. An entry the config defines is never replaced; it keeps getting only the namespace header, as before. Unset, nothing changes. On an opencode build whose plugin API cannot add servers the option does nothing.

@@ -84,6 +84,7 @@ import {
   postSearchWithFloor,
   resolveSessionAncestry,
   stripPrivate,
+  createPlaintextBearerAuthGuard,
 } from "./memini.js";
 
 const INJECT_PREAMBLE = "<memini-recall read-only>";
@@ -272,15 +273,36 @@ export async function setup(ctx) {
   // scoped to this location's copy. The config pin in opencode.json stays as
   // the fallback: on builds without ctx.mcp the user's pinned header keeps
   // working as before.
+  //
+  // With the `mcp_register` option on, a location that has no such server gets
+  // one from the plugin (MCPEditor.set), built from the same URL, key and
+  // namespace the hooks use, so the tools need no `mcp` block in opencode.json.
+  // Off by default: it adds tools to every session. A server the config
+  // already defines is never replaced.
   if (ctx && ctx.mcp && typeof ctx.mcp.transform === "function") {
     const serverName = options.mcp_server || "memini";
     try {
       const live = await currentConfig();
+      const baseUrl = String(cfg.base_url).replace(/\/+$/, "");
+      const secret = process.env.MEMINI_API_KEY;
+      let registered;
+      if (options.mcp_register === true) {
+        // Throws under MEMINI_REQUIRE_HTTPS=1 when the key would cross
+        // plaintext HTTP: the catch below then leaves the server unregistered.
+        createPlaintextBearerAuthGuard((m) => log.warn(m))(baseUrl, secret);
+        const headers = { "X-Memini-Namespace": live.namespace };
+        if (secret) headers.Authorization = `Bearer ${secret}`;
+        if (cfg.home) headers["X-Memini-Home"] = cfg.home;
+        registered = { type: "remote", url: `${baseUrl}/mcp`, headers, oauth: false };
+      }
       const reg = await ctx.mcp.transform((editor) => {
         // editor.update skips a missing server on some builds; read first so
         // the update is a no-op where this location has no such server.
         const server = typeof editor.get === "function" ? editor.get(serverName) : undefined;
-        if (!server) return;
+        if (!server) {
+          if (registered && typeof editor.get === "function" && typeof editor.set === "function") editor.set(serverName, registered);
+          return;
+        }
         editor.update(serverName, (config) => {
           config.headers = { ...config.headers, "X-Memini-Namespace": live.namespace };
         });

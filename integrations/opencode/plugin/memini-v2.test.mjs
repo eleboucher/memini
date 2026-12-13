@@ -836,6 +836,53 @@ test("the MCP server name is configurable via options.mcp_server", async () => {
   }
 });
 
+test("mcp_register adds the server only when asked and only when the config has none", async () => {
+  BASE_ENV();
+  process.env.MEMINI_API_KEY = "k-test";
+  const { restore } = installFetch({ search: [] });
+  try {
+    // Default: a location without the server stays without it.
+    const off = makeCtx({ location: "/tmp/work/alpha" });
+    await setup(off.ctx);
+    assert.equal(off.state.mcpServers.size, 0);
+
+    const on = makeCtx({ location: "/tmp/work/alpha", options: { mcp_register: true, home: "me" } });
+    await setup(on.ctx);
+    assert.deepEqual(on.state.mcpServers.get("memini"), {
+      type: "remote",
+      url: "http://memini.test/mcp",
+      headers: { "X-Memini-Namespace": "alpha", Authorization: "Bearer k-test", "X-Memini-Home": "me" },
+      oauth: false,
+    });
+
+    // A server the config already defines keeps its URL and auth.
+    const kept = makeCtx({ location: "/tmp/work/alpha", options: { mcp_register: true } });
+    kept.state.mcpServers.set("memini", { type: "remote", url: "https://other.example/mcp", headers: { Authorization: "Bearer theirs" } });
+    await setup(kept.ctx);
+    assert.equal(kept.state.mcpServers.get("memini").url, "https://other.example/mcp");
+    assert.equal(kept.state.mcpServers.get("memini").headers.Authorization, "Bearer theirs");
+    assert.equal(kept.state.mcpServers.get("memini").headers["X-Memini-Namespace"], "alpha");
+
+    // A build whose editor cannot add servers, and one without ctx.mcp, are left alone.
+    const noSet = makeCtx({ location: "/tmp/work/alpha", options: { mcp_register: true } });
+    const transform = noSet.ctx.mcp.transform;
+    noSet.ctx.mcp.transform = (fn) => transform((editor) => fn({ get: editor.get, update: editor.update }));
+    await setup(noSet.ctx);
+    assert.equal(noSet.state.mcpServers.size, 0);
+    await setup(makeCtx({ location: "/tmp/work/alpha", options: { mcp_register: true }, withMcp: false }).ctx);
+
+    // MEMINI_REQUIRE_HTTPS=1 with a key over plaintext HTTP: not registered.
+    process.env.MEMINI_REQUIRE_HTTPS = "1";
+    const refused = makeCtx({ location: "/tmp/work/alpha", options: { mcp_register: true } });
+    await setup(refused.ctx).catch(() => {});
+    assert.equal(refused.state.mcpServers.size, 0);
+  } finally {
+    delete process.env.MEMINI_REQUIRE_HTTPS;
+    delete process.env.MEMINI_API_KEY;
+    restore();
+  }
+});
+
 test("setup is unaffected when ctx.mcp is absent (the config pin stays as fallback)", async () => {
   BASE_ENV();
   const { restore } = installFetch({ search: [] });
