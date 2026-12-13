@@ -51,6 +51,7 @@ export const EVENT_KINDS: EventKind[] = [
   'update',
   'forget',
   'supersede',
+  'validate',
   'pin',
   'unpin',
   'settings',

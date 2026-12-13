@@ -67,6 +67,12 @@ function headline(ev: ActivityEvent): string {
       return 'forgot'
     case 'supersede':
       return 'superseded'
+    case 'validate': {
+      const d = (ev.detail ?? {}) as Record<string, unknown>
+      if (d.verdict === 'invalid') return 'marked invalid'
+      if (d.verdict === 'confirmed') return d.reopened === true ? 'confirmed and reopened' : 'confirmed'
+      return 'recorded a verdict'
+    }
     case 'pin':
       return 'pinned a project namespace'
     case 'unpin':
@@ -141,6 +147,12 @@ function detailChips(ev: ActivityEvent): { label: string; title?: string; warn?:
     }
     if (d.reinforced === true) chips.push({ label: 'reinforced', title: 'Folded into an existing memory' })
     if (d.merge_hint === true) chips.push({ label: 'merge hint', title: 'A near-duplicate was flagged' })
+  }
+
+  if (ev.kind === 'validate') {
+    // The verdict itself is in the summary; the reason is the "why".
+    const reason = str(d.reason)
+    if (reason) chips.push({ label: reason, title: 'Why it was marked invalid' })
   }
 
   if (ev.kind === 'pin' || ev.kind === 'unpin') {

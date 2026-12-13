@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'preact/hooks'
 import { createPortal } from 'preact/compat'
-import type { Memory } from '../types'
+import type { Memory, ValidateBody } from '../types'
 import { api } from '../api'
 import { refresh, readOnlySession, READ_ONLY_HINT } from '../store'
 import { TierBadge } from './TierBadge'
@@ -49,6 +49,8 @@ export function MemoryDrawer({ memory, onClose, wide, from, fromNs }: Props) {
   const [err, setErr] = useState<string | null>(null)
   const [reassignTo, setReassignTo] = useState('')
   const [reassigning, setReassigning] = useState(false)
+  const [reason, setReason] = useState<'outdated' | 'refuted'>('outdated')
+  const [judging, setJudging] = useState(false)
 
   const drawerRef = useRef<HTMLDivElement>(null)
   const closeRef = useRef<HTMLButtonElement>(null)
@@ -136,6 +138,29 @@ export function MemoryDrawer({ memory, onClose, wide, from, fromNs }: Props) {
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e))
       setReassigning(false)
+    }
+  }
+
+  // reload re-reads the stored row after a write, so the drawer shows the
+  // memory as a fresh read returns it.
+  const reload = async () => {
+    setM(await api.get(m.id, m.namespace || undefined))
+    refresh()
+  }
+
+  // A verdict: confirm the memory, or mark it invalid with a reason. The
+  // reason travels only with "invalid"; the server refuses one on a
+  // confirmation.
+  const judge = async (body: ValidateBody) => {
+    setJudging(true)
+    setErr(null)
+    try {
+      await api.validate(m.id, body, m.namespace || undefined)
+      await reload()
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e))
+    } finally {
+      setJudging(false)
     }
   }
 
@@ -335,6 +360,44 @@ export function MemoryDrawer({ memory, onClose, wide, from, fromNs }: Props) {
                 </span>
               </>
             )}
+          </div>
+
+          <h4>Verdict</h4>
+          <div class="hint" style={{ marginBottom: '8px' }}>
+            Confirm that this memory is still right, or mark it invalid so recall stops returning it. An invalid
+            memory is kept and can be reopened.
+          </div>
+          <div style={{ display: 'flex', gap: '8px' }}>
+            <button
+              class="btn"
+              style={{ whiteSpace: 'nowrap' }}
+              onClick={() => judge({ verdict: 'confirmed' })}
+              title={readOnlySession.value ? READ_ONLY_HINT : undefined}
+              disabled={judging || readOnlySession.value}
+            >
+              {m.validation === 'invalid' ? 'Confirm and reopen' : 'Confirm'}
+            </button>
+            <select
+              class="select"
+              aria-label="Reason"
+              style={{ flex: 1, minWidth: 0 }}
+              value={reason}
+              onChange={(e) => setReason((e.target as HTMLSelectElement).value as 'outdated' | 'refuted')}
+              title={readOnlySession.value ? READ_ONLY_HINT : undefined}
+              disabled={judging || readOnlySession.value}
+            >
+              <option value="outdated">outdated</option>
+              <option value="refuted">refuted</option>
+            </select>
+            <button
+              class="btn"
+              style={{ whiteSpace: 'nowrap' }}
+              onClick={() => judge({ verdict: 'invalid', reason })}
+              title={readOnlySession.value ? READ_ONLY_HINT : undefined}
+              disabled={judging || m.validation === 'invalid' || readOnlySession.value}
+            >
+              Mark invalid
+            </button>
           </div>
 
           <h4>Reassign</h4>
