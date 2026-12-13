@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"log/slog"
 
 	"github.com/spf13/cobra"
 
@@ -14,9 +15,10 @@ import (
 )
 
 var (
-	reembedNamespace string
-	reembedYes       bool
-	reembedBatch     int
+	reembedNamespace   string
+	reembedYes         bool
+	reembedBatch       int
+	reembedDimsChanged bool
 )
 
 var reembedCmd = &cobra.Command{
@@ -26,10 +28,13 @@ var reembedCmd = &cobra.Command{
 		"model named by MEMINI_EMBED_MODEL, so the store can switch embedding models " +
 		"without being rebuilt from an export. On success the store's recorded embedding " +
 		"model is updated so the startup guard accepts the new model.\n\n" +
-		"With MEMINI_EMBED_KEEP_RETIRED set, the current vectors are kept instead of " +
-		"overwritten, MEMINI_EMBED_DIMS may change too, and switching back to a kept model " +
-		"and width embeds only the memories whose content changed since. Without it the " +
-		"width cannot change here; to change it, create a new store and re-import.",
+		"A change of embedding dimensionality (MEMINI_EMBED_DIMS) is a migration, not a " +
+		"rename: pass --dims-changed (or set MEMINI_REEMBED_ON_DIMS_CHANGE=true) and the " +
+		"command rebuilds the vector index at the new width, dropping every stored vector, " +
+		"then re-embeds every memory.\n\n" +
+		"With MEMINI_EMBED_KEEP_RETIRED set, the current vectors are kept instead, " +
+		"MEMINI_EMBED_DIMS may change without --dims-changed, and switching back to a kept " +
+		"model and width embeds only the memories whose content changed since.",
 	RunE: runReembed,
 }
 
@@ -40,6 +45,10 @@ func init() {
 		"apply the re-embedding (default is a dry-run report)")
 	reembedCmd.Flags().IntVar(&reembedBatch, "batch", 0,
 		"memories embedded per request (0 = default)")
+	reembedCmd.Flags().BoolVar(&reembedDimsChanged, "dims-changed", false,
+		"the configured MEMINI_EMBED_DIMS differs from the store's width: rebuild the vector index "+
+			"at the new width (dropping every stored vector) and re-embed every memory; "+
+			"MEMINI_REEMBED_ON_DIMS_CHANGE=true has the same effect")
 	rootCmd.AddCommand(reembedCmd)
 }
 
@@ -53,6 +62,12 @@ func runReembed(cmd *cobra.Command, _ []string) error {
 	}
 
 	log := logging.New(cfg.LogLevel, cfg.LogFormat)
+	out := cmd.OutOrStdout()
+
+	plan, done, err := prepareReembedDims(cmd, cfg, log)
+	if err != nil || done {
+		return err
+	}
 
 	// openStore (not buildStore) so the embed-model guard doesn't reject the very
 	// model change this command exists to perform.
@@ -62,11 +77,18 @@ func runReembed(cmd *cobra.Command, _ []string) error {
 	}
 	defer func() { _ = st.Close() }()
 
-	out := cmd.OutOrStdout()
 	if from := recordedEmbedModel(cmd.Context(), st); from != "" && from != cfg.EmbedModel {
 		fmt.Fprintf(out, "embedding model: %q -> %q\n", from, cfg.EmbedModel) //nolint:errcheck
 	} else {
 		fmt.Fprintf(out, "embedding model: %q\n", cfg.EmbedModel) //nolint:errcheck
+	}
+	if plan.Migrate || plan.Resume {
+		suffix := ""
+		if plan.Resume {
+			suffix = " (resuming an interrupted migration)"
+		}
+		fmt.Fprintf(out, "embedding dims: %d -> %d%s\n", //nolint:errcheck
+			plan.Stored, cfg.EmbedDims, suffix)
 	}
 
 	var namespaces []string
@@ -124,10 +146,18 @@ func runReembed(cmd *cobra.Command, _ []string) error {
 	}
 
 	// Record the new model only after every vector was rewritten, so an
-	// interrupted run leaves the guard pointing at the old (still-majority) model.
+	// interrupted run leaves the guard pointing at the old (still-majority)
+	// model.
 	if ems, ok := st.(store.EmbedModelStore); ok {
 		if err := ems.SetEmbedModel(cmd.Context(), cfg.EmbedModel); err != nil {
 			return fmt.Errorf("reembed completed but recording the model failed: %w", err)
+		}
+	}
+	// The migration marker (if one was set by --dims-changed or resumed) clears
+	// only now that every vector is at the target width.
+	if plan.Migrate || plan.Resume {
+		if err := clearDimsMarker(cmd.Context(), cfg); err != nil {
+			return fmt.Errorf("reembed completed but clearing the dims migration marker failed: %w", err)
 		}
 	}
 
@@ -178,4 +208,53 @@ func reembedIndexText(cfg *config.Config) func(string) string {
 		return nil
 	}
 	return func(content string) string { return extract.IndexText(content, cfg.ExtractStrict) }
+}
+
+// prepareReembedDims runs the dims-migration steps that come before the store
+// can be opened: a store whose vectors were built at another width cannot open
+// at all until the index has been rebuilt. Either --dims-changed or
+// MEMINI_REEMBED_ON_DIMS_CHANGE authorizes the migration; without one the guard
+// errors out with the escape hatches. done is true when the command has
+// finished (a dry run).
+func prepareReembedDims(cmd *cobra.Command, cfg *config.Config, log *slog.Logger) (dimsPlan, bool, error) {
+	out := cmd.OutOrStdout()
+	plan, err := planEmbedDims(cmd.Context(), cfg)
+	if err != nil {
+		return plan, false, err
+	}
+	if err := guardEmbedDims(plan, cfg, reembedDimsChanged || cfg.ReembedOnDimsChange); err != nil {
+		return plan, false, err
+	}
+	if (plan.Migrate || plan.Resume) && reembedNamespace != "" {
+		return plan, false, fmt.Errorf("--namespace cannot limit a dims migration: the vector index is store-wide, " +
+			"so dropping every stored vector means the re-embed must cover every namespace too " +
+			"(drop --namespace to migrate)")
+	}
+	if !plan.Migrate {
+		return plan, false, nil
+	}
+	if !reembedYes {
+		// The store cannot be opened at the old width to count the memories
+		// it holds, so report the plan.
+		_, _ = fmt.Fprintf(out, "embedding dims: %d -> %d\n", plan.Stored, cfg.EmbedDims)
+		_, _ = fmt.Fprintf(out, "dry-run: the vector index would be rebuilt at %d dims (dropping every stored "+
+			"vector), every memory re-embedded, and the embedding model recorded; "+
+			"re-run with --yes to apply\n", cfg.EmbedDims)
+		return plan, true, nil
+	}
+	log.Warn("embedding dims changed; rebuilding the vector index — every stored vector is dropped "+
+		"and every memory re-embedded", "from", plan.Stored, "to", plan.Configured)
+	if err := beginDimsMigration(cmd.Context(), cfg, plan.Configured); err != nil {
+		// A concurrent migration may have completed between the probe and
+		// here. Re-plan once: a converged store (width at the target, no
+		// marker) needs no rebuild, and the run continues as an ordinary
+		// re-embed; any other state keeps the error.
+		if plan2, err2 := planEmbedDims(cmd.Context(), cfg); err2 == nil && !plan2.Migrate && !plan2.Resume {
+			_, _ = fmt.Fprintln(out, "embedding-dims migration already converged (concurrent run); "+
+				"continuing as an ordinary re-embed")
+			return plan2, false, nil
+		}
+		return plan, false, err
+	}
+	return plan, false, nil
 }

@@ -242,3 +242,23 @@ func TestPersonalToHomeSince(t *testing.T) {
 		t.Fatalf("second boot: %v (%v), want %v", again, err, first)
 	}
 }
+
+// With MEMINI_EMBED_KEEP_RETIRED set, a width change is the vector switch's
+// job: the dims migration, which drops the stored vectors, plans nothing.
+func TestKeepRetiredSkipsDimsMigration(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "k.db")
+	st := keepStore(t, path, 4)
+	writeMem(t, st, "m", "a fact", tagged(1, 4))
+	_ = st.Close()
+	cfg := &config.Config{Backend: config.BackendSQLite, SQLitePath: path, EmbedDims: 8}
+	plan, err := planEmbedDims(ctx, cfg)
+	if err != nil || !plan.Migrate {
+		t.Fatalf("without the setting: plan %+v (%v), want a migration", plan, err)
+	}
+	cfg.EmbedKeepRetired = true
+	plan, err = planEmbedDims(ctx, cfg)
+	if err != nil || plan.Migrate || plan.Resume {
+		t.Fatalf("with the setting: plan %+v (%v), want none", plan, err)
+	}
+}

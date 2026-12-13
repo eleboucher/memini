@@ -22,9 +22,11 @@ const memoryColumns = `id, namespace, tier, content, summary, metadata, tags, im
 
 // Store is a Postgres/VectorChord backed store.Store.
 type Store struct {
-	pool    *pgxpool.Pool
-	dims    int
-	metrics store.Metrics
+	pool *pgxpool.Pool
+	dims int
+	// allowVecResize skips the width check at Open (see WithVectorResize).
+	allowVecResize bool
+	metrics        store.Metrics
 	// keywordRank is the SQL ranking call of the keyword leg, with one %s for
 	// the tsquery parameter.
 	keywordRank string
@@ -50,6 +52,17 @@ const (
 // and its normalization bit mask (see "Ranking Search Results" in the
 // Postgres text-search docs). ts_rank with 0 is the default. Bit 4 (harmonic
 // distance between extents) exists only in ts_rank_cd.
+// WithVectorResize makes Open accept vector columns created at a width other
+// than dims instead of failing, so the caller can keep their vectors and change
+// the width (MEMINI_EMBED_KEEP_RETIRED). Until then the store cannot write
+// vectors.
+func WithVectorResize() Option {
+	return func(s *Store) error {
+		s.allowVecResize = true
+		return nil
+	}
+}
+
 func WithKeywordRank(fn string, normalization int) Option {
 	return func(s *Store) error {
 		if fn != KeywordRankTSRank && fn != KeywordRankTSRankCD {
@@ -108,6 +121,15 @@ func Open(ctx context.Context, dsn string, dims int, opts ...Option) (*Store, er
 	if err := migrate(ctx, conn, dims, vectorIndexWith(s.vchordLists, s.vchordProbes)); err != nil {
 		_ = conn.Close(ctx)
 		return nil, err
+	}
+	// Reject a pre-existing table whose vector columns were created at another
+	// width before anything can write opaque pgvector dimension errors (see
+	// verifyVecDims), unless the caller will switch the width itself.
+	if !s.allowVecResize {
+		if err := verifyVecDims(ctx, conn, dims); err != nil {
+			_ = conn.Close(ctx)
+			return nil, err
+		}
 	}
 	setProbes, err := s.checkVectorIndexes(ctx, conn)
 	_ = conn.Close(ctx)

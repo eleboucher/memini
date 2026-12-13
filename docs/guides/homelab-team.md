@@ -32,7 +32,8 @@ every write is stored without a vector and recall is keyword-only; the boot log
 and `GET /healthz?verbose=1` say so (see
 [`MEMINI_EMBED_DIMS`](../reference/configuration.md#memini_embed_dims)). It is
 worth double-checking before the first boot, because the store is created at
-the configured width and changing it afterwards means a fresh store.
+the configured width and changing it afterwards is a migration that drops and
+re-embeds every stored vector (`memini reembed --dims-changed`).
 
 [`compose.yaml`](../../compose.yaml) in the repo root brings the whole stack up
 locally: `vchord-postgres`, a CPU `text-embeddings-inference` server, and memini

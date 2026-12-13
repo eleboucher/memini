@@ -14,8 +14,9 @@ import (
 )
 
 // TestEmbeddingWidthReportsTheCreatedColumn checks that reopening a database
-// at another dimensionality reports the width the table was created with, not
-// the one passed to Open.
+// at another dimensionality (with WithVectorResize, since Open otherwise
+// refuses it) reports the width the table was created with, not the one passed
+// to Open.
 func TestEmbeddingWidthReportsTheCreatedColumn(t *testing.T) {
 	dsn := os.Getenv("MEMINI_TEST_POSTGRES_DSN")
 	if dsn == "" {
@@ -45,7 +46,8 @@ func TestEmbeddingWidthReportsTheCreatedColumn(t *testing.T) {
 	u.Path = "/" + scratch
 
 	for _, dims := range []int{8, 16} {
-		st, err := postgres.Open(ctx, u.String(), dims)
+		// Opening at another width is refused unless the caller will switch it.
+		st, err := postgres.Open(ctx, u.String(), dims, postgres.WithVectorResize())
 		if err != nil {
 			t.Fatalf("open at %d dims: %v", dims, err)
 		}

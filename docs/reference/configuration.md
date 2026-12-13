@@ -70,6 +70,7 @@ server deployment. Treat the rest as tuning you reach for when you have a reason
 | [`MEMINI_CHUNK_CONTEXT_HEADERS`](#memini_chunk_context_headers) | `false` | [Embeddings](#embeddings) |
 | [`MEMINI_REEMBED_ON_MODEL_CHANGE`](#memini_reembed_on_model_change) | `false` | [Embeddings](#embeddings) |
 | [`MEMINI_EMBED_KEEP_RETIRED`](#memini_embed_keep_retired) | `false` | [Embeddings](#embeddings) |
+| [`MEMINI_REEMBED_ON_DIMS_CHANGE`](#memini_reembed_on_dims_change) | `false` | [Embeddings](#embeddings) |
 | [`MEMINI_LLM_BASE_URL`](#memini_llm_base_url) | none | [LLM (optional)](#llm-optional) |
 | [`MEMINI_LLM_API_KEY`](#memini_llm_api_key) | none | [LLM (optional)](#llm-optional) |
 | [`MEMINI_LLM_MODEL`](#memini_llm_model) | `gpt-4o-mini` | [LLM (optional)](#llm-optional) |
@@ -278,7 +279,7 @@ string, default none. Set by `Config.PostgresVchordProbes`.
 
 An OpenAI-compatible `/embeddings` endpoint, which you deploy. This is the one thing memini needs from you: without it, recall falls back to keyword-only search.
 
-`MEMINI_EMBED_DIMS` must match the model you point at. A mismatch is the single most common setup failure. Vectors of the wrong width are rejected, so nothing is corrupted, but every write is stored without a vector and recall is keyword-only until the two match; the boot log and verbose healthz name the mismatch.
+`MEMINI_EMBED_DIMS` must match the model you point at. A mismatch is the single most common setup failure. Vectors of the wrong width are rejected, so nothing is corrupted, but every write is stored without a vector and recall is keyword-only until the two match; the boot log and verbose healthz name the mismatch. Changing the width of an existing store is a migration that rebuilds the vector index and re-embeds every memory (`memini reembed --dims-changed`, or `MEMINI_REEMBED_ON_DIMS_CHANGE` at startup).
 
 ### `MEMINI_EMBED_BASE_URL`
 
@@ -308,7 +309,7 @@ string, default none. Set by `Config.EmbedModelAliases`.
 
 int, default `1536`. Set by `Config.EmbedDims`.
 
-`MEMINI_EMBED_DIMS` is the dimensionality of the embedding model, and it must match the model `MEMINI_EMBED_BASE_URL` actually serves. This is the most common setup mistake: the default suits text-embedding-3-small, so pointing at a 768 or 1024 dimension model without changing this leaves every write without a vector and recall keyword-only (the mismatch is logged at boot and shown in verbose healthz; see `MEMINI_EMBED_DIMS_STRICT` to refuse the boot instead). Unlike the model name, dimensionality cannot be migrated in place; changing it needs a fresh store (export, then import).
+`MEMINI_EMBED_DIMS` is the dimensionality of the embedding model, and it must match the model `MEMINI_EMBED_BASE_URL` actually serves. This is the most common setup mistake: the default suits text-embedding-3-small, so pointing at a 768 or 1024 dimension model without changing this leaves every write without a vector and recall keyword-only (the mismatch is logged at boot and shown in verbose healthz; see `MEMINI_EMBED_DIMS_STRICT` to refuse the boot instead). Changing the width of an existing store is a migration: every stored vector is dropped and recomputed, with `memini reembed --dims-changed` or `MEMINI_REEMBED_ON_DIMS_CHANGE`, or kept for switching back with `MEMINI_EMBED_KEEP_RETIRED`.
 
 ### `MEMINI_EMBED_DIMS_STRICT`
 
@@ -434,13 +435,19 @@ bool, default `false`. Set by `Config.ChunkContextHeaders`.
 
 bool, default `false`. Set by `Config.ReembedOnModelChange`.
 
-`MEMINI_REEMBED_ON_MODEL_CHANGE` makes the server re-embed every stored memory at startup when MEMINI_EMBED_MODEL differs from the model the vectors were produced with, instead of refusing to start. Off by default: re-embedding hits the embeddings endpoint once per memory and blocks startup, so it must be opted into (the `memini reembed` command is the explicit alternative). Dimensionality cannot change this way unless MEMINI_EMBED_KEEP_RETIRED is set.
+`MEMINI_REEMBED_ON_MODEL_CHANGE` makes the server re-embed every stored memory at startup when MEMINI_EMBED_MODEL differs from the model the vectors were produced with, instead of refusing to start. Off by default: re-embedding hits the embeddings endpoint once per memory and blocks startup, so it must be opted into (the `memini reembed` command is the explicit alternative). Dimensionality changes are a separate migration; see `MEMINI_REEMBED_ON_DIMS_CHANGE` and `MEMINI_EMBED_KEEP_RETIRED`.
 
 ### `MEMINI_EMBED_KEEP_RETIRED`
 
 bool, default `false`. Set by `Config.EmbedKeepRetired`.
 
 `MEMINI_EMBED_KEEP_RETIRED` keeps the vectors of the outgoing model when the embedding model or MEMINI_EMBED_DIMS changes, instead of overwriting them, and lets the width change in place. Switching back to a kept model and width restores its vectors for every memory whose content has not changed since, and embeds only the rest. A switch runs at startup when MEMINI_REEMBED_ON_MODEL_CHANGE is set, or with `memini reembed --yes`. Each kept set costs about as much disk as the live vectors; list and delete them with `memini vectors`. Chunk vectors are not kept: the chunk backfill rebuilds them. Off by default.
+
+### `MEMINI_REEMBED_ON_DIMS_CHANGE`
+
+bool, default `false`. Set by `Config.ReembedOnDimsChange`.
+
+`MEMINI_REEMBED_ON_DIMS_CHANGE` makes the server run the full dimensionality migration at startup when MEMINI_EMBED_DIMS differs from the width the stored vectors were built with, instead of refusing to start: the vector index is rebuilt at the new width (every stored vector is dropped — old-width vectors are not comparable), every memory is re-embedded through the embeddings endpoint, and the recorded embedding model is updated. An interrupted run resumes at the next startup. Off by default, like `MEMINI_REEMBED_ON_MODEL_CHANGE`: the migration blocks startup and costs one embeddings call per memory, so it must be opted into (the explicit alternative is `memini reembed --dims-changed`). With `MEMINI_EMBED_KEEP_RETIRED` set, a width change goes through that setting's switch instead, which keeps the old vectors, and this setting is not needed.
 
 ## LLM (optional)
 

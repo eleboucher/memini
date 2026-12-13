@@ -35,8 +35,8 @@ boot log names the mismatch with both widths, `GET /healthz?verbose=1` shows it
 as the embedder's `last_error`, and
 [`MEMINI_EMBED_DIMS_STRICT=true`](../reference/configuration.md#memini_embed_dims_strict)
 turns it into a refusal to start. The store itself is created at the configured
-width, and unlike the model name that cannot be migrated in place afterwards
-(see [`MEMINI_EMBED_DIMS`](../reference/configuration.md#memini_embed_dims)).
+width, and changing it afterwards is a migration that drops and re-embeds every
+stored vector (see [`MEMINI_EMBED_DIMS`](../reference/configuration.md#memini_embed_dims)).
 Check the model card, set the number, and only then start writing memories.
 
 **`MEMINI_SQLITE_PATH` is optional.** Unset, the database is
@@ -200,6 +200,8 @@ Or set
 to have the server do it at startup. That call blocks boot and hits the
 embeddings endpoint once per memory, which is why it is opt-in.
 
-Dimensionality is the exception: `memini reembed` cannot change it. A different
-`MEMINI_EMBED_DIMS` needs a fresh store (`memini export`, then `memini import`).
-Which is the second reason to get it right the first time.
+Dimensionality is heavier: a different `MEMINI_EMBED_DIMS` is a migration, not
+a rename. `memini reembed --dims-changed` rebuilds the vector index at the new
+width — dropping every stored vector, which are not comparable across widths —
+and re-embeds every memory; `MEMINI_REEMBED_ON_DIMS_CHANGE=true` does it at
+startup. Which is the second reason to get it right the first time.

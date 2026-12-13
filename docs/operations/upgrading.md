@@ -687,6 +687,14 @@ After that, `MEMINI_POSTGRES_VCHORD_PROBES` is optional: it overrides the probes
 
 The flag needs a server from this release: an older one rejects the unknown field with a 400 and imports nothing. Without the flag the CLI sends what it always sent, so a new CLI works against an old server.
 
+### Changing `MEMINI_EMBED_DIMS` is a migration, and Postgres now checks the width
+
+Postgres now refuses to open a store whose vector columns were created at a width other than `MEMINI_EMBED_DIMS`, as SQLite always did. Before, such a store opened and every vector write failed with a pgvector dimension error. If a server starts failing with "store was created with N embedding dims but is configured for M", set `MEMINI_EMBED_DIMS` back to N, or migrate.
+
+The migration is opt-in: [`MEMINI_REEMBED_ON_DIMS_CHANGE=true`](../reference/configuration.md#memini_reembed_on_dims_change) runs it at startup, and `memini reembed --dims-changed --yes` runs it by hand (dry run without `--yes`). It rebuilds the vector index at the new width, dropping every stored vector, re-embeds every memory, and records the model. An interrupted run is resumed by the next one. With `MEMINI_EMBED_KEEP_RETIRED` set, a width change goes through that setting's switch instead, which keeps the old vectors, and this migration does not run. Both keep a store's `vec-metadata` columns and a Postgres index's VectorChord options.
+
+Stop every other server on the store before migrating: an older server would keep writing vectors at the old width.
+
 ### Keeping the vectors of a retired embedding model
 
 [`MEMINI_EMBED_KEEP_RETIRED`](../reference/configuration.md#memini_embed_keep_retired), off by default, keeps the outgoing vectors when the embedding model or `MEMINI_EMBED_DIMS` changes, and lets the width change in place. Switching back to a kept model and width embeds only the memories written or edited since. `memini vectors ls` and `memini vectors drop` list and delete the kept sets. The runbook, including what a Kubernetes rollout must do, is in [import-export.md](import-export.md#keeping-the-old-vectors-to-switch-back).

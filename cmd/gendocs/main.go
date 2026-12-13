@@ -89,7 +89,9 @@ var groups = []group{
 			"you: without it, recall falls back to keyword-only search.\n\n`MEMINI_EMBED_DIMS` must match the model " +
 			"you point at. A mismatch is the single most common setup failure. Vectors of the wrong width are rejected, " +
 			"so nothing is corrupted, but every write is stored without a vector and recall is keyword-only until " +
-			"the two match; the boot log and verbose healthz name the mismatch.",
+			"the two match; the boot log and verbose healthz name the mismatch. Changing the width of an existing " +
+			"store is a migration that rebuilds the vector index and re-embeds every memory " +
+			"(`memini reembed --dims-changed`, or `MEMINI_REEMBED_ON_DIMS_CHANGE` at startup).",
 		Vars: []string{
 			"MEMINI_EMBED_BASE_URL",
 			"MEMINI_EMBED_API_KEY",
@@ -116,6 +118,7 @@ var groups = []group{
 			"MEMINI_CHUNK_CONTEXT_HEADERS",
 			"MEMINI_REEMBED_ON_MODEL_CHANGE",
 			"MEMINI_EMBED_KEEP_RETIRED",
+			"MEMINI_REEMBED_ON_DIMS_CHANGE",
 		},
 	},
 	{
