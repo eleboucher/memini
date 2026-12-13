@@ -65,6 +65,12 @@ hot-reloaded with `/reload`.
 - **`session_shutdown`** optionally records a bounded activity digest for real
   shutdown/switch/fork events. Reload is skipped because the session continues.
   On oh-my-pi the write is given 1.5 s, inside that host's 2 s shutdown budget.
+- **`<private>…</private>`** text is removed from the recall query, from both
+  sides of a captured turn and from the commands in a checkpoint or digest
+  before anything is sent. An unclosed `<private>` removes everything after it;
+  a prompt that is private in full is not searched, and a turn whose user
+  message or reply is private in full is not captured. The message still
+  reaches the model.
 - **Branch-aware dedupe** persists in Pi custom entries only after the matching
   recall/tool-result message is finalized. Automatic briefing and prompt recall,
   plus explicit recall/briefing/list/get/history/answer results, share one cooldown

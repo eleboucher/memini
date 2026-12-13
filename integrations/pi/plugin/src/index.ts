@@ -44,6 +44,7 @@ import {
   deriveLocalNamespace,
   effectiveSetting,
   buildTurnCapture,
+  stripPrivate,
   BEHAVIOR_KNOBS,
   HANDSHAKE_TTL_MS,
   normalizeNamespace,
@@ -1459,7 +1460,8 @@ export function buildActivityDigest(entries: SessionEntry[], namespace: string):
       count++;
       const args = part.arguments || {};
       for (const key of ["path", "file", "filePath", "file_path"]) add(files, args[key], 180);
-      add(commands, args.command || args.cmd, 100);
+      const command = args.command || args.cmd;
+      add(commands, typeof command === "string" ? stripPrivate(command) : command, 100);
     }
   }
   if (count === 0) return null;
@@ -1960,7 +1962,9 @@ export default function meminiExtension(pi: ExtensionAPI): void {
       persistPromptCount();
     }
 
-    const query = String(event?.prompt || "").trim();
+    // <private> spans are removed from the query too: it is sent to the server
+    // and recorded in its activity feed.
+    const query = stripPrivate(String(event?.prompt || "")).trim();
     if (live.degraded || !live.recall || !query) return;
     if (COMMAND_PROMPT_PREFIXES.some((prefix) => query.startsWith(prefix))) return;
     if (query.length < MIN_PROMPT_QUERY_CHARS) return;
@@ -2036,11 +2040,16 @@ export default function meminiExtension(pi: ExtensionAPI): void {
     if (!sid) return;
     const turn = extractSettledTurn(ctx.sessionManager.getBranch());
     if (!turn || !turn.assistantId || captured.has(turn.assistantId)) return;
-    if (turn.userText.trim().length < live.min_capture_chars) return;
+    // <private> spans go before the length gate and the cut. A side that was
+    // private in full skips the turn.
+    const userText = stripPrivate(turn.userText);
+    const assistantText = stripPrivate(turn.assistantText);
+    if (!userText.trim() || !assistantText.trim()) return;
+    if (userText.trim().length < live.min_capture_chars) return;
     const stored = await client.postJson(
       "/v1/memories",
       {
-        content: buildTurnContent(turn.userText, turn.assistantText, live.capture_user_max_chars, live.capture_assistant_max_chars),
+        content: buildTurnContent(userText, assistantText, live.capture_user_max_chars, live.capture_assistant_max_chars),
         tags: ["pi"],
         metadata: { source: "pi", format: "turn", session_id: sid },
       },

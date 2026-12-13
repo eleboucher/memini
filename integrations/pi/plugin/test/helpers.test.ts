@@ -2757,3 +2757,44 @@ test("TextRows wraps to width", () => {
   assert.deepEqual(styled, ["\x1b[2mabc\x1b[0m", "\x1b[2mdef\x1b[0m"]);
   assert.deepEqual(new TextRows("日本語").render(4).map(visible), ["日本", "語"]);
 });
+
+test("private spans are removed from the recall query, the captured turn and the digest", async () => {
+  const realFetch = globalThis.fetch;
+  try {
+    const h = await lifecycleHarness({});
+    const searches = () => h.calls.filter((call: any) => call.url.endsWith("/v1/search"));
+    await h.hooks.before_agent_start({ messageType: "user", prompt: "deploy with <private>token abc123</private> to staging", systemPrompt: "" }, h.ctx);
+    assert.equal(searches().length, 1);
+    assert.equal(searches()[0].body.query, "deploy with  to staging");
+    await h.hooks.before_agent_start({ messageType: "user", prompt: "<private>only a secret, long enough to search</private>", systemPrompt: "" }, h.ctx);
+    assert.equal(searches().length, 1, "a prompt that is private in full is not searched");
+
+    const turn = (id: string, user: string, assistant: string) =>
+      h.branch.push(
+        { type: "message", id: `user-${id}`, message: { role: "user", content: user } },
+        { type: "message", id, message: { role: "assistant", content: [{ type: "text", text: assistant }], stopReason: "stop" } },
+      );
+    turn("a1", "the key is <private>abc123</private> for the cache", "stored <private>abc123</private> for you");
+    await h.hooks.agent_settled({ aborted: false }, h.ctx);
+    assert.equal(turnWrites(h).length, 1);
+    assert.equal(turnWrites(h)[0].body.content, "the key is  for the cache\n\nstored  for you");
+    turn("a2", "<private>all of this is secret text</private>", "a reply about the secret");
+    await h.hooks.agent_settled({ aborted: false }, h.ctx);
+    turn("a3", "a question about the cache", "<private>never closed");
+    await h.hooks.agent_settled({ aborted: false }, h.ctx);
+    assert.equal(turnWrites(h).length, 1, "a side that is private in full skips the turn");
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+
+  const digest = buildActivityDigest([{
+    type: "message",
+    id: "a1",
+    message: {
+      role: "assistant",
+      content: [{ type: "toolCall", name: "bash", arguments: { command: "curl -H 'Authorization: <private>Bearer abc123</private>' https://example.com" } }],
+    },
+  }] as any[], "acme/widget")!;
+  assert.deepEqual(digest.commands, ["curl -H 'Authorization: ' https://example.com"]);
+  assert.doesNotMatch(digest.content, /abc123/);
+});
