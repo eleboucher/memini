@@ -52,6 +52,9 @@ import {
   redactValue,
   assertBearerTransportSafe,
   isPlaintextBearerUnsafe,
+  createPlaintextBearerAuthGuard,
+  gateTurnCapture,
+  DEFAULT_TIMEOUT_MS,
   // The shared injection-enforcement core (packages/memini-client/src/enforce/),
   // pinned by packages/memini-client/vectors/enforcement.json — pi consumes the
   // same primitives the Claude Code hooks do instead of hand-rolled copies.
@@ -67,7 +70,6 @@ import {
 } from "@memini/client";
 
 const DEFAULT_BASE_URL = "http://localhost:8080";
-const DEFAULT_TIMEOUT_MS = 30000;
 const DEFAULT_RECALL_LIMIT = 3;
 const DEFAULT_TOOL_RECALL_LIMIT = 10;
 const DEFAULT_TOOL_LIST_LIMIT = 20;
@@ -400,25 +402,6 @@ export function formatResults(results: any[], limit: number, labels?: Set<string
       return `[${tagParts.join(" · ")}] ${text}`;
     })
     .filter((x): x is string => Boolean(x));
-}
-
-// --- plaintext-bearer guard (ported from the opencode/openclaw plugins) ------
-
-function plaintextBearerAuthMessage(baseUrl: string): string {
-  return `memini: MEMINI_API_KEY is configured for plaintext HTTP to ${baseUrl}. Bearer tokens and memory payloads can be observed on the network; use HTTPS or an SSH tunnel.`;
-}
-
-export function createPlaintextBearerAuthGuard(warn: (m: string) => void, env?: NodeJS.ProcessEnv) {
-  let warned = false;
-  return function guardPlaintextBearerAuth(baseUrl: string, secret?: string): void {
-    if (!isPlaintextBearerUnsafe(baseUrl, secret || "")) return;
-    const message = plaintextBearerAuthMessage(baseUrl);
-    if ((env || process.env).MEMINI_REQUIRE_HTTPS === "1") throw new Error(message);
-    if (!warned) {
-      warned = true;
-      warn(message);
-    }
-  };
 }
 
 // --- REST client -------------------------------------------------------------
@@ -2035,17 +2018,19 @@ export default function meminiExtension(pi: ExtensionAPI): void {
 
   const captureSettledTurn = async (ctx: any) => {
     const live = await sessionLive(sessionCtx);
-    if (!live.capture || live.degraded) return;
     const sid = sessionIdOf(ctx);
     if (!sid) return;
     const turn = extractSettledTurn(ctx.sessionManager.getBranch());
     if (!turn || !turn.assistantId || captured.has(turn.assistantId)) return;
-    // <private> spans go before the length gate and the cut. A side that was
-    // private in full skips the turn.
-    const userText = stripPrivate(turn.userText);
-    const assistantText = stripPrivate(turn.assistantText);
-    if (!userText.trim() || !assistantText.trim()) return;
-    if (userText.trim().length < live.min_capture_chars) return;
+    const gated = gateTurnCapture({
+      capture: live.capture,
+      degraded: live.degraded,
+      minCaptureChars: live.min_capture_chars,
+      userText: turn.userText,
+      assistantText: turn.assistantText,
+    });
+    if ("skip" in gated) return;
+    const { userText, assistantText } = gated;
     const stored = await client.postJson(
       "/v1/memories",
       {

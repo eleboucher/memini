@@ -64,6 +64,8 @@ import {
   redactValue,
   assertBearerTransportSafe,
   isPlaintextBearerUnsafe,
+  createPlaintextBearerAuthGuard,
+  gateTurnCapture,
   stripInjectedContext,
   stripPrivate,
   escapeMeminiTags,
@@ -766,23 +768,6 @@ export function fitByTokens(items: string[], maxTokens: number) {
   return { items: out, dropped };
 }
 
-function plaintextBearerAuthMessage(baseUrl: any) {
-  return `memini: MEMINI_API_KEY is configured for plaintext HTTP to ${baseUrl}. Bearer tokens and memory payloads can be observed on the network; use HTTPS or an SSH tunnel.`;
-}
-
-export function createPlaintextBearerAuthGuard(warn: any, env?: any) {
-  let warned = false;
-  return function guardPlaintextBearerAuth(baseUrl: any, secret: any) {
-    if (!isPlaintextBearerUnsafe(baseUrl, secret || "")) return;
-    const message = plaintextBearerAuthMessage(baseUrl);
-    if ((env || process.env).MEMINI_REQUIRE_HTTPS === "1") throw new Error(message);
-    if (!warned) {
-      warned = true;
-      warn(message);
-    }
-  };
-}
-
 interface MeminiClient {
   postJson: (path: string, payload: any, ns?: string) => Promise<any>;
   getJson: (path: string, ns?: string) => Promise<any>;
@@ -809,7 +794,6 @@ function createClient(cfg: ResolvedConfig, api: any): MeminiClient {
   const guardPlaintextBearerAuth = createPlaintextBearerAuthGuard((m: any) => api.logger.warn?.(m));
 
   async function postJson(path: string, payload: any, ns?: string) {
-    if (process.env.MEMINI_REQUIRE_HTTPS === "1") guardPlaintextBearerAuth(baseUrl, secret);
     guardPlaintextBearerAuth(baseUrl, secret);
     const headers: Record<string, string> = { "Content-Type": "application/json", "X-Memini-Namespace": ns || cfg.namespace };
     if (secret) headers.Authorization = `Bearer ${secret}`;
@@ -2173,16 +2157,20 @@ const plugin: {
       bumpPromptCounter(session);
       // Per-agent capture override, after the bump: a capture-off agent that
       // still recalls needs its turns counted for the cooldown prompt window.
-      if (!agentPolicy(live, hookCtx).capture) return;
       // Drop OpenClaw runtime plumbing from the captured turn: untrusted-metadata
       // preambles, and subagent task delegations (framing, not conversation).
-      // <private> spans go before every gate and the cut. A side that was
-      // private in full skips the turn.
-      const captureUser = stripPrivate(stripRuntimePreambles(stripInjectedContext(userText)));
-      const captureAssistant = stripPrivate(assistantText);
-      if (captureAssistant !== assistantText && !captureAssistant.trim()) return;
-      if (!captureUser.trim() || startsWithNoisePrefix(captureUser)) return;
-      if (captureUser.length < live.min_capture_chars) return;
+      const gated = gateTurnCapture({
+        capture: agentPolicy(live, hookCtx).capture,
+        // A failed handshake does not stop capture: the namespace then comes
+        // from config, which an OpenClaw gateway usually sets.
+        degraded: false,
+        minCaptureChars: live.min_capture_chars,
+        userText: stripRuntimePreambles(stripInjectedContext(userText)),
+        assistantText,
+      });
+      if ("skip" in gated) return;
+      const { userText: captureUser, assistantText: captureAssistant } = gated;
+      if (startsWithNoisePrefix(captureUser)) return;
       // Operator noise markers can appear in either side of the turn (e.g. a
       // tool-invocation block in the assistant reply), so match the combined text.
       if (matchesSkipPattern(`${captureUser}\n${captureAssistant}`, live.capture_skip_patterns)) return;

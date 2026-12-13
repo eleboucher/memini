@@ -4,7 +4,6 @@ import {
   agentPolicy,
   applyTemplate,
   approxTokens,
-  createPlaintextBearerAuthGuard,
   createSessionContext,
   detectSystemKind,
   effectiveConfig,
@@ -484,45 +483,6 @@ test("meminiListPath: tiers, tags, metadata, limit", () => {
   assert.equal(meminiListPath({}), "/v1/memories");
   assert.equal(meminiListPath({ limit: 0 }), "/v1/memories");
   assert.equal(meminiListPath({ limit: 1.5 }), "/v1/memories");
-});
-
-test("createPlaintextBearerAuthGuard: no-op when no secret", () => {
-  const warns: string[] = [];
-  const guard = createPlaintextBearerAuthGuard((m: string) => warns.push(m));
-  guard("http://example.com", undefined);
-  assert.deepEqual(warns, []);
-});
-
-test("createPlaintextBearerAuthGuard: warns once on first call with secret over http", () => {
-  const warns: string[] = [];
-  const guard = createPlaintextBearerAuthGuard((m: string) => warns.push(m));
-  guard("http://example.com", "tok");
-  guard("http://example.com", "tok");
-  guard("http://example.com", "tok");
-  assert.equal(warns.length, 1);
-  assert.match(warns[0], /plaintext HTTP/);
-  assert.match(warns[0], /example\.com/);
-});
-
-test("createPlaintextBearerAuthGuard: loopback plaintext is allowed", () => {
-  const warns: string[] = [];
-  const guard = createPlaintextBearerAuthGuard((m: string) => warns.push(m));
-  guard("http://localhost:8080", "tok");
-  guard("http://127.0.0.1:8080", "tok");
-  guard("http://[::1]:8080", "tok");
-  assert.deepEqual(warns, []);
-});
-
-test("createPlaintextBearerAuthGuard: https never warns", () => {
-  const warns: string[] = [];
-  const guard = createPlaintextBearerAuthGuard((m: string) => warns.push(m));
-  guard("https://example.com", "tok");
-  assert.deepEqual(warns, []);
-});
-
-test("createPlaintextBearerAuthGuard: MEMINI_REQUIRE_HTTPS=1 throws", () => {
-  const guard = createPlaintextBearerAuthGuard((_m: string) => {}, { MEMINI_REQUIRE_HTTPS: "1" });
-  assert.throws(() => guard("http://example.com", "tok"), /plaintext HTTP/);
 });
 
 type ToolDef = {
