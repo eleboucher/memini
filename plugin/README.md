@@ -64,7 +64,7 @@ The rules err on the side of removing too much:
 - the tag name is case-insensitive and may carry attributes;
 - a user message that is private in full skips the whole turn capture, reply included.
 
-What it does not cover: the model still reads the text (the tags only affect what the plugin captures), a reply that repeats private text outside the tags is captured as written, and a memory the agent saves itself through `memory_remember` is not filtered by the plugin. The function is `stripPrivate` in `@memini/client`; the other integrations do not call it yet.
+What it does not cover: the model still reads the text (the tags only affect what the plugin captures), a reply that repeats private text outside the tags is captured as written, and a memory the agent saves itself through `memory_remember` is not filtered by the plugin. The function is `stripPrivate` in `@memini/client`; the pi, OpenClaw, opencode, Hermes and Open WebUI integrations apply the same rule to what they send on their own, pinned by `packages/memini-client/test/fixtures/private-vectors.json`.
 
 #### Pausing capture
 
