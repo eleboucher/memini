@@ -149,7 +149,7 @@ server deployment. Treat the rest as tuning you reach for when you have a reason
 | [`MEMINI_READ_ONLY_DENY_ANSWER`](#memini_read_only_deny_answer) | `false` | [Authentication](#authentication) |
 | [`MEMINI_KEY_MAX_IN_FLIGHT`](#memini_key_max_in_flight) | `0` | [Authentication](#authentication) |
 | [`MEMINI_KEY_RATE_PER_MINUTE`](#memini_key_rate_per_minute) | `0` | [Authentication](#authentication) |
-| [`MEMINI_MCP_MAX_TOKENS`](#memini_mcp_max_tokens) | `0` | [MCP tool output](#mcp-tool-output) |
+| [`MEMINI_MCP_MAX_TOKENS`](#memini_mcp_max_tokens) | `10000` | [MCP tool output](#mcp-tool-output) |
 | [`MEMINI_MCP_LIST_MAX_LIMIT`](#memini_mcp_list_max_limit) | `0` | [MCP tool output](#mcp-tool-output) |
 | [`MEMINI_MCP_HISTORY_MAX`](#memini_mcp_history_max) | `0` | [MCP tool output](#mcp-tool-output) |
 | [`MEMINI_MCP_COMPACT_TEXT`](#memini_mcp_compact_text) | `false` | [MCP tool output](#mcp-tool-output) |
@@ -997,13 +997,13 @@ int, default `0`. Set by `Config.KeyRatePerMinute`.
 
 ## MCP tool output
 
-How much the MCP tools return. All of these are off by default and none of them changes the REST API.
+How much the MCP tools return. All but the token budget are off by default, and none of them changes the REST API.
 
 ### `MEMINI_MCP_MAX_TOKENS`
 
-int, default `0`. Set by `Config.MCPMaxTokens`.
+int, default `10000`. Set by `Config.MCPMaxTokens`.
 
-`MEMINI_MCP_MAX_TOKENS` is the token budget the MCP tools memory_recall, memory_briefing and memory_list apply when a call passes no max_tokens of its own. Once it is spent the remaining items are dropped whole and counted in the result's omitted field; the first item always ships, and a briefing's handoff pointers are never dropped. The count is the same word-based estimate the REST max_tokens uses, over memory content only, so treat it as approximate. A call's own positive max_tokens replaces it, upward or downward. 0 (the default) applies no budget. Read by MCP over HTTP and stdio. REST is unaffected.
+`MEMINI_MCP_MAX_TOKENS` is the token budget the MCP tools memory_recall, memory_briefing and memory_list apply when a call passes no max_tokens of its own. Once it is spent the remaining items are dropped whole and counted in the result's omitted field; the first item always ships, and a briefing's handoff pointers are never dropped. The count is the same word-based estimate the REST max_tokens uses, over memory content only, so treat it as approximate. A call's own positive max_tokens replaces it, upward or downward. The default of 10000 fits a default-sized recall (10 items) of turns captured at the client's default length caps (1000 + 3000 characters, about 900 tokens each). 0 applies no budget. Read by MCP over HTTP and stdio. REST is unaffected.
 
 ### `MEMINI_MCP_LIST_MAX_LIMIT`
 

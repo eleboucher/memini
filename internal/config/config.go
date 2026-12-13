@@ -1014,9 +1014,11 @@ type Config struct {
 	// briefing's handoff pointers are never dropped. The count is the same
 	// word-based estimate the REST max_tokens uses, over memory content only,
 	// so treat it as approximate. A call's own positive max_tokens replaces it,
-	// upward or downward. 0 (the default) applies no budget. Read by MCP over
-	// HTTP and stdio. REST is unaffected.
-	MCPMaxTokens int `env:"MEMINI_MCP_MAX_TOKENS" envDefault:"0"`
+	// upward or downward. The default of 10000 fits a default-sized recall
+	// (10 items) of turns captured at the client's default length caps (1000 +
+	// 3000 characters, about 900 tokens each). 0 applies no budget. Read by MCP
+	// over HTTP and stdio. REST is unaffected.
+	MCPMaxTokens int `env:"MEMINI_MCP_MAX_TOKENS" envDefault:"10000"`
 
 	// MCPListMaxLimit caps the limit argument of the MCP tool memory_list, and
 	// its default of 20 when the cap is lower. A capped call says so in the

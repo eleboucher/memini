@@ -92,6 +92,10 @@ func runServer(cmd *cobra.Command, _ []string) error {
 			"Set X-Memini-Namespace on every request (plugin does this) or set MEMINI_DEFAULT_NAMESPACE",
 			"namespace", cfg.DefaultNamespace, "source", cfg.NamespaceSrc)
 	}
+	if cfg.MCPMaxTokens > 0 {
+		log.Info("MCP recall, briefing and list results are cut at a token budget when a call passes no max_tokens; "+
+			"MEMINI_MCP_MAX_TOKENS=0 turns it off", "max_tokens", cfg.MCPMaxTokens)
+	}
 
 	ctx, stop := signal.NotifyContext(cmd.Context(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
