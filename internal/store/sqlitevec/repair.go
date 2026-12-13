@@ -145,9 +145,7 @@ func (s *Store) SetEmbeddingIfUnchanged(ctx context.Context, namespace, id, fing
 		if err != nil {
 			return false, fmt.Errorf("sqlitevec: set embedding: serialize: %w", err)
 		}
-		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO vec_memories(rowid, namespace, embedding) VALUES (?,?,?)`,
-			rowID, namespace, blob); err != nil {
+		if err := s.insertVec(ctx, tx, rowID, namespace, blob); err != nil {
 			return false, fmt.Errorf("sqlitevec: set embedding: insert vector: %w", err)
 		}
 	}

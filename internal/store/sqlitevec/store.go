@@ -44,6 +44,9 @@ type Store struct {
 	// ftsNamespace is whether the keyword index has the namespace column (see
 	// ftsns.go). False keeps the statements of a store that was never migrated.
 	ftsNamespace bool
+	// vecMetadata is whether the vector index has the tier and liveness
+	// columns (see vecmeta.go).
+	vecMetadata bool
 }
 
 // Option configures a Store at Open.
@@ -97,6 +100,10 @@ func Open(ctx context.Context, path string, dims int, opts ...Option) (*Store, e
 		return nil, err
 	}
 	if err := s.openFTSNamespace(ctx); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	if err := s.openVecMetadata(ctx); err != nil {
 		_ = db.Close()
 		return nil, err
 	}
@@ -602,10 +609,13 @@ func (s *Store) Upsert(ctx context.Context, m *memory.Memory) error {
 		return fmt.Errorf("sqlitevec: clear vector: %w", err)
 	}
 	if len(m.Embedding) != 0 {
-		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO vec_memories(rowid, namespace, embedding) VALUES (?,?,?)`,
-			rowID, m.Namespace, vec); err != nil {
+		if err := s.insertVec(ctx, tx, rowID, m.Namespace, vec); err != nil {
 			return fmt.Errorf("sqlitevec: insert vector: %w", err)
+		}
+	}
+	if s.vecMetadata {
+		if err := drainVecMeta(ctx, tx); err != nil {
+			return err
 		}
 	}
 	// Chunks are rewritten in the same transaction as the row, so content and
@@ -658,7 +668,12 @@ func (s *Store) Reinforce(ctx context.Context, namespace string, ids []string, a
 	}
 	q := fmt.Sprintf("UPDATE memories SET %s WHERE namespace = ? AND id IN (%s)",
 		set, strings.Join(placeholders, ","))
-	_, err := s.db.ExecContext(ctx, q, args...)
+	if newExpiry == nil {
+		_, err := s.db.ExecContext(ctx, q, args...)
+		return err
+	}
+	// The expiry slide is a column a migrated vector index filters on.
+	_, err := s.execVecMeta(ctx, q, args...)
 	return err
 }
 
@@ -893,7 +908,7 @@ func (s *Store) DeleteIfExpiredBefore(ctx context.Context, namespace, id string,
 func (s *Store) SetSuperseded(ctx context.Context, namespace, id, supersededBy string) error {
 	// Stamp valid_to at the moment of supersession (unless already set), so a
 	// time-filtered recall can still surface the fact for the window it held.
-	res, err := s.db.ExecContext(ctx,
+	res, err := s.execVecMeta(ctx,
 		`UPDATE memories SET superseded_by=?, valid_to=COALESCE(valid_to, ?) WHERE id=? AND namespace=?`,
 		supersededBy, ms(time.Now().UTC()), id, namespace)
 	if err != nil {
@@ -908,7 +923,7 @@ func (s *Store) SetSuperseded(ctx context.Context, namespace, id, supersededBy s
 
 // Restore clears superseded_by/valid_to so a tombstoned memory is live again.
 func (s *Store) Restore(ctx context.Context, namespace, id string) error {
-	res, err := s.db.ExecContext(ctx,
+	res, err := s.execVecMeta(ctx,
 		`UPDATE memories SET superseded_by=NULL, valid_to=NULL WHERE id=? AND namespace=?`,
 		id, namespace)
 	if err != nil {
@@ -930,13 +945,20 @@ func (s *Store) VectorSearch(ctx context.Context, namespace string, vec []float3
 		return nil, err
 	}
 	where, args := filterClause(f)
+	// On a migrated index the scan itself skips other tiers and dead rows; the
+	// join's filter stays the authority either way.
+	var metaWhere string
+	var metaArgs []any
+	if s.vecMetadata {
+		metaWhere, metaArgs = vecMetaClause(f)
+	}
 	q := fmt.Sprintf(`
 		SELECT %s, v.distance
 		FROM vec_memories v
 		JOIN memories m ON m.rowid = v.rowid
-		WHERE v.namespace = ? AND v.embedding MATCH ? AND k = ?%s
+		WHERE v.namespace = ? AND v.embedding MATCH ? AND k = ?%s%s
 		ORDER BY v.distance
-		LIMIT ?`, prefixed(memoryColumns, "m"), where)
+		LIMIT ?`, prefixed(memoryColumns, "m"), metaWhere, where)
 
 	// The KNN window is filtered after the fact, so tombstoned or filtered-out
 	// neighbours can use it up and leave fewer than k live rows. When that
@@ -946,19 +968,23 @@ func (s *Store) VectorSearch(ctx context.Context, namespace string, vec []float3
 	// find. Each query is a full scan of the partition, so this is at most
 	// three scans rather than one per doubling.
 	search := func(window int) ([]store.Scored, error) {
-		callArgs := append([]any{namespace, blob, window}, args...)
+		callArgs := append([]any{namespace, blob, window}, metaArgs...)
+		callArgs = append(callArgs, args...)
 		callArgs = append(callArgs, k)
 		return s.queryScored(ctx, q, callArgs, distanceToScore)
 	}
 	window := min(k*overFetch, maxVecK)
+	if s.vecMetadata && vecMetaCovers(f) {
+		window = min(k, maxVecK)
+	}
 	out, err := search(window)
 	if err != nil || len(out) >= k || window >= maxVecK {
 		return out, err
 	}
 	var seen int
 	if err := s.db.QueryRowContext(ctx,
-		`SELECT count(*) FROM vec_memories WHERE namespace = ? AND embedding MATCH ? AND k = ?`,
-		namespace, blob, window).Scan(&seen); err != nil {
+		`SELECT count(*) FROM vec_memories v WHERE v.namespace = ? AND v.embedding MATCH ? AND k = ?`+metaWhere,
+		append([]any{namespace, blob, window}, metaArgs...)...).Scan(&seen); err != nil {
 		return nil, err
 	}
 	if seen < window {
@@ -1255,8 +1281,7 @@ func (s *Store) Reassign(ctx context.Context, fromNS string, ids []string, toNS 
 			return 0, fmt.Errorf("sqlitevec: reassign clear vector: %w", err)
 		}
 		if emb != nil {
-			if _, err := tx.ExecContext(ctx,
-				`INSERT INTO vec_memories(rowid, namespace, embedding) VALUES (?,?,?)`, rowID, toNS, emb); err != nil {
+			if err := s.insertVec(ctx, tx, rowID, toNS, emb); err != nil {
 				return 0, fmt.Errorf("sqlitevec: reassign insert vector: %w", err)
 			}
 		}
@@ -1278,7 +1303,7 @@ func (s *Store) Reassign(ctx context.Context, fromNS string, ids []string, toNS 
 // Retier changes a memory's tier and expiry in place. Tier and expiry live only
 // in the memories row, so no vector/FTS reindex is required.
 func (s *Store) Retier(ctx context.Context, namespace, id string, tier memory.Tier, expiresAt *time.Time) error {
-	res, err := s.db.ExecContext(ctx,
+	res, err := s.execVecMeta(ctx,
 		`UPDATE memories SET tier=?, expires_at=? WHERE id=? AND namespace=?`,
 		string(tier), msPtr(expiresAt), id, namespace)
 	if err != nil {
@@ -1346,7 +1371,7 @@ func (s *Store) SetAssessedImportance(ctx context.Context, namespace, id string,
 // right-hand side against the old row), snapshotting it into metadata for
 // audit and reversal before overwriting it.
 func (s *Store) MarkContradicted(ctx context.Context, namespace, id, contradictedBy string, confidence float64, now time.Time) error {
-	res, err := s.db.ExecContext(ctx,
+	res, err := s.execVecMeta(ctx,
 		`UPDATE memories SET
 			metadata=json_set(json_set(metadata, '$.contradicted_by', ?), '$.contradicted_prev_confidence', confidence),
 			confidence=?,

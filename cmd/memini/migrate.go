@@ -49,6 +49,28 @@ var migrateFTSNamespaceCmd = &cobra.Command{
 	RunE: runMigrateFTSNamespace,
 }
 
+// migrateVecYes gates whether `memini migrate vec-metadata` rebuilds the
+// index; migrateVecUndo makes it rebuild the index without the columns.
+var migrateVecYes, migrateVecUndo bool
+
+var migrateVecMetadataCmd = &cobra.Command{
+	Use:   "vec-metadata",
+	Short: "Rebuild the SQLite vector index so a vector search skips tombstoned, expired and other-tier rows inside the scan",
+	Long: "The SQLite vector index holds only the namespace and the vector, so a vector search takes the " +
+		"nearest rows first and drops tombstoned, expired and other-tier memories afterwards. When those " +
+		"crowd the nearest rows the search scans the namespace up to three times and can still miss live " +
+		"memories. This command rebuilds the index with each memory's tier and liveness in it, after which " +
+		"the scan skips those rows itself. Search results are the same memories, or more of them where " +
+		"the old search ran out of room.\n\n" +
+		"It is optional: a store that is not migrated keeps working as before. Back up the database file " +
+		"first and stop the server while it runs (the rebuild is one transaction and blocks writers). " +
+		"A release older than this one can read a migrated store but cannot store a vector in it: its " +
+		"writes of memories with an embedding fail. Run this command with --undo --yes before going back " +
+		"to an older release. SQLite only.\n\n" +
+		"Defaults to a dry-run report; pass --yes to apply. Re-running it on a migrated store does nothing.",
+	RunE: runMigrateVecMetadata,
+}
+
 var migrateScopesCmd = &cobra.Command{
 	Use:   "scopes",
 	Short: "Merge <tenant>/_shared namespaces into <tenant> (old shared-scope model -> ancestor cascade)",
@@ -72,6 +94,11 @@ func init() {
 	migrateFTSNamespaceCmd.Flags().BoolVar(&migrateFTSYes, "yes", false,
 		"rebuild the keyword index (default is a dry-run report)")
 	migrateCmd.AddCommand(migrateFTSNamespaceCmd)
+	migrateVecMetadataCmd.Flags().BoolVar(&migrateVecYes, "yes", false,
+		"rebuild the vector index (default is a dry-run report)")
+	migrateVecMetadataCmd.Flags().BoolVar(&migrateVecUndo, "undo", false,
+		"rebuild the vector index without the columns, as an older release needs it")
+	migrateCmd.AddCommand(migrateVecMetadataCmd)
 	rootCmd.AddCommand(migrateCmd)
 }
 
@@ -198,5 +225,52 @@ func migrateFTSNamespaceOn(ctx context.Context, out io.Writer, st store.Store, a
 	}
 	fmt.Fprintf(out, "migrate fts-namespace: rebuilt the keyword index for %d memories in %s\n", //nolint:errcheck
 		n, time.Since(start).Round(time.Millisecond))
+	return nil
+}
+
+// vecMetadataMigrator is the SQLite store's vector-index migration.
+type vecMetadataMigrator interface {
+	HasVecMetadata() bool
+	MigrateVecMetadata(ctx context.Context, withMeta bool, progress func(done, total int64)) (int64, error)
+}
+
+func runMigrateVecMetadata(cmd *cobra.Command, _ []string) error {
+	return withLocalStore(cmd.Context(), func(st store.Store) error {
+		return migrateVecMetadataOn(cmd.Context(), cmd.OutOrStdout(), st, migrateVecYes, migrateVecUndo)
+	})
+}
+
+func migrateVecMetadataOn(ctx context.Context, out io.Writer, st store.Store, apply, undo bool) error {
+	m, ok := st.(vecMetadataMigrator)
+	if !ok {
+		fmt.Fprintln(out, "nothing to do: this applies to the SQLite backend only") //nolint:errcheck
+		return nil
+	}
+	if m.HasVecMetadata() != undo {
+		if undo {
+			fmt.Fprintln(out, "nothing to do: the vector index has no tier and liveness columns") //nolint:errcheck
+		} else {
+			fmt.Fprintln(out, "nothing to do: the vector index already holds the tier and liveness") //nolint:errcheck
+		}
+		return nil
+	}
+	what := "add the tier and liveness columns to"
+	if undo {
+		what = "remove the tier and liveness columns from"
+	}
+	if !apply {
+		fmt.Fprintf(out, "migrate vec-metadata (dry-run): would rebuild the vector index to %s it.\n", what) //nolint:errcheck
+		fmt.Fprintln(out, "Back up the database file and stop the server, then re-run with --yes.")          //nolint:errcheck
+		return nil
+	}
+	start := time.Now()
+	n, err := m.MigrateVecMetadata(ctx, !undo, func(done, total int64) {
+		fmt.Fprintf(out, "  copied %d of at most %d\n", done, total) //nolint:errcheck
+	})
+	if err != nil {
+		return fmt.Errorf("the vector index was left as it was: %w", err)
+	}
+	fmt.Fprintf(out, "migrate vec-metadata: rebuilt the vector index for %d vectors in %s to %s it\n", //nolint:errcheck
+		n, time.Since(start).Round(time.Millisecond), what)
 	return nil
 }

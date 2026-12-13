@@ -251,3 +251,36 @@ func TestMigrateFTSNamespaceCommand(t *testing.T) {
 		t.Fatalf("second apply = %q, want nothing to do", got)
 	}
 }
+
+// `memini migrate vec-metadata` previews by default, rebuilds with --yes, has
+// nothing to do the second time, and --undo takes the columns out again.
+func TestMigrateVecMetadataCommand(t *testing.T) {
+	ctx := context.Background()
+	st, err := sqlitevec.Open(ctx, filepath.Join(t.TempDir(), "m.db"), migrateTestDims)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	seedShared(t, st, embedtest.New(migrateTestDims), "alpha", "a1", "blue green rollouts")
+
+	run := func(apply, undo bool) string {
+		t.Helper()
+		var out bytes.Buffer
+		if err := migrateVecMetadataOn(ctx, &out, st, apply, undo); err != nil {
+			t.Fatalf("migrate: %v", err)
+		}
+		return out.String()
+	}
+	if got := run(false, false); !strings.Contains(got, "dry-run") || st.HasVecMetadata() {
+		t.Fatalf("dry run changed the store or did not say so: %q", got)
+	}
+	if got := run(true, false); !strings.Contains(got, "rebuilt the vector index for 1 vectors") || !st.HasVecMetadata() {
+		t.Fatalf("apply did not rebuild: %q", got)
+	}
+	if got := run(true, false); !strings.Contains(got, "nothing to do") {
+		t.Fatalf("second apply = %q, want nothing to do", got)
+	}
+	if got := run(true, true); !strings.Contains(got, "remove the tier") || st.HasVecMetadata() {
+		t.Fatalf("undo did not rebuild: %q", got)
+	}
+}

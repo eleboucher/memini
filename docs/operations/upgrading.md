@@ -714,6 +714,41 @@ What changes once a store is migrated:
 - Every start of the server and of any `memini` command that opens the store checks the index against the memories table, which reads both in full (last column above).
 - A release older than this one can still open, read and write the store. Its keyword scores shift the same way. The memories it writes, and the ones it moves between namespaces, are missing from keyword search in this release until this release next opens the store, which repairs them and logs `keyword index: rewrote the namespace of rows an older release wrote or moved`. Do not run an older `memini` command against a migrated store while a current server is using it.
 
+### An optional rebuild of the SQLite vector index: `memini migrate vec-metadata`
+
+On SQLite the vector index holds only the namespace and the vector. A vector search takes the nearest rows of the namespace and drops tombstoned, expired and other-tier memories afterwards. When those crowd the nearest rows, for example a search for durable memories in a namespace that is mostly episodic, the search scans the namespace up to three times and can still come back short: sqlite-vec looks at no more than 4,096 rows per scan, so live memories further away are missed. `memini migrate vec-metadata` rebuilds the index with each memory's tier, tombstone, expiry and end of validity in it, after which the scan skips those rows itself. Postgres is not affected.
+
+Nothing happens unless you run it. A store that is not migrated, new or old, keeps the index and the queries it had.
+
+```sh
+memini migrate vec-metadata               # says whether there is anything to do
+memini migrate vec-metadata --yes         # rebuilds
+memini migrate vec-metadata --undo --yes  # rebuilds the index as it was
+```
+
+Before you run it:
+
+- Back up the database file. The rebuild is one transaction, so a failure or an interruption leaves the store as it was.
+- Stop the server, and every other `memini` process using the store. A process that opened the store before the rebuild keeps writing vectors in the old shape, and those writes fail until it restarts. The same holds for `--undo`.
+- Leave room on disk: the rebuild copies the vectors to a temporary table and the write-ahead log grows by about the size of the vector index.
+
+Measured once each on generated stores (one namespace, 1 memory in 100 semantic and the rest episodic, 1 in 5 tombstoned, 50 nearest asked for; Apple M6, 12 cores, macOS, local SSD). The rebuild time grows with the vector width; 1,000,000 memories at 768 dimensions was not measured. Your numbers depend on your disk and your content:
+
+| Memories  | Dimensions | Rebuild | Semantic-only search before | After  | Any-tier search before | After   |
+| --------- | ---------- | ------- | --------------------------- | ------ | ---------------------- | ------- |
+| 100,000   | 64         | 1.3 s   | 183 ms                      | 7.3 ms | 27.9 ms                | 13.5 ms |
+| 100,000   | 768        | 19.0 s  | 404 ms                      | 46 ms  | 93.8 ms                | 78.5 ms |
+| 1,000,000 | 64         | 16.6 s  | 1.90 s                      | 67 ms  | 270 ms                 | 124 ms  |
+
+Times are medians of 15 searches. Before the rebuild the semantic-only searches returned 636, 657 and 621 of the 750 memories asked for (the rest were past the 4,096-row window); after it, all 750. The any-tier gain applies when the search filters on nothing but tier and liveness; a recall that also excludes by metadata, tags or ids keeps the larger scan window it has today.
+
+What changes once a store is migrated:
+
+- Vector search returns the same memories, or more of them where it used to come back short.
+- A release older than this one can open and read the store, but **cannot store a vector in it**: sqlite-vec rejects a vector row that leaves the new columns out, so that release's writes of a memory with an embedding fail, and so do its namespace moves and re-embeds of such memories. Writes without an embedding still work. Run `memini migrate vec-metadata --undo --yes` with this release before going back to an older one.
+- When an older release tombstones, restores, retiers or extends the expiry of a memory, the vector index sees the change only after this release next writes to the store or opens it, which logs `vector index: copied the tier and liveness of memories an older release changed`. Until then a memory that release restored or retiered can be missing from vector search.
+- A trigger on the memories table records which rows changed. It writes only to an ordinary table, so any SQLite client can still update the memories table.
+
 ## The admin UI now requires signing in
 
 Before this release, when `MEMINI_API_KEY` was set the server **injected** that key into the UI shell (a `<meta name="memini-token">` tag) so the same-origin browser authenticated with no interaction. That injection is **removed**. The served shell is now credential-free (it never contains `MEMINI_API_KEY`), and the UI is a real login: you paste an API key once per browser, it is verified against `GET /v1/self`, and it persists in that browser's `localStorage`.

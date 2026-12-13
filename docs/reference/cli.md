@@ -31,6 +31,7 @@ flags below belong to the subcommands only. See the
 | [`memini migrate`](#memini-migrate) | One-shot data migrations |
 | [`memini migrate fts-namespace`](#memini-migrate-fts-namespace) | Rebuild the SQLite keyword index so a keyword search stops fetching other namespaces' rows |
 | [`memini migrate scopes`](#memini-migrate-scopes) | Merge &lt;tenant&gt;/_shared namespaces into &lt;tenant&gt; (old shared-scope model -&gt; ancestor cascade) |
+| [`memini migrate vec-metadata`](#memini-migrate-vec-metadata) | Rebuild the SQLite vector index so a vector search skips tombstoned, expired and other-tier rows inside the scan |
 | [`memini namespace`](#memini-namespace) | Inspect and repair memory namespaces (recovery from botched imports / shared pools) |
 | [`memini namespace list`](#memini-namespace-list) | List namespaces and their memory counts |
 | [`memini namespace move`](#memini-namespace-move) | Move every memory from one namespace to another |
@@ -286,6 +287,23 @@ memini migrate scopes [flags]
 | Flag | Default | Does |
 | --- | --- | --- |
 | `--yes` |  | apply the migration, including the post-merge dedup pass (default is a dry-run report) |
+
+## `memini migrate vec-metadata`
+
+The SQLite vector index holds only the namespace and the vector, so a vector search takes the nearest rows first and drops tombstoned, expired and other-tier memories afterwards. When those crowd the nearest rows the search scans the namespace up to three times and can still miss live memories. This command rebuilds the index with each memory's tier and liveness in it, after which the scan skips those rows itself. Search results are the same memories, or more of them where the old search ran out of room.
+
+It is optional: a store that is not migrated keeps working as before. Back up the database file first and stop the server while it runs (the rebuild is one transaction and blocks writers). A release older than this one can read a migrated store but cannot store a vector in it: its writes of memories with an embedding fail. Run this command with --undo --yes before going back to an older release. SQLite only.
+
+Defaults to a dry-run report; pass --yes to apply. Re-running it on a migrated store does nothing.
+
+```
+memini migrate vec-metadata [flags]
+```
+
+| Flag | Default | Does |
+| --- | --- | --- |
+| `--undo` |  | rebuild the vector index without the columns, as an older release needs it |
+| `--yes` |  | rebuild the vector index (default is a dry-run report) |
 
 ## `memini namespace`
 

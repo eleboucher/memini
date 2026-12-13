@@ -31,3 +31,17 @@ func TestConformanceWithFTSNamespace(t *testing.T) {
 	}
 	storetest.Run(t, st, 8)
 }
+
+// The whole store contract must hold on a store whose vector index was rebuilt
+// with the metadata columns (`memini migrate vec-metadata`).
+func TestConformanceWithVecMetadata(t *testing.T) {
+	st, err := sqlitevec.Open(context.Background(), filepath.Join(t.TempDir(), "test.db"), 8)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	if _, err := st.MigrateVecMetadata(context.Background(), true, nil); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	storetest.Run(t, st, 8)
+}
