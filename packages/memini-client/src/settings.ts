@@ -1,7 +1,7 @@
 /**
  * Behavioral settings resolution for the config-handshake redesign.
  *
- * BEHAVIOR_KNOBS/effectiveSetting cover the 30 behavioral fields of the
+ * BEHAVIOR_KNOBS/effectiveSetting cover the 31 behavioral fields of the
  * spec's ClientSettings (api/openapi.yaml) — everything a HandshakeResponse
  * can hand back as a server-merged default, and everything a local env var
  * can still override. namespace_scope/namespace_prefix are deliberately

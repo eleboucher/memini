@@ -105,7 +105,7 @@ curl -sS -X POST http://localhost:8080/v1/memories/b0e4429a/validate \
     -d '{"verdict": "confirmed"}'
 ```
 
-**Addressing the memory.** Both surfaces take the full id, or a unique prefix of at least 8 hex characters, resolved the way `memory_get` resolves one: an exact id is tried first, then the prefix. So an agent holding only the `[m:4c77d1e8]` handle from an injected bullet can pass `4c77d1e8` as it is. A prefix that matches more than one memory is refused before anything is written (`409` over REST, listing the colliding full ids); no match is a `404`.
+**Addressing the memory.** Both surfaces take the full id, or a unique prefix of at least 8 hex characters, resolved the way `memory_get` resolves one: an exact id is tried first, then the prefix. So an agent holding only the `[m:4c77d1e8]` handle from an injected bullet can pass `4c77d1e8` as it is. A prefix that matches more than one memory is refused before anything is written (`409` over REST, naming two of the colliding ids); no match is a `404`.
 
 **What a confirmation shows.** Results carry `validation` (the latest verdict) and `validated_at`, but `validated_at` only while the stored confirmation matches the current content and summary. After an edit or a merge the date is no longer shown, and nothing is cleared: `validation: "confirmed"` without `validated_at` means the text changed after it was confirmed. If the confirmed text comes back, for example through a [revert](./lifecycle.md#revisions-what-a-memory-used-to-say), the date shows again: a confirmation belongs to a text, not to a moment. (A content edit that changes only case or whitespace keeps the date.)
 

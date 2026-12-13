@@ -130,7 +130,7 @@ A turn just captured is still sitting in the live context, so three layers keep 
 
 Stop also writes a short-lived working-tier checkpoint distilled from the buffered tool events, so a long session does not lose its tail to a crash. At SessionEnd the final episodic digest supersedes that checkpoint — one durable "what I did this session" record instead of two overlapping ones.
 
-Every one of these writes (turn captures, Stop checkpoints, the PreCompact copy and the SessionEnd digest) is stored with the authorship `captured`, which the server infers from the turn format and the hooks' id prefixes; pre-compact digests are recognized the same way. So none of them can arrive pinned or with an importance of 0.75 or more (see [what automatic writes cannot do](./write-path.md#what-automatic-writes-cannot-do)). The same goes for the legacy inline `<memory>` blocks Stop scrapes from assistant messages: each block is sent as `captured` and stored once per session, not again on every later Stop that re-reads the transcript.
+Every one of these writes (turn captures, Stop checkpoints, the PreCompact copy and the SessionEnd digest) is stored with the authorship `captured`, which the server infers from the turn format and the hooks' id prefixes; pre-compact digests are recognized the same way. So none of them can arrive pinned, handoff-tagged or with a caller-set importance of 0.75 or more (see [what automatic writes cannot do](./write-path.md#what-automatic-writes-cannot-do)). The same goes for the legacy inline `<memory>` blocks Stop scrapes from assistant messages: each block is sent as `captured` and stored once per session, not again on every later Stop that re-reads the transcript.
 
 ## Settings: who wins
 
