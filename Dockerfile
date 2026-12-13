@@ -48,6 +48,20 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 FROM scratch AS artifact
 COPY --from=build /out/memini /memini
 
+# The released image without the debug base's busybox shell. No workflow builds
+# it yet: `docker build --target nonroot` (see docs/operations/distribution.md).
+# Keep it in step with the final stage below, which stays the default target.
+FROM gcr.io/distroless/static-debian13:nonroot AS nonroot
+LABEL org.opencontainers.image.source="https://git.erwanleboucher.dev/eleboucher/memini"
+LABEL org.opencontainers.image.url="https://git.erwanleboucher.dev/eleboucher/memini"
+LABEL org.opencontainers.image.documentation="https://git.erwanleboucher.dev/eleboucher/memini"
+LABEL org.opencontainers.image.licenses="AGPL-3.0-only"
+COPY --from=build /out/memini /usr/local/bin/memini
+ENV MEMINI_SQLITE_PATH=/home/nonroot/memini.db
+EXPOSE 8080
+USER 65532:65532
+ENTRYPOINT ["/usr/local/bin/memini"]
+
 FROM gcr.io/distroless/static-debian13:debug-nonroot
 LABEL org.opencontainers.image.source="https://git.erwanleboucher.dev/eleboucher/memini"
 LABEL org.opencontainers.image.url="https://git.erwanleboucher.dev/eleboucher/memini"
