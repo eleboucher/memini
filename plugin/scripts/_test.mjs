@@ -8049,8 +8049,8 @@ function recallMock(calls, hs) {
 }
 
 test("hot-path recall survives a lapsed handshake TTL and a move into a subdirectory", async () => {
-  // The review's reproduction: the cache is 11 minutes old (past the 10-minute
-  // TTL) and the agent has cd'd below the repository root.
+  // The cache is 11 minutes old (past the 10-minute TTL) and the agent has
+  // cd'd below the repository root.
   const cache = freshCache();
   await primeSessionCache(cache, __dirname, mkHS({ namespace: "memini" }), "stale1", 11 * 60 * 1000);
   const subdir = resolve(__dirname, "..", "hooks");
@@ -8974,9 +8974,9 @@ test("stop.mjs --capture: the detached process caches a handshake under the sess
 });
 
 test("stop.mjs --decision: with the server down, an expired cached handshake does not supply the auto-save settings", async () => {
-  // Before the retry queue, a Stop whose live handshake failed decided from env
-  // overrides and built-in defaults. The capture half may now fall back to an
-  // older handshake for its namespace; the decision must not.
+  // A Stop whose live handshake failed decides from env overrides and built-in
+  // defaults. The capture half may fall back to an older handshake for its
+  // namespace; the decision must not.
   for (const args of [["--decision"], []]) {
     const cache = freshCache();
     await primeSessionCache(cache, __dirname, mkHS({ namespace: "memini", settings: { auto_save: false } }), "stale-dec", 20 * 60 * 1000);
