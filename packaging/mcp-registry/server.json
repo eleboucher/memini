@@ -4,6 +4,38 @@
   "title": "memini",
   "description": "Persistent memory for AI agents: remember, recall and hand off work across sessions",
   "version": "0.7.41",
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://{host}/mcp",
+      "variables": {
+        "host": {
+          "description": "Host name of your memini server, for example memini.example.com",
+          "isRequired": true
+        }
+      },
+      "headers": [
+        {
+          "name": "Authorization",
+          "description": "Your memini API key",
+          "value": "Bearer {api_key}",
+          "isRequired": true,
+          "isSecret": true,
+          "variables": {
+            "api_key": {
+              "description": "A memini API key",
+              "isRequired": true,
+              "isSecret": true
+            }
+          }
+        },
+        {
+          "name": "X-Memini-Home",
+          "description": "Personal namespace merged into every recall, for example personal/<your-name>"
+        }
+      ]
+    }
+  ],
   "packages": [
     {
       "registryType": "oci",

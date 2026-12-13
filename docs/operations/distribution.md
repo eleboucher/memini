@@ -7,15 +7,15 @@ The release workflow (`.forgejo/workflows/release.yml`) publishes server artifac
 
 This page lists what it takes to publish the same artifacts in four more places. None of it is wired up: the files below exist in the repository but nothing reads them, and no workflow publishes to GitHub, GHCR, a Homebrew tap or the MCP registry. Each step needs an account, a token or a decision that belongs to the owner.
 
-| Target                | File in the repository               | Blocked on                                            |
-| --------------------- | ------------------------------------ | ----------------------------------------------------- |
-| Image without a shell | `Dockerfile`, stage `nonroot`        | a tag name and a step in the release workflow         |
-| GitHub release assets | none (snippet below)                 | a GitHub repository and a token                       |
-| GHCR image            | none (snippet below)                 | a classic personal access token with `write:packages` |
-| Homebrew tap          | `packaging/homebrew/memini.rb`       | a tap repository, and checksums from a real release   |
-| MCP registry          | `packaging/mcp-registry/server.json` | the GHCR image, a label on it, and a GitHub login     |
+| Target                | File in the repository               | Blocked on                                                         |
+| --------------------- | ------------------------------------ | ------------------------------------------------------------------ |
+| Image without a shell | `Dockerfile`, stage `nonroot`        | a tag name and a step in the release workflow                      |
+| GitHub release assets | none (snippet below)                 | a GitHub repository and a token                                    |
+| GHCR image            | none (snippet below)                 | a classic personal access token with `write:packages`              |
+| Homebrew tap          | `packaging/homebrew/memini.rb`       | a tap repository, and checksums from a real release                |
+| MCP registry          | `packaging/mcp-registry/server.json` | a GitHub login; the GHCR image and a label for the container entry |
 
-Most deployments run the image on Kubernetes from the Helm chart, behind HTTPS, with the plugins on each laptop pointing at it through `MEMINI_BASE_URL` and `MEMINI_API_KEY`. For that case the image targets matter most: a GHCR copy the chart can pull without access to the personal registries, and optionally the tag without a shell. The Homebrew formula puts the `memini` binary on a laptop, which is what the CLI's remote commands need and also the single-binary install. The MCP registry entry only describes the local, single-binary form: a self-hosted server has no public URL a registry could list.
+Most deployments run the image on Kubernetes from the Helm chart, behind HTTPS, with the plugins on each laptop pointing at it through `MEMINI_BASE_URL` and `MEMINI_API_KEY`. For that case the image targets matter most: a GHCR copy the chart can pull without access to the personal registries, and optionally the tag without a shell. The Homebrew formula puts the `memini` binary on a laptop, which is what the CLI's remote commands need and also the single-binary install. The MCP registry entry leads with a remote entry whose host and API key the user fills in, and keeps a local container as the second option.
 
 ## The image without a shell
 
@@ -153,19 +153,23 @@ Step 3 can be automated later as one more job in `release.yml` that edits the fo
 
 ## MCP registry
 
-`packaging/mcp-registry/server.json` describes memini for the official MCP registry. It validates against the registry's current published schema (`2025-12-11`), but it cannot be published today:
+`packaging/mcp-registry/server.json` describes memini for the official MCP registry and validates against the registry's current published schema (`2025-12-11`). It has two entries.
 
-- The registry accepts OCI images only from public registries (Docker Hub, `ghcr.io`, Quay, Google Artifact Registry, Azure Container Registry, `mcr.microsoft.com`). The two personal registries do not qualify, so the file names `ghcr.io/eleboucher/memini`, which exists only once the GHCR mirror above is running.
-- The registry checks ownership of an image through the label `io.modelcontextprotocol.server.name`, whose value must equal `name` in `server.json`. The released image carries no such label. Adding it to the `labels:` input of the `Compute image metadata` step in `release.yml` puts it on every registry's copy (it changes the image's config, so the digest changes, but not what runs).
-- `name` is `io.github.eleboucher/memini`. Publishing under `io.github.<user>/` requires logging in as that GitHub user; a name under the personal domain (for example `dev.erwanleboucher/memini`) requires DNS or HTTP verification of that domain instead.
+**`remotes`: your own server (the main case).** A `streamable-http` entry whose URL is `https://{host}/mcp`, with `host` a variable the user fills in, an `Authorization: Bearer {api_key}` header marked secret, and an optional `X-Memini-Home` header. A client that installs it asks for the host name of the user's server and their API key, the same two values the plugins take as `MEMINI_BASE_URL` and `MEMINI_API_KEY`. It needs no image. The registry's URL validator has a case for a host that is entirely a template variable and rejects loopback, private and `.local`-style hosts once filled in; whether a given MCP client prompts for remote variables is up to that client. Neither has been tried against the live registry or a client.
 
-The entry runs the image as a stdio server (`docker run … <image> mcp`) with a named volume `memini-data` mounted at `/home/nonroot`, where the image keeps its SQLite database, and offers `MEMINI_NAMESPACE`, `MEMINI_HOME` and the embedding settings as environment variables. Two things to know before publishing it:
+**`packages`: a local container.** An `oci` entry that runs the image as a stdio server (`docker run … <image> mcp`) with a named volume `memini-data` mounted at `/home/nonroot`, where the image keeps its SQLite database, and offers `MEMINI_NAMESPACE`, `MEMINI_HOME` and the embedding settings as environment variables. Things to know about it:
 
+- It is a separate, local memory store, not the user's shared server.
 - Every client that installs it this way starts its own container. Two running at once open the same SQLite file from two processes.
 - Without `MEMINI_NAMESPACE`, the namespace comes from the container's working directory (`nonroot`), not from the user's project.
-- It is a separate, local memory store. Someone who already runs a shared server should not install this entry; their host connects to that server's `/mcp` over HTTPS with an API key instead (see [Connect an agent host](../guides/connect/README.md)).
+- The registry accepts OCI images only from public registries (Docker Hub, `ghcr.io`, Quay, Google Artifact Registry, Azure Container Registry, `mcr.microsoft.com`). The two personal registries do not qualify, so the entry names `ghcr.io/eleboucher/memini`, which exists only once the GHCR mirror above is running. That name is a proposal, not one the repository publishes today.
+- The registry checks ownership of an image through the label `io.modelcontextprotocol.server.name`, whose value must equal `name` in `server.json`. The released image carries no such label. Adding it to the `labels:` input of the `Compute image metadata` step in `release.yml` puts it on every registry's copy (it changes the image's config, so the digest changes, but not what runs).
 
-To publish, once the image is on GHCR with the label:
+Until the GHCR image exists with that label, publish without the `packages` array; the registry accepts a version with `remotes` alone.
 
-1. Set `version` and the tag in `identifier` to the release.
+`name` is `io.github.eleboucher/memini`. Publishing under `io.github.<user>/` requires logging in as that GitHub user; a name under the personal domain (for example `dev.erwanleboucher/memini`) requires DNS or HTTP verification of that domain instead.
+
+To publish:
+
+1. Set `version` (and, if `packages` stays, the tag in its `identifier`) to the release.
 2. Install `mcp-publisher` from the registry's releases, then run `mcp-publisher login github` (or `--token` with a GitHub token in CI) and `mcp-publisher publish packaging/mcp-registry/server.json`.

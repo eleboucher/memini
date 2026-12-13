@@ -276,7 +276,7 @@ uvx --from "openapi-python-client==${OPENAPI_PYTHON_CLIENT_VERSION}" openapi-pyt
 '''
 
 [tasks.gen-py-client-check]
-description = "Fail if the generated Python client is stale (CI gate)"
+description = "Fail if the generated Python client is stale (pre-commit gate; not yet in CI)"
 # git diff alone misses files the generator adds, so look for untracked ones too.
 run = '''
 mise run gen-py-client

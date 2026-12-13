@@ -33,7 +33,7 @@ Every endpoint is a module under `memini_client.api` with `sync`, `sync_detailed
 
 ### A worked adapter
 
-This is the recall and capture path of the Open WebUI filter (`integrations/openwebui/filter/memini_memory.py`) written against the generated client: `recall` is the filter's `POST /v1/search` on inlet, `capture` its `POST /v1/memories` on outlet, with the same body fields and the same `X-Memini-Namespace` header.
+This is the recall and capture path of the Open WebUI filter (`integrations/openwebui/filter/memini_memory.py`) written against the generated client: `recall` is the filter's `POST /v1/search` on inlet, `capture` its `POST /v1/memories` on outlet, with the same header and the same fields set; the generated model also sends its defaulted fields (see below).
 
 ```python
 from memini_client import AuthenticatedClient, Client

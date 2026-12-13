@@ -25,7 +25,7 @@ ChatGPT / Claude ──HTTPS + OAuth token──▶ proxy ──HTTP + memini ke
                                            └── your identity provider (sign-in, tokens)
 ```
 
-The proxy is the OAuth protected resource. memini stays a bearer-key service behind it. On the usual Kubernetes deployment from the Helm chart, run the proxy in the cluster, publish it through your ingress instead of memini's own route (or next to it, on another host name), and point it at memini's Service; laptops' plugins keep using memini's own HTTPS URL and their API keys:
+The proxy is the OAuth protected resource. memini stays a bearer-key service behind it. On the usual Kubernetes deployment from the Helm chart, run the proxy in the cluster, publish it through your ingress on its own host name next to memini's, and point it at memini's Service; laptops' plugins keep using memini's own HTTPS URL and their API keys:
 
 1. Serve `/.well-known/oauth-protected-resource` (and the `/mcp`-suffixed variant) itself, pointing at your identity provider, and answer unauthenticated `/mcp` requests with the `401` and `WWW-Authenticate` header above. Do not forward these: memini answers every discovery and registration path (`/.well-known/oauth-protected-resource`, `/.well-known/oauth-authorization-server`, `/.well-known/openid-configuration`, each with any suffix, and `POST /register`) with a `404` that says it does not use OAuth, and its own `401` carries `WWW-Authenticate: Bearer realm="memini"` with no `resource_metadata`.
 2. On each `/mcp` request, validate the host's token: signature, expiry, issuer, and an audience equal to the proxy's `resource` URL.
@@ -39,11 +39,11 @@ The authorization server is your identity provider; the proxy only needs to be t
 Give each user their own named key. A shared key with a per-user `X-Memini-Namespace` set by the proxy does not separate users: by default any key can address any namespace ([keys are identity, not isolation](../api-keys.md#keys-are-identity-not-isolation)), and several MCP tools take a `namespace` argument that the model chooses. What separates users is a key with a namespace allowlist:
 
 ```console
-$ curl -X POST "$MEMINI_BASE_URL/v1/keys" -H "Authorization: Bearer $MEMINI_ADMIN_KEY" \
+$ curl -X POST "$MEMINI_BASE_URL/v1/keys" -H "Authorization: Bearer $ADMIN_KEY" \
     -d '{"name":"alice","default_namespace":"personal/alice","home":"personal/alice","namespaces":["personal/alice"]}'
 ```
 
-with an admin key, against the same HTTPS URL the plugins use. On a single-binary install, `memini key add alice --default-namespace personal/alice --home personal/alice --namespaces personal/alice` on the server's machine does the same.
+where `$ADMIN_KEY` is `MEMINI_API_KEY` or a named key with `admin: true`, against the same HTTPS URL the plugins use. On a single-binary install, `memini key add alice --default-namespace personal/alice --home personal/alice --namespaces personal/alice` on the server's machine does the same.
 
 - `--namespaces` limits the key to `personal/alice` and everything below it. A request header or a tool `namespace` argument outside it is refused: HTTP 403 on the header, an error result (`is outside the namespaces API key "alice" is limited to`) on the tool argument. See [what is refused](../api-keys.md#what-is-refused).
 - `--default-namespace` is the namespace used when no `X-Memini-Namespace` header arrives, which is the normal case for a connector.
