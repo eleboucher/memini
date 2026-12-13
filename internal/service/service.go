@@ -390,6 +390,9 @@ type Service struct {
 	chunkStore store.ChunkStore
 	// chunkCfg bounds the split. See internal/chunk.
 	chunkCfg chunk.Config
+	// chunkHeaders prefixes each chunk's embedding text with a short header
+	// naming the memory (see chunkHeader).
+	chunkHeaders bool
 	// chunkScoreWeight scales the chunk leg when merging it with the document
 	// leg; see mergeVectorLegs for why it exists.
 	chunkScoreWeight float64

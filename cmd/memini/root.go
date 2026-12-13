@@ -451,10 +451,12 @@ func buildServiceStack(
 			MinContent: cfg.ChunkMinContent,
 			MaxChunks:  cfg.ChunkMaxPerMemory,
 		}))
-		svcOpts = append(svcOpts, service.WithChunkScoreWeight(cfg.ChunkScoreWeight))
+		svcOpts = append(svcOpts, service.WithChunkScoreWeight(cfg.ChunkScoreWeight),
+			service.WithChunkHeaders(cfg.ChunkContextHeaders))
 		log.Info("chunked embedding on",
 			"size", cfg.ChunkSize, "overlap", cfg.ChunkOverlap,
-			"min_content", cfg.ChunkMinContent, "score_weight", cfg.ChunkScoreWeight)
+			"min_content", cfg.ChunkMinContent, "score_weight", cfg.ChunkScoreWeight,
+			"context_headers", cfg.ChunkContextHeaders)
 	}
 	svc := service.New(st, embedder, svcOpts...)
 	metricsImpl.SetBreakerState(svc.RecallBreakerState)

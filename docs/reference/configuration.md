@@ -66,6 +66,7 @@ server deployment. Treat the rest as tuning you reach for when you have a reason
 | [`MEMINI_CHUNK_MIN_CONTENT`](#memini_chunk_min_content) | `1200` | [Embeddings](#embeddings) |
 | [`MEMINI_CHUNK_MAX_PER_MEMORY`](#memini_chunk_max_per_memory) | `64` | [Embeddings](#embeddings) |
 | [`MEMINI_CHUNK_SCORE_WEIGHT`](#memini_chunk_score_weight) | `1.0` | [Embeddings](#embeddings) |
+| [`MEMINI_CHUNK_CONTEXT_HEADERS`](#memini_chunk_context_headers) | `false` | [Embeddings](#embeddings) |
 | [`MEMINI_REEMBED_ON_MODEL_CHANGE`](#memini_reembed_on_model_change) | `false` | [Embeddings](#embeddings) |
 | [`MEMINI_LLM_BASE_URL`](#memini_llm_base_url) | none | [LLM (optional)](#llm-optional) |
 | [`MEMINI_LLM_API_KEY`](#memini_llm_api_key) | none | [LLM (optional)](#llm-optional) |
@@ -412,6 +413,12 @@ float64, default `1.0`. Set by `Config.ChunkScoreWeight`.
 `MEMINI_CHUNK_SCORE_WEIGHT` scales a chunk hit's score before it is compared with a whole-memory hit. 1 leaves the two directly comparable.
 
 It exists because max-pooling has a length bias: a maximum over more samples is higher in expectation, so a long memory with many chunks tends to out-score a short one on the same query. Recall's gates (MEMINI_RECALL_MIN_SCORE, the semantic reserve) are absolute thresholds calibrated against the current score distribution rather than ranks, so that bias shifts real behaviour rather than just reordering results. Below 1 a chunk hit must beat a whole-memory hit by a margin to win. Tune it with the benchmark harness (mise run bench), not by intuition.
+
+### `MEMINI_CHUNK_CONTEXT_HEADERS`
+
+bool, default `false`. Set by `Config.ChunkContextHeaders`.
+
+`MEMINI_CHUNK_CONTEXT_HEADERS` puts a short header in front of each chunk's text before it is embedded: the memory's summary, or its first non-empty line when it has none, and its tags. A chunk from the middle of a long memory then still says what the memory is about. Only the chunk vectors change; the stored chunk text, the whole-memory vector and what recall returns do not. Chunks that already exist keep their vectors until memini reembed rebuilds them. Needs MEMINI_CHUNK_EMBED; off by default. Experimental: it has not been benchmarked.
 
 ### `MEMINI_REEMBED_ON_MODEL_CHANGE`
 

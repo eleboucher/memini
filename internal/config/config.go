@@ -358,6 +358,15 @@ type Config struct {
 	// Below 1 a chunk hit must beat a whole-memory hit by a margin to win. Tune
 	// it with the benchmark harness (mise run bench), not by intuition.
 	ChunkScoreWeight float64 `env:"MEMINI_CHUNK_SCORE_WEIGHT" envDefault:"1.0"`
+	// ChunkContextHeaders puts a short header in front of each chunk's text
+	// before it is embedded: the memory's summary, or its first non-empty line
+	// when it has none, and its tags. A chunk from the middle of a long memory
+	// then still says what the memory is about. Only the chunk vectors change;
+	// the stored chunk text, the whole-memory vector and what recall returns do
+	// not. Chunks that already exist keep their vectors until memini reembed
+	// rebuilds them. Needs MEMINI_CHUNK_EMBED; off by default. Experimental: it
+	// has not been benchmarked.
+	ChunkContextHeaders bool `env:"MEMINI_CHUNK_CONTEXT_HEADERS" envDefault:"false"`
 	// ReembedOnModelChange makes the server re-embed every stored memory at
 	// startup when MEMINI_EMBED_MODEL differs from the model the vectors were
 	// produced with, instead of refusing to start. Off by default: re-embedding

@@ -63,6 +63,8 @@ func run() error {
 		"re-order the final window by maximal marginal relevance with this lambda (MEMINI_RECALL_MMR_LAMBDA); 0 = off")
 	chunkEmbed := flag.Bool("chunk", false,
 		"embed long memories in overlapping chunks and union them into recall (MEMINI_CHUNK_EMBED)")
+	chunkHeaders := flag.Bool("chunk-headers", false,
+		"with -chunk, prefix each chunk's embedding text with the memory's first line and tags (MEMINI_CHUNK_CONTEXT_HEADERS)")
 	chunkSize := flag.Int("chunk-size", config.DefaultChunkSize, "runes per chunk (MEMINI_CHUNK_SIZE)")
 	chunkOverlap := flag.Int("chunk-overlap", config.DefaultChunkOverlap,
 		"runes each chunk repeats from the previous (MEMINI_CHUNK_OVERLAP)")
@@ -222,6 +224,7 @@ func run() error {
 			MinContent: *chunkMinContent, MaxChunks: config.DefaultChunkMaxPerMemory,
 		}
 		opts.ChunkScoreWeight = *chunkWeight
+		opts.ChunkHeaders = *chunkHeaders
 		fmt.Fprintf(os.Stderr, "chunked embedding: size=%d overlap=%d min_content=%d weight=%v\n",
 			*chunkSize, *chunkOverlap, *chunkMinContent, *chunkWeight)
 	}
@@ -265,7 +268,7 @@ func run() error {
 		QueryPrefix: queryPrefix, DocPrefix: os.Getenv("MEMINI_EMBED_DOC_PREFIX"),
 		GitCommit: gitCommit(), Backend: *backend, Arm: *arm,
 		RankingMode: strings.TrimPrefix(*rankingMode, config.RankingLegacy), SemanticFloor: *semanticFloor,
-		MMRLambda: *mmrLambda,
+		MMRLambda: *mmrLambda, ChunkHeaders: *chunkEmbed && *chunkHeaders,
 	}
 	return writeReport(*outDir, ds.Name, cfg, results)
 }
@@ -304,6 +307,7 @@ type runConfig struct {
 	RankingMode   string  `json:"ranking_mode,omitempty"`
 	SemanticFloor float64 `json:"semantic_floor,omitempty"`
 	MMRLambda     float64 `json:"mmr_lambda,omitempty"`
+	ChunkHeaders  bool    `json:"chunk_headers,omitempty"`
 	PoolFactor    int     `json:"pool_factor,omitempty"`
 	PoolFloor     int     `json:"pool_floor,omitempty"`
 	EmbedBaseURL  string  `json:"embed_base_url,omitempty"`

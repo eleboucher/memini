@@ -124,7 +124,7 @@ scan:
 					"namespace", m.Namespace, "id", m.ID, "chunks", len(res.Chunks), "max", cfg.MaxChunks)
 			}
 
-			vecs, err := s.embedChunks(ctx, res.Chunks)
+			vecs, err := s.embedChunks(ctx, res.Chunks, s.chunkHeader(m))
 			if err != nil {
 				consecutiveEmbedFailures++
 				if consecutiveEmbedFailures >= 2 {
@@ -194,8 +194,9 @@ func (s *Service) ChunkBacklog(ctx context.Context) (int, error) {
 // embedder is already batched (internal/embed.Batched), so this is one call
 // that fans out under the configured per-request budgets rather than a call per
 // chunk. A whitespace-only chunk is dropped: it carries no signal and would
-// cost a vector and a row.
-func (s *Service) embedChunks(ctx context.Context, texts []string) ([]memory.Chunk, error) {
+// cost a vector and a row. A non-empty header is prepended to each segment's
+// embedding text only; Chunk.Text stays the bare segment.
+func (s *Service) embedChunks(ctx context.Context, texts []string, header string) ([]memory.Chunk, error) {
 	keep := make([]string, 0, len(texts))
 	idx := make([]int, 0, len(texts))
 	for i, t := range texts {
@@ -208,7 +209,14 @@ func (s *Service) embedChunks(ctx context.Context, texts []string) ([]memory.Chu
 	if len(keep) == 0 {
 		return nil, nil
 	}
-	vecs, err := s.embedder.Embed(embed.WithBackground(ctx), keep)
+	inputs := keep
+	if header != "" {
+		inputs = make([]string, len(keep))
+		for i, t := range keep {
+			inputs[i] = header + "\n\n" + t
+		}
+	}
+	vecs, err := s.embedder.Embed(embed.WithBackground(ctx), inputs)
 	if err != nil {
 		return nil, err
 	}

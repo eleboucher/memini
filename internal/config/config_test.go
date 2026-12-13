@@ -83,6 +83,9 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.RecallMMRLambda != 0 {
 		t.Errorf("RecallMMRLambda = %v, want 0 (off)", cfg.RecallMMRLambda)
 	}
+	if cfg.ChunkContextHeaders {
+		t.Error("ChunkContextHeaders should default to off")
+	}
 	if cfg.KeyMaxInFlight != 0 || cfg.KeyRatePerMinute != 0 {
 		t.Errorf("KeyMaxInFlight = %d, KeyRatePerMinute = %d; want both 0 (no limit)", cfg.KeyMaxInFlight, cfg.KeyRatePerMinute)
 	}
@@ -613,6 +616,7 @@ var meminiEnvKeys = []string{
 	"MEMINI_CLASSIFY_MAX_CHARS", "MEMINI_PROMOTE_WHOLE_MAX_CHARS",
 	"MEMINI_CHUNK_EMBED", "MEMINI_CHUNK_SIZE", "MEMINI_CHUNK_OVERLAP",
 	"MEMINI_CHUNK_MIN_CONTENT", "MEMINI_CHUNK_MAX_PER_MEMORY", "MEMINI_CHUNK_SCORE_WEIGHT",
+	"MEMINI_CHUNK_CONTEXT_HEADERS",
 	"MEMINI_CONSOLIDATE_MODE", "MEMINI_CONSOLIDATE_MIN_SCORE",
 	"MEMINI_PROMOTE_INTERVAL", "MEMINI_PROMOTE_MIN_ACCESS", "MEMINI_BACKFILL_INTERVAL",
 	"MEMINI_SWEEP_INTERVAL", "MEMINI_SHORT_TERM_CAP", "MEMINI_UI_ENABLED",

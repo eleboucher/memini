@@ -104,6 +104,9 @@ type SystemOpts struct {
 	Chunk            bool
 	ChunkCfg         chunk.Config
 	ChunkScoreWeight float64
+	// ChunkHeaders prefixes each chunk's embedding text with the memory's
+	// summary or first line and its tags (MEMINI_CHUNK_CONTEXT_HEADERS).
+	ChunkHeaders bool
 	// MMRLambda > 0 re-orders recall's final window by maximal marginal
 	// relevance (MEMINI_RECALL_MMR_LAMBDA).
 	MMRLambda float64
@@ -204,7 +207,8 @@ func newMeminiBackend(st store.Store, e embed.Embedder, o SystemOpts) *meminiBac
 		if w <= 0 {
 			w = 1
 		}
-		opts = append(opts, service.WithChunkEmbed(cfg), service.WithChunkScoreWeight(w))
+		opts = append(opts, service.WithChunkEmbed(cfg), service.WithChunkScoreWeight(w),
+			service.WithChunkHeaders(o.ChunkHeaders))
 	}
 	if o.Mode == IngestWrite {
 		// Mirror the shipped server's write-path wiring (cmd/memini/root.go):
