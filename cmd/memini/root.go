@@ -1131,8 +1131,10 @@ func reconcileEmbedModel(
 // noticeEmbedCap is the per-item rune cap the service reports against: the
 // batcher's cap minus the document prefix, which WithDocumentPrefix prepends
 // before the cap acts. 0 (no cap) stays 0; a cap the prefix swallows floors at 1.
+// Without an embeddings endpoint nothing is embedded, so nothing is truncated
+// and the cap is 0.
 func noticeEmbedCap(cfg *config.Config) int {
-	if cfg.EmbedMaxItemChars <= 0 {
+	if cfg.EmbedBaseURL == "" || cfg.EmbedMaxItemChars <= 0 {
 		return 0
 	}
 	return max(1, cfg.EmbedMaxItemChars-utf8.RuneCountInString(cfg.EmbedDocPrefix))

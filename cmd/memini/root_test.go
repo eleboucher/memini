@@ -416,18 +416,20 @@ func TestConsolidateGateOpen(t *testing.T) {
 
 func TestNoticeEmbedCapDeductsDocumentPrefix(t *testing.T) {
 	for _, tc := range []struct {
-		name   string
-		cap    int
-		prefix string
-		want   int
+		name    string
+		baseURL string
+		cap     int
+		prefix  string
+		want    int
 	}{
-		{"no cap", 0, "search_document: ", 0},
-		{"no prefix", 8000, "", 8000},
-		{"prefix deducted in runes", 100, "é€é", 97},
-		{"prefix longer than the cap floors at one", 5, "a very long prefix", 1},
+		{"no cap", "http://embed.test", 0, "search_document: ", 0},
+		{"no prefix", "http://embed.test", 8000, "", 8000},
+		{"prefix deducted in runes", "http://embed.test", 100, "é€é", 97},
+		{"prefix longer than the cap floors at one", "http://embed.test", 5, "a very long prefix", 1},
+		{"no embedder, no cap", "", 8000, "", 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			cfg := &config.Config{EmbedMaxItemChars: tc.cap, EmbedDocPrefix: tc.prefix}
+			cfg := &config.Config{EmbedBaseURL: tc.baseURL, EmbedMaxItemChars: tc.cap, EmbedDocPrefix: tc.prefix}
 			if got := noticeEmbedCap(cfg); got != tc.want {
 				t.Fatalf("noticeEmbedCap = %d, want %d", got, tc.want)
 			}
