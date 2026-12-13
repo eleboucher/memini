@@ -95,7 +95,7 @@ Details:
 - What is queued has already had `<private>` spans removed.
 - A delivered write carries the time it was first attempted as `valid_from`; `created_at` is the delivery time, because the API has no field to backdate it. A server too old for `valid_from` gets the write without it.
 - Entries are only sent to the server URL they were queued for, and with the key the delivering session has. A 401, 403, 408 or 429 at delivery leaves the queue as it is.
-- The `SessionEnd` digest is written to the queue before its request and removed when the server answers, so a hook the host kills mid-request (Claude Code gives `SessionEnd` 1.5 s) no longer loses the digest: the next session delivers it.
+- The `SessionEnd` digest is written to the queue before its request and removed when the server answers, so when the host kills the hook mid-request (Claude Code gives `SessionEnd` 1.5 s) the next session delivers the digest.
 - When the live handshake fails at `Stop`, `PreCompact` or `SessionEnd` but a handshake from the last hour is cached, its namespace is used and the write goes straight to the queue without waiting on the dead server.
 - Two sessions may flush at once: an entry is claimed by an atomic rename and sent by one of them. A claim left by a killed hook is returned to the queue after 10 minutes.
 - A turn capture has no id, so a request that timed out after the server had stored it is stored a second time when the queue is delivered.
@@ -110,21 +110,21 @@ export MEMINI_SESSION_DIGEST=0
 
 That switches off all four write sites at once, since they are the same distilled buffer: the `SessionEnd` episodic digest, the `Stop` working-tier checkpoint, the `PreCompact` rescue copy, and the `PostToolUse` buffering that feeds them (with digests off, nothing would ever read the buffer, so the hot-path write is skipped too).
 
-It is deliberately separate from the two knobs it is easy to confuse it with:
+It is deliberately separate from the knobs it is easy to confuse it with:
 
-| Knob                       | What it controls                                            |
-| -------------------------- | ----------------------------------------------------------- |
-| `MEMINI_SESSION_DIGEST`    | Activity records: what you edited and ran                   |
-| `MEMINI_CAPTURE_TURNS`     | Each user→assistant turn, stored as episodic memory         |
-| `MEMINI_CAPTURE`           | on                                                          | master capture switch (wire name `capture`): `0` stops per-turn capture even when `MEMINI_CAPTURE_TURNS` is on. |
-| `MEMINI_MIN_CAPTURE_CHARS` | `0`                                                         | skip turn capture when the user message is shorter than this many characters.                                   |
-| `MEMINI_INLINE_EXTRACT`    | The directive asking the agent to save durable facts itself |
+| Knob                       | What it controls                                                                                                           |
+| -------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `MEMINI_SESSION_DIGEST`    | Activity records: what you edited and ran                                                                                  |
+| `MEMINI_CAPTURE_TURNS`     | Each user→assistant turn, stored as episodic memory                                                                        |
+| `MEMINI_CAPTURE`           | Master capture switch (wire name `capture`, default on): `0` stops per-turn capture even when `MEMINI_CAPTURE_TURNS` is on |
+| `MEMINI_MIN_CAPTURE_CHARS` | Skips turn capture when the user message is shorter than this many characters (default `0`)                                |
+| `MEMINI_INLINE_EXTRACT`    | The directive asking the agent to save durable facts itself                                                                |
 
-Turning digests off leaves the other two alone, so the agent keeps saving decisions and conventions through `memory_remember`. `/memini:status` shows all three with their current values.
+Turning digests off leaves the others alone, so the agent keeps saving decisions and conventions through `memory_remember`. `/memini:status` shows each of them with its current value.
 
 ## Slash commands
 
-Each of these is a plugin skill; Claude Code exposes plugin skills as `/memini:<name>`, and the agent can also invoke them on its own. (The plugin used to ship a `commands/` directory with a second copy of each; it is gone, and the names are unchanged.)
+Each of these is a plugin skill; Claude Code exposes plugin skills as `/memini:<name>`, and the agent can also invoke them on its own.
 
 | Command             | What it does                                                                        |
 | ------------------- | ----------------------------------------------------------------------------------- |

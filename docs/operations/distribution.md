@@ -19,7 +19,7 @@ Most deployments run the image on Kubernetes from the Helm chart, behind HTTPS, 
 
 ## The image without a shell
 
-The released image is built on `gcr.io/distroless/static-debian13:debug-nonroot`, which carries a busybox shell. The `Dockerfile` now also has a `nonroot` stage: the same binary, user, environment, port and entrypoint on `gcr.io/distroless/static-debian13:nonroot`, which has no shell. It is not the default target: a build without `--target` still produces the debug image, so the existing workflows are unchanged.
+The released image is built on `gcr.io/distroless/static-debian13:debug-nonroot`, which carries a busybox shell. The `Dockerfile` also has a `nonroot` stage: the same binary, user, environment, port and entrypoint on `gcr.io/distroless/static-debian13:nonroot`, which has no shell. It is not the default target: a build without `--target` still produces the debug image, so the existing workflows are unchanged.
 
 ```sh
 docker build --target nonroot -t memini:nonroot .

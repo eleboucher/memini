@@ -168,8 +168,7 @@ which is what memini serves at `/mcp`:
 5. **Verify Connection**, **Save**, then switch the server on in a chat under
    **+ → Tools**, or add it to a model's **Tools** row.
 
-Only administrators can add MCP servers. Mind the context budget: only register
-the MCP servers you actually use.
+Only administrators can add MCP servers.
 
 [`mcpo`](https://github.com/open-webui/mcpo) (Open WebUI's MCP-to-OpenAPI
 proxy) is only needed for memini's stdio transport:

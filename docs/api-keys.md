@@ -540,7 +540,7 @@ nothing: that removes a restriction from a credential that no longer exists, so 
 ## Limiting a key to namespaces
 
 A key may carry `namespaces`, a list of namespace prefixes. A key without one
-(the default) can address any namespace, exactly as before. A key with one may
+(the default) can address any namespace. A key with one may
 only read and write namespaces equal to or below an entry:
 
 ```yaml

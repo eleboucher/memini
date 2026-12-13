@@ -50,8 +50,8 @@ Options and environment variables are documented in the
 ## From a checkout
 
 A path entry must name the plugin directory; opencode skips a path to a single
-file. It does not install dependencies for path-loaded plugins — this one has
-none, so it just works:
+file. It does not install dependencies for path-loaded plugins; this one has
+none:
 
 ```jsonc
 {
