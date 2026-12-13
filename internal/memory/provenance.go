@@ -126,11 +126,16 @@ func validateCitation(c Citation) error {
 }
 
 // validateCitationPath accepts only a relative path that cannot climb out of
-// the repository: not blank, no leading slash or backslash, no drive letter,
-// no ".." segment under either separator, no control characters.
+// the repository: not blank, no leading or trailing whitespace (which would
+// hide a leading slash or drive letter from the checks below), no leading
+// slash or backslash, no drive letter, no ".." segment under either separator
+// (even padded with spaces), no control characters.
 func validateCitationPath(p string) error {
 	if strings.TrimSpace(p) == "" {
 		return fmt.Errorf("path is required")
+	}
+	if strings.TrimSpace(p) != p {
+		return fmt.Errorf("path %q must not start or end with whitespace", p)
 	}
 	if strings.HasPrefix(p, "/") || strings.HasPrefix(p, "\\") || hasDrivePrefix(p) {
 		return fmt.Errorf("path %q must be relative to the repository root", p)
@@ -141,7 +146,7 @@ func validateCitationPath(p string) error {
 		}
 	}
 	for seg := range strings.FieldsFuncSeq(p, func(r rune) bool { return r == '/' || r == '\\' }) {
-		if seg == ".." {
+		if strings.TrimSpace(seg) == ".." {
 			return fmt.Errorf("path %q must not contain a '..' segment", p)
 		}
 	}

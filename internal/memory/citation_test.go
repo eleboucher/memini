@@ -43,6 +43,11 @@ func TestValidateCitations(t *testing.T) {
 		"drive backslash":        {{Path: `C:\x`}},
 		"drive slash":            {{Path: "C:/x"}},
 		"whitespace only":        {{Path: "   "}},
+		"space then slash":       {{Path: " /etc/passwd"}},
+		"space then backslash":   {{Path: ` \etc\passwd`}},
+		"space then drive":       {{Path: ` C:\x`}},
+		"trailing space":         {{Path: "a.go "}},
+		"padded dotdot segment":  {{Path: "a/ .. /b.go"}},
 	}
 	for name, cs := range bad {
 		if err := memory.ValidateCitations(cs); err == nil {
