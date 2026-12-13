@@ -1345,8 +1345,11 @@ type RememberRequest struct {
 
 	// Metadata Replaces the stored metadata wholesale when this write carries an id (an upsert). Use PATCH /v1/memories/{id} to merge key-by-key instead.
 	Metadata *map[string]interface{} `json:"metadata,omitempty"`
-	Summary  *string                 `json:"summary,omitempty"`
-	Tags     *[]string               `json:"tags,omitempty"`
+
+	// SkipDistill Store this memory without building facts from it at write time: neither LLM distillation nor the marker extractor runs on it, as if MEMINI_DISTILL_ON_WRITE were off for this one write. Meant for bulk imports (`memini import --remote --no-distill`). Only a new working or episodic memory is ever distilled, so it changes nothing for other writes. Usage-driven promotion still applies later. Omit or false for the server's configured behaviour.
+	SkipDistill *bool     `json:"skip_distill,omitempty"`
+	Summary     *string   `json:"summary,omitempty"`
+	Tags        *[]string `json:"tags,omitempty"`
 
 	// Tier Omit to let the server choose: the content is classified by the marker heuristic (a terse, unhedged decision/preference/problem lands in semantic/procedural, stamped metadata.tier_classified=marker), falling back to working. Classification never picks working (the default) — it only raises to semantic/procedural.
 	Tier *Tier `json:"tier,omitempty"`

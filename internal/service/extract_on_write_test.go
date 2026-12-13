@@ -125,6 +125,21 @@ func TestExtractOnWrite(t *testing.T) {
 		}
 	})
 
+	t.Run("skip_distill: the marker extractor is skipped too", func(t *testing.T) {
+		st := openTestStore(t)
+		svc := service.New(st, embedtest.New(dims), service.WithSyncReinforce(),
+			service.WithExtractOnWrite(true))
+		if _, err := svc.Remember(ctx, service.RememberInput{
+			Namespace: ns, Content: decision, Tier: memory.TierEpisodic, SkipDistill: true,
+		}); err != nil {
+			t.Fatalf("remember: %v", err)
+		}
+		svc.WaitBackground()
+		if got := durableCount(t, st, ns); got != 0 {
+			t.Fatalf("skip_distill should not extract, got %d durable", got)
+		}
+	})
+
 	t.Run("off: no extraction", func(t *testing.T) {
 		st := openTestStore(t)
 		svc := service.New(st, embedtest.New(dims), service.WithSyncReinforce()) // extract-on-write not passed

@@ -1137,6 +1137,10 @@ type RememberInput struct {
 	// defaults to now (or the existing row on update); ValidTo defaults to open.
 	ValidFrom *time.Time
 	ValidTo   *time.Time
+	// SkipDistill stores the write without write-time fact building (LLM
+	// distillation or the marker extractor), whatever the server is configured
+	// to do. For bulk imports, where one LLM call per record is not wanted.
+	SkipDistill bool
 	// Level labels the derivation provenance at write time: explicit (user-stated
 	// or heuristic) vs deduced (LLM-distilled). Empty string means legacy/unknown
 	// and falls through to "no constraint" in filter operations.
@@ -1620,7 +1624,7 @@ func (s *Service) Remember(ctx context.Context, in RememberInput) (*memory.Memor
 	// Write-time fact building: distil (LLM) or extract (heuristic) durable
 	// facts from the fresh capture in the background, so durable knowledge is
 	// created at write rather than waiting on the access-gated batch promoter.
-	s.buildFactsOnWrite(ctx, m, tier, existing == nil)
+	s.buildFactsOnWrite(ctx, m, tier, existing == nil && !in.SkipDistill)
 	// Corroboration routing: a fresh short-term write that restates an existing
 	// durable fact is a re-observation of that fact — grow its confidence and
 	// reinforce it in the background. The write itself is stored unchanged.

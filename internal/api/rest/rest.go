@@ -250,6 +250,8 @@ func (h *Server) RememberMemory(w http.ResponseWriter, r *http.Request, _ Rememb
 			p.Name+"\" is limited to ("+strings.Join(p.Namespaces, ", ")+")")
 		return
 	}
+
+	in.SkipDistill = deref(req.SkipDistill)
 	if req.TtlSeconds != nil {
 		d := time.Duration(*req.TtlSeconds) * time.Second
 		in.TTL = &d

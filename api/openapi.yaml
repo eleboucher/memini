@@ -1255,6 +1255,16 @@ components:
             request namespace "acme/phoenix/api"), and the write lands there
             instead. Ignored for non-durable writes: an episodic/working memory
             always stays in the request namespace regardless of visibility.
+        skip_distill:
+          type: boolean
+          description: >
+            Store this memory without building facts from it at write time:
+            neither LLM distillation nor the marker extractor runs on it, as
+            if MEMINI_DISTILL_ON_WRITE were off for this one write. Meant for
+            bulk imports (`memini import --remote --no-distill`). Only a new
+            working or episodic memory is ever distilled, so it changes
+            nothing for other writes. Usage-driven promotion still applies
+            later. Omit or false for the server's configured behaviour.
     UpdateMemoryRequest:
       type: object
       description: >

@@ -104,6 +104,25 @@ func TestDistillOnWrite(t *testing.T) {
 		}
 	})
 
+	t.Run("skip_distill: the capture is stored and nothing is distilled", func(t *testing.T) {
+		st := openTestStore(t)
+		svc := service.New(st, embedtest.New(dims), service.WithSyncReinforce(),
+			service.WithDistiller(fakeDistiller{fact: fact}), service.WithDistillOnWrite(true))
+		if _, err := svc.Remember(ctx, service.RememberInput{
+			Namespace: ns, Content: "User: how's auth wired?\nAssistant: it uses the jose library",
+			Tier: memory.TierEpisodic, SkipDistill: true,
+		}); err != nil {
+			t.Fatalf("remember: %v", err)
+		}
+		svc.WaitBackground()
+		if got := durableCount(t, st, ns); got != 0 {
+			t.Fatalf("skip_distill should not distill, got %d durable", got)
+		}
+		if got := tierCount(t, st, ns, memory.TierEpisodic); got != 1 {
+			t.Fatalf("the capture itself must be stored, got %d episodic", got)
+		}
+	})
+
 	t.Run("off by default: no distillation", func(t *testing.T) {
 		st := openTestStore(t)
 		svc := service.New(st, embedtest.New(dims), service.WithSyncReinforce(),

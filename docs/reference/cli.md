@@ -136,6 +136,7 @@ memini import [file] [flags]
 | `--min-length` | `20` | skip records whose trimmed content is shorter than this many bytes (0 = off) |
 | `--namespace` |  | namespace for records whose source carried none (fallback only; does not override source namespaces) |
 | `--no-dedup` |  | skip dedup of imported records: both the write-time exact-content skip and the post-import vector-cluster pass |
+| `--no-distill` |  | with --remote: ask the server to store the records without building facts from them at write time (no LLM distillation, no marker extraction); needs a server that knows skip_distill. A local import never distils |
 | `--remote` |  | target a running memini server (e.g. https://memini.example.com) instead of the local store |
 | `--source` | `memini` | export format: agentmemory\|claude-code\|mem0\|memini\|mnemory |
 | `--token` |  | bearer token for the remote server (defaults to MEMINI_API_KEY) |

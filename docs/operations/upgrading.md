@@ -573,6 +573,12 @@ The names must end up as they were: memini creates an index under the original n
 
 After that, `MEMINI_POSTGRES_VCHORD_PROBES` is optional: it overrides the probes stored on the indexes for memini's connections, and takes effect when a pod starts. Do not rely on it alone. A partitioned index with no stored probes fails every search from a pod that does not set them, which includes every pod on an earlier release. It is a session setting, so behind a pooler in transaction mode use the stored probes (`ALTER INDEX idx_memories_vec SET (probes = '30')`) instead. If you later rebuild to a different number of levels, unset the variable first and restart.
 
+### Importing into a server without distilling every record
+
+`memini import --remote` posts each record to `POST /v1/memories`, and a server with an LLM distils every new short-term record it receives, then consolidates each resulting fact: up to one LLM call per record plus one per fact. `memini import --remote --no-distill` asks the server to store the records as they are. It sends a new optional request field, `skip_distill: true`, which any client may use; a write without it behaves as before. [Import and export](import-export.md#what-a-remote-import-costs-in-llm-calls) has the call counts, which are derived from the code and not measured.
+
+The flag needs a server from this release: an older one rejects the unknown field with a 400 and imports nothing. Without the flag the CLI sends what it always sent, so a new CLI works against an old server.
+
 ## The admin UI now requires signing in
 
 Before this release, when `MEMINI_API_KEY` was set the server **injected** that key into the UI shell (a `<meta name="memini-token">` tag) so the same-origin browser authenticated with no interaction. That injection is **removed**. The served shell is now credential-free (it never contains `MEMINI_API_KEY`), and the UI is a real login: you paste an API key once per browser, it is verified against `GET /v1/self`, and it persists in that browser's `localStorage`.

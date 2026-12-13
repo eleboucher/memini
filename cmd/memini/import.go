@@ -38,6 +38,7 @@ var (
 	importMinLen    int
 	importMinImp    float64
 	importExtract   bool
+	importNoDistill bool
 )
 
 var importCmd = &cobra.Command{
@@ -80,6 +81,10 @@ func init() {
 		"skip records below this importance (0 = off; note: sources without importance report 0)")
 	importCmd.Flags().BoolVar(&importExtract, "extract", false,
 		"also distil decisions/preferences/problems from conversations into durable semantic memories (no LLM)")
+	importCmd.Flags().BoolVar(&importNoDistill, "no-distill", false,
+		"with --remote: ask the server to store the records without building facts from them at write time "+
+			"(no LLM distillation, no marker extraction); needs a server that knows skip_distill. "+
+			"A local import never distils")
 
 	rootCmd.AddCommand(importCmd)
 }
@@ -177,6 +182,7 @@ func runImport(cmd *cobra.Command, args []string) error {
 		OnProgress:        newProgressWriter(w),
 		MinContentLen:     importMinLen,
 		MinImportance:     importMinImp,
+		SkipDistill:       importNoDistill,
 	})
 
 	out := cmd.OutOrStdout()

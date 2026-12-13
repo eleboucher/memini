@@ -55,6 +55,9 @@ type remoteRequest struct {
 	TTLSeconds *int           `json:"ttl_seconds,omitempty"`
 	ID         string         `json:"id,omitempty"`
 	Confidence *float64       `json:"confidence,omitempty"`
+	// SkipDistill is sent only when set: a server from before the field
+	// existed rejects unknown fields.
+	SkipDistill bool `json:"skip_distill,omitempty"`
 }
 
 func (c *RemoteClient) write(ctx context.Context, recs []Record, opts Options) (writeResult, error) {
@@ -104,13 +107,14 @@ func (c *RemoteClient) write(ctx context.Context, recs []Record, opts Options) (
 
 func (c *RemoteClient) put(ctx context.Context, r Record, opts Options) error {
 	body := remoteRequest{
-		Content:    r.Content,
-		Tier:       r.Tier,
-		Summary:    r.Summary,
-		Tags:       r.Tags,
-		Importance: r.Importance,
-		ID:         r.ID,
-		Metadata:   r.Metadata,
+		Content:     r.Content,
+		Tier:        r.Tier,
+		Summary:     r.Summary,
+		Tags:        r.Tags,
+		Importance:  r.Importance,
+		ID:          r.ID,
+		Metadata:    r.Metadata,
+		SkipDistill: opts.SkipDistill,
 	}
 	// Seed the low-trust import confidence the local writer applies (a caller
 	// value overrides); the server ignores it for short-term tiers.

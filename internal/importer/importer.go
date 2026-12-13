@@ -65,6 +65,10 @@ type Options struct {
 	// embedding, counting it as a duplicate. Catches cross-id exact repeats that
 	// id-based SkipExisting misses. Only honored by the local backend.
 	DedupContent bool
+	// SkipDistill asks a remote server to store each record without write-time
+	// fact building (skip_distill on POST /v1/memories). The local backend
+	// writes straight to the store and never distils, so it ignores this.
+	SkipDistill bool
 	// DryRun resolves namespaces and runs the quality gates but writes nothing;
 	// the Report's namespace histogram still reflects where records would land.
 	DryRun bool

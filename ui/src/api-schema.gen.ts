@@ -675,6 +675,8 @@ export interface components {
             confidence?: number;
             /** @description Write-side namespace scoping. Omit or "project" (default) writes to the request namespace itself. "personal" writes to the caller's home namespace (X-Memini-Home header / MEMINI_HOME on the client) instead — an error if no home namespace is configured. Any other value must name an ancestor of the request namespace, either its full path or an unambiguous last path segment (e.g. "acme" for request namespace "acme/phoenix/api"), and the write lands there instead. Ignored for non-durable writes: an episodic/working memory always stays in the request namespace regardless of visibility. */
             visibility?: string;
+            /** @description Store this memory without building facts from it at write time: neither LLM distillation nor the marker extractor runs on it, as if MEMINI_DISTILL_ON_WRITE were off for this one write. Meant for bulk imports (`memini import --remote --no-distill`). Only a new working or episodic memory is ever distilled, so it changes nothing for other writes. Usage-driven promotion still applies later. Omit or false for the server's configured behaviour. */
+            skip_distill?: boolean;
         };
         /** @description A partial edit: every property is optional and anything omitted keeps its stored value. Sending an explicit value writes it, so summary: "" clears the summary rather than being ignored. */
         UpdateMemoryRequest: {

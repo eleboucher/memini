@@ -78,6 +78,37 @@ memini import --source mem0 --remote https://memini.example.com \
 timestamps, so the source's created-at is preserved in
 `metadata.imported_created_at` instead.
 
+#### What a remote import costs in LLM calls
+
+A local import writes straight to the store and makes no LLM call. A remote
+import goes through `POST /v1/memories`, so the server treats every record as a
+fresh write. If the server has an LLM configured and
+`MEMINI_DISTILL_ON_WRITE` is on (the default), that means distillation. These
+counts are read off the code, not measured.
+
+For an import of N records, of which S are short-term (`working` or `episodic`,
+for example every exchange of a `claude-code` import) and the rest durable:
+
+| LLM calls                            | Default                                                                                                                                                                                                                                                      | With `--no-distill` |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------- |
+| Distillation of short-term records   | One per record without `metadata.session_id`: up to S. Records that carry one (`claude-code` does) are batched per namespace and session, about one call per `MEMINI_DISTILL_BATCH_TOKENS` of text (1024 tokens, roughly 4 KB) and at least one per session. | 0                   |
+| Consolidation of the distilled facts | Up to one per fact the distiller returns. Each fact is a new durable write, and at the default `MEMINI_CONSOLIDATE_MIN_SCORE` every such write with a neighbour asks the LLM. How many facts a capture yields is the model's choice.                         | 0                   |
+| The imported records themselves      | 0. They are written by id, and writes by id skip consolidation.                                                                                                                                                                                              | 0                   |
+
+So the default costs between S/batch and S distillation calls plus one
+consolidation call per resulting fact, and `--no-distill` costs none. Either
+way the server embeds each record once, and nothing is distilled twice: a
+re-import finds the records by their ids and updates them.
+
+`--no-distill` sends `skip_distill: true` with each record, which also skips
+the marker extractor on a server without an LLM. The records are still
+promoted later if they are recalled often (`MEMINI_PROMOTE_MIN_ACCESS`), and
+that does use the LLM. To get durable facts out of imported conversations
+without any LLM, combine it with `--extract`, which runs the marker extractor
+on your machine. A server from before this flag rejects the request with
+`400 invalid JSON body: json: unknown field "skip_distill"`; nothing is
+imported in that case.
+
 ### The rest of the flags
 
 | Flag                 | Default           | Effect                                                                                                                                                                   |
@@ -91,6 +122,7 @@ timestamps, so the source's created-at is preserved in
 | `--dedup-similarity` | `0.85`            | Threshold for the post-import dedup pass.                                                                                                                                |
 | `--batch`            | backend default   | Records per batch.                                                                                                                                                       |
 | `--extract`          | off               | Also distil decisions, preferences, and problems out of conversations into durable semantic memories. No LLM required.                                                   |
+| `--no-distill`       | off               | With `--remote`: the server stores the records without building facts from them at write time. See the cost table above. No effect on a local import.                    |
 
 Empty records are skipped, and a per-record failure does not abort the run.
 
