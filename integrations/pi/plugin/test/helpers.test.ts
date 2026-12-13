@@ -1517,6 +1517,11 @@ test("native tool schemas consume the complete generated MCP contract with expli
       // The generated MCP surface currently omits this REST-supported field;
       // Pi deliberately exposes it because UpdateMemoryRequest carries it.
       memory_update: { omit: new Set<string>(), add: new Set(["level"]) },
+      // The MCP tools gained an optional per-call token budget (and a concise
+      // format on briefing and list). Pi's native tools do not expose them yet.
+      memory_recall: { omit: new Set(["max_tokens"]), add: new Set<string>() },
+      memory_briefing: { omit: new Set(["max_tokens", "response_format"]), add: new Set<string>() },
+      memory_list: { omit: new Set(["max_tokens", "response_format"]), add: new Set<string>() },
     } as const;
     for (const [name, contract] of generated) {
       const schema = byName[name]?.parameters;
