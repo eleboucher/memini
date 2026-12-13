@@ -1660,5 +1660,77 @@ class PrivateSpansTest(unittest.TestCase):
         self.assertEqual([c[0] for c in calls[2:]], ["DELETE"])
 
 
+def _fixture(name: str) -> dict:
+    path = os.path.join(
+        os.path.dirname(os.path.abspath(__file__)),
+        "..", "..", "..",
+        "packages", "memini-client", "test", "fixtures", name,
+    )
+    with open(path, encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+class SharedVectorsTest(unittest.TestCase):
+    """Replays the capture-gate, recall-budget and transport fixtures that the
+    TypeScript client core also replays. Cases go in the fixtures."""
+
+    def test_capture_gate_vectors(self):
+        for case in _fixture("capture-gate-vectors.json")["cases"]:
+            with self.subTest(case["name"]):
+                if case["degraded"]:
+                    self.skipTest("6.1: hermes captures through a failed handshake (owner decision)")
+                if case["name"].startswith("empty "):
+                    self.skipTest("6.1: hermes captures a turn with one side empty (owner decision)")
+                writes = []
+                p = make_provider(lambda *a, **k: None)
+                p._call_bg = lambda path, body: writes.append(body)
+                p._capture_enabled = case["capture"]
+                p._min_capture_chars = case["min_capture_chars"]
+                p._capture_user_max_chars = 0
+                p._capture_assistant_max_chars = 0
+                p.sync_turn(case["user"], case["assistant"])
+                want = case["expect"]
+                if "skip" in want:
+                    self.assertEqual(writes, [])
+                else:
+                    self.assertEqual(len(writes), 1)
+                    self.assertEqual(writes[0]["content"], f"{want['user']}\n\n{want['assistant']}")
+
+    def test_recall_attempt_vectors(self):
+        for case in _fixture("recall-budget-vectors.json")["attempt"]:
+            with self.subTest(case["name"]):
+                if case["left_ms"] is None:
+                    self.skipTest("hermes always has a prefetch budget")
+                now = 1000.0
+                got = memini._recall_attempt_timeout(
+                    now + case["left_ms"] / 1000.0, now, case["timeout_ms"] / 1000.0
+                )
+                self.assertAlmostEqual(got, case["expect"] / 1000.0)
+
+    def test_transport_vectors(self):
+        prev = os.environ.get("MEMINI_REQUIRE_HTTPS")
+        self.addCleanup(
+            lambda: os.environ.pop("MEMINI_REQUIRE_HTTPS", None)
+            if prev is None
+            else os.environ.__setitem__("MEMINI_REQUIRE_HTTPS", prev)
+        )
+        for case in _fixture("transport-vectors.json")["cases"]:
+            with self.subTest(case["name"]):
+                if case["require_https"] is None:
+                    os.environ.pop("MEMINI_REQUIRE_HTTPS", None)
+                else:
+                    os.environ["MEMINI_REQUIRE_HTTPS"] = case["require_https"]
+                memini._plaintext_bearer_warned = False
+                warnings = []
+                try:
+                    memini._check_plaintext_bearer_guard(
+                        case["base_url"], case["secret"], warnings.append
+                    )
+                    got = "warn" if warnings else "ok"
+                except RuntimeError:
+                    got = "refuse"
+                self.assertEqual(got, case["expect"])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -26,7 +26,7 @@ Environment:
     MEMINI_NAMESPACE                project to scope memory to (default: server handshake, else git/cwd, else "hermes")
     MEMINI_HOME                     caller's personal namespace, sent as X-Memini-Home (unset = no home leg)
     MEMINI_API_KEY                  bearer token, if memini requires auth
-    MEMINI_REQUIRE_HTTPS            =1 to refuse sending a token over plaintext HTTP
+    MEMINI_REQUIRE_HTTPS            1 (or true, yes, on) to refuse sending a token over plaintext HTTP
     MEMINI_RECALL_LIMIT             max memories recalled per turn (default 3; beneath the server's setting)
     MEMINI_INJECT_RECALL_MIN_SCORE  floor (>=) on the final ranked (composite) score for auto-recall (default 0; beneath the server's setting)
     MEMINI_INJECT_RECALL_MAX_TOK    hard token ceiling on the recall block (0 = unbounded; beneath the server's setting)
@@ -191,7 +191,7 @@ def _check_plaintext_bearer_guard(
         "Bearer tokens and memory payloads can be observed on the network; "
         "use HTTPS or an SSH tunnel."
     )
-    if _env("MEMINI_REQUIRE_HTTPS") == "1":
+    if _env("MEMINI_REQUIRE_HTTPS").lower() not in ("", "0", "false", "no", "off"):
         raise RuntimeError(msg)
     if not _plaintext_bearer_warned:
         _plaintext_bearer_warned = True
@@ -595,6 +595,15 @@ def _build_turn_capture(user: str, assistant: str, user_max: int, assistant_max:
     user = _strip_capture_memini_blocks(user)
     assistant = _strip_capture_memini_blocks(assistant)
     return f"{_truncate_for_capture(user, user_max)}\n\n{_truncate_for_capture(assistant, assistant_max)}"
+
+
+def _recall_attempt_timeout(deadline: float, now: float, request_timeout: float) -> float:
+    """The timeout of one recall request, in seconds: what is left of the
+    budget's deadline, capped by the request timeout; 0 when the budget is
+    spent and the request is not sent. Mirrors @memini/client's
+    recallAttemptTimeoutMs; recall-budget-vectors.json pins both."""
+    left = deadline - now
+    return min(left, request_timeout) if left > 0 else 0.0
 
 
 def _int_env(name: str, default: int | None) -> int | None:
@@ -1103,6 +1112,7 @@ class MeminiMemoryProvider(MemoryProvider):
                 "capture_assistant_max_chars",
                 3000,
             ),
+            ("_min_capture_chars", "MEMINI_MIN_CAPTURE_CHARS", "min_capture_chars", 0),
         ):
             env_val = _int_env(env_name, None)
             if env_val is not None:
@@ -1363,9 +1373,9 @@ class MeminiMemoryProvider(MemoryProvider):
         body["source"] = "prompt"
         # One deadline for the first call and the retry below; MEMINI_TIMEOUT_MS
         # still applies when it is tighter than the host's budget.
-        budget = min(_PREFETCH_BUDGET_S, _request_timeout())
-        deadline = time.monotonic() + budget
-        result = self._call("/v1/search", body, timeout=budget)
+        deadline = time.monotonic() + min(_PREFETCH_BUDGET_S, _request_timeout())
+        timeout = _recall_attempt_timeout(deadline, time.monotonic(), _request_timeout())
+        result = self._call("/v1/search", body, timeout=timeout)
         # Newer-than-server optional fields (min_rank_score, exclude_ids): an
         # older server 400s the whole request on the unknown field, and _call
         # degrades that to None — indistinguishable from a dead server here, so
@@ -1379,8 +1389,8 @@ class MeminiMemoryProvider(MemoryProvider):
         # byte-identical retry would latch spuriously and forever.
         sent_exclude_ids = "exclude_ids" in body
         sent_rank_floor = "min_rank_score" in body
-        remaining = deadline - time.monotonic()
-        if result is None and (sent_exclude_ids or sent_rank_floor) and remaining > MIN_TIMEOUT_MS / 1000.0:
+        remaining = _recall_attempt_timeout(deadline, time.monotonic(), _request_timeout())
+        if result is None and (sent_exclude_ids or sent_rank_floor) and remaining > 0:
             retry_body = {k: v for k, v in body.items() if k not in ("min_rank_score", "exclude_ids")}
             result = self._call("/v1/search", retry_body, timeout=remaining)
             if result is not None:
@@ -1467,6 +1477,9 @@ class MeminiMemoryProvider(MemoryProvider):
         raw_user, raw_assistant = user, assistant
         user, assistant = _strip_private(user).strip(), _strip_private(assistant).strip()
         if (raw_user and not user) or (raw_assistant and not assistant):
+            return
+        # Characters of the user side, as in capture-gate-vectors.json.
+        if len(user) < self._min_capture_chars:
             return
         # Adopt a host-passed per-turn session id: recall's exclude_metadata
         # keys on self._session_id, so capture and exclusion must resolve the
