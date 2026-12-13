@@ -63,7 +63,7 @@ function emitContext(context, host) {
     process.stdout.write(context);
   }
 }
-import { readOverride, assertBearerTransportSafe, syncStoredApiKey } from "./_client.gen.mjs";
+import { readOverride, assertBearerTransportSafe, syncStoredApiKey, apiKeyFromEnv } from "./_client.gen.mjs";
 
 // Buffers older than this are abandoned (crashed/killed sessions) and removed.
 const STALE_BUFFER_MS = 7 * 24 * 60 * 60 * 1000;
@@ -294,7 +294,7 @@ async function main() {
   // launcher, or Codex running this same script) delete the credential every
   // other session's MCP reconnect depends on. Set-but-empty still retires,
   // so a rotated-away bearer is not replayed forever.
-  const envApiKey = process.env.MEMINI_API_KEY;
+  const envApiKey = apiKeyFromEnv(process.env);
   const cred = syncStoredApiKey(ctx.boot.baseUrl, envApiKey);
   // Failure is loud whenever the env asked for a change — set OR set-but-empty.
   // Testing truthiness would swallow the worse half: a FAILED retirement leaves

@@ -871,6 +871,10 @@ Cost: one briefing request per session every five minutes at most (the text is c
 
 When a shell command moved a Claude Code session into a different project, the cached handshake was replaced only by the next prompt or file recall, inside its 2 second budget. The plugin now handles `CwdChanged` as a background (`async`) hook and does that handshake as soon as the directory changes; a move inside the same repository does nothing. Nothing is injected and the shell command does not wait for it. The MCP tools still take their namespace when the MCP server connects, so they follow only after `/reload-plugins` or a reconnect, as before.
 
+### Claude Code: the API key can be set in the plugin's settings
+
+The Claude Code plugin declares an optional, sensitive `api_key` setting. Claude Code asks for it when the plugin is enabled and keeps it in its secure storage; leaving it empty changes nothing. `MEMINI_API_KEY` still wins whenever it is set, including set to empty. The server URL stays in `MEMINI_BASE_URL`: Claude Code does not pass plugin settings to the MCP header helper, so the key reaches the MCP tools through the credentials file the SessionStart hook already writes. Codex and Cursor do not read the setting.
+
 ### Claude Code: the plugin declares Claude Code 2.1.83 or later
 
 The plugin's `plugin.json` now carries `"engines": { "claude-code": ">=2.1.83" }`, the first version with the `CwdChanged` event the hooks register. Claude Code 2.1.323 and later refuse to install or update the plugin on an older version; earlier versions ignore the field. It is set in `plugin.json` only, not in the marketplace entry, because Claude Code 2.0.15 to 2.1.75 reject a whole `marketplace.json` whose entries carry it.

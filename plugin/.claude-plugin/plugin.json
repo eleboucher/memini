@@ -12,5 +12,13 @@
   "keywords": ["memory", "agent", "claude-code"],
   "skills": "./skills/",
   "hooks": "./hooks/hooks.claude.json",
-  "engines": { "claude-code": ">=2.1.83" }
+  "engines": { "claude-code": ">=2.1.83" },
+  "userConfig": {
+    "api_key": {
+      "type": "string",
+      "title": "memini API key",
+      "description": "The API key for your memini server. Leave empty to use MEMINI_API_KEY from your environment, which takes precedence when set.",
+      "sensitive": true
+    }
+  }
 }

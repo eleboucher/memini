@@ -79,6 +79,7 @@ export {
 
 export {
   readBootstrap,
+  apiKeyFromEnv,
   assertBearerTransportSafe,
   isPlaintextBearerUnsafe,
   envEnabled,

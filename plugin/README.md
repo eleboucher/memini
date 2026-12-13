@@ -464,6 +464,10 @@ Both the hooks (REST) and the MCP tools then send `Authorization: Bearer $MEMINI
 
 `/memini:status` verifies all of this against the live server and is the fastest way to confirm a remote setup is actually wired the way you think it is.
 
+## Setting the API key in Claude Code
+
+Instead of exporting `MEMINI_API_KEY`, you can enter the key when Claude Code enables the plugin (or later in the plugin's settings). It is stored in Claude Code's secure storage and passed to the hooks as `CLAUDE_PLUGIN_OPTION_API_KEY`. `MEMINI_API_KEY` takes precedence when set, and an explicitly empty `MEMINI_API_KEY` still means "no key". The server URL is still `MEMINI_BASE_URL`.
+
 ## Supported Claude Code versions
 
 The manifest declares `"engines": { "claude-code": ">=2.1.83" }`, the first version with every hook event the plugin registers (`CwdChanged` is the newest). Claude Code enforces the range from 2.1.323 on. The range lives in `plugin.json` only: an `engines` key in the marketplace entry would make Claude Code 2.0.15 to 2.1.75 reject the whole marketplace.

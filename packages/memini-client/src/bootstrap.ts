@@ -143,11 +143,23 @@ export function envEnabled(raw: string | undefined, defaultOn: boolean): boolean
   return !/^(0|false|no|off)$/i.test(raw.trim());
 }
 
+/**
+ * The API key as the environment gives it: MEMINI_API_KEY whenever it is set
+ * (an explicit empty value included, which means "no key"), otherwise the key
+ * a Claude Code user entered in the plugin's settings, which Claude Code
+ * exports to hooks as CLAUDE_PLUGIN_OPTION_API_KEY. undefined when neither is
+ * set.
+ */
+export function apiKeyFromEnv(env: Record<string, string | undefined> = process.env): string | undefined {
+  if (env["MEMINI_API_KEY"] !== undefined) return env["MEMINI_API_KEY"];
+  return env["CLAUDE_PLUGIN_OPTION_API_KEY"] || undefined;
+}
+
 /** Read every env var this package's transport layer cares about, once. */
 export function readBootstrap(env: Record<string, string | undefined> = process.env): Bootstrap {
   return {
     baseUrl: env["MEMINI_BASE_URL"] || "http://localhost:8080",
-    apiKey: env["MEMINI_API_KEY"] || "",
+    apiKey: apiKeyFromEnv(env) || "",
     requireHttps: envEnabled(env["MEMINI_REQUIRE_HTTPS"], false),
     debug: envEnabled(env["MEMINI_DEBUG"], false),
     agent: env["MEMINI_AGENT"] || "",

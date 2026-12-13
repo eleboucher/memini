@@ -260,10 +260,14 @@ function envEnabled(raw, defaultOn) {
   if (raw == null || raw === "") return defaultOn;
   return !/^(0|false|no|off)$/i.test(raw.trim());
 }
+function apiKeyFromEnv(env = process.env) {
+  if (env["MEMINI_API_KEY"] !== void 0) return env["MEMINI_API_KEY"];
+  return env["CLAUDE_PLUGIN_OPTION_API_KEY"] || void 0;
+}
 function readBootstrap(env = process.env) {
   return {
     baseUrl: env["MEMINI_BASE_URL"] || "http://localhost:8080",
-    apiKey: env["MEMINI_API_KEY"] || "",
+    apiKey: apiKeyFromEnv(env) || "",
     requireHttps: envEnabled(env["MEMINI_REQUIRE_HTTPS"], false),
     debug: envEnabled(env["MEMINI_DEBUG"], false),
     agent: env["MEMINI_AGENT"] || "",
@@ -934,6 +938,7 @@ export {
   RECALL_DETAIL_HEADER,
   SESSION_CWD_TTL_MS,
   TRUNCATION_MARKER,
+  apiKeyFromEnv,
   applyCredentialFallback,
   approxTokens,
   assertBearerTransportSafe,

@@ -466,6 +466,26 @@ test("session-start.mjs: mirrors MEMINI_API_KEY, and a session with NO key leave
   assert.equal(readFileSync(p, "utf8"), before, "and must not rewrite the file either");
 });
 
+test("session-start.mjs: the plugin's api_key setting is used and mirrored when MEMINI_API_KEY is unset", async () => {
+  const config = freshConfig();
+  const base = { MEMINI_BASE_URL: DEAD_URL, XDG_CACHE_HOME: freshCache(), XDG_CONFIG_HOME: config };
+  await runHook("session-start.mjs", JSON.stringify({ cwd: __dirname, session_id: "cred-opt-1" }), {
+    ...base,
+    CLAUDE_PLUGIN_OPTION_API_KEY: "tok-from-settings",
+  });
+  const p = join(config, "memini", "credentials");
+  const key = DEAD_URL.replace(/\/+$/, "");
+  assert.equal(JSON.parse(readFileSync(p, "utf8")).credentials[key].api_key, "tok-from-settings");
+
+  // MEMINI_API_KEY wins when both are set.
+  await runHook("session-start.mjs", JSON.stringify({ cwd: __dirname, session_id: "cred-opt-2" }), {
+    ...base,
+    MEMINI_API_KEY: "tok-env",
+    CLAUDE_PLUGIN_OPTION_API_KEY: "tok-from-settings",
+  });
+  assert.equal(JSON.parse(readFileSync(p, "utf8")).credentials[key].api_key, "tok-env");
+});
+
 test("session-start.mjs: an explicitly EMPTY MEMINI_API_KEY retires the stored credential, loudly", async () => {
   const config = freshConfig();
   const base = { MEMINI_BASE_URL: DEAD_URL, XDG_CACHE_HOME: freshCache(), XDG_CONFIG_HOME: config };

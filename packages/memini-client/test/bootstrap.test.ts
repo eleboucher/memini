@@ -3,6 +3,7 @@ import { test } from "node:test";
 
 import {
   readBootstrap,
+  apiKeyFromEnv,
   assertBearerTransportSafe,
   isPlaintextBearerUnsafe,
   envEnabled,
@@ -175,4 +176,13 @@ test("envRecallBudgetMs: 2s by default, 0 disables, junk falls back", () => {
   }
   assert.equal(envRecallBudgetMs("0"), 0, "0 means no budget");
   assert.equal(envRecallBudgetMs(" 750.9 "), 750);
+});
+
+test("apiKeyFromEnv: MEMINI_API_KEY wins, then the Claude Code plugin setting", () => {
+  assert.equal(apiKeyFromEnv({ MEMINI_API_KEY: "a", CLAUDE_PLUGIN_OPTION_API_KEY: "b" }), "a");
+  assert.equal(apiKeyFromEnv({ CLAUDE_PLUGIN_OPTION_API_KEY: "b" }), "b");
+  assert.equal(apiKeyFromEnv({ MEMINI_API_KEY: "", CLAUDE_PLUGIN_OPTION_API_KEY: "b" }), "", "an explicit empty MEMINI_API_KEY means no key");
+  assert.equal(apiKeyFromEnv({ CLAUDE_PLUGIN_OPTION_API_KEY: "" }), undefined);
+  assert.equal(apiKeyFromEnv({}), undefined);
+  assert.equal(readBootstrap({ CLAUDE_PLUGIN_OPTION_API_KEY: "b" }).apiKey, "b");
 });
