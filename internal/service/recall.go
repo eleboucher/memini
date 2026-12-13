@@ -486,8 +486,10 @@ func (s *Service) fuseAndRank(in RecallInput, vres, kres [][]store.Scored) []sto
 	// Merge the per-namespace lists so each namespace's hits rank by their own
 	// position rather than their offset in a concatenated slice. Score fusion
 	// keeps scores in [0,1] so the min-score gate below is meaningful.
-	fused := perNS[0]
-	if len(perNS) > 1 {
+	var fused []store.Scored
+	if len(perNS) == 1 {
+		fused = perNS[0]
+	} else {
 		fused = s.fuseLists(perNS, nil)
 	}
 	// Absolute relevance gate: drop candidates whose fused score is below the
@@ -588,8 +590,10 @@ func (s *Service) keywordSearchReadSet(ctx context.Context, primary, home, scope
 		return nil, err
 	}
 
-	fused := perNS[0]
-	if len(perNS) > 1 {
+	var fused []store.Scored
+	if len(perNS) == 1 {
+		fused = perNS[0]
+	} else {
 		fused = s.fuseLists(perNS, nil)
 	}
 	if len(fused) > k {

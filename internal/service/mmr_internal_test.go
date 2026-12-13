@@ -32,3 +32,19 @@ func TestMMROrderPromotesDissimilarResult(t *testing.T) {
 		t.Fatalf("lambda 1 is relevance order: got %q, want abc", got)
 	}
 }
+
+func TestMMROrderKeepsRankOrderThatIsNotScoreOrder(t *testing.T) {
+	// The durable reserve can rank a 0.72 durable above a 0.8 episodic.
+	cands := []mmrCand{
+		mmrHit("a", 0.9, 1, 0, 0),
+		mmrHit("b", 0.72, 0, 1, 0),
+		mmrHit("c", 0.8, 0, 0, 1),
+		mmrHit("d", 0.95, 1, 1, 0),
+	}
+	if got := mmrIDs(mmrOrder(cands, 1)); got != "abcd" {
+		t.Fatalf("lambda 1 must keep the incoming order: got %q", got)
+	}
+	if got := mmrIDs(mmrOrder(cands, 0.5)); got[0] != 'a' {
+		t.Fatalf("the top-ranked result must stay first: got %q", got)
+	}
+}

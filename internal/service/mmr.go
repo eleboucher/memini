@@ -11,7 +11,7 @@ import (
 // WithMMR re-orders recall's final window by maximal marginal relevance:
 // each next slot goes to the result maximising
 // lambda*relevance - (1-lambda)*(highest cosine similarity to a result already
-// placed), with relevance the result's score over the window's best. lambda <= 0
+// placed). Relevance comes from the incoming order (see mmrOrder). lambda <= 0
 // (the default) leaves the order alone. Experimental and unmeasured.
 func WithMMR(lambda float64) Option { return func(s *Service) { s.mmrLambda = lambda } }
 
@@ -58,8 +58,12 @@ type mmrCand struct {
 	vec []float32
 }
 
-// mmrOrder returns cands in MMR order. cands arrive best-first, so the first
-// pick is always the top result and ties keep the incoming order.
+// mmrOrder returns cands in MMR order. cands arrive in rank order, which is
+// not always score order (the durable reserve and a reranker both place a
+// lower score above a higher one), so a candidate's relevance is the lowest
+// normalised score at or above its position: it never exceeds the relevance
+// of anything ranked above it. The first pick is therefore always the top
+// result, lambda 1 keeps the incoming order, and ties keep it too.
 func mmrOrder(cands []mmrCand, lambda float64) []mmrCand {
 	if len(cands) < 3 {
 		return cands
@@ -67,6 +71,17 @@ func mmrOrder(cands []mmrCand, lambda float64) []mmrCand {
 	maxScore := 0.0
 	for _, c := range cands {
 		maxScore = max(maxScore, c.r.Score)
+	}
+	rels := make([]float64, len(cands))
+	for i, c := range cands {
+		rel := 0.0
+		if maxScore > 0 {
+			rel = c.r.Score / maxScore
+		}
+		if i > 0 {
+			rel = min(rel, rels[i-1])
+		}
+		rels[i] = rel
 	}
 	maxSim := make([]float64, len(cands))
 	for i := range maxSim {
@@ -76,17 +91,13 @@ func mmrOrder(cands []mmrCand, lambda float64) []mmrCand {
 	out := make([]mmrCand, 0, len(cands))
 	for len(out) < len(cands) {
 		best, bestVal := -1, math.Inf(-1)
-		for i, c := range cands {
+		for i := range cands {
 			if used[i] {
 				continue
 			}
-			rel := 0.0
-			if maxScore > 0 {
-				rel = c.r.Score / maxScore
-			}
-			val := rel
+			val := rels[i]
 			if len(out) > 0 {
-				val = lambda*rel - (1-lambda)*maxSim[i]
+				val = lambda*rels[i] - (1-lambda)*maxSim[i]
 			}
 			if val > bestVal {
 				best, bestVal = i, val

@@ -76,7 +76,7 @@ type System interface {
 type SystemOpts struct {
 	Concurrency int
 	QueryPrefix string
-	FusionAlpha float64 // < 0 uses RRF; >= 0 uses convex score fusion
+	FusionAlpha float64 // >= 0: convex score fusion weight; < 0: RRF, in bench builds only
 	PoolFactor  int
 	PoolFloor   int
 	// Anchored runs recall in the anchored ranking mode (MEMINI_RANKING_MODE=
@@ -515,8 +515,9 @@ func (b *meminiBackend) hits(res []store.Scored) []RecallHit {
 // MeminiSystems returns the hybrid, vector-only, and keyword-only retrieval
 // strategies sharing one ingested store. queryPrefix, when non-empty, is
 // prepended to query embeddings (hybrid and vector legs), matching
-// MEMINI_EMBED_QUERY_PREFIX in production. fusionAlpha < 0 uses RRF; >= 0 uses
-// convex-combination score fusion with that vector weight. poolFactor/poolFloor
+// MEMINI_EMBED_QUERY_PREFIX in production. fusionAlpha < 0 uses RRF (bench
+// builds only); >= 0 uses convex-combination score fusion with that vector
+// weight. poolFactor/poolFloor
 // override hybrid recall's per-leg pool sizing (non-positive keeps defaults).
 // mode selects direct upserts (historical default) or the production write path.
 // distiller, non-nil with write mode, enables LLM distill-on-write (nil keeps
