@@ -662,11 +662,11 @@ func (s *Store) Upsert(ctx context.Context, m *memory.Memory) error {
 		if err := s.captureTextChange(ctx, tx, m, existingContent, existingSummary); err != nil {
 			return err
 		}
-		// created_at is intentionally absent: it is immutable after insert. So
-		// are the validation columns: only a validation verdict may change them,
-		// never a write-back of a possibly stale snapshot.
+		// created_at is intentionally absent: it is immutable after insert.
 		// Including it let an update-by-ID (CreatedAt=now) corrupt recency
-		// ranking and GetByFingerprint's created_at DESC ordering.
+		// ranking and GetByFingerprint's created_at DESC ordering. So are the
+		// validation columns: only a validation verdict may change them, never
+		// a write-back of a possibly stale snapshot.
 		// While the stored row is invalid, valid_to, confidence and the two
 		// invalidated_ metadata keys belong to ApplyVerdict: the stored values
 		// are kept so a stale snapshot cannot reopen the row or lose the

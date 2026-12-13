@@ -100,7 +100,8 @@ before authorship existed), confidence, citations, validation state and validity
 window (`valid_from`, `valid_to`), and the record's tags and importance as they
 were. An `invalid` record from an export that carried no `valid_to` is closed at
 its `validated_at` (else its `updated_at`), so it stays out of recall. An
-`authorship` or `validation` value this version does not know is restored empty. It applies none of those rules.
+`authorship` or `validation` value this version does not know is restored
+empty. It applies none of those rules.
 
 ### Quality gates
 

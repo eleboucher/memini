@@ -63,11 +63,11 @@ Each `*-check` task regenerates and then `git diff --exit-code`s the output, so 
 
 ### Build tags
 
-| Tag           | What lives behind it                                                                                                                                                                                                                     |
-| ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `integration` | Suites needing external services or a full server boot: the Postgres store conformance tests (`internal/store/postgres`) and the end-to-end server tests (`cmd/memini`). Run with `mise run test-integration`.                           |
-| `gendocs`     | `cmd/memini/gendocs.go` — the `gen-docs` subcommand that renders `docs/reference/cli.md`. Behind a tag so the doc generator stays out of the shipped binary; invoked as `go run -tags gendocs ./cmd/memini gen-docs` by `mise run docs`. |
-| `bench`       | The live-embedder retrieval-eval harnesses in `bench/` (need a live embedder, take minutes). Compile-checked in CI and on push; run via `mise run bench`. The offline gate, report and fixture tests are untagged.                       |
+| Tag           | What lives behind it                                                                                                                                                                                                                                                                                                |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `integration` | Suites needing external services or a full server boot: the Postgres store conformance tests (`internal/store/postgres`) and the end-to-end server tests (`cmd/memini`). Run with `mise run test-integration`.                                                                                                      |
+| `gendocs`     | `cmd/memini/gendocs.go` — the `gen-docs` subcommand that renders `docs/reference/cli.md`. Behind a tag so the doc generator stays out of the shipped binary; invoked as `go run -tags gendocs ./cmd/memini gen-docs` by `mise run docs`.                                                                            |
+| `bench`       | The live-embedder retrieval-eval harnesses in `bench/` (need a live embedder, take minutes). Compile-checked in CI and on push; run via `mise run bench`. The offline gate, report and fixture tests are untagged; the heavier gate tests skip unless `MEMINI_BENCH_GATE` is set, which `mise run bench-gate` does. |
 
 ### The Postgres conformance suite
 
