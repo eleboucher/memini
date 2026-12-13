@@ -23,6 +23,7 @@ import {
   payloadSessionId,
   payloadCwd,
   cleanStaleBuffers,
+  flushRetryQueue,
   writePluginRoot,
   writeSessionCwd,
   fitByTokens,
@@ -661,6 +662,10 @@ async function main() {
   }
 }
 
-main().catch((e) => {
-  if (DEBUG) console.error("[memini] SessionStart error:", e);
-});
+main()
+  .catch((e) => {
+    if (DEBUG) console.error("[memini] SessionStart error:", e);
+  })
+  // Writes queued while the server was unreachable. After the context is
+  // written, bounded, and only when the handshake above succeeded.
+  .then(() => flushRetryQueue({ budgetMs: 2000 }));

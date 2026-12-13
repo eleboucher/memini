@@ -8357,3 +8357,248 @@ test("capture pause: a paused session ending writes no digest", async () => {
     await close();
   }
 });
+
+// A mock whose /v1/memories behaviour the test switches: "ok" (201), "500",
+// "400", "hang" (never answers), or a function (req, parsedBody) => status.
+async function startFlakyMock(hs = mkHS({ namespace: "memini" })) {
+  const state = { mode: "ok" };
+  const writes = [];
+  const mock = await startMockServer(
+    withHandshake(hs, (req, res, body) => {
+      let parsed = null;
+      try {
+        parsed = JSON.parse(body);
+      } catch {}
+      res.setHeader("Content-Type", "application/json");
+      if (req.method === "GET") {
+        res.end(JSON.stringify(briefingBody()));
+        return;
+      }
+      writes.push({ url: req.url, ns: req.headers["x-memini-namespace"], auth: req.headers["authorization"], body: parsed });
+      if (state.mode === "hang") return;
+      const status = typeof state.mode === "function" ? state.mode(req, parsed) : state.mode === "ok" ? 201 : Number(state.mode);
+      res.statusCode = status;
+      res.end(JSON.stringify(status < 300 ? { id: "m1" } : { error: "x" }));
+    }),
+  );
+  return { ...mock, writes, state };
+}
+
+function queueFiles(cache) {
+  const dir = join(cache, "memini", "retry-queue");
+  return existsSync(dir) ? readdirSync(dir).sort() : [];
+}
+
+test("retry queue: a turn that hits a 5xx is queued once, then delivered with its original time", async () => {
+  const cache = freshCache();
+  const { url, close, writes, state } = await startFlakyMock();
+  const env = { MEMINI_BASE_URL: url, MEMINI_API_KEY: "sekret-bearer-value", XDG_CACHE_HOME: cache, MEMINI_AUTO_SAVE: "0" };
+  const tp = turnTranscript(cache, "q1.jsonl", "why is the build cache cold", "because the key changed", "msg_q1");
+  const stop = () => runHook("stop.mjs", JSON.stringify({ hook_event_name: "Stop", session_id: "rq1", cwd: __dirname, transcript_path: tp }), env);
+  try {
+    state.mode = "500";
+    const before = Date.now();
+    await stop();
+    let files = queueFiles(cache);
+    assert.equal(files.length, 1, "the failed turn capture is queued");
+    const raw = readFileSync(join(cache, "memini", "retry-queue", files[0]), "utf8");
+    const entry = JSON.parse(raw);
+    assert.equal(entry.base_url, url);
+    assert.equal(entry.namespace, "memini");
+    assert.equal(entry.path, "/v1/memories");
+    assert.match(entry.body.content, /build cache cold/);
+    assert.doesNotMatch(raw, /sekret-bearer-value/, "the bearer is never written to the queue");
+    assert.equal(statSync(join(cache, "memini", "retry-queue", files[0])).mode & 0o777, 0o600);
+
+    await stop(); // still failing: the queued turn is not captured or queued a second time
+    assert.equal(queueFiles(cache).length, 1);
+    assert.equal(writes.filter((w) => w.body?.metadata?.format === "turn").length, 1);
+
+    state.mode = "ok";
+    writes.length = 0;
+    await runHook("session-start.mjs", JSON.stringify({ hook_event_name: "SessionStart", session_id: "rq2", cwd: __dirname, source: "startup" }), env);
+    assert.deepEqual(queueFiles(cache), [], "delivered and removed");
+    const sent = writes.filter((w) => w.body?.metadata?.format === "turn");
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].ns, "memini");
+    assert.equal(sent[0].auth, "Bearer sekret-bearer-value");
+    assert.equal(sent[0].body.valid_from, entry.queued_at, "the original time rides valid_from");
+    assert.ok(Date.parse(entry.queued_at) >= before);
+  } finally {
+    await close();
+  }
+});
+
+test("retry queue: a 4xx is not queued, and neither is the Stop checkpoint", async () => {
+  const cache = freshCache();
+  const { url, close, state } = await startFlakyMock();
+  const env = { MEMINI_BASE_URL: url, XDG_CACHE_HOME: cache, MEMINI_AUTO_SAVE: "0" };
+  try {
+    state.mode = "400";
+    const tp = turnTranscript(cache, "q2.jsonl", "a question the server rejects", "an answer", "msg_q2");
+    await runHook("stop.mjs", JSON.stringify({ hook_event_name: "Stop", session_id: "rq3", cwd: __dirname, transcript_path: tp }), env);
+    assert.deepEqual(queueFiles(cache), []);
+
+    state.mode = "500";
+    await runHook("post-tool-use.mjs", JSON.stringify({ hook_event_name: "PostToolUse", session_id: "rq4", cwd: __dirname, tool_name: "Bash", tool_input: { command: "echo hi" } }), env);
+    await runHook("stop.mjs", JSON.stringify({ hook_event_name: "Stop", session_id: "rq4", cwd: __dirname }), env);
+    assert.deepEqual(queueFiles(cache), [], "a working-tier checkpoint is rewritten next turn, never replayed");
+  } finally {
+    await close();
+  }
+});
+
+test("retry queue: an unreachable server with an older handshake on disk queues the turn without waiting", async () => {
+  const cache = freshCache();
+  // 20 minutes old: past the 10 minute TTL, inside the stale bound.
+  await primeSessionCache(cache, __dirname, mkHS({ namespace: "memini-authoritative" }), "rq5", 20 * 60 * 1000);
+  const tp = turnTranscript(cache, "q5.jsonl", "what is the retry policy here", "three attempts", "msg_q5");
+  const started = Date.now();
+  await runHook("stop.mjs", JSON.stringify({ hook_event_name: "Stop", session_id: "rq5", cwd: __dirname, transcript_path: tp }), {
+    MEMINI_BASE_URL: DEAD_URL,
+    XDG_CACHE_HOME: cache,
+    MEMINI_AUTO_SAVE: "0",
+  });
+  assert.ok(Date.now() - started < 5000, "no request timeout is waited out");
+  const files = queueFiles(cache);
+  assert.equal(files.length, 1);
+  const entry = JSON.parse(readFileSync(join(cache, "memini", "retry-queue", files[0]), "utf8"));
+  assert.equal(entry.namespace, "memini-authoritative", "queued under the server's namespace, not a local guess");
+
+  // No handshake at all: the namespace would be a guess, so nothing is queued.
+  const cache2 = freshCache();
+  await runHook("stop.mjs", JSON.stringify({ hook_event_name: "Stop", session_id: "rq6", cwd: __dirname, transcript_path: tp }), {
+    MEMINI_BASE_URL: DEAD_URL,
+    XDG_CACHE_HOME: cache2,
+    MEMINI_AUTO_SAVE: "0",
+  });
+  assert.deepEqual(queueFiles(cache2), []);
+});
+
+test("retry queue: bounded in count and bytes with the oldest dropped first; a newer write for the same id replaces the queued one", async () => {
+  const cache = freshCache();
+  await withEnv({ XDG_CACHE_HOME: cache }, async () => {
+    const { enqueueWrite, RETRY_MAX_ENTRIES, RETRY_MAX_BYTES } = await import("./_shared.mjs");
+    const dir = join(cache, "memini", "retry-queue");
+    const t0 = Date.now();
+    for (let i = 0; i < RETRY_MAX_ENTRIES + 5; i++) enqueueWrite("/v1/memories", { content: `entry ${i}` }, "ns", t0 + i);
+    let files = readdirSync(dir).sort();
+    assert.equal(files.length, RETRY_MAX_ENTRIES);
+    assert.equal(JSON.parse(readFileSync(join(dir, files[0]), "utf8")).body.content, "entry 5", "the five oldest were dropped");
+    assert.match(JSON.parse(readFileSync(join(dir, files.at(-1)), "utf8")).body.content, /entry 204/);
+
+    const big = "x".repeat(100 * 1024);
+    for (let i = 0; i < 12; i++) enqueueWrite("/v1/memories", { content: big + i }, "ns", t0 + 1000 + i);
+    files = readdirSync(dir).sort();
+    const total = files.reduce((n, f) => n + statSync(join(dir, f)).size, 0);
+    assert.ok(total <= RETRY_MAX_BYTES, `queue is ${total} bytes`);
+    assert.match(JSON.parse(readFileSync(join(dir, files.at(-1)), "utf8")).body.content, /x11$/, "the newest survives");
+    assert.equal(enqueueWrite("/v1/memories", { content: "y".repeat(300 * 1024) }, "ns"), "", "one oversized write is not queued");
+
+    for (const f of readdirSync(dir)) execSync(`rm -f "${join(dir, f)}"`);
+    enqueueWrite("/v1/memories", { id: "precompact:s1", content: "old" }, "ns", t0);
+    enqueueWrite("/v1/memories", { id: "precompact:s1", content: "new" }, "ns", t0 + 1);
+    enqueueWrite("/v1/memories", { id: "precompact:s1", content: "other namespace" }, "ns2", t0 + 2);
+    files = readdirSync(dir).sort();
+    assert.deepEqual(files.map((f) => JSON.parse(readFileSync(join(dir, f), "utf8")).body.content), ["new", "other namespace"]);
+  });
+});
+
+test("retry queue: two hooks flushing at once deliver each entry exactly once", async () => {
+  const cache = freshCache();
+  const { url, close, writes } = await startFlakyMock();
+  const env = { MEMINI_BASE_URL: url, XDG_CACHE_HOME: cache };
+  try {
+    await withEnv({ XDG_CACHE_HOME: cache, MEMINI_BASE_URL: url }, async () => {
+      // A fresh module instance so its transport points at the mock.
+      const m = await import(`./_shared.mjs?flush=${Date.now()}`);
+      for (let i = 0; i < 12; i++) m.enqueueWrite("/v1/memories", { content: `queued ${i}`, metadata: { n: i } }, "memini");
+    });
+    await Promise.all(
+      ["fa", "fb", "fc"].map((sid) =>
+        runHook("session-start.mjs", JSON.stringify({ hook_event_name: "SessionStart", session_id: sid, cwd: __dirname, source: "startup" }), env),
+      ),
+    );
+    const delivered = writes.filter((w) => w.url === "/v1/memories").map((w) => w.body.metadata.n).sort((a, b) => a - b);
+    assert.deepEqual(delivered, [...Array(12).keys()], "every entry once, none twice");
+    assert.deepEqual(queueFiles(cache), []);
+  } finally {
+    await close();
+  }
+});
+
+test("retry queue: a flush leaves another server's entries, keeps the queue on 401, and resends without valid_from to an older server", async () => {
+  const cache = freshCache();
+  const { url, close, writes, state } = await startFlakyMock();
+  const env = { MEMINI_BASE_URL: url, XDG_CACHE_HOME: cache };
+  const start = (sid) => runHook("session-start.mjs", JSON.stringify({ hook_event_name: "SessionStart", session_id: sid, cwd: __dirname, source: "startup" }), env);
+  try {
+    await withEnv({ XDG_CACHE_HOME: cache, MEMINI_BASE_URL: "http://other.invalid:9" }, async () => {
+      const m = await import(`./_shared.mjs?other=${Date.now()}`);
+      m.enqueueWrite("/v1/memories", { content: "for another server" }, "memini");
+    });
+    await withEnv({ XDG_CACHE_HOME: cache, MEMINI_BASE_URL: url }, async () => {
+      const m = await import(`./_shared.mjs?mine=${Date.now()}`);
+      m.enqueueWrite("/v1/memories", { content: "for this server" }, "memini");
+    });
+
+    state.mode = "401";
+    await start("fx1");
+    assert.equal(queueFiles(cache).length, 2, "a 401 keeps the entry for a later flush");
+
+    // An older server: 400 on the unknown valid_from, 201 without it.
+    writes.length = 0;
+    state.mode = (_req, body) => (body && "valid_from" in body ? 400 : 201);
+    await start("fx2");
+    const mine = writes.filter((w) => w.body?.content === "for this server");
+    assert.deepEqual(mine.map((w) => "valid_from" in w.body), [true, false]);
+    const left = queueFiles(cache);
+    assert.equal(left.length, 1);
+    assert.equal(JSON.parse(readFileSync(join(cache, "memini", "retry-queue", left[0]), "utf8")).base_url, "http://other.invalid:9");
+    assert.equal(writes.filter((w) => w.body?.content === "for another server").length, 0);
+  } finally {
+    await close();
+  }
+});
+
+test("retry queue: a SessionEnd killed mid-request leaves its digest on disk, and the next session delivers digest then supersede", async () => {
+  const cache = freshCache();
+  const { url, close, writes, state } = await startFlakyMock();
+  const env = { MEMINI_BASE_URL: url, XDG_CACHE_HOME: cache };
+  try {
+    await primeSessionCache(cache, __dirname, mkHS({ namespace: "memini" }), "se1");
+    await runHook("post-tool-use.mjs", JSON.stringify({ hook_event_name: "PostToolUse", session_id: "se1", cwd: __dirname, tool_name: "Bash", tool_input: { command: "make release" } }), env);
+
+    state.mode = "hang";
+    const base = { ...process.env, ...env };
+    const child = spawn("node", [resolve(SCRIPTS, "session-end.mjs")], { env: base, stdio: ["pipe", "ignore", "ignore"] });
+    child.stdin.end(JSON.stringify({ hook_event_name: "SessionEnd", session_id: "se1", cwd: __dirname, reason: "other" }));
+    // Wait for the request to be in flight, then kill the hook the way the host does.
+    for (let i = 0; i < 100 && writes.length === 0; i++) await new Promise((r) => setTimeout(r, 50));
+    assert.equal(writes.length, 1, "the digest request was sent");
+    child.kill("SIGKILL");
+    await new Promise((r) => child.on("close", r));
+    // The supersede never got its turn, so only the digest is on disk; the
+    // stop:<id> checkpoint it would have replaced expires on its own (24h).
+    const files = queueFiles(cache);
+    assert.equal(files.length, 1);
+    assert.equal(JSON.parse(readFileSync(join(cache, "memini", "retry-queue", files[0]), "utf8")).body.id, "session-end:se1");
+
+    state.mode = "ok";
+    writes.length = 0;
+    await runHook("session-start.mjs", JSON.stringify({ hook_event_name: "SessionStart", session_id: "se2", cwd: __dirname, source: "startup" }), env);
+    assert.deepEqual(writes.map((w) => w.body?.id).filter(Boolean), ["session-end:se1"]);
+    assert.match(writes[0].body.content, /make release/);
+    assert.deepEqual(queueFiles(cache), []);
+
+    // Answered normally: nothing stays behind.
+    await primeSessionCache(cache, __dirname, mkHS({ namespace: "memini" }), "se3");
+    await runHook("post-tool-use.mjs", JSON.stringify({ hook_event_name: "PostToolUse", session_id: "se3", cwd: __dirname, tool_name: "Bash", tool_input: { command: "make test" } }), env);
+    writes.length = 0;
+    await runHook("session-end.mjs", JSON.stringify({ hook_event_name: "SessionEnd", session_id: "se3", cwd: __dirname }), env);
+    assert.deepEqual(writes.map((w) => w.url), ["/v1/memories", "/v1/memories/stop%3Ase3/supersede"]);
+    assert.deepEqual(queueFiles(cache), []);
+  } finally {
+    await close();
+  }
+});

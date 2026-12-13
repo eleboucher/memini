@@ -145,8 +145,16 @@ const CLIENT_NAME = "memini-claude-plugin";
  * a local MEMINI_* env override beats the server-merged value beats the
  * built-in default (exactly effectiveSetting's precedence). Returns
  * { namespace, source, degraded, facts, handshake, boot, setting }.
+ *
+ * `acceptStale: true` is for hooks that queue their writes (see "Write retry
+ * queue" below). When "on-miss" finds no fresh entry and the live handshake
+ * fails, or "never" finds no fresh entry, a cached handshake up to
+ * HANDSHAKE_STALE_MAX_MS old is used instead of degrading, so the hook still
+ * has the server's namespace to queue under. In the "on-miss" case the server
+ * is then marked down for this process and queueable writes go straight to
+ * the queue.
  */
-export async function getSessionContext({ cwd, ppid, legacyPpid, allowNetwork = "on-miss", timeoutMs, noPersist = false, env = process.env } = {}) {
+export async function getSessionContext({ cwd, ppid, legacyPpid, allowNetwork = "on-miss", timeoutMs, noPersist = false, acceptStale = false, env = process.env } = {}) {
   const boot = readBootstrap(env);
   const facts = gatherFacts(cwd, env);
 
@@ -175,6 +183,7 @@ export async function getSessionContext({ cwd, ppid, legacyPpid, allowNetwork = 
   };
   const liveAndPersist = async () => {
     const fresh = await live();
+    if (fresh) serverSeenUp = true;
     if (fresh && !noPersist) {
       writeCachedHandshake(ppid, cwd, facts, fresh, env);
       if (legacyPpid !== undefined) writeCachedHandshake(legacyPpid, cwd, facts, fresh, env);
@@ -185,6 +194,7 @@ export async function getSessionContext({ cwd, ppid, legacyPpid, allowNetwork = 
   let hs;
   if (allowNetwork === "never") {
     hs = cached().result;
+    if (!hs && acceptStale) hs = cached(HANDSHAKE_STALE_MAX_MS).result;
   } else if (allowNetwork === "stale") {
     const got = cached(HANDSHAKE_STALE_MAX_MS);
     hs = got.result;
@@ -194,6 +204,10 @@ export async function getSessionContext({ cwd, ppid, legacyPpid, allowNetwork = 
   } else {
     // "on-miss"
     hs = cached().result ?? (await liveAndPersist());
+    if (!hs && acceptStale) {
+      hs = cached(HANDSHAKE_STALE_MAX_MS).result;
+      if (hs) serverDown = true;
+    }
   }
 
   const resolved = resolveNamespace(boot, facts, hs);
@@ -325,6 +339,12 @@ async function postJSONStatus(path, body, namespace, timeoutMs = requestTimeoutM
   }
   try {
     assertBearerTransportSafe(boot.baseUrl, boot.apiKey);
+  } catch (e) {
+    // Refusing to send the bearer is not an outage: never queued for retry.
+    console.error(`[memini] POST ${path} failed:`, e?.message || e);
+    return { status: 0, json: null };
+  }
+  try {
     const res = await fetch(`${boot.baseUrl}${path}`, {
       method: "POST",
       headers: authHeaders({ "X-Memini-Namespace": namespace }),
@@ -337,12 +357,15 @@ async function postJSONStatus(path, body, namespace, timeoutMs = requestTimeoutM
       // body stays DEBUG-only.
       const t = DEBUG ? await res.text().catch(() => "") : "";
       console.error(`[memini] POST ${path} -> ${res.status}${t ? `: ${t.slice(0, 200)}` : ""}`);
-      return { status: res.status, json: null };
+      return { status: res.status, json: null, retryable: res.status >= 500 };
     }
+    serverSeenUp = true;
     return { status: res.status, json: await res.json() };
   } catch (e) {
     console.error(`[memini] POST ${path} failed:`, e?.message || e);
-    return { status: 0, json: null };
+    // `retryable` marks the two outcomes the retry queue takes: the request
+    // never got an answer (network error, timeout), or the server answered 5xx.
+    return { status: 0, json: null, retryable: true };
   }
 }
 
@@ -548,6 +571,7 @@ export async function getJSON(path, namespace, timeoutMs = requestTimeoutMs, opt
       if (!opts.quiet) console.error(`[memini] GET ${path} -> ${res.status}`);
       return null;
     }
+    serverSeenUp = true;
     return await res.json();
   } catch (e) {
     if (!opts.quiet) console.error(`[memini] GET ${path} failed:`, e?.message || e);
@@ -770,6 +794,9 @@ export async function postRemember(content, namespace, opts = {}) {
   // session/turn capture path) have no reason to set this — it exists for
   // callers (e.g. a future /remember command) that let the user choose.
   if (opts.visibility) body.visibility = opts.visibility;
+  if (opts.queue) return postOrQueue("/v1/memories", body, namespace, opts.queue);
+  // An outage already seen in this process: do not wait out another timeout.
+  if (serverDown) return null;
   return postJSON("/v1/memories", body, namespace);
 }
 
@@ -779,9 +806,219 @@ export async function postRemember(content, namespace, opts = {}) {
  * sweeper after TombstoneTTL. `id` is percent-encoded because the
  * session-end / stop: prefixes carry `:`.
  */
-export async function postSupersede(id, by, namespace) {
+export async function postSupersede(id, by, namespace, opts = {}) {
   const enc = encodeURIComponent(id);
+  if (opts.queue) return postOrQueue(`/v1/memories/${enc}/supersede`, { by }, namespace, opts.queue);
   return postJSON(`/v1/memories/${enc}/supersede`, { by }, namespace);
+}
+
+// --- Write retry queue -------------------------------------------------------
+//
+// A capture write that fails because the server is unreachable (no answer, or
+// a 5xx) is kept on disk and sent again by a later hook, instead of being
+// lost. One JSON file per write in retry-queue/, mode 0600:
+//   { v, base_url, namespace, path, body, queued_at }
+// The bearer is never stored; a flush uses the current one, and only sends
+// entries whose base_url is the server this process talks to.
+//
+// Opt-in per call (postRemember/postSupersede `queue`), because status 0 also
+// means "skipped for a read-only credential" or "bearer refused over plaintext"
+// and neither is an outage:
+//   queue: true     enqueue when the attempt fails retryably
+//   queue: "ahead"  enqueue first, send, then remove — for SessionEnd, which
+//                   the host kills mid-request, so nothing after the request
+//                   can be relied on to run
+// A queued call returns { queued: true } so callers that treat non-null as
+// "handled" do not send the same content again on the next turn.
+//
+// Bounds: RETRY_MAX_ENTRIES files and RETRY_MAX_BYTES in total, oldest dropped
+// first; one write above RETRY_MAX_ENTRY_BYTES is not queued; entries older
+// than RETRY_MAX_AGE_MS are dropped at the next flush. A write with a memory
+// id replaces an older queued write for the same id.
+//
+// Concurrency: every step is one atomic filesystem operation. Enqueue writes a
+// temp file and renames it in; a flush claims an entry by renaming it to
+// <name>.sending-<pid>, and only the process whose rename succeeded sends it.
+// A claim left by a killed flush is returned to the queue after
+// RETRY_CLAIM_STALE_MS.
+
+export const RETRY_MAX_ENTRIES = 200;
+export const RETRY_MAX_BYTES = 1024 * 1024;
+const RETRY_MAX_ENTRY_BYTES = 256 * 1024;
+const RETRY_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+const RETRY_CLAIM_STALE_MS = 10 * 60 * 1000;
+
+// Set once a request in this process got a 2xx: the proof a flush waits for.
+let serverSeenUp = false;
+// Set once a queueable write failed retryably, or the handshake did (see
+// acceptStale): later queueable writes skip the attempt and its timeout.
+let serverDown = false;
+let retrySeq = 0;
+
+/** Directory holding the queued writes. */
+export function retryQueueDir() {
+  return join(meminiCacheDir(), "retry-queue");
+}
+
+function retryKeyHash(path, namespace, body) {
+  // Only writes that name a memory can be coalesced: the id is in the body
+  // (an upsert) or in the path (a supersede).
+  const id = typeof body?.id === "string" && body.id ? body.id : path !== "/v1/memories" ? path : "";
+  if (!id) return crypto.randomBytes(4).toString("hex");
+  return crypto.createHash("sha256").update(`${boot.baseUrl}\n${namespace}\n${path}\n${id}`).digest("hex").slice(0, 8);
+}
+
+/**
+ * Queue one write. Returns the entry's path, or "" when it was not queued
+ * (too large, or the filesystem refused). Never throws.
+ */
+export function enqueueWrite(path, body, namespace, now = Date.now()) {
+  try {
+    const dir = retryQueueDir();
+    const data = JSON.stringify({
+      v: 1,
+      base_url: boot.baseUrl,
+      namespace,
+      path,
+      body,
+      queued_at: new Date(now).toISOString(),
+    });
+    if (Buffer.byteLength(data) > RETRY_MAX_ENTRY_BYTES) return "";
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    const key = retryKeyHash(path, namespace, body);
+    // Zero-padded time then sequence: a directory listing sorts oldest first,
+    // and two writes queued by one hook keep their order.
+    const name = `${String(now).padStart(15, "0")}-${String(retrySeq++).padStart(3, "0")}-${process.pid}-${key}.json`;
+    const tmp = join(dir, `.tmp-${process.pid}-${retrySeq}`);
+    fs.writeFileSync(tmp, data, { mode: 0o600 });
+    fs.renameSync(tmp, join(dir, name));
+    let entries = fs.readdirSync(dir).filter((n) => n.endsWith(".json")).sort();
+    // A newer write for the same memory replaces the queued one.
+    for (const n of entries) {
+      if (n !== name && n.endsWith(`-${key}.json`)) fs.rmSync(join(dir, n), { force: true });
+    }
+    entries = entries.filter((n) => n === name || !n.endsWith(`-${key}.json`));
+    const sizes = entries.map((n) => {
+      try {
+        return fs.statSync(join(dir, n)).size;
+      } catch {
+        return 0;
+      }
+    });
+    let total = sizes.reduce((a, b) => a + b, 0);
+    for (let i = 0; i < entries.length - 1 && (entries.length - i > RETRY_MAX_ENTRIES || total > RETRY_MAX_BYTES); i++) {
+      fs.rmSync(join(dir, entries[i]), { force: true });
+      total -= sizes[i];
+    }
+    return join(dir, name);
+  } catch (e) {
+    if (DEBUG) console.error("[memini] enqueueWrite failed:", e?.message || e);
+    return "";
+  }
+}
+
+async function postOrQueue(path, body, namespace, mode) {
+  if (skipAsReadOnly(path)) return null;
+  if (mode === "ahead") {
+    const entry = enqueueWrite(path, body, namespace);
+    if (serverDown) return entry ? { queued: true } : null;
+    const res = await postJSONStatus(path, body, namespace);
+    if (res.retryable) {
+      serverDown = true;
+      return entry ? { queued: true } : null;
+    }
+    if (entry) fs.rmSync(entry, { force: true });
+    return res.json;
+  }
+  if (!serverDown) {
+    const res = await postJSONStatus(path, body, namespace);
+    if (!res.retryable) return res.json;
+    serverDown = true;
+  }
+  return enqueueWrite(path, body, namespace) ? { queued: true } : null;
+}
+
+/**
+ * Send queued writes, oldest first. Runs only when this process has already
+ * had a 2xx from the server, and stops at `budgetMs`, at `max` entries, or at
+ * the first entry the server cannot take right now. Returns how many were
+ * delivered. Never throws and never writes stdout.
+ *
+ * Per entry: 2xx removes it. A 400 on a write that carries the original time
+ * (valid_from, which the flush adds) is sent once more without it, for a
+ * server older than the field. Any other 4xx removes it, except 401/403, which
+ * stop the flush and keep the queue: a missing or wrong key in this one
+ * process says nothing about the write.
+ */
+export async function flushRetryQueue({ budgetMs = 2000, max = 20 } = {}) {
+  let sent = 0;
+  try {
+    if (!serverSeenUp || serverDown || readOnlyCredential) return 0;
+    const dir = retryQueueDir();
+    let names;
+    try {
+      names = fs.readdirSync(dir).sort();
+    } catch {
+      return 0;
+    }
+    const now = Date.now();
+    const deadline = now + budgetMs;
+    for (const n of names) {
+      // A claim whose owner died: back into the queue for a later flush.
+      const claim = n.match(/^(.+\.json)\.sending-\d+$/);
+      if (!claim) continue;
+      try {
+        if (now - fs.statSync(join(dir, n)).mtimeMs > RETRY_CLAIM_STALE_MS) fs.renameSync(join(dir, n), join(dir, claim[1]));
+      } catch {}
+    }
+    for (const name of names) {
+      if (!name.endsWith(".json")) continue;
+      if (sent >= max || Date.now() >= deadline) break;
+      const file = join(dir, name);
+      const queuedAt = Number.parseInt(name.slice(0, 15), 10);
+      if (Number.isFinite(queuedAt) && now - queuedAt > RETRY_MAX_AGE_MS) {
+        fs.rmSync(file, { force: true });
+        continue;
+      }
+      let entry;
+      try {
+        entry = parseJSON(fs.readFileSync(file, "utf8"));
+      } catch {
+        continue; // another flush took it
+      }
+      if (!entry || typeof entry.path !== "string" || !entry.path.startsWith("/v1/") || typeof entry.namespace !== "string") {
+        fs.rmSync(file, { force: true });
+        continue;
+      }
+      if (entry.base_url !== boot.baseUrl) continue; // queued for another server
+      const mine = `${file}.sending-${process.pid}`;
+      try {
+        fs.renameSync(file, mine);
+        // The claim's age is measured from now, not from when it was queued.
+        fs.utimesSync(mine, new Date(), new Date());
+      } catch {
+        continue; // another flush claimed it first
+      }
+      const left = () => Math.max(1, Math.min(deadline - Date.now(), requestTimeoutMs));
+      let body = entry.body;
+      const stamped = entry.path === "/v1/memories" && body && typeof body === "object" && body.valid_from === undefined && typeof entry.queued_at === "string";
+      if (stamped) body = { ...body, valid_from: entry.queued_at };
+      let res = await postJSONStatus(entry.path, body, entry.namespace, left());
+      if (res.status === 400 && stamped) res = await postJSONStatus(entry.path, entry.body, entry.namespace, left());
+      if (res.retryable || res.status === 401 || res.status === 403 || res.status === 0) {
+        try {
+          fs.renameSync(mine, file);
+        } catch {}
+        break;
+      }
+      fs.rmSync(mine, { force: true });
+      if (res.status >= 200 && res.status < 300) sent++;
+    }
+    if (DEBUG && sent) console.error(`[memini] retry queue: delivered ${sent} queued write(s)`);
+  } catch (e) {
+    if (DEBUG) console.error("[memini] flushRetryQueue failed:", e?.message || e);
+  }
+  return sent;
 }
 
 // escapeMeminiTags / truncate live in the shared enforcement core —

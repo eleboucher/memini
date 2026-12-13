@@ -30,7 +30,7 @@ It still nudges at most once per interval even if the agent saves nothing, and n
 
 ### Session capture: buffer → digest
 
-Rather than POSTing a memory per tool call (noisy — recall ends up full of thin fragments), `PostToolUse` appends one JSON line per state-changing call to a local buffer at `${XDG_CACHE_HOME:-~/.cache}/memini/sessions/<session_id>.jsonl`. At `SessionEnd` the buffer is distilled into a **single** dense, searchable episodic memory — files edited (with counts), commands run, event count. The buffer and the other per-session files are deleted before that request is sent, because the host gives `SessionEnd` only a second or two and kills the hook after that; when the digest is cut off, the last `Stop` checkpoint is what remains of the session. `Stop` writes the same digest as a 24h working-tier checkpoint without deleting the buffer. `SessionStart` also sweeps away buffers older than 7 days left behind by crashed sessions. Net effect: zero network traffic on the hot path and one dense memory per session instead of dozens.
+Rather than POSTing a memory per tool call (noisy — recall ends up full of thin fragments), `PostToolUse` appends one JSON line per state-changing call to a local buffer at `${XDG_CACHE_HOME:-~/.cache}/memini/sessions/<session_id>.jsonl`. At `SessionEnd` the buffer is distilled into a **single** dense, searchable episodic memory — files edited (with counts), commands run, event count. The buffer and the other per-session files are deleted before that request is sent, because the host gives `SessionEnd` only a second or two and kills the hook after that; when the digest is cut off, it stays in the [retry queue](#writes-that-fail-while-the-server-is-unreachable) and the next session delivers it. `Stop` writes the same digest as a 24h working-tier checkpoint without deleting the buffer. `SessionStart` also sweeps away buffers older than 7 days left behind by crashed sessions. Net effect: zero network traffic on the hot path and one dense memory per session instead of dozens.
 
 ### Automatic memory capture (Stop)
 
@@ -71,6 +71,29 @@ What it does not cover: the model still reads the text (the tags only affect wha
 | Session           | `capture pause --session <id>` | the session ends, or `capture resume --session <id>`. Claude Code only: the skill gets the id from `${CLAUDE_SESSION_ID}`; Codex and Cursor do not give a skill its session id |
 
 The pause is a flag file under `${XDG_CACHE_HOME:-~/.cache}/memini/capture-paused/` (`project-<hash>` or `session-<id>`); deleting the file resumes capture. It is local to the machine and unknown to the server, so other clients and the MCP tools are not affected: an explicit `memory_remember` is still stored (the skill tells the agent not to save on its own while paused). A session that ends while paused writes no digest. Legacy `<memory>` blocks printed during a pause are still picked up by the first `Stop` after a resume, because that scan rereads the whole transcript.
+
+#### Writes that fail while the server is unreachable
+
+A capture write that gets no answer (network error, timeout) or a 5xx is kept on disk and sent again later, instead of being dropped. A 4xx is not retried.
+
+|            |                                                                                                                                                                                             |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Queued     | turn captures, legacy `<memory>` blocks, the `PreCompact` checkpoint, the `SessionEnd` digest and its supersede                                                                             |
+| Not queued | the `Stop` checkpoint (the next `Stop` rewrites it), injection telemetry, anything while the session has no server handshake at all (the namespace would be a guess)                        |
+| Where      | `${XDG_CACHE_HOME:-~/.cache}/memini/retry-queue/`, one JSON file per write, mode 0600. Each holds the server URL, namespace, request path and body. The API key is never written there      |
+| Limits     | 200 writes and 1 MiB in total, oldest dropped first; one write over 256 KiB is not queued; entries older than 7 days are dropped                                                            |
+| Sent again | at the next `SessionStart` (up to 2 s) or `Stop` (up to 3 s) that has already had an answer from the server, oldest first, 20 per hook at most. Never from the per-prompt or per-tool hooks |
+| Clear it   | `rm -r ~/.cache/memini/retry-queue`                                                                                                                                                         |
+
+Details:
+
+- What is queued has already had `<private>` spans removed.
+- A delivered write carries the time it was first attempted as `valid_from`; `created_at` is the delivery time, because the API has no field to backdate it. A server too old for `valid_from` gets the write without it.
+- Entries are only sent to the server URL they were queued for, and with the key the delivering session has. A 401 or 403 leaves the queue as it is.
+- The `SessionEnd` digest is written to the queue before its request and removed when the server answers, so a hook the host kills mid-request (Claude Code gives `SessionEnd` 1.5 s) no longer loses the digest: the next session delivers it.
+- When the live handshake fails at `Stop`, `PreCompact` or `SessionEnd` but a handshake from the last hour is cached, its namespace is used and the write goes straight to the queue without waiting on the dead server.
+- Two sessions may flush at once: an entry is claimed by an atomic rename and sent by one of them. A claim left by a killed hook is returned to the queue after 10 minutes.
+- A turn capture has no id, so a request that timed out after the server had stored it is stored a second time when the queue is delivered.
 
 ### Turning session digests off (`MEMINI_SESSION_DIGEST=0`)
 

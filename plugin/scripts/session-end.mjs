@@ -43,6 +43,10 @@ async function main() {
   // Cache only: the namespace and settings this session has been running on.
   const keys = cacheKeys(payload);
   let ctx = await getSessionContext({ cwd, ...keys, allowNetwork: "never" });
+  // Read before the cache is deleted below: an older handshake to fall back on
+  // if the live one fails, so the digest can be queued under the server's
+  // namespace rather than lost.
+  const stale = ctx.handshake ? null : await getSessionContext({ cwd, ...keys, allowNetwork: "never", acceptStale: true });
 
   deleteSessionBuffer(sessionId); // always, even when no digest is written
   deleteLastRecallState(sessionId); // one of the other per-session state files
@@ -72,7 +76,14 @@ async function main() {
   // because the session is over.
   if (!ctx.handshake)
     ctx = await getSessionContext({ cwd, allowNetwork: "always", noPersist: true, timeoutMs: 2000 });
+  if (!ctx.handshake && stale?.handshake) ctx = stale;
   const project = ctx.namespace;
+  // Queued BEFORE each request is sent and removed when it is answered: the
+  // host kills this hook mid-request, and what is on disk by then is delivered
+  // by the next session. Both writes name their memory, so a replay of one the
+  // server did receive changes nothing. Only with a handshake: without one the
+  // namespace is a local guess.
+  const queue = ctx.handshake ? "ahead" : undefined;
 
   const digest = buildSessionDigest(events, project);
 
@@ -94,13 +105,14 @@ async function main() {
         files: digest.files,
         commands: digest.commands.map((c) => stripPrivate(c)),
       },
+      queue,
     });
     // Supersede the stop:<sessionId> row the Stop hook emitted this session —
     // identical content when Stop fired on this same final turn, a stale partial
     // checkpoint otherwise; either way the long-lived digest replaces it.
     // postSupersede is a no-op when the target is missing (404 → null), so
     // always call it.
-    await postSupersede(`stop:${sessionId}`, `session-end:${sessionId}`, project);
+    await postSupersede(`stop:${sessionId}`, `session-end:${sessionId}`, project, { queue });
   }
 }
 

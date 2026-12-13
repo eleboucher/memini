@@ -38,7 +38,7 @@ async function main() {
   deleteLastRecallState(sessionId);
   deleteInjectedState(sessionId);
 
-  const ctx = await getSessionContext({ cwd, ...cacheKeys(payload), allowNetwork: "on-miss", timeoutMs: 2000 });
+  const ctx = await getSessionContext({ cwd, ...cacheKeys(payload), allowNetwork: "on-miss", timeoutMs: 2000, acceptStale: true });
   const project = ctx.namespace;
 
   const digest = buildSessionDigest(readSessionEvents(sessionId), project);
@@ -73,6 +73,8 @@ async function main() {
     id: `precompact:${sessionId}`,
     summary: digest.summary,
     metadata: { session_id: sessionId, trigger: payload.trigger || "unknown" },
+    // Without a handshake the namespace is a local guess: never queued.
+    queue: !ctx.degraded,
   });
   if (jsonHost) process.stdout.write("{}");
 }

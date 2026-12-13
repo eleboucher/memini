@@ -805,3 +805,17 @@ The Claude Code, Codex and Cursor plugin now removes text wrapped in `<private>â
 ### A skill to pause and resume capture
 
 New skill `capture` (`/memini:capture pause`, `resume`, `status` on Claude Code). A pause stops turn capture, checkpoints, session digests, tool-event buffering and the auto-save nudge for the project, or with `--session <id>` for one Claude Code session; recall is unaffected. The flag is a local file under `$XDG_CACHE_HOME/memini/capture-paused/`. Nothing changes until someone runs it. Codex users who list skills will see eleven instead of ten; run `/reload-plugins` (Claude Code) or start a new thread (Codex) to pick it up.
+
+### Capture writes that fail on an unreachable server are queued and retried
+
+Until now a turn capture, pre-compaction checkpoint or session digest that hit a network error or a 5xx was dropped. The Claude Code, Codex and Cursor plugin now keeps such a write in `$XDG_CACHE_HOME/memini/retry-queue/` (one file per write, mode 0600, no API key inside; at most 200 writes and 1 MiB, oldest dropped first, 7 days) and sends it again at the next session start or turn end that reaches the server. A 4xx is still not retried.
+
+What you may notice:
+
+- Memories from an outage appear after the server is back, with `created_at` at delivery time and `valid_from` at the time of the original attempt.
+- A session digest cut off by the host's `SessionEnd` time limit is delivered by the next session instead of being lost.
+- During an outage, a turn end with a handshake from the last hour on disk now queues its captures under that namespace; before, it wrote nothing.
+- A turn capture whose request timed out after the server stored it is stored twice once the queue is delivered.
+- Session start and turn end can take up to 2 and 3 seconds longer while there is a queue to deliver.
+
+To discard queued writes, delete the directory. Details are in the [plugin README](../../plugin/README.md#writes-that-fail-while-the-server-is-unreachable).

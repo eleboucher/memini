@@ -42,6 +42,7 @@ import {
   buildTurnCapture,
   stripPrivate,
   capturePaused,
+  flushRetryQueue,
   DEBUG,
 } from "./_shared.mjs";
 
@@ -148,6 +149,7 @@ async function captureTurn(payload, sessionId, project, ctx) {
     tier: "episodic",
     tags: ["turn-capture", project],
     metadata: { source: "turn_capture", session_id: sessionId, format: "turn" },
+    queue: true,
   });
   if (stored !== null)
     writeSaveState(sessionId, { ...state, lastCapturedTurn: dedupKey, updatedAt: new Date().toISOString() });
@@ -173,7 +175,9 @@ async function main() {
   // lapse) pays a live handshake. Stop fires once per assistant turn, so this
   // is also what keeps the shared cache fresh for the network-free hot-path
   // hooks (Pre/PostToolUse) through a long session.
-  const ctx = await getSessionContext({ cwd, ...cacheKeys(payload), allowNetwork: "on-miss", timeoutMs: 2000 });
+  // acceptStale: when that live handshake fails but an older one is on disk,
+  // its namespace is used so the turn can be queued instead of dropped.
+  const ctx = await getSessionContext({ cwd, ...cacheKeys(payload), allowNetwork: "on-miss", timeoutMs: 2000, acceptStale: true });
   const project = ctx.namespace;
 
   // Refresh this session's recorded project dir. Stop fires once per assistant
@@ -200,6 +204,8 @@ async function main() {
   // No buffered events → nothing to checkpoint; a bare marker is just noise.
   // session_digest off → no activity records at all (this checkpoint is the
   // crash-safety copy of the SessionEnd digest, so it goes with it).
+  // Not queued on failure: the next Stop rewrites it, and a replay arriving
+  // after the SessionEnd digest would bring back a checkpoint it superseded.
   if (digest && canWrite && ctx.setting("session_digest").value)
     await postRemember(digest.content, project, {
       tier: "working",
@@ -237,6 +243,7 @@ async function main() {
         tier: "semantic",
         tags: ["inline-extract", project],
         metadata: { source: "inline_extract", session_id: sessionId },
+        queue: true,
       });
       if (saved === null) continue;
       scraped.add(fp);
@@ -255,6 +262,9 @@ async function main() {
   const reason = claudeHost && !paused ? autoSaveReasonFor(payload, sessionId, project, ctx) : null;
   if (reason) process.stdout.write(JSON.stringify({ decision: "block", reason }));
   else if (!claudeHost) process.stdout.write("{}");
+
+  // Writes queued while the server was unreachable, now that it answered.
+  if (canWrite) await flushRetryQueue({ budgetMs: 3000 });
 }
 
 main().catch((e) => {
