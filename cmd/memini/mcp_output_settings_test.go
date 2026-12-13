@@ -230,8 +230,13 @@ func TestDefaultMCPBudget(t *testing.T) {
 		if len(want["list"].ids) == 0 || len(want["recall deploy"].ids) == 0 {
 			t.Fatalf("the fixed corpus served nothing: %v", want)
 		}
+		// A budget only drops items, so compare which items were served: the
+		// order of later recalls can differ between the two servers, because
+		// each recall reinforces its results in the background.
 		for name, w := range want {
-			if g := got[name]; g.omitted != 0 || !slices.Equal(g.ids, w.ids) {
+			g := got[name]
+			gs, ws := slices.Sorted(slices.Values(g.ids)), slices.Sorted(slices.Values(w.ids))
+			if g.omitted != 0 || !slices.Equal(gs, ws) {
 				t.Errorf("%s: default budget served %v (omitted %d), no budget served %v", name, g.ids, g.omitted, w.ids)
 			}
 		}
