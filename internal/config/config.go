@@ -880,6 +880,21 @@ type Config struct {
 	// this on when read-only keys are handed to callers who should not be able
 	// to run up that bill. Recall, briefing, list and get are unaffected.
 	ReadOnlyDenyAnswer bool `env:"MEMINI_READ_ONLY_DENY_ANSWER" envDefault:"false"`
+	// KeyMaxInFlight caps how many recall and answer requests one API key may
+	// have running at once (`POST /v1/search`, `POST /v1/answer`, and the
+	// `memory_recall` and `memory_answer` MCP tools, counted together). A request
+	// over the cap gets 429 with `Retry-After` on REST and an error tool result
+	// on MCP. The env key and a server with no keys count as one key. The count
+	// is kept in memory per process, so with several replicas each one allows
+	// this many. 0 (the default) applies no cap.
+	KeyMaxInFlight int `env:"MEMINI_KEY_MAX_IN_FLIGHT" envDefault:"0"`
+	// KeyRatePerMinute caps how many recall and answer requests one API key may
+	// start per minute, over the same endpoints and tools as
+	// MEMINI_KEY_MAX_IN_FLIGHT and refused the same way. Up to a minute's worth
+	// may arrive in a burst; after that requests are admitted at a steady rate.
+	// Kept in memory per process, so with several replicas each one allows this
+	// many. 0 (the default) applies no cap.
+	KeyRatePerMinute int `env:"MEMINI_KEY_RATE_PER_MINUTE" envDefault:"0"`
 
 	// HandoffSameKeyOnly makes handoff reads (the briefing pointer, get, list,
 	// history, and search with include_handoffs) return only handoffs written
@@ -1447,6 +1462,12 @@ func (c *Config) validateHTTP() error {
 	}
 	if c.RequestTimeout < 0 {
 		return fmt.Errorf("MEMINI_REQUEST_TIMEOUT must be >= 0, got %v", c.RequestTimeout)
+	}
+	if c.KeyMaxInFlight < 0 {
+		return fmt.Errorf("MEMINI_KEY_MAX_IN_FLIGHT must be >= 0, got %d", c.KeyMaxInFlight)
+	}
+	if c.KeyRatePerMinute < 0 {
+		return fmt.Errorf("MEMINI_KEY_RATE_PER_MINUTE must be >= 0, got %d", c.KeyRatePerMinute)
 	}
 	for _, origin := range c.TrustedOriginList() {
 		if err := http.NewCrossOriginProtection().AddTrustedOrigin(origin); err != nil {

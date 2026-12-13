@@ -76,6 +76,9 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.RecallBudgetPacking {
 		t.Error("RecallBudgetPacking should default to off")
 	}
+	if cfg.KeyMaxInFlight != 0 || cfg.KeyRatePerMinute != 0 {
+		t.Errorf("KeyMaxInFlight = %d, KeyRatePerMinute = %d; want both 0 (no limit)", cfg.KeyMaxInFlight, cfg.KeyRatePerMinute)
+	}
 	if cfg.AdminOnlyMaintenance || cfg.ReadOnlyDenyAnswer {
 		t.Error("AdminOnlyMaintenance and ReadOnlyDenyAnswer should default to off")
 	}
@@ -576,6 +579,7 @@ var meminiEnvKeys = []string{
 	"MEMINI_SWEEP_INTERVAL", "MEMINI_SHORT_TERM_CAP", "MEMINI_UI_ENABLED",
 	"MEMINI_API_KEY", "MEMINI_API_KEYS_FILE",
 	"MEMINI_ADMIN_ONLY_MAINTENANCE", "MEMINI_READ_ONLY_DENY_ANSWER",
+	"MEMINI_KEY_MAX_IN_FLIGHT", "MEMINI_KEY_RATE_PER_MINUTE",
 	"MEMINI_DEFAULT_NAMESPACE", "MEMINI_NAMESPACE",
 	"MEMINI_DEDUP_INTERVAL", "MEMINI_DEDUP_SIMILARITY", "MEMINI_DEDUP_TIERS",
 	"MEMINI_WRITE_EMBED_TIMEOUT", "MEMINI_RECALL_EMBED_TIMEOUT",

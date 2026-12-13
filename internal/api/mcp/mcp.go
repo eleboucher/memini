@@ -234,6 +234,9 @@ func NewServer(svc *service.Service, defaultNS, home, author, authorKind string,
 			s.AddReceivingMiddleware(denyAnswerMiddleware)
 		}
 	}
+	if cfg.limiter != nil {
+		s.AddReceivingMiddleware(limitMiddleware(cfg.limiter, author))
+	}
 	if cfg.toolTimeout > 0 {
 		s.AddReceivingMiddleware(toolTimeoutMiddleware(cfg.toolTimeout))
 	}
@@ -272,7 +275,7 @@ func NewServer(svc *service.Service, defaultNS, home, author, authorKind string,
 		Annotations: additive,
 	}, h.remember)
 	mcpsdk.AddTool(s, &mcpsdk.Tool{
-		Name:  "memory_recall",
+		Name:  toolRecall,
 		Title: "Recall memories",
 		Description: "Search prior context via hybrid (semantic + keyword) retrieval, ranked by " +
 			"relevance, recency, and corroboration. Call BEFORE starting work that may have " +

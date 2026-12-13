@@ -7,6 +7,8 @@ import (
 	"time"
 
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/eleboucher/memini/internal/apiauth"
 )
 
 // readTools is the ALLOWLIST of tools a read-only credential
@@ -18,10 +20,13 @@ import (
 // Like the REST classifier, the default is denial: a tool absent from this map
 // is refused, so forgetting to classify a new write tool over-restricts (a loud
 // refusal) rather than granting write access.
-const toolAnswer = "memory_answer"
+const (
+	toolRecall = "memory_recall"
+	toolAnswer = "memory_answer"
+)
 
 var readTools = map[string]bool{
-	"memory_recall":   true,
+	toolRecall:        true,
 	"memory_briefing": true,
 	toolAnswer:        true,
 	"memory_list":     true,
@@ -43,6 +48,7 @@ type ServerOption func(*serverOpts)
 type serverOpts struct {
 	readOnly    bool
 	denyAnswer  bool
+	limiter     *apiauth.Limiter
 	toolTimeout time.Duration
 	maxTokens   int
 	listMax     int
@@ -109,6 +115,38 @@ func toolTimeoutMiddleware(d time.Duration) mcpsdk.Middleware {
 				Content: []mcpsdk.Content{&mcpsdk.TextContent{Text: fmt.Sprintf(
 					"%s timed out after %s (MEMINI_REQUEST_TIMEOUT)", call.Params.Name, d)}},
 			}, nil
+		}
+	}
+}
+
+// WithLimiter applies l to memory_recall and memory_answer, counted against the
+// session's key. Share one limiter with the REST surface so both transports
+// count against the same limits. nil (the default) applies none.
+func WithLimiter(l *apiauth.Limiter) ServerOption {
+	return func(o *serverOpts) { o.limiter = l }
+}
+
+// limitMiddleware refuses a memory_recall or memory_answer call that is over
+// the key's limit, as a tool result for the reason given on readOnlyMiddleware.
+func limitMiddleware(l *apiauth.Limiter, key string) mcpsdk.Middleware {
+	return func(next mcpsdk.MethodHandler) mcpsdk.MethodHandler {
+		return func(ctx context.Context, method string, req mcpsdk.Request) (mcpsdk.Result, error) {
+			call, ok := req.(*mcpsdk.CallToolRequest)
+			if !ok || call.Params == nil || (call.Params.Name != toolRecall && call.Params.Name != toolAnswer) {
+				return next(ctx, method, req)
+			}
+			release, retry, reason, ok := l.Acquire(key)
+			if !ok {
+				return &mcpsdk.CallToolResult{
+					IsError: true,
+					Content: []mcpsdk.Content{&mcpsdk.TextContent{Text: fmt.Sprintf(
+						"rate limited: %s for this API key. %s was not run; wait %d seconds before "+
+							"calling it again, and carry on without memory for now.",
+						reason, call.Params.Name, int(retry.Seconds()))}},
+				}, nil
+			}
+			defer release()
+			return next(ctx, method, req)
 		}
 	}
 }

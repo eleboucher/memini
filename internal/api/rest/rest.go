@@ -63,6 +63,9 @@ func (h *Server) Mount(r chi.Router) {
 		// before attribution or namespace resolution does any work for a
 		// request that will never reach a handler.
 		r.Use(h.auth.readOnlyMiddleware)
+		if h.auth.Limiter != nil {
+			r.Use(h.auth.limitMiddleware)
+		}
 		// Attribution rides on the authenticated principal, so it runs right
 		// after auth and before the handlers that log activity events.
 		r.Use(h.auth.actorMiddleware)

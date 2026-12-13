@@ -471,6 +471,14 @@ By default every key that may write can run `POST /v1/fsck`, `POST /v1/dedup` wi
 
 A read-only key may call `POST /v1/answer` and the `memory_answer` MCP tool, because answering changes nothing stored. It does spend LLM tokens. [`MEMINI_READ_ONLY_DENY_ANSWER=true`](../reference/configuration.md#memini_read_only_deny_answer) refuses both for read-only keys (403 on REST, an error tool result on MCP); recall, briefing, list and get still work. Off by default.
 
+### Per-key limits on recall and answer
+
+[`MEMINI_KEY_MAX_IN_FLIGHT`](../reference/configuration.md#memini_key_max_in_flight) caps how many recall and answer requests one API key may have running at once, and [`MEMINI_KEY_RATE_PER_MINUTE`](../reference/configuration.md#memini_key_rate_per_minute) caps how many it may start per minute. They cover `POST /v1/search`, `POST /v1/answer` and the `memory_recall` and `memory_answer` MCP tools, counted together per key. Over a limit, REST returns 429 with a `Retry-After` header in seconds and MCP returns an error tool result that says how long to wait. Nothing else is limited.
+
+`MEMINI_API_KEY` and a server with no keys have no key name, so all such callers share one bucket. The counts live in memory in each server process: with several replicas every replica allows the configured amount, and a restart resets them. Both default to 0, which applies no limit.
+
+The bundled integrations treat a refused automatic recall as no memory for that turn and do not show an error. The Hermes, opencode, OpenClaw and Open WebUI ones first retry once without their newer optional fields, because they cannot tell a 429 from an older server rejecting those fields; if that retry gets through they stop sending the fields for the rest of the session. Keep the limits loose enough that ordinary per-turn recall never reaches them.
+
 ## The admin UI now requires signing in
 
 Before this release, when `MEMINI_API_KEY` was set the server **injected** that key into the UI shell (a `<meta name="memini-token">` tag) so the same-origin browser authenticated with no interaction. That injection is **removed**. The served shell is now credential-free (it never contains `MEMINI_API_KEY`), and the UI is a real login: you paste an API key once per browser, it is verified against `GET /v1/self`, and it persists in that browser's `localStorage`.

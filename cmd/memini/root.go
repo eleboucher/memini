@@ -206,6 +206,8 @@ func newServer(
 		}
 	}
 
+	limiter := apiauth.NewLimiter(cfg.KeyMaxInFlight, cfg.KeyRatePerMinute)
+
 	rest.New(svc, rest.AuthConfig{
 		APIKey:           cfg.APIKey,
 		APIKeyStore:      keyStore,
@@ -221,10 +223,11 @@ func newServer(
 
 		AdminOnlyMaintenance: cfg.AdminOnlyMaintenance,
 		ReadOnlyDenyAnswer:   cfg.ReadOnlyDenyAnswer,
+		Limiter:              limiter,
 	}).Mount(srv.Router())
 
 	mcpHandler := mcpapi.HTTPHandlerWithAuth(svc, config.DefaultNamespaceHeader, cfg.DefaultNamespace,
-		config.DefaultHomeHeader, keyAuth, mcpServerOptions(cfg)...)
+		config.DefaultHomeHeader, keyAuth, append(mcpServerOptions(cfg), mcpapi.WithLimiter(limiter))...)
 	srv.Router().Handle("/mcp", mcpHandler)
 	srv.Router().Handle("/mcp/*", mcpHandler)
 

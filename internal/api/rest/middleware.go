@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -92,6 +93,11 @@ type AuthConfig struct {
 	// keys: it changes nothing stored but spends LLM tokens. false (the
 	// default) keeps it available to them like any other read.
 	ReadOnlyDenyAnswer bool
+
+	// Limiter, when non-nil, bounds POST /v1/search and POST /v1/answer per key
+	// (see apiauth.Limiter). Share one with the MCP handler so both transports
+	// count against the same limits. nil (the default) applies none.
+	Limiter *apiauth.Limiter
 
 	// KeyAuth, when non-nil, is used verbatim as the auth policy instead of
 	// New building one from APIKey/APIKeyStore/FileKeys. Set this to share
@@ -241,6 +247,35 @@ func (a AuthConfig) authMiddleware(next http.Handler) http.Handler {
 		}
 		ctx := context.WithValue(r.Context(), principalKey, *p)
 		next.ServeHTTP(w, r.WithContext(ctx))
+	})
+}
+
+// limitedPaths are the endpoints AuthConfig.Limiter applies to. Matched
+// literally for the reason given on readShapedPaths.
+var limitedPaths = map[string]bool{
+	"/v1/search": true,
+	answerPath:   true,
+}
+
+// limitMiddleware applies AuthConfig.Limiter to the recall and answer
+// endpoints: a request over the key's limit gets 429 with Retry-After. Must run
+// after authMiddleware, which resolves the key the request counts against.
+func (a AuthConfig) limitMiddleware(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || !limitedPaths[strings.TrimSuffix(r.URL.Path, "/")] {
+			next.ServeHTTP(w, r)
+			return
+		}
+		p, _ := principalFromContext(r.Context())
+		release, retry, reason, ok := a.Limiter.Acquire(p.Name)
+		if !ok {
+			secs := strconv.Itoa(int(retry.Seconds()))
+			w.Header().Set("Retry-After", secs)
+			httputil.Error(w, http.StatusTooManyRequests, "rate limited: "+reason+" for this API key; retry in "+secs+"s")
+			return
+		}
+		defer release()
+		next.ServeHTTP(w, r)
 	})
 }
 

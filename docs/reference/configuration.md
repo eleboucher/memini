@@ -139,6 +139,8 @@ server deployment. Treat the rest as tuning you reach for when you have a reason
 | [`MEMINI_HANDOFF_SAME_KEY_ONLY`](#memini_handoff_same_key_only) | `false` | [Authentication](#authentication) |
 | [`MEMINI_ADMIN_ONLY_MAINTENANCE`](#memini_admin_only_maintenance) | `false` | [Authentication](#authentication) |
 | [`MEMINI_READ_ONLY_DENY_ANSWER`](#memini_read_only_deny_answer) | `false` | [Authentication](#authentication) |
+| [`MEMINI_KEY_MAX_IN_FLIGHT`](#memini_key_max_in_flight) | `0` | [Authentication](#authentication) |
+| [`MEMINI_KEY_RATE_PER_MINUTE`](#memini_key_rate_per_minute) | `0` | [Authentication](#authentication) |
 | [`MEMINI_MCP_MAX_TOKENS`](#memini_mcp_max_tokens) | `0` | [MCP tool output](#mcp-tool-output) |
 | [`MEMINI_MCP_LIST_MAX_LIMIT`](#memini_mcp_list_max_limit) | `0` | [MCP tool output](#mcp-tool-output) |
 | [`MEMINI_MCP_HISTORY_MAX`](#memini_mcp_history_max) | `0` | [MCP tool output](#mcp-tool-output) |
@@ -924,6 +926,18 @@ bool, default `false`. Set by `Config.AdminOnlyMaintenance`.
 bool, default `false`. Set by `Config.ReadOnlyDenyAnswer`.
 
 `MEMINI_READ_ONLY_DENY_ANSWER` stops read-only keys from calling `POST /v1/answer` and the `memory_answer` MCP tool. Answering changes nothing stored, so a read-only key may do it by default, but each call spends LLM tokens; turn this on when read-only keys are handed to callers who should not be able to run up that bill. Recall, briefing, list and get are unaffected.
+
+### `MEMINI_KEY_MAX_IN_FLIGHT`
+
+int, default `0`. Set by `Config.KeyMaxInFlight`.
+
+`MEMINI_KEY_MAX_IN_FLIGHT` caps how many recall and answer requests one API key may have running at once (`POST /v1/search`, `POST /v1/answer`, and the `memory_recall` and `memory_answer` MCP tools, counted together). A request over the cap gets 429 with `Retry-After` on REST and an error tool result on MCP. The env key and a server with no keys count as one key. The count is kept in memory per process, so with several replicas each one allows this many. 0 (the default) applies no cap.
+
+### `MEMINI_KEY_RATE_PER_MINUTE`
+
+int, default `0`. Set by `Config.KeyRatePerMinute`.
+
+`MEMINI_KEY_RATE_PER_MINUTE` caps how many recall and answer requests one API key may start per minute, over the same endpoints and tools as MEMINI_KEY_MAX_IN_FLIGHT and refused the same way. Up to a minute's worth may arrive in a burst; after that requests are admitted at a steady rate. Kept in memory per process, so with several replicas each one allows this many. 0 (the default) applies no cap.
 
 ## MCP tool output
 

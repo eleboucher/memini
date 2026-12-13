@@ -22,9 +22,11 @@ import (
 //
 // Entries must be parameter-free: isReadRequest matches a concrete request path
 // literally, and chi has not resolved the route pattern yet (see below).
+const answerPath = "/v1/answer"
+
 var readShapedPaths = map[string]bool{
 	"/v1/search":    true,
-	"/v1/answer":    true,
+	answerPath:      true,
 	"/v1/handshake": true,
 }
 
@@ -86,7 +88,7 @@ func (a AuthConfig) readOnlyMiddleware(next http.Handler) http.Handler {
 			return
 		}
 		if isReadRequest(r.Method, r.URL.Path) {
-			if a.ReadOnlyDenyAnswer && strings.TrimSuffix(r.URL.Path, "/") == "/v1/answer" {
+			if a.ReadOnlyDenyAnswer && strings.TrimSuffix(r.URL.Path, "/") == answerPath {
 				httputil.Error(w, http.StatusForbidden, fmt.Sprintf(
 					"read-only credential: API key %q has read_only=true and this server does not let "+
 						"read-only keys call /v1/answer (MEMINI_READ_ONLY_DENY_ANSWER)", p.Name))
