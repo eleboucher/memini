@@ -166,7 +166,9 @@ tail is dropped with a truncation footer). `recall_max_tokens` also reads
 default **2000**) is how long automatic recall may hold up a turn. Past it the
 turn proceeds without recalled memories; set a value above your server's search
 latency if it reranks slowly, or `0` to wait for `timeout_ms`. Capture and the
-explicit tools keep `timeout_ms`. The host's own limit on `before_prompt_build`
+explicit tools keep `timeout_ms`. When the ten-minute handshake cache has
+expired and the server does not answer, the turn can wait up to 2.5 seconds for
+the handshake instead. The host's own limit on `before_prompt_build`
 is `timeout_ms` (the plugin passes it when registering the hook); OpenClaw's
 `hooks.timeouts.before_prompt_build` or `hooks.timeoutMs` in the plugin entry
 override it.

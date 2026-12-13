@@ -2022,19 +2022,33 @@ const plugin: {
     // 400 on the unknown field: when a request carrying it fails and the retry
     // without it succeeds, stop sending it. The client-side filters stay.
     let serverExcludeIds = true;
-    // `deadline` bounds every attempt (recallAttemptTimeoutMs). An attempt
-    // the budget cut short throws, whatever fallback_on_error says, and once
-    // the deadline has passed no further attempt is sent.
+    // `deadline` bounds every attempt (recallAttemptTimeoutMs). An attempt the
+    // budget cut short, or one it leaves no time for, ends the search with no
+    // data instead of failing it.
     const searchExcluding = async (
       ns: string,
       body: any,
       excludeIds: string[],
       deadline: number | undefined,
     ): Promise<{ data: any; rankFloorStripped: boolean }> => {
-      const search = (payload: any) => {
-        const timeoutMs = recallAttemptTimeoutMs(deadline, Date.now(), sessionCtx.cfg.timeout_ms);
-        if (timeoutMs === 0) return Promise.resolve(null);
-        return client.postJson("/v1/search", payload, ns, timeoutMs);
+      let budgetExpired = false;
+      const search = async (payload: any) => {
+        const requestTimeoutMs = sessionCtx.cfg.timeout_ms;
+        const timeoutMs = recallAttemptTimeoutMs(deadline, Date.now(), requestTimeoutMs);
+        if (timeoutMs === 0) {
+          budgetExpired = true;
+          return null;
+        }
+        try {
+          return await client.postJson("/v1/search", payload, ns, timeoutMs);
+        } catch (error) {
+          if (timeoutMs < requestTimeoutMs && (error as any)?.name === "TimeoutError") {
+            budgetExpired = true;
+            api.logger.debug?.(`memini: recall exceeded its ${sessionCtx.cfg.recall_budget_ms}ms budget; skipped`);
+            return null;
+          }
+          throw error;
+        }
       };
       const rankFloorInBody = body.min_rank_score !== undefined;
       const withExcludeIds = serverExcludeIds && excludeIds.length > 0;
@@ -2043,7 +2057,7 @@ const plugin: {
       }
       try {
         const result = await search(withExcludeIds ? { ...body, exclude_ids: excludeIds } : body);
-        if (result !== null) return { data: result, rankFloorStripped: false };
+        if (result !== null || budgetExpired) return { data: result, rankFloorStripped: false };
       } catch {
         // With fallback_on_error=false the 400 arrives as a throw, not null.
       }
@@ -2063,8 +2077,8 @@ const plugin: {
     };
 
     const recallHandler = async (event: any, hookCtx: any) => {
-      const budgetMs = sessionCtx.cfg.recall_budget_ms;
-      const deadline = budgetMs > 0 ? Date.now() + budgetMs : undefined;
+      const deadline =
+        sessionCtx.cfg.recall_budget_ms > 0 ? Date.now() + sessionCtx.cfg.recall_budget_ms : undefined;
       const live = await sessionLive(sessionCtx);
       if (!live.enabled) return;
       // <private> spans are removed from the query too: it is sent to the server
@@ -2099,14 +2113,7 @@ const plugin: {
         ? injectedInWindow(session, live.inject_cooldown_ms, live.inject_cooldown_prompts)
         : new Set<string>();
       const excludeIds = [...inWindow, ...captured];
-      let searchResult;
-      try {
-        searchResult = await searchExcluding(ns, body, excludeIds, deadline);
-      } catch (error) {
-        if (deadline === undefined || Date.now() < deadline) throw error;
-        api.logger.debug?.(`memini: recall exceeded its ${budgetMs}ms budget; skipped`);
-        return;
-      }
+      const searchResult = await searchExcluding(ns, body, excludeIds, deadline);
       const result = searchResult.data;
       let results = Array.isArray(result?.results) ? result.results : [];
       // Client composite floor is a fallback ONLY: it runs when the knob was
