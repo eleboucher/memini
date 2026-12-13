@@ -372,9 +372,6 @@ type Service struct {
 	// session_id) instead of one LLM call per capture (WithDistillBatch).
 	distillBatch *distillBatcher
 	distillSem   chan struct{}
-	// distillDropNoFact, with distillOnWrite, deletes the episodic when
-	// distillation yields no durable fact (the LLM becomes a write filter).
-	distillDropNoFact bool
 	// extractOnWrite runs each fresh episodic capture through the no-LLM heuristic
 	// extractor (internal/extract). Only fires when no distiller is set.
 	extractOnWrite bool
@@ -880,13 +877,6 @@ func WithEpisodicMinChars(n int) Option {
 // write time. No-op without a distiller.
 func WithDistillOnWrite(on bool) Option {
 	return func(s *Service) { s.distillOnWrite = on }
-}
-
-// WithDistillDropNoFact, with WithDistillOnWrite, deletes an episodic capture
-// when distillation extracts no durable fact. Off by default; not wired to a
-// server flag (the server always keeps episodic captures).
-func WithDistillDropNoFact(on bool) Option {
-	return func(s *Service) { s.distillDropNoFact = on }
 }
 
 // WithExtractOnWrite runs each fresh episodic capture through the no-LLM
@@ -3016,19 +3006,8 @@ func (s *Service) distillShortTermAsync(ctx context.Context, m *memory.Memory) {
 		s.metrics.OpDuration("distill_sem_wait", semWait)
 		dctx, cancel := context.WithTimeout(bg, s.distillTimeout)
 		defer cancel()
-		n, err := s.promote(dctx, m.Namespace, []*memory.Memory{m}, s.now())
-		if err != nil {
+		if _, err := s.promote(dctx, m.Namespace, []*memory.Memory{m}, s.now()); err != nil {
 			slog.WarnContext(dctx, "distill-on-write", "namespace", m.Namespace, "id", m.ID, "err", err)
-			return
-		}
-		// Drop-when-no-fact: the LLM found nothing durable in this turn, so delete
-		// the kept source rather than let low-value chatter sit for its full TTL.
-		if n == 0 && s.distillDropNoFact {
-			if err := s.store.Delete(dctx, m.Namespace, m.ID); err != nil && !errors.Is(err, store.ErrNotFound) {
-				slog.WarnContext(dctx, "distill-on-write: drop no-fact source", "namespace", m.Namespace, "id", m.ID, "err", err)
-				return
-			}
-			s.metrics.RememberResult("dropped", string(m.Tier))
 		}
 	})
 }

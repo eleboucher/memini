@@ -221,36 +221,21 @@ func TestWriteTimeFactsDisabled(t *testing.T) {
 	}
 }
 
-// TestDistillDropNoFact pins the drop-when-no-fact filter: when distillation
-// extracts nothing durable, the episodic is deleted (only with the opt-in).
-func TestDistillDropNoFact(t *testing.T) {
+// TestDistillNoFactKeepsEpisodic pins that an episodic capture with no
+// distillable fact is kept.
+func TestDistillNoFactKeepsEpisodic(t *testing.T) {
 	ctx := context.Background()
 	ns := "alice"
 	const cap = "User: how's it going?\nAssistant: making progress on the refactor"
 
-	t.Run("drops episodic when no fact and drop enabled", func(t *testing.T) {
-		st := openTestStore(t)
-		svc := service.New(st, embedtest.New(dims), service.WithSyncReinforce(),
-			service.WithDistiller(noFactDistiller{}), service.WithDistillOnWrite(true), service.WithDistillDropNoFact(true))
-		if _, err := svc.Remember(ctx, service.RememberInput{Namespace: ns, Content: cap, Tier: memory.TierEpisodic}); err != nil {
-			t.Fatalf("remember: %v", err)
-		}
-		svc.WaitBackground()
-		if got := tierCount(t, st, ns, memory.TierEpisodic); got != 0 {
-			t.Fatalf("episodic with no distillable fact should be dropped, got %d", got)
-		}
-	})
-
-	t.Run("keeps episodic when drop disabled", func(t *testing.T) {
-		st := openTestStore(t)
-		svc := service.New(st, embedtest.New(dims), service.WithSyncReinforce(),
-			service.WithDistiller(noFactDistiller{}), service.WithDistillOnWrite(true)) // drop-no-fact off
-		if _, err := svc.Remember(ctx, service.RememberInput{Namespace: ns, Content: cap, Tier: memory.TierEpisodic}); err != nil {
-			t.Fatalf("remember: %v", err)
-		}
-		svc.WaitBackground()
-		if got := tierCount(t, st, ns, memory.TierEpisodic); got != 1 {
-			t.Fatalf("episodic should be kept when drop disabled, got %d", got)
-		}
-	})
+	st := openTestStore(t)
+	svc := service.New(st, embedtest.New(dims), service.WithSyncReinforce(),
+		service.WithDistiller(noFactDistiller{}), service.WithDistillOnWrite(true))
+	if _, err := svc.Remember(ctx, service.RememberInput{Namespace: ns, Content: cap, Tier: memory.TierEpisodic}); err != nil {
+		t.Fatalf("remember: %v", err)
+	}
+	svc.WaitBackground()
+	if got := tierCount(t, st, ns, memory.TierEpisodic); got != 1 {
+		t.Fatalf("episodic with no distillable fact should be kept, got %d", got)
+	}
 }
