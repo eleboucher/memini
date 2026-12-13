@@ -1,17 +1,21 @@
-package embed
+package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/gob"
+	"encoding/hex"
 	"log/slog"
 	"os"
 	"sync"
+
+	"github.com/eleboucher/memini/internal/embed"
 )
 
-// DiskCache wraps an Embedder with a persistent content-hashed cache, so
+// diskCache wraps an Embedder with a persistent content-hashed cache, so
 // identical text is embedded once across process runs. Safe for concurrent use.
-type DiskCache struct {
-	inner Embedder
+type diskCache struct {
+	inner embed.Embedder
 	path  string
 
 	mu        sync.Mutex
@@ -23,10 +27,10 @@ type DiskCache struct {
 // autosaveEvery flushes to disk after this many new vectors accumulate.
 const autosaveEvery = 500
 
-// NewDiskCache wraps inner, loading any existing cache at path. A corrupt
+// newDiskCache wraps inner, loading any existing cache at path. A corrupt
 // cache file is discarded (and logged) rather than half-loaded.
-func NewDiskCache(inner Embedder, path string) (*DiskCache, error) {
-	d := &DiskCache{inner: inner, path: path, cache: map[string][]float32{}}
+func newDiskCache(inner embed.Embedder, path string) *diskCache {
+	d := &diskCache{inner: inner, path: path, cache: map[string][]float32{}}
 	if f, err := os.Open(path); err == nil {
 		if err := gob.NewDecoder(f).Decode(&d.cache); err != nil {
 			slog.Warn("embed disk cache: discarding corrupt cache file", "path", path, "err", err)
@@ -34,28 +38,28 @@ func NewDiskCache(inner Embedder, path string) (*DiskCache, error) {
 		}
 		_ = f.Close()
 	}
-	return d, nil
+	return d
 }
 
 // Dims returns the wrapped embedder's dimensionality.
-func (d *DiskCache) Dims() int { return d.inner.Dims() }
+func (d *diskCache) Dims() int { return d.inner.Dims() }
 
 // Len reports how many vectors are cached.
-func (d *DiskCache) Len() int {
+func (d *diskCache) Len() int {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	return len(d.cache)
 }
 
 // Embed serves cache hits and embeds only misses, recording new vectors.
-func (d *DiskCache) Embed(ctx context.Context, texts []string) ([][]float32, error) {
+func (d *diskCache) Embed(ctx context.Context, texts []string) ([][]float32, error) {
 	out := make([][]float32, len(texts))
 	var missIdx []int
 	var missText []string
 
 	d.mu.Lock()
 	for i, t := range texts {
-		if v, ok := d.cache[key(t)]; ok {
+		if v, ok := d.cache[cacheKey(t)]; ok {
 			out[i] = v
 		} else {
 			missIdx = append(missIdx, i)
@@ -72,7 +76,7 @@ func (d *DiskCache) Embed(ctx context.Context, texts []string) ([][]float32, err
 		d.mu.Lock()
 		for j, v := range vecs {
 			out[missIdx[j]] = v
-			d.cache[key(missText[j])] = v
+			d.cache[cacheKey(missText[j])] = v
 		}
 		d.dirty = true
 		shouldSave := len(d.cache)-d.lastSaved >= autosaveEvery
@@ -89,7 +93,7 @@ func (d *DiskCache) Embed(ctx context.Context, texts []string) ([][]float32, err
 }
 
 // Save persists the cache to disk if it changed.
-func (d *DiskCache) Save() error {
+func (d *diskCache) Save() error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if !d.dirty {
@@ -115,4 +119,11 @@ func (d *DiskCache) Save() error {
 	d.dirty = false
 	d.lastSaved = len(d.cache)
 	return nil
+}
+
+// cacheKey is the key the cache used while it lived in internal/embed, so
+// existing cache files still hit.
+func cacheKey(text string) string {
+	sum := sha256.Sum256([]byte(text))
+	return hex.EncodeToString(sum[:])
 }

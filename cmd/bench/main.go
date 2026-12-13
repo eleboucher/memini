@@ -659,10 +659,7 @@ func buildEmbedder(localDims int) (embed.Embedder, int, func() error, error) {
 			fmt.Sprintf("memini-embcache-%s-%d.gob", strings.NewReplacer("/", "_", ":", "_").Replace(model), dims))
 		batched := embed.NewBatched(c, config.DefaultEmbedMaxBatch,
 			config.DefaultEmbedMaxBatchChars, config.DefaultEmbedMaxItemChars)
-		dc, err := embed.NewDiskCache(batched, cachePath)
-		if err != nil {
-			return nil, 0, noop, err
-		}
+		dc := newDiskCache(batched, cachePath)
 		fmt.Fprintf(os.Stderr, "using embeddings endpoint %s (model=%s dims=%d); embedding cache %s (%d cached)\n",
 			base, model, dims, cachePath, dc.Len())
 		return dc, dims, dc.Save, nil

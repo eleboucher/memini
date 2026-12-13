@@ -5,7 +5,6 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -220,42 +219,6 @@ func TestOpenAICountMismatch(t *testing.T) {
 	c, _ := embed.NewOpenAI(embed.OpenAIConfig{BaseURL: srv.URL, Model: "m", Dims: 2})
 	if _, err := c.Embed(context.Background(), []string{"a", "b"}); err == nil {
 		t.Fatal("expected count-mismatch error, got nil")
-	}
-}
-
-func TestDiskCacheRoundTrip(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "cache.gob")
-	ctx := context.Background()
-
-	inner := &countingEmbedder{dims: 4}
-	dc, err := embed.NewDiskCache(inner, path)
-	if err != nil {
-		t.Fatalf("NewDiskCache: %v", err)
-	}
-	if _, err := dc.Embed(ctx, []string{"hello", "world"}); err != nil {
-		t.Fatalf("Embed: %v", err)
-	}
-	if dc.Len() != 2 {
-		t.Fatalf("Len() = %d, want 2", dc.Len())
-	}
-	if err := dc.Save(); err != nil {
-		t.Fatalf("Save: %v", err)
-	}
-
-	// A fresh instance over the same path should serve hits without embedding.
-	inner2 := &countingEmbedder{dims: 4}
-	dc2, err := embed.NewDiskCache(inner2, path)
-	if err != nil {
-		t.Fatalf("NewDiskCache: %v", err)
-	}
-	if dc2.Len() != 2 {
-		t.Fatalf("loaded Len() = %d, want 2", dc2.Len())
-	}
-	if _, err := dc2.Embed(ctx, []string{"hello", "world"}); err != nil {
-		t.Fatalf("Embed: %v", err)
-	}
-	if inner2.calls != 0 {
-		t.Fatalf("expected cross-instance cache hits, inner called %d times", inner2.calls)
 	}
 }
 

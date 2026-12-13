@@ -842,8 +842,6 @@ func outerBackendLabel(e embed.Embedder) string {
 	switch e.(type) {
 	case *embed.Cached:
 		return "cached"
-	case *embed.DiskCache:
-		return "diskcache"
 	case *embed.Batched:
 		return "batched"
 	case *embed.OpenAIClient:
