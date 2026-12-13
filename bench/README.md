@@ -454,28 +454,28 @@ MEMINI_LLM_BASE_URL=http://127.0.0.1:8080/v1 MEMINI_LLM_MODEL=<model> \
 go test -tags bench ./bench/ -run TestConsolidateGateSweepSmoke -v
 ```
 
-Measured 2026-12-13 with two small embedding models served by Ollama
-(all-minilm, 384 dims; nomic-embed-text, 768 dims, without its task prefixes),
-no LLM, so the decisions are the stub's "new". Each cell is the number of the 36
-probes of that class that reached the LLM, as all-minilm / nomic-embed-text.
-The nomic-embed-text run stopped at the 1200 s test timeout after the 0.60 row.
+Measured 2026-12-13 with three embedding models: all-minilm (384 dims) and
+nomic-embed-text (768 dims, without its task prefixes) served by Ollama, and
+bge-m3 (1024 dims) served by llama.cpp. No LLM, so the decisions are the stub's
+"new". Each cell is the number of the 36 probes of that class that reached the
+LLM, as all-minilm / nomic-embed-text / bge-m3.
 
 | Gate | Restatement: LLM calls | Update: LLM calls | Distinct: LLM calls | Decisions |
 | ---- | ---------------------- | ----------------- | ------------------- | --------- |
-| 0.30 | 36 / 36                | 36 / 36           | 28 / 28             | stub      |
-| 0.40 | 36 / 36                | 36 / 36           | 28 / 28             | stub      |
-| 0.50 | 36 / 36                | 35 / 36           | 8 / 28              | stub      |
-| 0.55 | 36 / 36                | 33 / 34           | 1 / 5               | stub      |
-| 0.60 | 25 / 33                | 25 / 30           | 0 / 1               | stub      |
-| 0.65 | 18 / not run           | 20 / not run      | 0 / not run         | stub      |
-| 0.70 | 6 / not run            | 14 / not run      | 0 / not run         | stub      |
+| 0.30 | 36 / 36 / 36           | 36 / 36 / 36      | 28 / 28 / 28        | stub      |
+| 0.40 | 36 / 36 / 36           | 36 / 36 / 36      | 28 / 28 / 28        | stub      |
+| 0.50 | 36 / 36 / 36           | 35 / 36 / 36      | 8 / 28 / 28         | stub      |
+| 0.55 | 36 / 36 / 36           | 33 / 34 / 35      | 1 / 5 / 5           | stub      |
+| 0.60 | 25 / 33 / 33           | 25 / 30 / 30      | 0 / 1 / 0           | stub      |
+| 0.65 | 18 / 23 / 24           | 20 / 24 / 17      | 0 / 0 / 0           | stub      |
+| 0.70 | 6 / 16 / 17            | 14 / 18 / 14      | 0 / 0 / 0           | stub      |
 
-No gate is better on both models. With all-minilm, 0.50 stops 20 of the 28
-distinct facts that reach the LLM at 0.30, and lets one update through without
-consolidation. With nomic-embed-text, 0.50 changes nothing, and stopping most
-distinct facts (0.55) already lets two updates through. Where a gate saves
-calls depends on the model, and each saving costs some updates that are then
-never consolidated, so the default stays 0.3.
+No gate is better on all three models. With all-minilm, 0.50 stops 20 of the
+28 distinct facts that reach the LLM at 0.30 and lets one update through
+without consolidation; with nomic-embed-text and bge-m3 it changes nothing.
+Stopping most distinct facts on those two (0.55) already lets one or two updates
+through. Where a gate saves calls depends on the model, and each saving costs
+some updates that are then never consolidated, so the default stays 0.3.
 
 ### Multi-namespace read set and small pools (`-arm`)
 

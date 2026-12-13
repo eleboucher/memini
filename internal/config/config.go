@@ -653,8 +653,8 @@ type Config struct {
 	// vector-only match scores well under MEMINI_RECALL_FUSION_WEIGHT), so it
 	// uses MEMINI_ANCHORED_MIN_SCORE in place of MEMINI_RECALL_MIN_SCORE, and
 	// any `min_score` or `min_rank_score` a caller sends must be chosen for
-	// this scale. On the coding-agent bench corpus it lowered MRR on two small
-	// embedding models; see the planned default changes in the upgrading guide.
+	// this scale. On the coding-agent bench corpus it lowered MRR with all three
+	// embedding models tried; see the planned default changes in the upgrading guide.
 	RankingMode string `env:"MEMINI_RANKING_MODE" envDefault:"legacy"`
 	// AnchoredMinScore is the fused-score floor in the anchored ranking mode,
 	// used in place of MEMINI_RECALL_MIN_SCORE (whose default is calibrated for
@@ -758,8 +758,8 @@ type Config struct {
 	// a home per key (a key's bound home or MEMINI_HOME on the client); does
 	// nothing for writes with no home. Only turns captured after the setting
 	// was first enabled on the store are trusted to name a home. Off by
-	// default. Experimental: the model's personal/project call has not been
-	// measured.
+	// default. On bench/data/personal_scope_v1.json a 7B model copied no project
+	// turn and a 3B model copied 3 of 24, so use a 7B-class model or larger.
 	DistillPersonalToHome bool `env:"MEMINI_DISTILL_PERSONAL_TO_HOME" envDefault:"false"`
 	// ExtractStrict tightens the no-LLM heuristic extractor, which by default
 	// turns any paragraph over 200 bytes with one marker word ("error",
