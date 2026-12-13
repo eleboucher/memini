@@ -8,6 +8,9 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
+
+	"golang.org/x/sync/errgroup"
 
 	"github.com/eleboucher/memini/internal/llm"
 )
@@ -64,14 +67,16 @@ func TestPersonalScopeSetShape(t *testing.T) {
 // copied project turn is a fact that would reach every project of the user.
 //
 //	MEMINI_LLM_BASE_URL=http://127.0.0.1:11500/v1 MEMINI_LLM_MODEL=<model> \
-//	  go test -tags bench ./bench/ -run 'TestPersonalScopeSweep$' -v -timeout 3600s
+//	  go test -tags bench ./bench/ -run 'TestPersonalScopeSweep$' -v -timeout 4h
 func TestPersonalScopeSweep(t *testing.T) {
 	base := os.Getenv("MEMINI_LLM_BASE_URL")
 	if base == "" {
 		t.Skip("set MEMINI_LLM_BASE_URL and MEMINI_LLM_MODEL")
 	}
+	// A local model on CPU can take minutes on the distill prompt.
 	client, err := llm.NewOpenAI(llm.Config{
 		BaseURL: base, Model: os.Getenv("MEMINI_LLM_MODEL"), HTTPClient: httpClientWithHeaders(),
+		Timeout: 10 * time.Minute,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -81,13 +86,30 @@ func TestPersonalScopeSweep(t *testing.T) {
 	copied := map[string]int{}
 	total := map[string]int{}
 	failed := 0
-	for _, tr := range set.Turns {
-		total[tr.Label]++
-		facts, err := client.Distill(ctx, llm.DistillInput{
-			Episodes:      []llm.Episode{{Content: tr.Text, Date: "2026-12-13"}},
-			Now:           "2026-12-13",
-			PersonalScope: true,
+	// Turns are independent, so distill them concurrently; the results are
+	// read back in dataset order.
+	type outcome struct {
+		facts []llm.Fact
+		err   error
+	}
+	outs := make([]outcome, len(set.Turns))
+	var g errgroup.Group
+	g.SetLimit(8)
+	for i, tr := range set.Turns {
+		g.Go(func() error {
+			facts, err := client.Distill(ctx, llm.DistillInput{
+				Episodes:      []llm.Episode{{Content: tr.Text, Date: "2026-12-13"}},
+				Now:           "2026-12-13",
+				PersonalScope: true,
+			})
+			outs[i] = outcome{facts, err}
+			return nil
 		})
+	}
+	_ = g.Wait()
+	for i, tr := range set.Turns {
+		total[tr.Label]++
+		facts, err := outs[i].facts, outs[i].err
 		if err != nil {
 			failed++
 			t.Logf("%s: distill failed: %v", tr.ID, err)
