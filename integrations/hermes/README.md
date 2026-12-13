@@ -30,6 +30,13 @@ What it wires:
   mirror of the entry it replaced or removed, when that entry was mirrored by
   this version or later (the id is derived from the entry text; nothing is
   deleted by similarity).
+- **`<private>…</private>`** text is removed from the recall queries, from
+  both sides of a captured turn and from mirrored `MEMORY.md` / `USER.md`
+  entries before anything is sent. An unclosed `<private>` removes everything
+  after it; a prompt that is private in full is not searched, a turn with a
+  side that is private in full is not captured, and an entry that is private
+  in full is not mirrored. The mirror id is still derived from the entry as
+  Hermes holds it (a hash, not the text), so replace and remove keep working.
 - **tools** — `memory_recall` (with optional `tags` / `metadata` filters),
   `memory_list` (query-less browse by tier / tags / metadata category),
   `memory_remember` (with optional `tags` and a `category`), `memory_forget`

@@ -1580,5 +1580,85 @@ class InjectedIdentityTest(unittest.TestCase):
         self.assertEqual(p._injected_ids["t1"]["h"], "aaaabbbbccccdddd")
 
 
+
+_PRIVATE_VECTORS = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)),
+    "..", "..", "..",
+    "packages", "memini-client", "test", "fixtures", "private-vectors.json",
+)
+
+
+class PrivateSpansTest(unittest.TestCase):
+    """The <private> rule: the shared vectors, then every site that applies it."""
+
+    def test_vectors(self):
+        with open(_PRIVATE_VECTORS, encoding="utf-8") as fh:
+            fixture = json.load(fh)
+        for case in fixture["cases"]:
+            with self.subTest(case["name"]):
+                self.assertEqual(memini._strip_private(case["text"]), case["expect"])
+
+    def test_prefetch_strips_the_query_and_skips_a_fully_private_one(self):
+        bodies = []
+        p = make_provider(lambda path, body, *a, **k: bodies.append(body) or {"results": []})
+        p.prefetch("deploy with <private>token abc123</private> to staging")
+        self.assertEqual(bodies[0]["query"], "deploy with  to staging")
+        p.prefetch("<private>only a secret</private>")
+        self.assertEqual(len(bodies), 1)
+
+    def test_queued_prefetch_strips_the_query(self):
+        bodies = []
+        p = make_provider(lambda path, body, *a, **k: bodies.append(body) or {"results": []})
+        p._prefetch_missed = True
+        p.queue_prefetch("the key is <private>abc123</private> ok")
+        self.assertEqual(bodies[0]["query"], "the key is  ok")
+        p.queue_prefetch("<private>only a secret</private>")
+        self.assertEqual(len(bodies), 1)
+
+    def test_pre_compress_query_skips_a_fully_private_message(self):
+        bodies = []
+        p = make_provider(lambda path, body, *a, **k: bodies.append(body) or {"results": []})
+        p.on_pre_compress([
+            {"role": "user", "content": "earlier <private>abc123</private> question"},
+            {"role": "user", "content": "<private>only a secret</private>"},
+        ])
+        self.assertEqual(bodies[0]["query"], "earlier  question")
+
+    def test_sync_turn_strips_both_sides_and_skips_a_fully_private_side(self):
+        writes = []
+        p = make_provider(lambda *a, **k: None)
+        p._call_bg = lambda path, body: writes.append(body)
+        p.sync_turn("the key is <private>abc123</private> ok", "stored <private>abc123</private> for you")
+        self.assertEqual(writes[0]["content"], "the key is  ok\n\nstored  for you")
+        p.sync_turn("<private>all secret</private>", "a reply about the secret")
+        p.sync_turn("a question", "<private>never closed")
+        self.assertEqual(len(writes), 1)
+        p.sync_turn("plain question", "plain answer")
+        self.assertEqual(writes[1]["content"], "plain question\n\nplain answer")
+        # One-sided turns were captured before and still are.
+        p.sync_turn("only a user side", "")
+        self.assertEqual(len(writes), 3)
+
+    def test_memory_mirror_strips_the_text_and_keeps_the_entry_id(self):
+        calls = []
+        p = make_provider(lambda path, body, method="POST": calls.append((method, path, body)))
+        p._run_mirror = lambda fn: fn()
+        entry = "prefers tabs <private>password hunter2</private>"
+        p.on_memory_write("add", "memory", entry)
+        self.assertEqual(calls[0][2]["content"], "prefers tabs")
+        self.assertEqual(calls[0][2]["id"], p._mirror_id("memory", entry))
+        # A remove names the entry as Hermes holds it and still finds the mirror.
+        p.on_memory_write("remove", "memory", "", metadata={"previous_content": entry})
+        self.assertEqual(calls[1][0], "DELETE")
+        self.assertTrue(calls[1][1].endswith(p._mirror_id("memory", entry).replace(":", "%3A")))
+        # Private in full: nothing is mirrored, but the entry it replaced still goes.
+        p.on_memory_write("add", "memory", "<private>all secret</private>")
+        self.assertEqual(len(calls), 2)
+        p.on_memory_write(
+            "replace", "memory", "<private>all secret</private>", metadata={"previous_content": "old entry"}
+        )
+        self.assertEqual([c[0] for c in calls[2:]], ["DELETE"])
+
+
 if __name__ == "__main__":
     unittest.main()

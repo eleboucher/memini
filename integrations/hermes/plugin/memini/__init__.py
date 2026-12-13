@@ -533,6 +533,44 @@ def _truncate_for_capture(text: str, max_chars: int) -> str:
     return text[:max_chars] + "\n[...truncated]"
 
 
+# JavaScript's \s, spelled out: Python's \s also takes U+001C..U+001F and U+0085
+# and leaves out U+FEFF. The tag name is spelled per letter because
+# re.IGNORECASE folds "ı" and "İ" onto "i" and JavaScript's /i does not.
+_JS_SPACE = "\t\n\v\f\r \u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff"
+_PRIVATE_TAG = re.compile(
+    rf"<[{_JS_SPACE}]*(/?)[{_JS_SPACE}]*[pP][rR][iI][vV][aA][tT][eE](?:[{_JS_SPACE}][^>]*)?>"
+)
+
+
+def _strip_private(text: str) -> str:
+    """Remove every `<private>…</private>` span: text the user (or the model)
+    marked as not to be stored or sent to the server.
+
+    Fails closed: an unclosed opener removes everything after it, nested spans
+    are depth-counted, and a close with no opener removes only the tag. Mirrors
+    @memini/client's stripPrivate; packages/memini-client/test/fixtures/
+    private-vectors.json keeps the two the same function.
+    """
+    if not isinstance(text, str):
+        return text
+    out: list[str] = []
+    depth = 0
+    last = 0
+    for m in _PRIVATE_TAG.finditer(text):
+        if depth == 0:
+            out.append(text[last : m.start()])
+        if m.group(1):
+            depth = max(0, depth - 1)
+        else:
+            depth += 1
+        last = m.end()
+    if last == 0:
+        return text
+    if depth == 0:
+        out.append(text[last:])
+    return "".join(out)
+
+
 _CAPTURE_MEMINI_BLOCK = re.compile(
     r"<(memini-(?:context|recall|pretool|memory-directive|compact-recovery))(?:\s[^>]*)?>.*?(?:</\1>|\Z)",
     re.DOTALL | re.IGNORECASE,
@@ -1314,6 +1352,9 @@ class MeminiMemoryProvider(MemoryProvider):
         # measures turns-since-injection even on turns that inject nothing —
         # mirrors the plugin's UserPromptSubmit counter.
         self._prefetch_n += 1
+        # <private> spans are removed from the query: it is sent to the server
+        # and recorded in its activity feed.
+        query = _strip_private(query)
         # recall is on by default; only a server-resolved handshake setting
         # can turn it off (see initialize) -- there is no local env toggle.
         if not self._recall_enabled or not query.strip():
@@ -1365,6 +1406,7 @@ class MeminiMemoryProvider(MemoryProvider):
         searches only after a prefetch that got no answer in time: a server too
         slow for the prefetch budget then still yields recall, one turn behind,
         and a healthy server sees no extra search."""
+        query = _strip_private(query)
         if not self._prefetch_missed or not self._recall_enabled or not query.strip():
             return
         # exclude_injected=False: _injected_ids belongs to the turn thread, and
@@ -1392,8 +1434,8 @@ class MeminiMemoryProvider(MemoryProvider):
             content = (
                 m.get("content") if isinstance(m, dict) else getattr(m, "content", None)
             )
-            if isinstance(content, str) and content.strip():
-                query = content.strip()
+            if isinstance(content, str) and _strip_private(content).strip():
+                query = _strip_private(content).strip()
                 break
         if not query:
             return ""
@@ -1419,6 +1461,12 @@ class MeminiMemoryProvider(MemoryProvider):
             return
         user, assistant = (user or "").strip(), (assistant or "").strip()
         if not user and not assistant:
+            return
+        # <private> spans go before the cut. A side that was private in full
+        # skips the turn: the other side is about text the user asked not to keep.
+        raw_user, raw_assistant = user, assistant
+        user, assistant = _strip_private(user).strip(), _strip_private(assistant).strip()
+        if (raw_user and not user) or (raw_assistant and not assistant):
             return
         # Adopt a host-passed per-turn session id: recall's exclude_metadata
         # keys on self._session_id, so capture and exclusion must resolve the
@@ -1473,7 +1521,13 @@ class MeminiMemoryProvider(MemoryProvider):
         # and the only real ceiling is its 4MB request body. Silently losing
         # the tail of a memory the caller asked to store is worse than a
         # large write.
-        body = {"id": new_id, "content": content}
+        # <private> spans are removed from the mirrored text. The ids above stay
+        # derived from the entry as Hermes holds it, so a later replace or remove
+        # (which names the unstripped entry) still addresses this mirror. An
+        # entry that is private in full is not mirrored.
+        body = {"id": new_id, "content": _strip_private(content).strip()}
+        if not body["content"]:
+            new_id = ""
         if not old_id and not new_id:
             return
 
