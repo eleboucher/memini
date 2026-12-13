@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"math"
 	"path/filepath"
 	"slices"
@@ -852,5 +853,106 @@ func TestAsyncUpdateFromLowerRankKeepsChangesMadeDuringTheCall(t *testing.T) {
 	}
 	if !slices.Contains(b.Tags, "kept") {
 		t.Fatalf("tags = %v, want the tag added during the call kept", b.Tags)
+	}
+}
+
+// The ActionNew branch links the row as it stands after the LLM call: a row
+// deleted, tombstoned or closed meanwhile stays so, and an edit made meanwhile
+// is kept, with the links added to the ones it carries.
+func TestConsolidateNewLinksTheRowAsItStandsAfterTheCall(t *testing.T) {
+	ctx := context.Background()
+	e := embedtest.New(testDims)
+	for _, tc := range []struct {
+		name   string
+		during func(t *testing.T, st store.Store)
+		check  func(t *testing.T, st store.Store)
+	}{
+		{"deleted", func(t *testing.T, st store.Store) {
+			if err := st.Delete(ctx, "ns", "b"); err != nil {
+				t.Fatal(err)
+			}
+		}, func(t *testing.T, st store.Store) {
+			if _, err := st.Get(ctx, "ns", "b"); !errors.Is(err, store.ErrNotFound) {
+				t.Fatalf("get deleted row: err = %v, want ErrNotFound", err)
+			}
+		}},
+		{"superseded", func(t *testing.T, st store.Store) {
+			if err := st.SetSuperseded(ctx, "ns", "b", "a"); err != nil {
+				t.Fatal(err)
+			}
+		}, func(t *testing.T, st store.Store) {
+			b, err := st.Get(ctx, "ns", "b")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if b.SupersededBy == nil || *b.SupersededBy != "a" {
+				t.Fatalf("superseded_by = %v, want a", b.SupersededBy)
+			}
+			if slices.Contains(b.LinkedMemoryIDs, "z") {
+				t.Fatalf("links = %v: a tombstoned row was linked", b.LinkedMemoryIDs)
+			}
+		}},
+		{"invalidated", func(t *testing.T, st store.Store) {
+			now := time.Now()
+			if err := st.ApplyVerdict(ctx, "ns", "b", store.Verdict{
+				State: memory.ValidationInvalid, Reason: invalidReasonRefuted, At: now}); err != nil {
+				t.Fatal(err)
+			}
+		}, func(t *testing.T, st store.Store) {
+			b, err := st.Get(ctx, "ns", "b")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if b.Validation != memory.ValidationInvalid || b.ValidTo == nil {
+				t.Fatalf("validation = %q valid_to = %v, want the row left closed", b.Validation, b.ValidTo)
+			}
+			if slices.Contains(b.LinkedMemoryIDs, "z") {
+				t.Fatalf("links = %v: a closed row was linked", b.LinkedMemoryIDs)
+			}
+		}},
+		{"edited", func(t *testing.T, st store.Store) {
+			b, err := st.Get(ctx, "ns", "b")
+			if err != nil {
+				t.Fatal(err)
+			}
+			b.Content = "the sky is grey over the harbour"
+			b.LinkedMemoryIDs = []string{"y"}
+			b.Tags = append(b.Tags, "kept")
+			if b.Embedding, err = embed.EmbedOne(ctx, e, b.Content); err != nil {
+				t.Fatal(err)
+			}
+			if err := st.Upsert(ctx, b); err != nil {
+				t.Fatal(err)
+			}
+		}, func(t *testing.T, st store.Store) {
+			b, err := st.Get(ctx, "ns", "b")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if b.Content != "the sky is grey over the harbour" {
+				t.Fatalf("content = %q, want the edit kept", b.Content)
+			}
+			if !slices.Contains(b.Tags, "kept") {
+				t.Fatalf("tags = %v, want the tag added during the call kept", b.Tags)
+			}
+			if !slices.Equal(b.LinkedMemoryIDs, []string{"y", "z"}) {
+				t.Fatalf("links = %v, want [y z]", b.LinkedMemoryIDs)
+			}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			hc := &duringCallConsolidator{}
+			svc, st := newAsyncSvc(t, hc, 0.5, newCountingMetrics())
+			putAuthoredFact(t, st, e, "a", "the sky is blue", memory.AuthorshipAgent)
+			incoming := putAuthoredFact(t, st, e, "b", "the sky is blue and wide", memory.AuthorshipAgent)
+			putAuthoredFact(t, st, e, "z", "the sky is blue today", memory.AuthorshipAgent)
+			hc.dec = llm.Decision{Action: llm.ActionNew, LinkedIDs: []string{"z"}}
+			hc.during = func() { tc.during(t, st) }
+
+			if err := svc.consolidateStored(ctx, "ns", incoming.ID, ""); err != nil {
+				t.Fatalf("consolidate: %v", err)
+			}
+			tc.check(t, st)
+		})
 	}
 }

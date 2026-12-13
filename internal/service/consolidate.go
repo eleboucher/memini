@@ -591,16 +591,46 @@ func (s *Service) consolidateStored(ctx context.Context, namespace, id string, w
 	case llm.ActionSupersede:
 		return s.asyncSupersede(ctx, m, dec)
 	default: // ActionNew
-		s.metrics.ConsolidateResult("new")
 		if len(dec.LinkedIDs) > 0 {
-			m.LinkedMemoryIDs = dec.LinkedIDs
-			if err := s.store.Upsert(ctx, m); err != nil {
-				slog.WarnContext(ctx, "consolidate: link stored memory", "id", m.ID, "err", err)
+			src, ok, err := s.linkStored(ctx, m, dec.LinkedIDs)
+			if !ok {
+				return err
 			}
+			m = src
 		}
+		s.metrics.ConsolidateResult("new")
 		s.keepAssessedImportance(ctx, m, dec)
 		return nil
 	}
+}
+
+// linkStored adds ids to the links of the stored memory m as it stands now,
+// not as it was read before the LLM call: a row deleted, tombstoned or closed
+// meanwhile is left alone (ok false, nil error), and an edit made meanwhile is
+// kept, re-embedded when its content changed. It returns the row it wrote. The
+// write itself is best-effort; a failed re-read or re-embed is returned so a
+// durable job retries.
+func (s *Service) linkStored(ctx context.Context, m *memory.Memory, ids []string) (*memory.Memory, bool, error) {
+	src, ok, err := s.liveForConsolidate(ctx, m.Namespace, m.ID, "stored memory")
+	if !ok {
+		return nil, false, err
+	}
+	for _, id := range ids {
+		linkTo(src, id)
+	}
+	// Get omits the embedding; reuse m's when the text is unchanged.
+	src.Embedding = m.Embedding
+	if src.Content != m.Content {
+		if src.Embedding, err = s.embedBounded(ctx, s.indexText(src.Content)); err != nil {
+			slog.WarnContext(ctx, "consolidate: re-embed stored memory", "id", m.ID, "err", err)
+			s.metrics.ConsolidateResult("error")
+			return nil, false, err
+		}
+	}
+	if err := s.store.Upsert(ctx, src); err != nil {
+		slog.WarnContext(ctx, "consolidate: link stored memory", "id", m.ID, "err", err)
+	}
+	return src, true, nil
 }
 
 // keepAssessedImportance persists the consolidator's importance rating onto the
