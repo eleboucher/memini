@@ -10,7 +10,7 @@ Five guides, worked end to end. Each one is a real, complete configuration rathe
 | [Tuning recall](tuning-recall.md)                   | Recall is bad and you want to know which knob to turn. Symptom, cause, setting.                                |
 | [Multi-agent namespaces](multi-agent-namespaces.md) | Several agents on one memini, sharing project knowledge without stepping on each other.                        |
 
-To wire an agent host to memini without a plugin, see [Connect an agent host](connect/README.md): one page per host, and the `memini connect` command that writes the entry for you.
+To wire an agent host to memini without a plugin, see [Connect an agent host](connect/README.md): one page per host, and the `memini connect` command that writes the entry for you. To call the REST API from your own TypeScript or Python code, see [Generated REST clients](generated-clients.md).
 
 Every setting these guides mention is documented in full in the [configuration reference](../reference/configuration.md), which is generated from the code. The guides tell you which settings matter together and why; the reference is the authority on what each one does.
 
