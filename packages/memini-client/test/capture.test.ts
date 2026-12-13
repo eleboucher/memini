@@ -104,19 +104,15 @@ test("buildTurnCapture strips generated context before applying bounds", () => {
   assert.equal(buildTurnCapture(`${recalled}\ncurrent user`, "current assistant", 7, 0), "current" + TRUNCATION_MARKER + "\n\ncurrent assistant");
 });
 
-test("stripPrivate removes private spans and fails closed", () => {
-  assert.equal(stripPrivate("no tags here, just private words"), "no tags here, just private words");
-  assert.equal(stripPrivate("keep <private>secret</private> this"), "keep  this");
-  assert.equal(stripPrivate("a <PRIVATE>x</Private> b < private reason=\"k\" >y</ private > c"), "a  b  c");
-  assert.equal(stripPrivate("a<private>one</private>b<private>two</private>c"), "abc");
-  // Nested: the text after the inner close is still inside the outer span.
-  assert.equal(stripPrivate("a<private>b<private>c</private>d</private>e"), "ae");
-  // Unclosed: everything after the opener goes.
-  assert.equal(stripPrivate("before <private>never closed\nmore"), "before ");
-  assert.equal(stripPrivate("a<private>b<private>c</private>still inside"), "a");
-  // A stray close removes only the tag.
-  assert.equal(stripPrivate("a</private>b"), "ab");
-  assert.equal(stripPrivate("<private>all of it</private>"), "");
-  // Not the tag: a longer name is left alone.
-  assert.equal(stripPrivate("<privateer>x</privateer>"), "<privateer>x</privateer>");
-});
+// The <private> rule is replayed from test/fixtures/private-vectors.json by
+// every implementation of it (this one, the opencode plugin, hermes, the Open
+// WebUI filter). Cases go in the fixture.
+const privateFixture = JSON.parse(
+  fs.readFileSync(path.join(__dirname, "..", "..", "test", "fixtures", "private-vectors.json"), "utf8"),
+) as { cases: { name: string; text: string; expect: string }[] };
+
+for (const v of privateFixture.cases) {
+  test(`private vector: ${v.name}`, () => {
+    assert.equal(stripPrivate(v.text), v.expect);
+  });
+}

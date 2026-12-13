@@ -1,0 +1,115 @@
+{
+  "_comment": [
+    "Conformance vectors for stripPrivate, the rule that removes <private> spans",
+    "from everything an integration captures or sends on its own. The client core",
+    "(packages/memini-client/src/capture.ts) is the canonical implementation; the",
+    "opencode plugin, hermes and the Open WebUI filter ship standalone and carry",
+    "their own copies, and every copy replays this file.",
+    "",
+    "Add a case here first, then make every implementation pass it. The whitespace",
+    "and letter-case cases exist because JavaScript and Python regular expressions",
+    "disagree on both outside ASCII."
+  ],
+  "cases": [
+    {
+      "name": "no tag: returned as is, the bare word is not a tag",
+      "text": "no tags here, just private words",
+      "expect": "no tags here, just private words"
+    },
+    {
+      "name": "one span: removed, the text around it is not trimmed",
+      "text": "keep <private>secret</private> this",
+      "expect": "keep  this"
+    },
+    {
+      "name": "tag names match in any case, with whitespace and attributes",
+      "text": "a <PRIVATE>x</Private> b < private reason=\"k\" >y</ private > c",
+      "expect": "a  b  c"
+    },
+    {
+      "name": "two spans: both removed",
+      "text": "a<private>one</private>b<private>two</private>c",
+      "expect": "abc"
+    },
+    {
+      "name": "nested: text after the inner close is still inside the outer span",
+      "text": "a<private>b<private>c</private>d</private>e",
+      "expect": "ae"
+    },
+    {
+      "name": "unclosed: everything after the opener goes",
+      "text": "before <private>never closed\nmore",
+      "expect": "before "
+    },
+    {
+      "name": "nested and unclosed: everything after the first opener goes",
+      "text": "a<private>b<private>c</private>still inside",
+      "expect": "a"
+    },
+    {
+      "name": "a close with no opener removes only the tag",
+      "text": "a</private>b",
+      "expect": "ab"
+    },
+    {
+      "name": "private in full: nothing is left",
+      "text": "<private>all of it</private>",
+      "expect": ""
+    },
+    {
+      "name": "a longer tag name is not the tag",
+      "text": "<privateer>x</privateer>",
+      "expect": "<privateer>x</privateer>"
+    },
+    {
+      "name": "a span runs across lines",
+      "text": "line one\n<private>\nsecret line\n</private>\nline two",
+      "expect": "line one\n\nline two"
+    },
+    {
+      "name": "a newline may separate the name from its attributes",
+      "text": "a<private\nreason=\"x\">s</private>b",
+      "expect": "ab"
+    },
+    {
+      "name": "a no-break space inside the tag counts as whitespace",
+      "text": "a<\u00a0private>s</private\u00a0>b",
+      "expect": "ab"
+    },
+    {
+      "name": "a byte order mark inside the tag counts as whitespace",
+      "text": "a<\ufeffprivate>s</private>b",
+      "expect": "ab"
+    },
+    {
+      "name": "U+0085 is not whitespace: the opener is not a tag and the close is a stray one",
+      "text": "a<\u0085private>s</private>b",
+      "expect": "a<\u0085private>sb"
+    },
+    {
+      "name": "U+001F is not whitespace: the opener is not a tag and the close is a stray one",
+      "text": "a<\u001fprivate>s</private>b",
+      "expect": "a<\u001fprivate>sb"
+    },
+    {
+      "name": "a dotless i does not spell the tag name",
+      "text": "a<pr\u0131vate>s</pr\u0131vate>b",
+      "expect": "a<pr\u0131vate>s</pr\u0131vate>b"
+    },
+    {
+      "name": "a dotted capital I does not spell the tag name",
+      "text": "a<PR\u0130VATE>s</PR\u0130VATE>b",
+      "expect": "a<PR\u0130VATE>s</PR\u0130VATE>b"
+    },
+    {
+      "name": "characters outside the basic plane survive around a span",
+      "text": "\ud83d\ude80 go <private>\ud83d\udd12 key</private> \ud83d\ude80",
+      "expect": "\ud83d\ude80 go  \ud83d\ude80"
+    },
+    {
+      "name": "empty text stays empty",
+      "text": "",
+      "expect": ""
+    }
+  ]
+}
