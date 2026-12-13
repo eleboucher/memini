@@ -602,7 +602,7 @@ float64, default `0.46`. Set by `Config.RecallMinSemanticScore`.
 
 float64, default `0.5`. Set by `Config.RecallFusionWeight`.
 
-`MEMINI_RECALL_FUSION_WEIGHT` is the vector leg's share when recall fuses the vector and keyword results; the keyword leg gets the rest. The default (0.5) weights both equally, which is the value that was built in before this became a setting. Raise it for an embedder whose similarity is more trustworthy than word overlap on your content, lower it when exact terms (identifiers, error codes) matter more. No other value has been benchmarked.
+`MEMINI_RECALL_FUSION_WEIGHT` is the vector leg's share when recall fuses the vector and keyword results; the keyword leg gets the rest. The default (0.5) weights both equally. Raise it for an embedder whose similarity is more trustworthy than word overlap on your content, lower it when exact terms (identifiers, error codes) matter more. No other value has been benchmarked.
 
 ### `MEMINI_RANKING_MODE`
 

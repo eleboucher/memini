@@ -128,7 +128,8 @@ func Dedup(ctx context.Context, st store.Store, emb embed.Embedder, opts DedupOp
 	// error so the caller sees a 5xx. A store-wide pass over many namespaces is
 	// best-effort instead: dedupNamespace calls the external embedder for
 	// memories with no stored vector, so a namespace whose content trips it
-	// would otherwise abort every later namespace on every tick. We log and skip it rather than poison the pass.
+	// would otherwise abort every later namespace on every tick, so it is
+	// logged and skipped.
 	scoped := len(namespaces) == 1
 	for _, ns := range namespaces {
 		if err := ctx.Err(); err != nil {
@@ -349,8 +350,9 @@ func anchorVectors(ctx context.Context, st store.Store, emb embed.Embedder, ns s
 
 // mergeCluster merges a cluster's content into the representative via LLM when
 // a merger is configured. A dry run skips it: the merge result is never
-// reported, so calling the LLM would only spend tokens. Best-effort: LLM or embed errors fall through to the
-// existing behavior (representative keeps its original content).
+// reported, so calling the LLM would only spend tokens. Best-effort: LLM or
+// embed errors fall through to the existing behavior (representative keeps its
+// original content).
 func mergeCluster(
 	ctx context.Context, log *slog.Logger, st store.Store, emb embed.Embedder,
 	ns string, keep *memory.Memory, comp []*memory.Memory, opts DedupOptions,

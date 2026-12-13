@@ -127,7 +127,7 @@ func writeError(w http.ResponseWriter, r *http.Request, status int, err error) {
 
 // maintenanceAllowed gates the operations that reach across namespaces or
 // rewrite one wholesale (fsck, dedup with all_namespaces, namespace move and
-// split). With AdminOnlyMaintenance unset every caller passes, as before.
+// split). With AdminOnlyMaintenance unset every caller passes.
 func (h *Server) maintenanceAllowed(w http.ResponseWriter, r *http.Request) bool {
 	return !h.auth.AdminOnlyMaintenance || requireAdmin(w, r)
 }

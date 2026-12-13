@@ -2280,8 +2280,8 @@ type RecallInput struct {
 	// "rerank_error"/"rerank_timeout" when a relevance-gated reranker failed and
 	// the result was withheld (that one wins when both happen: it is why the
 	// result is empty). The caller passes the address of a local string; it is
-	// left untouched (empty) on a healthy recall. nil disables reporting. Same out-param
-	// pattern as MergeHint/AutoSuperseded on RememberInput.
+	// left untouched (empty) on a healthy recall. nil disables reporting. Same
+	// out-param pattern as MergeHint/AutoSuperseded on RememberInput.
 	Degraded *string
 	// DroppedNamespaces (output-only) receives the read-set namespaces whose
 	// search failed and were skipped, so a caller can tell "nothing matched"
@@ -2811,7 +2811,7 @@ func (s *Service) resolveTurnEchoWindow(in RecallInput) time.Duration {
 // only when every variant fails does the path fall through.
 //
 // The out-params (Degraded, ReadSet, DroppedNamespaces) are pointers; `sub := in`
-// only copies the pointer, so handing every variant goroutine the SAME pointer
+// only copies the pointer, so handing every variant goroutine the same pointer
 // would be a data race. Each variant instead gets its own local slot; once every
 // variant has joined, the coordinating goroutine (this one, after g.Wait())
 // writes the caller's out-params exactly once.

@@ -29,7 +29,7 @@ import (
 // A namespace is marked only when its pass found no cluster, every live row
 // had a stored vector and no anchor was skipped. Such a pass wrote nothing, so
 // a later pass over the same rows finds nothing either. A pass that tombstoned
-// something changed the rows and is therefore followed by a full one, as today.
+// something changed the rows and is therefore followed by a full one.
 type dedupWatermark struct {
 	// Sig identifies the options and embedding model the marks were made under;
 	// marks made under another are discarded.

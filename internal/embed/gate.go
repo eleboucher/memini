@@ -112,10 +112,10 @@ const keepWarmText = "keep warm"
 // KeepWarm sends a one-text background request whenever the backend has gone
 // interval without one, until ctx ends, so a model server that unloads an idle
 // model keeps it loaded. Each request is bounded by timeout, which should
-// allow for a cold load (30 seconds when it is not positive). Being a background call it is counted against the
-// background cap, stands aside for recall queries, and is not sent while a
-// rate limit has background work paused. A non-positive interval returns at
-// once.
+// allow for a cold load (30 seconds when it is not positive). Being a
+// background call it is counted against the background cap, stands aside for
+// recall queries, and is not sent while a rate limit has background work
+// paused. A non-positive interval returns at once.
 func (g *Gate) KeepWarm(ctx context.Context, interval, timeout time.Duration) {
 	if interval <= 0 {
 		return

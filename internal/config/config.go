@@ -598,8 +598,7 @@ type Config struct {
 	RecallMinSemanticScore float64 `env:"MEMINI_RECALL_MIN_SEMANTIC_SCORE" envDefault:"0.46"`
 	// RecallFusionWeight is the vector leg's share when recall fuses the vector
 	// and keyword results; the keyword leg gets the rest. The default (0.5)
-	// weights both equally, which is the value that was built in before this
-	// became a setting. Raise it for an embedder whose similarity is more
+	// weights both equally. Raise it for an embedder whose similarity is more
 	// trustworthy than word overlap on your content, lower it when exact terms
 	// (identifiers, error codes) matter more. No other value has been benchmarked.
 	RecallFusionWeight float64 `env:"MEMINI_RECALL_FUSION_WEIGHT" envDefault:"0.5"`

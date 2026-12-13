@@ -85,8 +85,7 @@ func allowReadPatterns(w http.ResponseWriter, r *http.Request, entries []string)
 }
 
 // allowTarget checks a namespace named in a request body or query (a move or
-// reassign target, a link destination). Unrestricted callers
-// pass.
+// reassign target, a link destination). Unrestricted callers pass.
 func allowTarget(w http.ResponseWriter, r *http.Request, namespaces ...string) bool {
 	p, ok := restrictedPrincipal(r)
 	return !ok || allowNamespaces(w, r, p, namespaces...)

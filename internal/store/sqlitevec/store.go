@@ -1190,8 +1190,7 @@ func (s *Store) DeleteNamespace(ctx context.Context, namespace string) (int64, e
 
 // Reassign moves memories from fromNS to toNS, updating the namespace column
 // and rewriting the vec0 partition row (and the FTS row's namespace token on a
-// migrated index, see ftsns.go). IDs
-// absent from fromNS are skipped; IDs are globally unique so a move never
+// migrated index, see ftsns.go). IDs absent from fromNS are skipped; IDs are globally unique so a move never
 // collides in toNS. The lookup is a LEFT JOIN (not an inner join) because a
 // vectorless memory (see Upsert) has no vec_memories row at all — an inner
 // join would silently skip it as "not found" instead of moving it.

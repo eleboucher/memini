@@ -67,8 +67,7 @@ func joinInts(vals []int, sep string) string {
 }
 
 // vectorIndexWith is the storage-parameter clause for a new vector index.
-// Empty without lists, which leaves the definition exactly as it has always
-// been.
+// Empty without lists: the index gets no storage parameters.
 func vectorIndexWith(lists, probes []int) string {
 	if len(lists) == 0 {
 		return ""

@@ -18,12 +18,11 @@ const (
 	// per-user data directory is used.
 	SQLitePathFromDataDir SQLitePathSource = "data_dir"
 	// SQLitePathFromCwdNoHome: unset, and neither XDG_DATA_HOME nor a home
-	// directory resolves, so the old working-directory default applies.
+	// directory resolves, so memini.db in the working directory is used.
 	SQLitePathFromCwdNoHome SQLitePathSource = "cwd_no_home"
 )
 
-// legacySQLitePath is the default before the data-directory default existed:
-// a file in the working directory.
+// legacySQLitePath is the database file in the working directory.
 const legacySQLitePath = "memini.db"
 
 // resolveSQLitePath fills SQLitePath when MEMINI_SQLITE_PATH is unset or empty.

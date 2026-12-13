@@ -73,7 +73,7 @@ func (s *Service) applyRecallBudget(in RecallInput, results []store.Scored) ([]s
 // first item that overflows. An item that does not fit whole is tried in a
 // shorter form (shorterForms) and ships as that, marked through Scored.Excerpt;
 // if no form fits it is skipped and the items ranked after it still get their
-// turn, so one long memory near the top no longer empties the rest of the
+// turn, so one long memory near the top does not empty the rest of the
 // budget. Kept items stay in rank order.
 //
 // A non-empty recall still never becomes empty: when nothing fits at all, the
