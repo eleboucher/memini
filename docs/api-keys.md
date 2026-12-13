@@ -860,13 +860,18 @@ turns either lockout into a five-second fix rather than a rebuild.
 ## Attribution
 
 A memory written by a request authenticated with a **named** key (table or
-file, admin or not) stamps that key's name into `metadata.author`, unless the
-caller already set `metadata.author` explicitly on the write — the stamp only
-fills an absence, it never overwrites an explicit value. The env break-glass key
-and dev mode authenticate with no principal at all, so they never stamp an
-author. The admin _attribute_ makes no difference here: a named admin key stamps
-its name exactly like any other named key. This applies uniformly across the
-REST and MCP write paths.
+file) records that key's name in `metadata.author`. Who may choose a different
+author depends on the key:
+
+- A key with `admin: true` may set `metadata.author` itself; the stamp then
+  only fills an absence (so an importer can replay original authors).
+- A non-admin key always gets its own name: a `metadata.author` it sends on a
+  write is replaced, and one it sends on an edit (`PATCH`, `memory_update`) is
+  ignored, keeping the stored author.
+
+The env break-glass key and dev mode authenticate with no principal at all, so
+they never stamp an author. This applies uniformly across the REST and MCP write
+paths.
 
 ## Knobs
 

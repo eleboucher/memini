@@ -85,6 +85,20 @@ import into a server running in keyword-only mode, send the records to it with
 `--remote http://localhost:8080`; they get their vectors when an embeddings
 endpoint is added.
 
+#### Restore versus import
+
+An import from another system (every source except `memini`) writes each record
+with authorship `imported` and applies the automatic-write rules: a record
+cannot keep a `pinned` or `handoff` tag, and an importance of 0.75 or more from
+the source is capped below 0.75. Those rules keep a bulk import from taking over
+every session briefing. See
+[the write path](../how-it-works/write-path.md#what-the-automatic-write-rules-do-not-stop).
+
+`memini import --source memini` is a **restore**. Into the local store it keeps
+what the export recorded: authorship (including an empty one, for a row written
+before authorship existed), confidence, citations and validation state, and the
+record's tags and importance as they were. It applies none of those rules.
+
 ### Quality gates
 
 Bulk exports are mostly junk. Two flags drop weak records before they are
@@ -153,6 +167,23 @@ on your machine. A server from before this flag rejects the request with
 `400 invalid JSON body: json: unknown field "skip_distill"`; nothing is
 imported in that case.
 
+> [!NOTE]
+> A remote restore (`--source memini --remote`) sends each record's recorded
+> authorship and confidence through `POST /v1/memories`, and nothing else from
+> the new fields: that route takes no validation state and no citations. The
+> server applies its automatic-write rules to a row whose authorship is
+> `captured` or `imported`, so such a row loses a `pinned` or `handoff` tag and
+> an importance of 0.75 or more. When anything was lost, the import ends with a
+> line such as:
+>
+> ```
+> warning: this remote restore could not carry 1 pin(s) or high-importance value(s) and 1 validation or citation record(s). The server applies its automatic-write rules to captured and imported rows. Restore into the local store to keep them.
+> ```
+>
+> The import itself still succeeds. For a full backup, restore into the local
+> store (stop the server, or point `MEMINI_SQLITE_PATH` or `MEMINI_POSTGRES_DSN`
+> at the target) rather than over `--remote`.
+
 ### The rest of the flags
 
 | Flag                 | Default           | Effect                                                                                                                                                                   |
@@ -200,6 +231,35 @@ memini export --namespace acme/phoenix --tier semantic --tier procedural --prett
 By default expired and superseded memories are left out, which is what you want
 for a migration and not what you want for a forensic dump. For a true full copy,
 pass `--all-namespaces --include-expired --include-superseded`.
+
+### What a record holds
+
+Each entry in the document's `memories` array has these fields (empty ones are
+left out). The last six are new in this version.
+
+| Field            | Holds                                                                                                                                           |
+| ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `id`             | The memory's id.                                                                                                                                |
+| `namespace`      | Its namespace.                                                                                                                                  |
+| `tier`           | `working`, `episodic`, `semantic` or `procedural`.                                                                                              |
+| `content`        | The text.                                                                                                                                       |
+| `summary`        | The summary, when one was set.                                                                                                                  |
+| `tags`           | Tags, including `pinned` and `handoff`.                                                                                                         |
+| `metadata`       | Free-form metadata, including `author`.                                                                                                         |
+| `importance`     | 0 to 1.                                                                                                                                         |
+| `created_at`     | Creation time.                                                                                                                                  |
+| `updated_at`     | Last update time.                                                                                                                               |
+| `expires_at`     | Expiry, for a memory with a TTL.                                                                                                                |
+| `authorship`     | **New.** The stored authorship (`agent`, `imported` or `captured`). Empty for a row written before this version, which is read by rule instead. |
+| `confidence`     | **New.** The stored confidence.                                                                                                                 |
+| `citations`      | **New.** The file paths (and optional line ranges) the memory cites.                                                                            |
+| `validation`     | **New.** The last verdict: `confirmed` or `invalid`.                                                                                            |
+| `validated_at`   | **New.** When that verdict was given.                                                                                                           |
+| `validated_hash` | **New.** A hash of the normalized text the verdict was given on, so an edit that changes the text hides a confirmation.                         |
+
+The document also has a top-level `links` array for namespace links. An export
+file from an older version has none of the new fields and still imports; with
+`--source memini` its rows keep their tags and importance.
 
 ## `memini reembed`
 

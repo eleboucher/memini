@@ -414,6 +414,78 @@ startup) rebuilds the vector index at the new width and re-embeds every memory.
 
 ---
 
+## A long memory is only found by its opening
+
+A long memory comes back whole when something finds it, but a query that
+matches only its later paragraphs finds nothing. Text past the embed cap is
+stored and returned in full, yet the memory's vector covers only the text before
+the cap, so vector recall cannot match the rest. The cross-encoder reranker has
+the same blind spot on its side: it scores only the head of a long document.
+
+Both caps are character counts, and their defaults are conservative guesses that
+know nothing about your models. Two settings derive them from the context
+length each model actually has:
+
+| Setting                                                                                      | Derives                                                                                     | Unset means                                   |
+| -------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- | --------------------------------------------- |
+| [`MEMINI_EMBED_CONTEXT_TOKENS`](../reference/configuration.md#memini_embed_context_tokens)   | The embed item cap (`MEMINI_EMBED_MAX_ITEM_CHARS`) and the ceiling on `MEMINI_CHUNK_SIZE`.  | `MEMINI_EMBED_MAX_ITEM_CHARS` stays at `8000` |
+| [`MEMINI_RERANK_CONTEXT_TOKENS`](../reference/configuration.md#memini_rerank_context_tokens) | The rerank document cap (`MEMINI_RERANK_MAX_DOC_CHARS`), for a cross-encoder reranker only. | `MEMINI_RERANK_MAX_DOC_CHARS` stays at `2048` |
+
+Both are unset by default, so an upgrade changes nothing until you set one.
+
+**The rule.** 3 characters per token, less a 16-token margin:
+`(tokens - 16) x 3`. Three is deliberately low: English prose runs closer to 4
+characters per token, but code and JSON run well under it, and a cap computed
+at 4 overruns the model on exactly the memories that tend to be long. For the
+reranker, the query cap (`MEMINI_RERANK_MAX_QUERY_CHARS`, default `512`) is then
+subtracted, because a cross-encoder reads the query and the document in one
+context.
+
+**Worked values.**
+
+- An embedder with a 4096-token context: (4096 - 16) x 3 = **12240** characters,
+  against the default 8000. A memory can be about half again as long before its
+  tail stops being searchable.
+- A cross-encoder with a 512-token context: (512 - 16) x 3 = 1488 characters for
+  query and document together. Less the 512-character query cap, that leaves
+  **976** for the document, below the default 2048, so setting it stops the
+  reranker's backend from cutting documents itself.
+
+```sh
+# server (the memini process)
+MEMINI_EMBED_CONTEXT_TOKENS=4096
+```
+
+**What wins, and what is refused at startup.**
+
+- A character variable you set yourself still wins over the derived value,
+  including an explicit `0`. Setting a token variable to `0` is the same as
+  leaving it unset.
+- A token value no larger than the 16-token margin is refused at startup.
+- With `MEMINI_CHUNK_EMBED=true`, an explicit `MEMINI_CHUNK_SIZE` above the
+  derived embed cap is refused, and so is a derived chunk size no larger than
+  `MEMINI_CHUNK_OVERLAP`. An unset `MEMINI_CHUNK_SIZE` is lowered to the derived
+  cap when that is smaller.
+- A rerank context that leaves no room for a document after the query cap is
+  refused, but only when a cross-encoder reranker is configured. With no
+  reranker, or with `MEMINI_RERANK=llm`, `MEMINI_RERANK_CONTEXT_TOKENS` changes
+  nothing and logs one warning at startup.
+
+**When to set them.** You know your model's context length and you store
+memories longer than about 8000 characters, or you see the
+`embed: truncating over-long text` warning in the server log, or a write comes
+back with a notice saying the content is longer than the part that is embedded.
+
+**When not to.** You do not know the model's real context: a value that is too
+high makes the backend reject the text, and the memory is stored without a
+vector. Or your memories are short, and the caps never act.
+
+Chunking ([`MEMINI_CHUNK_EMBED`](../reference/configuration.md#memini_chunk_embed))
+is the other answer: it embeds a long memory in overlapping segments, so no part
+of it is out of reach. It stays off by default.
+
+---
+
 ## Stale facts outrank current ones
 
 Somebody changed a decision, and recall keeps serving the old one.

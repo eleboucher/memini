@@ -6,8 +6,10 @@ measure how well a system retrieves the gold supporting memories.
 The Go eval harnesses in this directory (`*_test.go` files with a `bench` build
 tag) stay out of the default `go test ./...`: they need a live embedder and take
 minutes. Run them with `-tags bench`, as shown below. The regression gate, the
-report and the fixture tests are untagged and run in a plain `go test ./bench/`
-(see [Regression gate and baselines](#regression-gate-and-baselines)).
+report and the fixture tests are untagged but skip unless `MEMINI_BENCH_GATE` is
+set, so a plain `go test ./bench/` does not run them. Run them with
+`mise run bench-gate` (CI runs them as their own step; see
+[Regression gate and baselines](#regression-gate-and-baselines)).
 `cmd/bench` builds only with the tag, which keeps its bench-only ranking modes
 (rank fusion with `-fusion` < 0, the separable recency/importance weights of
 `-rerank`) out of the server binary.
@@ -604,7 +606,8 @@ Two ingest modes (`-ingest`):
   write-time dedup, corroboration and contradiction handling. It does not
   exercise consolidation or distillation, and the harness does not fake them.
 
-The rule, enforced by `go test ./bench/` through `mise run bench-gate`: any drop
+The rule, enforced by `mise run bench-gate` (which sets `MEMINI_BENCH_GATE`; a
+plain `go test ./bench/` skips the gate): any drop
 in recall fails; MRR may drop by 0.005; tokens injected may rise by 10%; harm
 counts may not rise. A failure names the questions that regressed.
 
@@ -652,8 +655,13 @@ tokens 10%) because a served model is not bit-reproducible.
 
 Committed example: `codingagent-real-qwen3-embedding-4096-upsert.json` and its
 `-write` sibling, recorded on Qwen3-Embedding at 4096 dimensions with the
-instruction query prefix. Hybrid recall@1/3/5/10 on direct-store ingest is
-60.8 / 86.1 / 88.6 / 90.4%, MRR@10 0.735.
+instruction query prefix. The numbers below are hybrid recall@1/3/5/10 and
+MRR@10 from each file:
+
+| Ingest mode                      | Recall@1/3/5/10            | MRR@10 |
+| -------------------------------- | -------------------------- | ------ |
+| `upsert` (direct-store ingest)   | 60.8 / 86.1 / 88.6 / 90.4% | 0.735  |
+| `write` (through the write path) | 61.4 / 86.1 / 88.0 / 90.4% | 0.738  |
 
 ## Metrics
 
