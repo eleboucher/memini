@@ -247,7 +247,7 @@ function envRecallBudgetMs(raw) {
 function recallAttemptTimeoutMs(deadline, now, requestTimeoutMs) {
   if (deadline === void 0) return requestTimeoutMs;
   const left = deadline - now;
-  return left > MIN_TIMEOUT_MS ? Math.min(left, requestTimeoutMs) : 0;
+  return left > 0 ? Math.min(left, requestTimeoutMs) : 0;
 }
 var LOOPBACK_HOSTS = /* @__PURE__ */ new Set(["localhost", "127.0.0.1", "::1"]);
 function envTimeoutMs(raw, fallback = DEFAULT_TIMEOUT_MS) {

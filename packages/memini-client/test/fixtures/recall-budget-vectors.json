@@ -46,13 +46,7 @@
       "timeout_ms": 5000,
       "expect": 5000
     },
-    {
-      "name": "just over the minimum left: sent",
-      "left_ms": 101,
-      "timeout_ms": 30000,
-      "expect": 101
-    },
-    { "name": "the minimum left: not sent", "left_ms": 100, "timeout_ms": 30000, "expect": 0 },
+    { "name": "a millisecond left: sent", "left_ms": 1, "timeout_ms": 30000, "expect": 1 },
     { "name": "nothing left: not sent", "left_ms": 0, "timeout_ms": 30000, "expect": 0 },
     { "name": "budget overrun: not sent", "left_ms": -250, "timeout_ms": 30000, "expect": 0 }
   ]

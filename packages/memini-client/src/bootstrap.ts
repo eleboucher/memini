@@ -105,15 +105,15 @@ export function envRecallBudgetMs(raw: string | undefined): number {
 /**
  * The timeout for one recall request against a budget's `deadline` (epoch ms;
  * undefined when there is no budget): what is left of the budget, capped by
- * the request timeout. 0 means do not send it: with MIN_TIMEOUT_MS or less
- * left, a request could not get an answer back in time. Applies to every
- * attempt of a retry chain, so the chain as a whole stays inside the budget.
+ * the request timeout. 0 means the budget is spent and the request is not
+ * sent. Applies to every attempt of a retry chain, so the chain as a whole
+ * stays inside the budget.
  * Fixtures: test/fixtures/recall-budget-vectors.json.
  */
 export function recallAttemptTimeoutMs(deadline: number | undefined, now: number, requestTimeoutMs: number): number {
   if (deadline === undefined) return requestTimeoutMs;
   const left = deadline - now;
-  return left > MIN_TIMEOUT_MS ? Math.min(left, requestTimeoutMs) : 0;
+  return left > 0 ? Math.min(left, requestTimeoutMs) : 0;
 }
 
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "::1"]);
