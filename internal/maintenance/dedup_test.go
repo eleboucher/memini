@@ -1110,3 +1110,64 @@ func TestDedupMergeRecordsRevision(t *testing.T) {
 		}
 	}
 }
+
+// hookMerger calls during before it returns merged, standing in for a
+// representative forgotten or invalidated while the LLM call is in flight.
+type hookMerger struct {
+	merged string
+	during func()
+}
+
+func (m *hookMerger) MergeMemories(_ context.Context, _ []string) (string, error) {
+	m.during()
+	return m.merged, nil
+}
+
+// A representative forgotten or invalidated during the merge call is neither
+// written back nor given the cluster's rows as tombstones.
+func TestDedupMergeSkipsKeepClosedDuringMerge(t *testing.T) {
+	ctx := context.Background()
+	closers := map[string]func(t *testing.T, st *sqlitevec.Store){
+		"forgotten": func(t *testing.T, st *sqlitevec.Store) {
+			if err := st.Delete(ctx, dedupTestNS, "x"); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"invalidated": func(t *testing.T, st *sqlitevec.Store) {
+			if err := st.ApplyVerdict(ctx, dedupTestNS, "x", store.Verdict{
+				State: memory.ValidationInvalid, Reason: "refuted", At: nowFixed(t)}); err != nil {
+				t.Fatal(err)
+			}
+		},
+	}
+	for name, closeKeep := range closers {
+		t.Run(name, func(t *testing.T) {
+			st, emb := openStoreAndFake(t)
+			putContent(t, st, emb, "x", "the sky is blue", 0.9)
+			putContent(t, st, emb, "y", "the sky is blue", 0.5)
+			merger := &hookMerger{merged: "the sky is blue on a clear day", during: func() { closeKeep(t, st) }}
+
+			rep, err := maintenance.Dedup(ctx, st, emb, maintenance.DedupOptions{
+				Namespaces: []string{dedupTestNS}, Similarity: 0.9, Now: nowFixed(t), Merger: merger,
+			})
+			if err != nil {
+				t.Fatalf("dedup: %v", err)
+			}
+			if rep.Tombstoned != 0 {
+				t.Fatalf("tombstoned %d rows into a closed representative: %+v", rep.Tombstoned, rep)
+			}
+			x, err := st.Get(ctx, dedupTestNS, "x")
+			if name == "forgotten" {
+				if !errors.Is(err, store.ErrNotFound) {
+					t.Fatalf("forgotten representative came back: %+v, %v", x, err)
+				}
+			} else if err != nil || x.Content != "the sky is blue" {
+				t.Fatalf("invalidated representative rewritten: %+v, %v", x, err)
+			}
+			y, err := st.Get(ctx, dedupTestNS, "y")
+			if err != nil || y.SupersededBy != nil {
+				t.Fatalf("y = %+v, %v; want it live", y, err)
+			}
+		})
+	}
+}
