@@ -460,3 +460,59 @@ func TestPromoteRetryNeverRewritesAnAppliedFact(t *testing.T) {
 		})
 	}
 }
+
+// A retry writes no fact whose source was invalidated or forgotten after the
+// distill step: the sources a fact names are read again before it is written.
+func TestPromoteRetrySkipsFactsOfSourcesClosedAfterDistill(t *testing.T) {
+	const src = "the release branch is cut every thursday"
+	closers := map[string]func(t *testing.T, f promoteFixture){
+		"invalidated": func(t *testing.T, f promoteFixture) {
+			if err := f.st.ApplyVerdict(context.Background(), "ns", "hot1", store.Verdict{
+				State: memory.ValidationInvalid, Reason: "refuted", At: *f.now}); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"forgotten": func(t *testing.T, f promoteFixture) {
+			if err := f.st.Delete(context.Background(), "ns", "hot1"); err != nil {
+				t.Fatal(err)
+			}
+		},
+	}
+	for _, withLLM := range []bool{false, true} {
+		for cname, closeSrc := range closers {
+			name := "heuristic/" + cname
+			if withLLM {
+				name = "distiller/" + cname
+			}
+			t.Run(name, func(t *testing.T) {
+				ctx := context.Background()
+				var dist llm.Distiller
+				fact := src // the heuristic promotes a short markerless source whole
+				if withLLM {
+					fact = "releases are cut on thursdays"
+					dist = &fakeDistiller{facts: []llm.Fact{{Content: fact, Summary: "release"}}}
+				}
+				f := newPromoteJobSvc(t, dist, fact) // the first write of the fact fails
+				putEpisodic(t, f.st, embedtest.New(testDims), "hot1", src, 5)
+				if n, err := f.svc.Promote(ctx); err != nil || n != 0 {
+					t.Fatalf("first run = %d, %v; want the write to fail", n, err)
+				}
+				if jobCount(t, f.st, store.JobPromote, store.JobPending) != 1 {
+					t.Fatal("fixture: the job must wait for a retry")
+				}
+				closeSrc(t, f)
+
+				*f.now = f.now.Add(jobBackoffMax + time.Second)
+				if n, err := f.svc.Promote(ctx); err != nil || n != 0 {
+					t.Fatalf("retry = %d, %v; want nothing written", n, err)
+				}
+				if got := factsWithKey(t, f.st); len(got) != 0 {
+					t.Fatalf("facts = %v, want none from a closed source", got)
+				}
+				if jobCount(t, f.st, store.JobPromote, store.JobPending) != 0 {
+					t.Fatal("the job must complete with nothing to write")
+				}
+			})
+		}
+	}
+}

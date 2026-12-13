@@ -24,7 +24,10 @@ import (
 // sources it still owns, saves the facts in its payload, and writes them one
 // at a time, recording each in the payload as it goes. A retry resumes from
 // the payload: it never distills again and never rewrites a fact it already
-// applied, even one the user has since invalidated or forgotten. Each fact
+// applied, even one the user has since invalidated or forgotten. Before a
+// pending fact is written, the sources it names are read again, and a fact
+// whose source is gone, superseded, invalidated or closed is recorded as done
+// without being written. Each fact
 // carries promote_key ("<job key>:<index>"), which covers a crash between a
 // write and the payload save that records it. Finally the sources are stamped
 // with promoted_at, as the inline path does, and the job completes.
@@ -203,6 +206,20 @@ func (s *Service) runPromoteJob(ctx context.Context, job store.Job) (written int
 		}
 	}
 
+	if pending := len(p.Facts) - len(p.Done); pending > 0 {
+		// The job's namespace no longer holds any of its sources (they were
+		// moved or removed since the distill step): write nothing.
+		anyReadable, err := s.anyPromoteSourceReadable(ctx, job.Namespace, p.SourceIDs)
+		if err != nil {
+			return 0, err
+		}
+		if !anyReadable {
+			slog.InfoContext(ctx, "promote: no source of the job is readable in its namespace; writing nothing",
+				"namespace", job.Namespace, "key", job.Key)
+			return 0, nil
+		}
+	}
+
 	failed := 0
 	for i, f := range p.Facts {
 		if slices.Contains(p.Done, i) {
@@ -216,6 +233,19 @@ func (s *Service) runPromoteJob(ctx context.Context, job store.Job) (written int
 			return written, fmt.Errorf("look up promoted fact %s: %w", key, err)
 		}
 		if len(found) == 0 {
+			// A source closed since the distill step (forgotten, superseded,
+			// invalidated or past its valid_to) must not come back as a fact.
+			live, err := s.promoteFactSourcesLive(ctx, job.Namespace, f, p.SourceIDs, now)
+			if err != nil {
+				return written, err
+			}
+			if !live {
+				p.Done = append(p.Done, i)
+				if owned, err := saveJobPayload(ctx, js, job, p); !owned || err != nil {
+					return written, err
+				}
+				continue
+			}
 			in := f.input(job.Namespace)
 			in.Metadata = withPromoteKey(in.Metadata, key)
 			stored, err := s.Remember(ctx, in)
@@ -259,6 +289,64 @@ func (s *Service) loadPromoteSources(ctx context.Context, job store.Job, ids []s
 		kept = append(kept, m)
 	}
 	return kept, nil
+}
+
+// factSourceIDs returns the sources a promoted fact names: metadata
+// source_ids (distilled facts), else promoted_from, else the whole batch.
+// source_ids is a []string when the fact was just distilled and a []any once
+// it has been through the job payload's JSON.
+func factSourceIDs(f promoteFact, batch []string) []string {
+	var ids []string
+	switch v := f.Metadata["source_ids"].(type) {
+	case []string:
+		ids = v
+	case []any:
+		for _, x := range v {
+			if id, ok := x.(string); ok && id != "" {
+				ids = append(ids, id)
+			}
+		}
+	}
+	if len(ids) > 0 {
+		return ids
+	}
+	if id, ok := f.Metadata["promoted_from"].(string); ok && id != "" {
+		return []string{id}
+	}
+	return batch
+}
+
+// promoteFactSourcesLive reports whether every source f names is still in ns,
+// not superseded and not invalidated or closed. A read error other than
+// not-found fails the attempt.
+func (s *Service) promoteFactSourcesLive(ctx context.Context, ns string, f promoteFact, batch []string, now time.Time) (bool, error) {
+	for _, id := range factSourceIDs(f, batch) {
+		m, err := s.store.Get(ctx, ns, id)
+		if errors.Is(err, store.ErrNotFound) {
+			return false, nil
+		}
+		if err != nil {
+			return false, fmt.Errorf("re-read promote source %s: %w", id, err)
+		}
+		if m.SupersededBy != nil || invalidOrClosed(m, now) {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
+// anyPromoteSourceReadable reports whether ns still holds at least one of ids.
+func (s *Service) anyPromoteSourceReadable(ctx context.Context, ns string, ids []string) (bool, error) {
+	for _, id := range ids {
+		_, err := s.store.Get(ctx, ns, id)
+		if err == nil {
+			return true, nil
+		}
+		if !errors.Is(err, store.ErrNotFound) {
+			return false, fmt.Errorf("re-read promote source %s: %w", id, err)
+		}
+	}
+	return false, nil
 }
 
 // stampPromoteSources stamps the job's sources with promoted_at, skipping any
