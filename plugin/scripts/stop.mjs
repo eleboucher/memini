@@ -64,8 +64,10 @@ import {
   DEBUG,
 } from "./_shared.mjs";
 
-// How many scraped <memory> block fingerprints the capture state keeps.
-const MAX_INLINE_EXTRACTED = 200;
+// How many scraped <memory> block fingerprints the capture state keeps. A
+// fingerprint dropped from this list lets a later Stop post that block again,
+// so the bound is sized for a long session's blocks rather than a short one's.
+const MAX_INLINE_EXTRACTED = 4096;
 
 const DETACHED = process.argv.includes("--capture-detached");
 const CAPTURE_ONLY = DETACHED || process.argv.includes("--capture");
