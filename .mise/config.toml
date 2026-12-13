@@ -41,8 +41,11 @@ description = "Run go vet"
 run = "go vet ./..."
 
 [tasks.lint]
-description = "Run golangci-lint"
-run = "golangci-lint run"
+description = "Run golangci-lint, then again over the packages with bench-tagged code"
+run = """
+golangci-lint run
+golangci-lint run --build-tags bench ./cmd/bench/... ./internal/search/... ./internal/service/...
+"""
 
 [tasks.lint-fix]
 description = "Run golangci-lint with --fix"

@@ -270,7 +270,7 @@ func run() error {
 		QueryPrefix: queryPrefix, DocPrefix: os.Getenv("MEMINI_EMBED_DOC_PREFIX"),
 		GitCommit: gitCommit(), Backend: *backend, Arm: *arm,
 		RankingMode: strings.TrimPrefix(*rankingMode, config.RankingLegacy), SemanticFloor: *semanticFloor,
-		MMRLambda: *mmrLambda, ChunkHeaders: *chunkEmbed && *chunkHeaders,
+		MMRLambda: *mmrLambda, ChunkHeaders: opts.ChunkHeaders,
 		FactKeys: *factKeys,
 	}
 	return writeReport(*outDir, ds.Name, cfg, results)
