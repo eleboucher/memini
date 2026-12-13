@@ -104,6 +104,9 @@ type SystemOpts struct {
 	Chunk            bool
 	ChunkCfg         chunk.Config
 	ChunkScoreWeight float64
+	// MMRLambda > 0 re-orders recall's final window by maximal marginal
+	// relevance (MEMINI_RECALL_MMR_LAMBDA).
+	MMRLambda float64
 	// QueryRewrite enables LLM query expansion on the hybrid system's Recall
 	// path — the A/B lever for measuring read-path LLM value. Needs Answerer.
 	QueryRewrite bool
@@ -182,6 +185,9 @@ func newMeminiBackend(st store.Store, e embed.Embedder, o SystemOpts) *meminiBac
 	}
 	if o.Anchored {
 		opts = append(opts, service.WithAnchoredRanking(0))
+	}
+	if o.MMRLambda > 0 {
+		opts = append(opts, service.WithMMR(o.MMRLambda))
 	}
 	if o.SemanticFloor > 0 {
 		opts = append(opts, service.WithRecallMinSemanticScore(o.SemanticFloor))

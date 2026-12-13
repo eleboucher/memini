@@ -22,9 +22,10 @@ const Dims = 64
 var Now = time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
 
 // NewService returns a service over st with the fake embedder and a fixed
-// clock, otherwise at production defaults.
-func NewService(st store.Store) *service.Service {
-	return service.New(st, embedtest.New(Dims), service.WithClock(func() time.Time { return Now }), service.WithSyncReinforce())
+// clock, otherwise at production defaults unless opts change them.
+func NewService(st store.Store, opts ...service.Option) *service.Service {
+	return service.New(st, embedtest.New(Dims),
+		append([]service.Option{service.WithClock(func() time.Time { return Now }), service.WithSyncReinforce()}, opts...)...)
 }
 
 func embedText(tb testing.TB, text string) []float32 {

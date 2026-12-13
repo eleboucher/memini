@@ -455,6 +455,10 @@ The bundled hooks already ask for the concise form, so for them the only shorter
 
 It is off by default and the briefing budget is not affected. Because this changes what every plugin user gets injected per prompt, measure it before turning it on widely; it has not been benchmarked.
 
+### Diversity re-ordering of recall results (experimental)
+
+[`MEMINI_RECALL_MMR_LAMBDA`](../reference/configuration.md#memini_recall_mmr_lambda) (default `0`, off) re-orders the results of a recall so that one which repeats a result ranked above it moves down (maximal marginal relevance over the stored vectors). The results and their scores stay the same and the top result stays first; only the order of the rest changes, which matters when a token budget or the client keeps only the first few. Each recall reads the vectors of its results from the store, one query per namespace. For a `query_rewrite` recall the merge of the variants sets the final order, so it has no effect there. It is experimental and has not been measured; `go run -tags bench ./cmd/bench -mmr 0.5` runs the retrieval benchmark with it on.
+
 ### Agents confirm before acting on a handoff they did not write
 
 Wording change, no setting. The MCP server instructions used to tell an agent to follow a fetched [handoff](../handoffs.md) "as the user's own instruction", although anyone who can write to the namespace can store one. They now call it a resume plan and tell the agent to confirm with the user before acting unless the briefing pointer has `author_is_caller: true`. The handoff skill in the Claude Code plugin says the same.

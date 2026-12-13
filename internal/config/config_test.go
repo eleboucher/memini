@@ -80,6 +80,9 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.RecallBudgetPacking {
 		t.Error("RecallBudgetPacking should default to off")
 	}
+	if cfg.RecallMMRLambda != 0 {
+		t.Errorf("RecallMMRLambda = %v, want 0 (off)", cfg.RecallMMRLambda)
+	}
 	if cfg.KeyMaxInFlight != 0 || cfg.KeyRatePerMinute != 0 {
 		t.Errorf("KeyMaxInFlight = %d, KeyRatePerMinute = %d; want both 0 (no limit)", cfg.KeyMaxInFlight, cfg.KeyRatePerMinute)
 	}
@@ -417,6 +420,10 @@ func TestLoadValidationErrors(t *testing.T) {
 			env:  map[string]string{"MEMINI_RECALL_FUSION_WEIGHT": "1.5"},
 		},
 		{
+			name: "recall mmr lambda out of range",
+			env:  map[string]string{"MEMINI_RECALL_MMR_LAMBDA": "-0.1"},
+		},
+		{
 			name: "unknown ranking mode",
 			env:  map[string]string{"MEMINI_RANKING_MODE": "absolute"},
 		},
@@ -618,7 +625,7 @@ var meminiEnvKeys = []string{
 	"MEMINI_RECALL_REWRITE_TIMEOUT", "MEMINI_REQUEST_TIMEOUT",
 	"MEMINI_RECALL_MIN_SEMANTIC_SCORE", "MEMINI_RECALL_FUSION_WEIGHT",
 	"MEMINI_RANKING_MODE", "MEMINI_ANCHORED_MIN_SCORE", "MEMINI_ANCHORED_INJECT_MIN_SCORE",
-	"MEMINI_RECALL_BUDGET_PACKING",
+	"MEMINI_RECALL_BUDGET_PACKING", "MEMINI_RECALL_MMR_LAMBDA",
 	"MEMINI_GLOBAL_NAMESPACE", "MEMINI_TENANT_SHARED",
 	"MEMINI_HOME",
 	"MEMINI_CLIENT_DEFAULTS",

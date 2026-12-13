@@ -98,6 +98,7 @@ server deployment. Treat the rest as tuning you reach for when you have a reason
 | [`MEMINI_ANCHORED_MIN_SCORE`](#memini_anchored_min_score) | `0` | [Recall tuning](#recall-tuning) |
 | [`MEMINI_ANCHORED_INJECT_MIN_SCORE`](#memini_anchored_inject_min_score) | `0.05` | [Recall tuning](#recall-tuning) |
 | [`MEMINI_RECALL_BUDGET_PACKING`](#memini_recall_budget_packing) | `false` | [Recall tuning](#recall-tuning) |
+| [`MEMINI_RECALL_MMR_LAMBDA`](#memini_recall_mmr_lambda) | `0` | [Recall tuning](#recall-tuning) |
 | [`MEMINI_RECALL_SEMANTIC_RESERVE`](#memini_recall_semantic_reserve) | `2` | [Recall tuning](#recall-tuning) |
 | [`MEMINI_RECALL_IMPORTANCE_RESERVE`](#memini_recall_importance_reserve) | `2` | [Recall tuning](#recall-tuning) |
 | [`MEMINI_RECALL_IMPORTANCE_MIN`](#memini_recall_importance_min) | `0.75` | [Recall tuning](#recall-tuning) |
@@ -627,6 +628,12 @@ float64, default `0.05`. Set by `Config.AnchoredInjectMinScore`.
 bool, default `false`. Set by `Config.RecallBudgetPacking`.
 
 `MEMINI_RECALL_BUDGET_PACKING` changes what recall does when a result does not fit the caller's token budget (`max_tokens`, which the per-prompt hooks send with a small value). Off (the default), recall stops there and drops that result and everything ranked after it. On, the result is sent in a shorter form if one fits (its summary or a cut of its content, else the passage that matched the query), marked as truncated; if none fits it is skipped and the results ranked after it are still considered. The effect on what gets injected has not been benchmarked.
+
+### `MEMINI_RECALL_MMR_LAMBDA`
+
+float64, default `0`. Set by `Config.RecallMMRLambda`.
+
+`MEMINI_RECALL_MMR_LAMBDA` re-orders the results recall returns by maximal marginal relevance, so a result that repeats one ranked above it moves down. Each next place goes to the result with the highest lambda times relevance minus (1 - lambda) times similarity, where similarity is the cosine between its stored vector and the closest result already placed. Lower values favour variety more. The set of results and their scores do not change, only the order, and the top result stays first; a result with no stored vector keeps its place. 0 (the default) turns it off. Experimental: it has not been benchmarked.
 
 ### `MEMINI_RECALL_SEMANTIC_RESERVE`
 

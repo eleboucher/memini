@@ -611,6 +611,16 @@ type Config struct {
 	// skipped and the results ranked after it are still considered. The effect
 	// on what gets injected has not been benchmarked.
 	RecallBudgetPacking bool `env:"MEMINI_RECALL_BUDGET_PACKING" envDefault:"false"`
+	// RecallMMRLambda re-orders the results recall returns by maximal marginal
+	// relevance, so a result that repeats one ranked above it moves down. Each
+	// next place goes to the result with the highest lambda times relevance
+	// minus (1 - lambda) times similarity, where similarity is the cosine
+	// between its stored vector and the closest result already placed.
+	// Lower values favour variety more. The set of results and their scores
+	// do not change, only the order, and the top result stays first; a result
+	// with no stored vector keeps its place. 0 (the default) turns it off.
+	// Experimental: it has not been benchmarked.
+	RecallMMRLambda float64 `env:"MEMINI_RECALL_MMR_LAMBDA" envDefault:"0"`
 	// RankingMode selects how recall turns raw search scores into the score it
 	// ranks and reports. "legacy" (the default) scales each result list between
 	// its own lowest and highest score, per namespace, so scores are relative to
@@ -1375,6 +1385,9 @@ func (c *Config) validateChunking() error {
 func (c *Config) validateRanking() error {
 	if math.IsNaN(c.RecallFusionWeight) || c.RecallFusionWeight < 0 || c.RecallFusionWeight > 1 {
 		return fmt.Errorf("MEMINI_RECALL_FUSION_WEIGHT must be in [0,1], got %v", c.RecallFusionWeight)
+	}
+	if math.IsNaN(c.RecallMMRLambda) || c.RecallMMRLambda < 0 || c.RecallMMRLambda > 1 {
+		return fmt.Errorf("MEMINI_RECALL_MMR_LAMBDA must be in [0,1], got %v", c.RecallMMRLambda)
 	}
 	if c.RankingMode != RankingLegacy && c.RankingMode != RankingAnchored {
 		return fmt.Errorf("unknown MEMINI_RANKING_MODE %q (want legacy|anchored)", c.RankingMode)

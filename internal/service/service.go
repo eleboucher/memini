@@ -421,6 +421,9 @@ type Service struct {
 	// fused-score floor, used in place of recallMinScore.
 	anchoredRanking  bool
 	anchoredMinScore float64
+	// mmrLambda > 0 re-orders recall's final window by maximal marginal
+	// relevance (see WithMMR).
+	mmrLambda float64
 	// budgetPacking makes the recall token budget substitute a shorter form or
 	// skip an item that does not fit, instead of stopping there. See
 	// packRecallBudget.

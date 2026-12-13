@@ -452,7 +452,7 @@ func (s *Service) Recall(ctx context.Context, in RecallInput) ([]store.Scored, e
 	// activity event (logRecallEvent stamps floored=N on the operation detail)
 	// and the memini_recall_floored_total counter.
 	s.reportRecallFloored(tf, floored)
-	results := s.maybeExpandLinked(ctx, in, kept, k)
+	results := s.diversify(ctx, s.maybeExpandLinked(ctx, in, kept, k))
 	// The token budget trims last, AFTER the floor and expansion, so it sees the
 	// list the caller would otherwise receive. It trims BEFORE reinforcement and
 	// logging: a result the budget dropped never reached the caller, so it must

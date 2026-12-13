@@ -59,6 +59,8 @@ func run() error {
 	ceRerankURL := flag.String("rerank-url", "",
 		"rerank tier with a cross-encoder /rerank endpoint at this base URL (e.g. http://localhost:8002/v1)")
 	ceRerankModel := flag.String("rerank-model", "", "cross-encoder model name for -rerank-url")
+	mmrLambda := flag.Float64("mmr", 0,
+		"re-order the final window by maximal marginal relevance with this lambda (MEMINI_RECALL_MMR_LAMBDA); 0 = off")
 	chunkEmbed := flag.Bool("chunk", false,
 		"embed long memories in overlapping chunks and union them into recall (MEMINI_CHUNK_EMBED)")
 	chunkSize := flag.Int("chunk-size", config.DefaultChunkSize, "runes per chunk (MEMINI_CHUNK_SIZE)")
@@ -197,7 +199,7 @@ func run() error {
 	opts := bench.SystemOpts{
 		Concurrency: *concurrency, QueryPrefix: queryPrefix, FusionAlpha: *fusionAlpha,
 		PoolFactor: *poolFactor, PoolFloor: *poolFloor, Mode: ingestMode, Distiller: distiller,
-		Anchored: anchored, SemanticFloor: *semanticFloor,
+		Anchored: anchored, SemanticFloor: *semanticFloor, MMRLambda: *mmrLambda,
 	}
 	if *rewrite {
 		client, err := llm.New(llm.API(os.Getenv("MEMINI_LLM_API")), llm.Config{
@@ -263,6 +265,7 @@ func run() error {
 		QueryPrefix: queryPrefix, DocPrefix: os.Getenv("MEMINI_EMBED_DOC_PREFIX"),
 		GitCommit: gitCommit(), Backend: *backend, Arm: *arm,
 		RankingMode: strings.TrimPrefix(*rankingMode, config.RankingLegacy), SemanticFloor: *semanticFloor,
+		MMRLambda: *mmrLambda,
 	}
 	return writeReport(*outDir, ds.Name, cfg, results)
 }
@@ -300,6 +303,7 @@ type runConfig struct {
 	// when set, so a default run's file is what it was before the flags existed.
 	RankingMode   string  `json:"ranking_mode,omitempty"`
 	SemanticFloor float64 `json:"semantic_floor,omitempty"`
+	MMRLambda     float64 `json:"mmr_lambda,omitempty"`
 	PoolFactor    int     `json:"pool_factor,omitempty"`
 	PoolFloor     int     `json:"pool_floor,omitempty"`
 	EmbedBaseURL  string  `json:"embed_base_url,omitempty"`
