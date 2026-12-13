@@ -509,41 +509,59 @@ const retieredToEpisodic = "episodic"
 
 // retierWorkingToEpisodic promotes working memories that have been recalled
 // enough to clear promoteMinAccess from the 72h intake tier to episodic (30d
-// TTL), so content that proved valuable survives longer than raw scratch. The
-// memory must have its embedding loaded (List omits it); a missing embedding
-// skips the retier rather than failing the promote pass. Stamped with
+// TTL), so content that proved valuable survives longer than raw scratch. Each
+// candidate is read again first and decided on its current state, so a row
+// deleted or edited since the listing is neither re-inserted nor overwritten;
+// a retiered row replaces the listed one in mems. Get omits the embedding, so
+// it is recomputed for Upsert's dim check; an embed failure skips the retier
+// rather than failing the promote pass. Stamped with
 // metadata["retiered_to"]="episodic" so it isn't re-retiered next tick.
 // Best-effort: a per-memory failure is logged and skipped.
 func (s *Service) retierWorkingToEpisodic(ctx context.Context, ns string, mems []*memory.Memory, now time.Time) {
-	for _, m := range mems {
-		if m.Tier != memory.TierWorking {
+	for i, m := range mems {
+		if !s.retierable(m) {
 			continue
 		}
-		if m.AccessCount < s.promoteMinAccess {
-			continue
-		}
-		if m.Metadata != nil {
-			if v, ok := m.Metadata["retiered_to"].(string); ok && v == retieredToEpisodic {
-				continue
-			}
-		}
-		// Re-embed: List omits embeddings, and Upsert's dim check needs one.
-		vecs, err := s.embedder.Embed(embed.WithBackground(ctx), []string{s.indexText(m.Content)})
+		cur, err := s.store.Get(ctx, ns, m.ID)
 		if err != nil {
-			slog.WarnContext(ctx, "promote: retier embed", "namespace", ns, "id", m.ID, "err", err)
+			if !errors.Is(err, store.ErrNotFound) {
+				slog.WarnContext(ctx, "promote: retier re-read", "namespace", ns, "id", m.ID, "err", err)
+			}
 			continue
 		}
-		m.Tier = memory.TierEpisodic
-		m.Embedding = vecs[0]
-		m.UpdatedAt = now
+		// An expired, superseded or closed row is out of the listing's live
+		// set; retiering it would extend its TTL and bring it back.
+		if !s.retierable(cur) || cur.Expired(now) || cur.SupersededBy != nil || invalidOrClosed(cur, now) {
+			continue
+		}
+		vecs, err := s.embedder.Embed(embed.WithBackground(ctx), []string{s.indexText(cur.Content)})
+		if err != nil {
+			slog.WarnContext(ctx, "promote: retier embed", "namespace", ns, "id", cur.ID, "err", err)
+			continue
+		}
+		cur.Tier = memory.TierEpisodic
+		cur.Embedding = vecs[0]
+		cur.UpdatedAt = now
 		exp := now.Add(memory.TierEpisodic.DefaultTTL())
-		m.ExpiresAt = &exp
-		if m.Metadata == nil {
-			m.Metadata = map[string]any{}
+		cur.ExpiresAt = &exp
+		if cur.Metadata == nil {
+			cur.Metadata = map[string]any{}
 		}
-		m.Metadata["retiered_to"] = retieredToEpisodic
-		if err := s.store.Upsert(ctx, m); err != nil {
-			slog.WarnContext(ctx, "promote: retier to episodic", "namespace", ns, "id", m.ID, "err", err)
+		cur.Metadata["retiered_to"] = retieredToEpisodic
+		if err := s.store.Upsert(ctx, cur); err != nil {
+			slog.WarnContext(ctx, "promote: retier to episodic", "namespace", ns, "id", cur.ID, "err", err)
+			continue
 		}
+		mems[i] = cur
 	}
+}
+
+// retierable reports whether m is a working memory that has earned the retier
+// to episodic and has not had it yet.
+func (s *Service) retierable(m *memory.Memory) bool {
+	if m.Tier != memory.TierWorking || m.AccessCount < s.promoteMinAccess {
+		return false
+	}
+	v, _ := m.Metadata["retiered_to"].(string)
+	return v != retieredToEpisodic
 }

@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"log/slog"
+	"slices"
 	"sort"
 	"time"
 
@@ -42,6 +43,19 @@ func eachPage(ctx context.Context, st store.Store, ns string, f store.Filter, fn
 		}
 		after = page[len(page)-1].ID
 	}
+}
+
+// recheck reloads a row a maintenance job is about to act on, so the action is
+// decided on its current state rather than on the page it was listed in. It
+// returns nil when the row has since been deleted or moved out of ns. Acting
+// on the listed copy instead could undo a change made meanwhile, and an Upsert
+// of a deleted id would re-insert it.
+func recheck(ctx context.Context, st store.Store, ns, id string) (*memory.Memory, error) {
+	m, err := st.Get(ctx, ns, id)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, nil
+	}
+	return m, err
 }
 
 // shortTermTiers are the tiers subject to the short-term capacity cap.
@@ -106,16 +120,34 @@ func EnforceShortTermCap(ctx context.Context, st store.Store, cap int, now time.
 			return mems[i].RetentionScore(now) < mems[j].RetentionScore(now)
 		})
 		for _, m := range mems[:len(mems)-cap] {
-			if err := st.Delete(ctx, ns, m.ID); err != nil {
-				if !errors.Is(err, store.ErrNotFound) {
-					return total, err
-				}
-			} else {
+			evicted, err := evict(ctx, st, ns, m.ID, now)
+			if err != nil {
+				return total, err
+			}
+			if evicted {
 				total++
 			}
 		}
 	}
 	return total, nil
+}
+
+// evict deletes the short-term memory id after reading it again, so a row
+// deleted, moved to a durable tier, superseded or expired since the listing is
+// left alone (the expiry purge owns an expired row).
+func evict(ctx context.Context, st store.Store, ns, id string, now time.Time) (bool, error) {
+	cur, err := recheck(ctx, st, ns, id)
+	if err != nil || cur == nil || !slices.Contains(shortTermTiers, cur.Tier) ||
+		cur.SupersededBy != nil || cur.Expired(now) {
+		return false, err
+	}
+	if err := st.Delete(ctx, ns, id); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return false, nil
+		}
+		return false, err
+	}
+	return true, nil
 }
 
 // Report summarizes a consistency sweep.

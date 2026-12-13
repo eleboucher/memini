@@ -76,41 +76,80 @@ func ReembedExcept(
 
 		for start := 0; start < len(mems); start += batchSize {
 			end := min(start+batchSize, len(mems))
-			batch := mems[start:end]
-
-			texts := make([]string, len(batch))
-			for i, m := range batch {
-				texts[i] = m.Content
-				if indexText != nil {
-					texts[i] = indexText(m.Content)
-				}
-			}
-			vecs, err := emb.Embed(embed.WithBackground(ctx), texts)
-			if err != nil {
-				return rep, fmt.Errorf("reembed: embed %q: %w", ns, err)
-			}
-			for i, m := range batch {
-				m.Embedding = vecs[i]
-				// The explicit empty slice is Memory.Chunks' clear-them signal,
-				// and this is the one caller that needs it: nil would preserve
-				// the rows (the content is unchanged), but the model just
-				// changed, so the old chunk vectors live in a space
-				// incomparable to the new document vector — keeping them would
-				// leave a chunk index silently mixing two models. Dropping
-				// them costs nothing lasting: BackfillChunks finds any long
-				// memory without chunks by query and rebuilds them under the
-				// new model, while the document vector written here keeps
-				// recall working throughout.
-				m.Chunks = []memory.Chunk{}
-				if err := st.Upsert(ctx, m); err != nil {
-					return rep, fmt.Errorf("reembed: upsert %q/%s: %w", ns, m.ID, err)
-				}
-				rep.Reembedded++
-				if onProgress != nil {
-					onProgress(rep.Reembedded, rep.Total)
-				}
+			if err := reembedBatch(ctx, st, emb, ns, mems[start:end], indexText, &rep, onProgress); err != nil {
+				return rep, err
 			}
 		}
 	}
 	return rep, nil
+}
+
+// reembedBatch embeds one batch of a namespace's listing and writes each vector
+// onto the current row. The row is read again just before the write: an Upsert
+// of a deleted id would re-insert it, and writing the listed copy back would
+// undo any change made since the listing. A row deleted or moved meanwhile is
+// skipped. A row whose content changed is embedded again from its current
+// content, and read again after that embed, until the content it embedded is
+// the content stored.
+func reembedBatch(
+	ctx context.Context, st store.Store, emb embed.Embedder, ns string, batch []*memory.Memory,
+	indexText func(string) string, rep *ReembedReport, onProgress func(done, total int),
+) error {
+	ectx := embed.WithBackground(ctx)
+	text := func(content string) string {
+		if indexText != nil {
+			return indexText(content)
+		}
+		return content
+	}
+	texts := make([]string, len(batch))
+	for i, m := range batch {
+		texts[i] = text(m.Content)
+	}
+	vecs, err := emb.Embed(ectx, texts)
+	if err != nil {
+		return fmt.Errorf("reembed: embed %q: %w", ns, err)
+	}
+	for i, m := range batch {
+		cur, err := recheck(ctx, st, ns, m.ID)
+		if err != nil {
+			return fmt.Errorf("reembed: get %q/%s: %w", ns, m.ID, err)
+		}
+		vec, embedded := vecs[i], m.Content
+		for cur != nil && cur.Content != embedded {
+			again, err := emb.Embed(ectx, []string{text(cur.Content)})
+			if err != nil {
+				return fmt.Errorf("reembed: embed %q: %w", ns, err)
+			}
+			vec, embedded = again[0], cur.Content
+			// The row may have been deleted or edited again during that
+			// call: decide on its state after it, so a delete is not undone.
+			if cur, err = recheck(ctx, st, ns, m.ID); err != nil {
+				return fmt.Errorf("reembed: get %q/%s: %w", ns, m.ID, err)
+			}
+		}
+		if cur == nil {
+			continue
+		}
+		cur.Embedding = vec
+		// The explicit empty slice is Memory.Chunks' clear-them signal,
+		// and this is the one caller that needs it: nil would preserve
+		// the rows (the content is unchanged), but the model just
+		// changed, so the old chunk vectors live in a space
+		// incomparable to the new document vector — keeping them would
+		// leave a chunk index silently mixing two models. Dropping
+		// them costs nothing lasting: BackfillChunks finds any long
+		// memory without chunks by query and rebuilds them under the
+		// new model, while the document vector written here keeps
+		// recall working throughout.
+		cur.Chunks = []memory.Chunk{}
+		if err := st.Upsert(ctx, cur); err != nil {
+			return fmt.Errorf("reembed: upsert %q/%s: %w", ns, m.ID, err)
+		}
+		rep.Reembedded++
+		if onProgress != nil {
+			onProgress(rep.Reembedded, rep.Total)
+		}
+	}
+	return nil
 }

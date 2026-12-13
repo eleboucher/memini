@@ -61,25 +61,18 @@ func DemoteStale(ctx context.Context, st store.Store, olderThan, now time.Time, 
 		}
 		after = mems[len(mems)-1].ID
 		for _, m := range mems {
-			// Anything ever recalled, marked important, explicitly trusted
-			// (corroborated/legacy memories read as fully confident), or pinned is
-			// kept — only old, unused, low-confidence durable debris demotes.
-			// The 0.75 importance bar sits above the 0.6 tier seed, so
-			// default-importance memories are not immune to demotion. It reads raw
-			// Importance deliberately, not EffectiveImportance: an assessed 0.9 does
-			// not immunize a memory from demotion, because switching this silently
-			// would widen demote immunity across a whole backfilled corpus. Moving it
-			// to the assessed signal is a deliberate follow-up, not a side effect.
-			if m.AccessCount > 0 || m.Importance >= store.DemoteImportanceCeiling {
+			if !demotable(m, olderThan, now) {
 				continue
 			}
-			if !m.UpdatedAt.Before(olderThan) {
-				continue
+			// Decide again on the current row: it may have been recalled,
+			// pinned, retiered, superseded, closed or removed since the page
+			// was read.
+			cur, err := recheck(ctx, st, m.Namespace, m.ID)
+			if err != nil {
+				return total, err
 			}
-			if m.EffectiveConfidence(now) >= demoteConfidenceFloor {
-				continue
-			}
-			if slices.Contains(m.Tags, PinnedTag) || slices.Contains(m.Tags, HandoffTag) {
+			if cur == nil || !slices.Contains(longTermTiers, cur.Tier) || cur.SupersededBy != nil ||
+				cur.Expired(now) || !demotable(cur, olderThan, now) {
 				continue
 			}
 			if err := st.Retier(ctx, m.Namespace, m.ID, memory.TierEpisodic, &exp); err != nil {
@@ -89,9 +82,34 @@ func DemoteStale(ctx context.Context, st store.Store, olderThan, now time.Time, 
 				return total, err
 			}
 			if report != nil {
-				report(string(m.Tier))
+				report(string(cur.Tier))
 			}
 			total++
 		}
 	}
+}
+
+// demotable reports whether m meets the demotion predicate: never recalled, not
+// marked important, last updated before olderThan, below the confidence floor,
+// and neither pinned nor a handoff.
+func demotable(m *memory.Memory, olderThan, now time.Time) bool {
+	// Anything ever recalled, marked important, explicitly trusted
+	// (corroborated/legacy memories read as fully confident), or pinned is
+	// kept — only old, unused, low-confidence durable debris demotes.
+	// The 0.75 importance bar sits above the 0.6 tier seed, so
+	// default-importance memories are not immune to demotion. It reads raw
+	// Importance deliberately, not EffectiveImportance: an assessed 0.9 does
+	// not immunize a memory from demotion, because switching this silently
+	// would widen demote immunity across a whole backfilled corpus. Moving it
+	// to the assessed signal is a deliberate follow-up, not a side effect.
+	if m.AccessCount > 0 || m.Importance >= store.DemoteImportanceCeiling {
+		return false
+	}
+	if !m.UpdatedAt.Before(olderThan) {
+		return false
+	}
+	if m.EffectiveConfidence(now) >= demoteConfidenceFloor {
+		return false
+	}
+	return !slices.Contains(m.Tags, PinnedTag) && !slices.Contains(m.Tags, HandoffTag)
 }

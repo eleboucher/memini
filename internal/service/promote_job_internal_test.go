@@ -516,3 +516,53 @@ func TestPromoteRetrySkipsFactsOfSourcesClosedAfterDistill(t *testing.T) {
 		}
 	}
 }
+
+// deleteAfterList deletes victim once, right after the first List returns, so
+// promotion acts on a listing holding a row that no longer exists.
+type deleteAfterList struct {
+	store.Store
+	victim string
+}
+
+func (d *deleteAfterList) List(ctx context.Context, ns string, f store.Filter, limit int) ([]*memory.Memory, error) {
+	page, err := d.Store.List(ctx, ns, f, limit)
+	if d.victim != "" {
+		_ = d.Delete(ctx, ns, d.victim)
+		d.victim = ""
+	}
+	return page, err
+}
+
+// The working-to-episodic retier reads each candidate again before writing
+// it, so a row deleted after the listing is not re-inserted by the Upsert.
+func TestPromoteRetierDoesNotResurrectADeletedRow(t *testing.T) {
+	raw, err := sqlitevec.Open(context.Background(), filepath.Join(t.TempDir(), "p.db"), testDims)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = raw.Close() })
+	e := embedtest.New(testDims)
+	base := time.Unix(1_700_000_000, 0).UTC()
+	for _, id := range []string{"a", "b"} {
+		vec, _ := embed.EmbedOne(context.Background(), e, "scratch "+id)
+		if err := raw.Upsert(context.Background(), &memory.Memory{
+			ID: id, Namespace: "ns", Tier: memory.TierWorking, Content: "scratch " + id, AccessCount: 5,
+			CreatedAt: base, UpdatedAt: base, LastAccessedAt: base, Embedding: vec,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	st := &deleteAfterList{Store: raw, victim: "a"}
+	fd := &fakeDistiller{}
+	svc := New(st, e, WithDistiller(fd), WithPromoteMinAccess(3), WithConsolidateMode(ConsolidateOff),
+		WithSyncReinforce(), WithClock(func() time.Time { return base }))
+	if _, err := svc.Promote(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := raw.Get(context.Background(), "ns", "a"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("deleted row came back: %v", err)
+	}
+	if m, err := raw.Get(context.Background(), "ns", "b"); err != nil || m.Tier != memory.TierEpisodic {
+		t.Fatalf("live row not retiered: %v, %v", m, err)
+	}
+}
