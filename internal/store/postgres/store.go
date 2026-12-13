@@ -28,6 +28,9 @@ type Store struct {
 	// keywordRank is the SQL ranking call of the keyword leg, with one %s for
 	// the tsquery parameter.
 	keywordRank string
+	// vchordLists and vchordProbes are the VectorChord partitioning settings
+	// (see vchord.go); both empty leaves the index and its queries as they are.
+	vchordLists, vchordProbes []int
 }
 
 // defaultKeywordRank is the keyword ranking a store uses unless
@@ -97,17 +100,31 @@ func Open(ctx context.Context, dsn string, dims int, opts ...Option) (*Store, er
 	if err != nil {
 		return nil, fmt.Errorf("postgres: connect: %w", err)
 	}
-	if err := migrate(ctx, conn, dims); err != nil {
+	if len(s.vchordLists) > 0 && len(s.vchordProbes) != len(s.vchordLists) {
+		_ = conn.Close(ctx)
+		return nil, fmt.Errorf("postgres: %d lists levels need %d probes values, got %d",
+			len(s.vchordLists), len(s.vchordLists), len(s.vchordProbes))
+	}
+	if err := migrate(ctx, conn, dims, vectorIndexWith(s.vchordLists, s.vchordProbes)); err != nil {
 		_ = conn.Close(ctx)
 		return nil, err
 	}
+	setProbes, err := s.checkVectorIndexes(ctx, conn)
 	_ = conn.Close(ctx)
+	if err != nil {
+		return nil, err
+	}
 
 	cfg, err := pgxpool.ParseConfig(dsn)
 	if err != nil {
 		return nil, fmt.Errorf("postgres: parse dsn: %w", err)
 	}
 	cfg.AfterConnect = func(ctx context.Context, c *pgx.Conn) error {
+		if setProbes {
+			if _, err := c.Exec(ctx, `SELECT set_config('vchordrq.probes', $1, false)`, joinInts(s.vchordProbes, ",")); err != nil {
+				return fmt.Errorf("postgres: set vchordrq.probes: %w", err)
+			}
+		}
 		return pgxvec.RegisterTypes(ctx, c)
 	}
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
@@ -118,7 +135,10 @@ func Open(ctx context.Context, dsn string, dims int, opts ...Option) (*Store, er
 	return s, nil
 }
 
-func migrate(ctx context.Context, conn *pgx.Conn, dims int) error {
+// migrate creates or upgrades the schema. vecIndexWith is appended to the
+// definition of the two vector indexes when they are created; it is empty
+// unless lists are configured (see vectorIndexWith).
+func migrate(ctx context.Context, conn *pgx.Conn, dims int, vecIndexWith string) error {
 	stmts := []string{
 		`CREATE EXTENSION IF NOT EXISTS vchord CASCADE`,
 		`CREATE OR REPLACE FUNCTION memini_tags_to_text(text[]) RETURNS text
@@ -158,7 +178,7 @@ func migrate(ctx context.Context, conn *pgx.Conn, dims int) error {
 		`CREATE INDEX IF NOT EXISTS idx_memories_namespace_id ON memories(namespace, id)`,
 		`CREATE INDEX IF NOT EXISTS idx_memories_expires ON memories(expires_at)`,
 		`CREATE INDEX IF NOT EXISTS idx_memories_fts ON memories USING gin(fts)`,
-		`CREATE INDEX IF NOT EXISTS idx_memories_vec ON memories USING vchordrq (embedding vector_l2_ops)`,
+		`CREATE INDEX IF NOT EXISTS ` + memoriesVecIndex + ` ON memories USING vchordrq (embedding vector_l2_ops)` + vecIndexWith,
 		// Chunked embedding (see chunks.go): additive and FK-cascaded, so a
 		// store that never enables it just carries an empty table, and an older
 		// binary against this schema ignores it entirely.
@@ -172,7 +192,7 @@ func migrate(ctx context.Context, conn *pgx.Conn, dims int) error {
 		)`, dims),
 		`CREATE INDEX IF NOT EXISTS idx_memory_chunks_ns ON memory_chunks(namespace)`,
 		// Mirrors idx_memories_vec so the chunk KNN gets the same plan.
-		`CREATE INDEX IF NOT EXISTS idx_memory_chunks_vec ON memory_chunks USING vchordrq (embedding vector_l2_ops)`,
+		`CREATE INDEX IF NOT EXISTS ` + chunksVecIndex + ` ON memory_chunks USING vchordrq (embedding vector_l2_ops)` + vecIndexWith,
 		// ListUnchunked/CountUnchunked filter on char_length(content) every
 		// backfill tick, forever; without this expression index each tick is a
 		// full-table scan computing the length of every content value.

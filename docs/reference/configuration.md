@@ -43,6 +43,8 @@ server deployment. Treat the rest as tuning you reach for when you have a reason
 | [`MEMINI_POSTGRES_DSN`](#memini_postgres_dsn) | none | [Storage](#storage) |
 | [`MEMINI_POSTGRES_KEYWORD_RANK`](#memini_postgres_keyword_rank) | `ts_rank` | [Storage](#storage) |
 | [`MEMINI_POSTGRES_KEYWORD_RANK_NORMALIZATION`](#memini_postgres_keyword_rank_normalization) | `0` | [Storage](#storage) |
+| [`MEMINI_POSTGRES_VCHORD_LISTS`](#memini_postgres_vchord_lists) | none | [Storage](#storage) |
+| [`MEMINI_POSTGRES_VCHORD_PROBES`](#memini_postgres_vchord_probes) | none | [Storage](#storage) |
 | [`MEMINI_EMBED_BASE_URL`](#memini_embed_base_url) | none | [Embeddings](#embeddings) |
 | [`MEMINI_EMBED_API_KEY`](#memini_embed_api_key) | none | [Embeddings](#embeddings) |
 | [`MEMINI_EMBED_MODEL`](#memini_embed_model) | `text-embedding-3-small` | [Embeddings](#embeddings) |
@@ -253,6 +255,18 @@ string, default `ts_rank`. Set by `Config.PostgresKeywordRank`.
 int, default `0`. Set by `Config.PostgresKeywordRankNormalization`.
 
 `MEMINI_POSTGRES_KEYWORD_RANK_NORMALIZATION` is the normalization bit mask passed to the ranking function, to stop long memories outranking short ones just by containing more words. Add the values to combine them: 1 divides the rank by 1 + log(length), 2 by the length, 4 by the mean harmonic distance between matches (`ts_rank_cd` only), 8 by the number of unique words, 16 by 1 + log(unique words), 32 by itself + 1. 0, the default, ignores length. No value has been benchmarked. Postgres backend only.
+
+### `MEMINI_POSTGRES_VCHORD_LISTS`
+
+string, default none. Set by `Config.PostgresVchordLists`.
+
+`MEMINI_POSTGRES_VCHORD_LISTS` is VectorChord's `build.internal.lists` for the two vector indexes: the number of partitions, or a comma-separated list for a multi-level index (`2000`, or `4096,262144`). Empty, the default, builds an unpartitioned index, which VectorChord recommends below about 100,000 rows; above that it suggests rows/500 partitions up to 2 million rows. It is used only when memini creates the index, on a new database. An existing index is never rebuilt: memini logs the difference at boot and the operator rebuilds it (see the upgrade notes for the commands). Needs MEMINI_POSTGRES_VCHORD_PROBES with as many values. Postgres backend only.
+
+### `MEMINI_POSTGRES_VCHORD_PROBES`
+
+string, default none. Set by `Config.PostgresVchordProbes`.
+
+`MEMINI_POSTGRES_VCHORD_PROBES` is VectorChord's `vchordrq.probes`: how many partitions a vector search visits, one value per level of lists (`20`, or `40,80`). More is more accurate and slower. memini sets it on its own database connections, and only when both vector indexes have that many levels of lists; otherwise it logs a warning and leaves searches as they are, because VectorChord fails a search whose probes do not match the index. Empty, the default, sets nothing. Postgres backend only.
 
 ## Embeddings
 

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -162,6 +163,25 @@ type Config struct {
 	// by 1 + log(unique words), 32 by itself + 1. 0, the default, ignores
 	// length. No value has been benchmarked. Postgres backend only.
 	PostgresKeywordRankNormalization int `env:"MEMINI_POSTGRES_KEYWORD_RANK_NORMALIZATION" envDefault:"0"`
+	// PostgresVchordLists is VectorChord's `build.internal.lists` for the two
+	// vector indexes: the number of partitions, or a comma-separated list for
+	// a multi-level index (`2000`, or `4096,262144`). Empty, the default,
+	// builds an unpartitioned index, which VectorChord recommends below about
+	// 100,000 rows; above that it suggests rows/500 partitions up to 2 million
+	// rows. It is used only when memini creates the index, on a new database.
+	// An existing index is never rebuilt: memini logs the difference at boot
+	// and the operator rebuilds it (see the upgrade notes for the commands).
+	// Needs MEMINI_POSTGRES_VCHORD_PROBES with as many values. Postgres
+	// backend only.
+	PostgresVchordLists string `env:"MEMINI_POSTGRES_VCHORD_LISTS"`
+	// PostgresVchordProbes is VectorChord's `vchordrq.probes`: how many
+	// partitions a vector search visits, one value per level of lists (`20`,
+	// or `40,80`). More is more accurate and slower. memini sets it on its own
+	// database connections, and only when both vector indexes have that many
+	// levels of lists; otherwise it logs a warning and leaves searches as they
+	// are, because VectorChord fails a search whose probes do not match the
+	// index. Empty, the default, sets nothing. Postgres backend only.
+	PostgresVchordProbes string `env:"MEMINI_POSTGRES_VCHORD_PROBES"`
 
 	// Embeddings (external OpenAI-compatible endpoint, required for vector search).
 
@@ -1456,7 +1476,46 @@ func (c *Config) validatePostgres() error {
 	if c.PostgresKeywordRank == "ts_rank" && c.PostgresKeywordRankNormalization&4 != 0 {
 		return fmt.Errorf("MEMINI_POSTGRES_KEYWORD_RANK_NORMALIZATION includes 4, which needs MEMINI_POSTGRES_KEYWORD_RANK=ts_rank_cd")
 	}
+	lists, err := c.PostgresVchordListsValues()
+	if err != nil {
+		return err
+	}
+	probes, err := c.PostgresVchordProbesValues()
+	if err != nil {
+		return err
+	}
+	if len(lists) > 0 && len(probes) != len(lists) {
+		return fmt.Errorf("MEMINI_POSTGRES_VCHORD_LISTS has %d value(s), so MEMINI_POSTGRES_VCHORD_PROBES needs %d, got %d",
+			len(lists), len(lists), len(probes))
+	}
 	return nil
+}
+
+// PostgresVchordListsValues parses MEMINI_POSTGRES_VCHORD_LISTS.
+func (c *Config) PostgresVchordListsValues() ([]int, error) {
+	return positiveInts("MEMINI_POSTGRES_VCHORD_LISTS", c.PostgresVchordLists)
+}
+
+// PostgresVchordProbesValues parses MEMINI_POSTGRES_VCHORD_PROBES.
+func (c *Config) PostgresVchordProbesValues() ([]int, error) {
+	return positiveInts("MEMINI_POSTGRES_VCHORD_PROBES", c.PostgresVchordProbes)
+}
+
+// positiveInts parses a comma-separated list of positive integers. Empty is
+// no values.
+func positiveInts(name, raw string) ([]int, error) {
+	if strings.TrimSpace(raw) == "" {
+		return nil, nil
+	}
+	var out []int
+	for field := range strings.SplitSeq(raw, ",") {
+		n, err := strconv.Atoi(strings.TrimSpace(field))
+		if err != nil || n <= 0 {
+			return nil, fmt.Errorf("%s must be a comma-separated list of positive integers, got %q", name, raw)
+		}
+		out = append(out, n)
+	}
+	return out, nil
 }
 
 // validateAssess checks the importance-backfill knobs. Split out of validate to

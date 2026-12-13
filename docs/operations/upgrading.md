@@ -538,6 +538,41 @@ go run ./cmd/bench -backend postgres -suite locomo -data ./locomo.json -k 5,10 -
   -pg-keyword-rank ts_rank_cd -pg-keyword-normalization 1
 ```
 
+### VectorChord `lists` and `probes` for large Postgres stores
+
+memini builds its two vector indexes (`idx_memories_vec` on `memories`, `idx_memory_chunks_vec` on `memory_chunks`) without partitions. VectorChord's own guidance is that this is right below about 100,000 rows, and that above it the index should be partitioned with `lists` (rows/500 up to 2 million rows, for example `2000` for a million) and searched with `probes`. Two settings expose that, on the Postgres backend only. Neither has been benchmarked with memini.
+
+- [`MEMINI_POSTGRES_VCHORD_LISTS`](../reference/configuration.md#memini_postgres_vchord_lists) is used only when memini creates the indexes, that is on a new, empty database. It needs `MEMINI_POSTGRES_VCHORD_PROBES` too, and the probes are also stored on the new index as its default. Partitions computed on an empty table are not useful ones, so for a store that is going to be loaded in bulk, load it first and then rebuild as below.
+- [`MEMINI_POSTGRES_VCHORD_PROBES`](../reference/configuration.md#memini_postgres_vchord_probes) is set on memini's own database connections at connect time.
+
+Unset, the index definitions and the queries are what they were. memini never rebuilds an index. With `LISTS` set against an index built differently it logs `the vector index was built with other lists than the configured ones` at boot and carries on. With `PROBES` set to a different number of values than the index has levels of `lists` (including any probes at all against an unpartitioned index) it logs `the configured vchord probes do not match the vector index and are not applied` and searches run as before: VectorChord rejects a search whose probes do not match the index, so applying them would fail every vector search.
+
+To partition an existing store, rebuild both indexes yourself. Build the new index beside the old one and swap them, and store the probes on the index (`probes = '...'`), so that every memini pod keeps working throughout, whatever version it runs and whether or not it has the settings:
+
+```sql
+CREATE INDEX CONCURRENTLY idx_memories_vec_new ON memories USING vchordrq (embedding vector_l2_ops) WITH (options = $$
+[build.internal]
+lists = [2000]
+$$, probes = '20');
+BEGIN;
+DROP INDEX idx_memories_vec;
+ALTER INDEX idx_memories_vec_new RENAME TO idx_memories_vec;
+COMMIT;
+
+CREATE INDEX CONCURRENTLY idx_memory_chunks_vec_new ON memory_chunks USING vchordrq (embedding vector_l2_ops) WITH (options = $$
+[build.internal]
+lists = [2000]
+$$, probes = '20');
+BEGIN;
+DROP INDEX idx_memory_chunks_vec;
+ALTER INDEX idx_memory_chunks_vec_new RENAME TO idx_memory_chunks_vec;
+COMMIT;
+```
+
+The names must end up as they were: memini creates an index under the original name if none exists. `lists = [2000]` and `probes = '20'` are placeholders, not recommendations; choose them from VectorChord's indexing guide and your row counts, which may differ between the two tables as long as both indexes have the same number of levels.
+
+After that, `MEMINI_POSTGRES_VCHORD_PROBES` is optional: it overrides the probes stored on the indexes for memini's connections, and takes effect when a pod starts. Do not rely on it alone. A partitioned index with no stored probes fails every search from a pod that does not set them, which includes every pod on an earlier release. It is a session setting, so behind a pooler in transaction mode use the stored probes (`ALTER INDEX idx_memories_vec SET (probes = '30')`) instead. If you later rebuild to a different number of levels, unset the variable first and restart.
+
 ## The admin UI now requires signing in
 
 Before this release, when `MEMINI_API_KEY` was set the server **injected** that key into the UI shell (a `<meta name="memini-token">` tag) so the same-origin browser authenticated with no interaction. That injection is **removed**. The served shell is now credential-free (it never contains `MEMINI_API_KEY`), and the UI is a real login: you paste an API key once per browser, it is verified against `GET /v1/self`, and it persists in that browser's `localStorage`.

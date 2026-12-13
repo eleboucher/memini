@@ -276,6 +276,22 @@ func TestLoadValidationErrors(t *testing.T) {
 			env:  map[string]string{"MEMINI_POSTGRES_KEYWORD_RANK_NORMALIZATION": "4"},
 		},
 		{
+			name: "vchord lists not a number",
+			env:  map[string]string{"MEMINI_POSTGRES_VCHORD_LISTS": "many", "MEMINI_POSTGRES_VCHORD_PROBES": "10"},
+		},
+		{
+			name: "vchord lists without probes",
+			env:  map[string]string{"MEMINI_POSTGRES_VCHORD_LISTS": "2000"},
+		},
+		{
+			name: "vchord probes of another depth than lists",
+			env:  map[string]string{"MEMINI_POSTGRES_VCHORD_LISTS": "2000", "MEMINI_POSTGRES_VCHORD_PROBES": "10,20"},
+		},
+		{
+			name: "vchord probes zero",
+			env:  map[string]string{"MEMINI_POSTGRES_VCHORD_PROBES": "0"},
+		},
+		{
 			name: "unknown backend",
 			env:  map[string]string{"MEMINI_BACKEND": "mysql"},
 		},
