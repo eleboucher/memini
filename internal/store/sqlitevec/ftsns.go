@@ -12,8 +12,11 @@ import (
 // keyword query matches rows of every namespace and the join to memories throws
 // the foreign ones away afterwards. `memini migrate fts-namespace` rebuilds the
 // table with a fourth column holding one token per row that names the row's
-// namespace; a query then asks FTS5 for "this namespace AND (the terms)" and
-// the index never visits another namespace's rows.
+// namespace; a query then asks FTS5 for "this namespace AND (the terms)", so
+// the index yields only that namespace's rows and none of the others is
+// fetched from memories. FTS5 still walks the terms' store-wide posting lists
+// to intersect them, so the cost keeps growing with the store, only far more
+// slowly (see TestMeasureFTSNamespaceMigration).
 //
 // It is an operator step, not a boot migration, because it is not neutral: an
 // extra indexed token lengthens every document, which moves bm25 scores a

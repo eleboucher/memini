@@ -28,7 +28,7 @@ flags below belong to the subcommands only. See the
 | [`memini link rm`](#memini-link-rm) | Remove a read link |
 | [`memini mcp`](#memini-mcp) | Serve MCP tools over stdio |
 | [`memini migrate`](#memini-migrate) | One-shot data migrations |
-| [`memini migrate fts-namespace`](#memini-migrate-fts-namespace) | Rebuild the SQLite keyword index so a keyword search reads only its own namespace |
+| [`memini migrate fts-namespace`](#memini-migrate-fts-namespace) | Rebuild the SQLite keyword index so a keyword search stops fetching other namespaces' rows |
 | [`memini migrate scopes`](#memini-migrate-scopes) | Merge &lt;tenant&gt;/_shared namespaces into &lt;tenant&gt; (old shared-scope model -&gt; ancestor cascade) |
 | [`memini namespace`](#memini-namespace) | Inspect and repair memory namespaces (recovery from botched imports / shared pools) |
 | [`memini namespace list`](#memini-namespace-list) | List namespaces and their memory counts |
@@ -226,7 +226,7 @@ memini migrate
 
 ## `memini migrate fts-namespace`
 
-The SQLite keyword index holds no namespace, so a keyword search matches the query against every namespace in the store and discards the other namespaces' rows afterwards. This command rebuilds the index with the namespace in it, after which a search reads only the rows of the namespace it was asked about. Search results are the same memories; keyword scores shift slightly, because each indexed row is one token longer.
+The SQLite keyword index holds no namespace, so a keyword search matches the query against every namespace in the store and discards the other namespaces' rows afterwards. This command rebuilds the index with the namespace in it, after which the index returns only the rows of the namespace asked about. A search still slows as the whole store grows, but much less than before. Search results are the same memories; keyword scores shift slightly, because each indexed row is one token longer.
 
 It is optional and one-way: a store that is not migrated keeps working as before. Back up the database file first and stop the server while it runs (the rebuild is one transaction and blocks writers). A release older than this one can still read and write a migrated store, but the rows it writes or moves are invisible to keyword search until this release opens the store again and repairs them. SQLite only; Postgres already filters by namespace.
 

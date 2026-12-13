@@ -220,7 +220,8 @@ func TestOpenRepairsNamespaceTokensAnOlderBinaryLeft(t *testing.T) {
 
 // TestMeasureFTSNamespaceMigration times the migration and the keyword query
 // on a generated store. It is a measurement, not a check, so it runs only when
-// MEMINI_FTS_MEASURE_ROWS says how many rows to generate:
+// MEMINI_FTS_MEASURE_ROWS says how many rows to generate, spread evenly over
+// MEMINI_FTS_MEASURE_NAMESPACES namespaces (100 when unset):
 //
 //	MEMINI_FTS_MEASURE_ROWS=100000 go test ./internal/store/sqlitevec -run TestMeasureFTSNamespaceMigration -v -timeout 60m
 func TestMeasureFTSNamespaceMigration(t *testing.T) {
@@ -236,9 +237,15 @@ func TestMeasureFTSNamespaceMigration(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "measure.db")
 	s := openFTSStore(t, path)
 
-	// 100 namespaces of equal size; 40 words a row from a 5000-word vocabulary,
+	// Namespaces of equal size; 40 words a row from a 5000-word vocabulary,
 	// drawn with a skew so some words are common and most are rare.
-	const namespaces, wordsPerRow, vocab = 100, 40, 5000
+	const wordsPerRow, vocab = 40, 5000
+	namespaces := 100
+	if v := os.Getenv("MEMINI_FTS_MEASURE_NAMESPACES"); v != "" {
+		if namespaces, err = strconv.Atoi(v); err != nil || namespaces <= 0 {
+			t.Fatalf("MEMINI_FTS_MEASURE_NAMESPACES=%q", v)
+		}
+	}
 	rng := rand.New(rand.NewPCG(1, 2))
 	zipf := rand.NewZipf(rng, 1.1, 8, vocab-1)
 	word := func() string { return "w" + strconv.FormatUint(zipf.Uint64(), 36) + "x" }
@@ -257,7 +264,7 @@ func TestMeasureFTSNamespaceMigration(t *testing.T) {
 				}
 				b.WriteString(word())
 			}
-			ns := fmt.Sprintf("team/project-%02d", i%namespaces)
+			ns := fmt.Sprintf("team/project-%04d", i%namespaces)
 			res, err := tx.ExecContext(ctx, `INSERT INTO memories
 				(id, namespace, tier, content, created_at, updated_at, last_accessed_at)
 				VALUES (?,?,?,?,?,?,?)`, fmt.Sprintf("m%08d", i), ns, "semantic", b.String(), nowMs, nowMs, nowMs)
@@ -285,7 +292,7 @@ func TestMeasureFTSNamespaceMigration(t *testing.T) {
 		for range 3 {
 			for _, q := range queries {
 				st := time.Now()
-				if _, err := s.KeywordSearch(ctx, "team/project-07", q, store.Filter{Now: time.Now()}, 50); err != nil {
+				if _, err := s.KeywordSearch(ctx, "team/project-0007", q, store.Filter{Now: time.Now()}, 50); err != nil {
 					t.Fatalf("search: %v", err)
 				}
 				ds = append(ds, time.Since(st))

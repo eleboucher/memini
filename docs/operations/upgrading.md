@@ -623,7 +623,7 @@ The flag needs a server from this release: an older one rejects the unknown fiel
 
 ### An optional rebuild of the SQLite keyword index: `memini migrate fts-namespace`
 
-On SQLite the keyword index holds no namespace. A keyword search therefore matches its words against every namespace in the store and throws the other namespaces' rows away afterwards, so its cost grows with the whole store, not with the namespace asked about. `memini migrate fts-namespace` rebuilds the index with the namespace in it; after that a search reads only its own namespace's rows. Postgres is not affected.
+On SQLite the keyword index holds no namespace. A keyword search therefore matches its words against every namespace in the store and throws the other namespaces' rows away afterwards, so its cost grows with the whole store, not with the namespace asked about. `memini migrate fts-namespace` rebuilds the index with the namespace in it; after that the index returns only the asked namespace's rows and the others are never fetched. The index still has to walk the store-wide lists of rows containing each query word, so a search keeps slowing as the store grows, only much less than before (compare the first and last rows of the table below, which have namespaces of the same size). Postgres is not affected.
 
 Nothing happens unless you run it. A store that is not migrated, new or old, keeps the index and the queries it had.
 
@@ -638,12 +638,13 @@ Before you run it:
 - Stop the server. Writers are blocked while the rebuild runs, and a server that was already running would not start using the new index until it restarts.
 - Leave room on disk: the write-ahead log grows by about the size of the new index during the rebuild.
 
-Measured on generated stores (100 namespaces of equal size, 40 words per memory, five-word queries; Apple M6, 12 cores, 32 GB, macOS 27.2.1, local SSD). Your numbers depend on your disk and your content:
+Measured once each on generated stores (namespaces of equal size, 40 words per memory, no vectors, five-word queries against one namespace; Apple M6, 12 cores, 32 GB, macOS 27.2.1, local SSD). Your numbers depend on your disk and your content:
 
-| Memories  | Rebuild | Write-ahead log after | Keyword query before, median | Keyword query after, median | Check at every start afterwards |
-| --------- | ------- | --------------------- | ---------------------------- | --------------------------- | ------------------------------- |
-| 100,000   | 0.83 s  | 39 MiB                | 18.6 ms                      | 4.3 ms                      | 45 ms                           |
-| 1,000,000 | 11.2 s  | 371 MiB               | 201 ms                       | 42 ms                       | 465 ms                          |
+| Memories  | Namespaces | Rebuild | Write-ahead log after | Keyword query before, median | Keyword query after, median | Check at every start afterwards |
+| --------- | ---------- | ------- | --------------------- | ---------------------------- | --------------------------- | ------------------------------- |
+| 100,000   | 100        | 0.83 s  | 39 MiB                | 18.6 ms                      | 4.3 ms                      | 45 ms                           |
+| 1,000,000 | 100        | 11.2 s  | 371 MiB               | 201 ms                       | 42 ms                       | 465 ms                          |
+| 1,000,000 | 1,000      | 11.4 s  | 384 MiB               | 191 ms                       | 27 ms                       | 480 ms                          |
 
 What changes once a store is migrated:
 

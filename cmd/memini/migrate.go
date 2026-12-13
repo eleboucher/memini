@@ -33,11 +33,12 @@ var migrateFTSYes bool
 
 var migrateFTSNamespaceCmd = &cobra.Command{
 	Use:   "fts-namespace",
-	Short: "Rebuild the SQLite keyword index so a keyword search reads only its own namespace",
+	Short: "Rebuild the SQLite keyword index so a keyword search stops fetching other namespaces' rows",
 	Long: "The SQLite keyword index holds no namespace, so a keyword search matches the query " +
 		"against every namespace in the store and discards the other namespaces' rows afterwards. " +
-		"This command rebuilds the index with the namespace in it, after which a search reads only " +
-		"the rows of the namespace it was asked about. Search results are the same memories; " +
+		"This command rebuilds the index with the namespace in it, after which the index returns only " +
+		"the rows of the namespace asked about. A search still slows as the whole store grows, but " +
+		"much less than before. Search results are the same memories; " +
 		"keyword scores shift slightly, because each indexed row is one token longer.\n\n" +
 		"It is optional and one-way: a store that is not migrated keeps working as before. Back up " +
 		"the database file first and stop the server while it runs (the rebuild is one transaction " +
