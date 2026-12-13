@@ -1,6 +1,6 @@
 # Recall
 
-**The short version.** memini pulls memories on three occasions: once when a session opens (the briefing), once per user prompt (the injection), and whenever the agent explicitly asks (`memory_recall`). Every pull resolves a read set (which namespaces to search), runs vector and keyword search over each namespace in parallel, fuses the results, and re-ranks them with a relevance-dominant composite before reserves, guards, floors, and a token budget shape the final list. If the embedder is down, recall degrades to keyword-only and says so instead of failing.
+**The short version.** memini pulls memories on three occasions: once when a session opens (the briefing), once per user prompt (the injection), and whenever the agent explicitly asks (`memory_recall`). Every pull resolves a read set (which namespaces to search), runs vector and keyword search over each namespace in parallel, fuses the results, and re-ranks them with a relevance-dominant composite before reserves, guards, floors, and a token budget shape the final list. If the embedder is down, recall degrades to keyword-only and says so instead of failing. A memory someone checked can carry a verdict: `confirmed` shows when it was confirmed (while its text is unchanged), `invalid` takes it out of recall without deleting it.
 
 ## The three pull surfaces
 
@@ -77,6 +77,47 @@ Everything above describes the default, `MEMINI_RANKING_MODE=legacy`. Its scores
 The score on the wire is therefore much lower than in legacy mode, and bounded by what matched: at the default weight a memory matched by the vector leg alone cannot exceed 0.5, and a typical good match is far below that. The raw vector score is reported next to it as `raw_score` in both modes.
 
 Two consequences are untested: a long prompt has many words, so coverage of any single memory is small and the keyword leg contributes little; and on SQLite the mode also drops stopwords from the keyword query, which changes which rows the keyword leg returns. The mode has not been benchmarked; `cmd/bench -ranking-mode anchored` runs the retrieval suites in it.
+
+## Verdicts: confirmed and invalid
+
+An agent (or a person) that checks a memory against the code or the user can record what it found. `memory_validate` (MCP) and `POST /v1/memories/{id}/validate` record a `verdict`:
+
+| verdict     | needs                                                                                 | effect                                                                                                                                                                                                                                                       |
+| ----------- | ------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `confirmed` | nothing; a `reason` is refused                                                        | Stamps the memory as checked now. A durable fact's confidence rises by one corroboration step, under the same 24-hour cooldown as any corroboration. Confirming an invalidated memory reopens it and restores the confidence it had, without the extra step. |
+| `invalid`   | a `reason`: `refuted` (it was never true) or `outdated` (it was true and has changed) | Takes the memory out of recall exactly as a [contradiction](./lifecycle.md#bi-temporality-supersession-contradiction-and-time-travel) does: its validity window is closed and its confidence cut. `as_of`, `memory_get` and history still reach it.          |
+
+`evidence` is optional free text of at most 1000 characters; it is kept in the activity event only, not on the memory. Each verdict is a `validate` event in the activity feed, with the actor who gave it. A superseded memory takes no verdict: validate its successor.
+
+```bash
+# the staging database moved to Postgres last week; the old fact is outdated
+curl -sS -X POST http://localhost:8080/v1/memories/4c77d1e8/validate \
+    -H "Authorization: Bearer $MEMINI_API_KEY" \
+    -H 'X-Memini-Namespace: acme/phoenix' \
+    -H 'Content-Type: application/json' \
+    -d '{"verdict": "invalid", "reason": "outdated", "evidence": "deploy/compose.yaml now runs postgres:16"}'
+
+# the retry-loop fact still matches the code
+curl -sS -X POST http://localhost:8080/v1/memories/b0e4429a/validate \
+    -H "Authorization: Bearer $MEMINI_API_KEY" \
+    -H 'X-Memini-Namespace: acme/phoenix' \
+    -H 'Content-Type: application/json' \
+    -d '{"verdict": "confirmed"}'
+```
+
+**Addressing the memory.** Both surfaces take the full id, or a unique prefix of at least 8 hex characters, resolved the way `memory_get` resolves one: an exact id is tried first, then the prefix. So an agent holding only the `[m:4c77d1e8]` handle from an injected bullet can pass `4c77d1e8` as it is. A prefix that matches more than one memory is refused before anything is written (`409` over REST, listing the colliding full ids); no match is a `404`.
+
+**What a confirmation shows.** Results carry `validation` (the latest verdict) and `validated_at`, but `validated_at` only while the stored confirmation matches the current content and summary. After an edit or a merge the date is no longer shown, and nothing is cleared: `validation: "confirmed"` without `validated_at` means the text changed after it was confirmed. If the confirmed text comes back, for example through a [revert](./lifecycle.md#revisions-what-a-memory-used-to-say), the date shows again: a confirmation belongs to a text, not to a moment. (A content edit that changes only case or whitespace keeps the date.)
+
+**What a verdict does not do.** The invalid row itself stays closed: later background rewrites, promotion, corroboration and the dedup job skip it, and a write that sends an older copy of it back cannot reopen it (only a `confirmed` verdict does). But saving the same claim again creates a new live memory, because memini does not block a restatement.
+
+A memory nobody has marked ranks, decays and demotes exactly as before.
+
+## Authorship and citations on results
+
+Results carry `authorship` (`agent`, `imported` or `captured`; see [the write path](./write-path.md#authorship-who-wrote-a-memory)) and `citations`. Over REST they are on every `Memory`. Over MCP, `authorship` is on `memory_get`, on `memory_recall` results, on `memory_answer` sources and on `memory_briefing` items; `citations` are on `memory_get` and on detailed (not concise) recall results and answer sources. An agent without the plugin reads the field; an agent with it also sees a ` [captured]` or ` [imported]` marker on the injected bullet, and a marker when a cited quote is no longer in the file (see [the plugin doc](./plugin.md#the-citation-check)).
+
+A hit carries `rerank_truncated: true` when the reranker judged it on a truncated prefix of its text, so its position may not reflect the whole memory.
 
 ## Degraded recall
 

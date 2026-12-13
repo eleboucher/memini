@@ -7,12 +7,14 @@ The short version:
 - Every write runs one pipeline: validate and resolve the tier, route the namespace, scrub and sanitize, gate low-signal captures, dedup (twice), embed, store, then kick off background follow-ups.
 - An omitted tier is auto-classified by a pure regex heuristic — no LLM — that can raise a terse, confident statement straight into a durable tier.
 - Some writes are accepted but not stored (`stored: false`); that is a feature, not an error, and the response still reports the resolved tier.
+- Every write is stamped with an authorship (`agent`, `imported` or `captured`). Automatic writes (turn captures, digests, distilled or promoted facts, imports from another system) cannot arrive pinned, as a handoff, or with an importance of 0.75 or more, and a less trusted memory never rewrites, tombstones or absorbs a more trusted one.
+- A write result carries `notices` when a character cap changed what happened to it.
 
 ## The pipeline, in order
 
 1. **Validate and resolve the tier.** Namespace and content are required. An omitted tier defaults to `working` unless the classifier (next section) raises it. An explicit tier is never overridden.
 2. **Route the namespace.** `visibility` decides where the write lands — the project namespace, the caller's personal home, or an ancestor.
-3. **Stamp provenance.** A heuristically classified durable write gets `metadata.tier_classified: "marker"`; a write authenticated by a named API key gets `metadata.author` (unless the caller set one).
+3. **Stamp provenance.** Every write is stamped with an [authorship](#authorship-who-wrote-a-memory). A heuristically classified durable write gets `metadata.tier_classified: "marker"`. A write authenticated by a named API key gets `metadata.author`: for a non-admin key the server sets it from the key and ignores a value the client sent, and `memory_update` keeps the stored author; an admin key may supply its own (an importer replaying original authors). The env admin key, stdio and an unauthenticated server stamp no author.
 4. **Scrub secrets.** Live credentials are redacted before anything persists.
 5. **Sanitize.** Byte corruption is stripped; optionally, garbled content is quarantined (downranked, never rejected).
 6. **Value gate.** Auto-captured conversation turns are stripped of harness boilerplate, then low-signal episodic writes are dropped — accepted but not stored.
@@ -20,6 +22,8 @@ The short version:
 8. **Embed.** The content is vectorized; a slow or absent embedder degrades the write to keyword-only instead of failing it.
 9. **Near-duplicate dedup.** A vector search over the same tier decides whether the write should supersede, hint at, or coalesce into an existing memory.
 10. **Store, then follow up.** The row commits (a client disconnect at this point can no longer undo an accepted write), and background jobs take over — see [After the row lands](#after-the-row-lands).
+
+A write may also carry **citations**: up to 8 per memory, each a repository-relative `path` with an optional `line_start`/`line_end`, `symbol` and short `quote` (at most 200 characters each), set on `memory_remember` and `memory_update` (or the REST `citations` field). A path that is absolute, starts with a drive letter, or contains a `..` segment is rejected. On `memory_update`, citations replace the stored set the way tags do: omit them to keep it, send `[]` to clear it. A write that resolves to an existing memory (an exact restatement or a dedup fold) returns that memory unchanged; its citations are not merged. The plugin uses citations to [mark stale recall hits](./plugin.md#the-citation-check).
 
 The request namespace arrives identically over REST and MCP: both transports normalize the `X-Memini-Namespace` header the same way, so `work//proj/` and `work/proj` name the same namespace on either. See [namespaces](./namespaces.md).
 
@@ -60,6 +64,46 @@ Concrete inputs and where they land (all verified against the classifier):
 | "We went with Terraform for infra"                                                                                       | `working` (one marker — under the threshold)  |
 
 A write the heuristic raised into a durable tier is stamped `metadata.tier_classified: "marker"`, so a bad call is auditable — and demotable — later. Explicit tiers and the `working` fallback carry no stamp.
+
+## Authorship: who wrote a memory
+
+Every memory records who wrote it, as one of three values. They are ranked: the higher a value, the more an automatic process may trust the memory.
+
+| authorship | rank          | how it is set                                                                                                                                                                                                                                                                                                       |
+| ---------- | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `agent`    | most trusted  | An ordinary MCP or REST write: someone chose to save it.                                                                                                                                                                                                                                                            |
+| `imported` | middle        | `memini import` from another system. A restore from memini's own export keeps whatever the export recorded instead.                                                                                                                                                                                                 |
+| `captured` | least trusted | Turn captures and the plugin's session-end, Stop and pre-compact digests. The server infers it from the write itself: `metadata.format: "turn"`, or an id that starts with `session-end:`, `stop:` or `precompact:` (the prefixes those hooks use). `metadata.source` is never read, because any caller can set it. |
+
+A few rules decide the value on the paths that are not a plain write:
+
+- A fact distilled or heuristically promoted from other memories takes the least trusted authorship among its sources: a fact built from captured turns is `captured`.
+- `memory_update` leaves authorship as it is.
+- Rows written before authorship existed have none stored. They read as `captured` when they match the capture rule above, otherwise as `agent`, and nothing rewrites them.
+
+Authorship is separate from two other fields that sound similar. `level` says how a memory was derived (stated explicitly, or distilled); the read-set `from` on a recall result says where the result was found (an ancestor, the home namespace, a link). Authorship says who wrote it.
+
+**A client can declare a value, but only downward.** A write may carry `authorship`: the REST field, the `memory_remember` MCP argument, and the pi integration's `memory_remember` all accept it. The declaration is an upper bound: the stored value is the less trusted of what was declared and what the server infers, so a declaration never raises trust. Declaring `captured` or `imported` is honored; declaring `agent` on a write the server infers as captured stays `captured`. Writing again to an existing id can lower a memory's authorship and never raise it. The plugin's Stop hook relies on this: a `<memory>` block it scrapes from an assistant message (the legacy inline-save format) is sent as `captured`, and each block is stored once per session rather than once per turn.
+
+## What automatic writes cannot do
+
+An automatic write is content nobody chose to save: a row created by turn capture, a hook digest, write-time distillation or extraction, promotion (distilled or heuristic), or `memini import` from another system, and any write that declares `captured` or `imported`. On such a write:
+
+- the `pinned` and `handoff` tags are removed;
+- a caller-supplied `importance` of 0.75 or more is capped below 0.75 (to 0.74), the bar that exempts a memory from staleness demotion and reserves it a reranker slot.
+
+Nothing else is capped: confidence and an LLM-assessed importance are left alone. A later `memory_update` that pins such a memory is a deliberate act and works, and `/memini:pin` is unchanged. Rows that already exist are not touched.
+
+Two consequences are worth stating plainly:
+
+- A write whose id or metadata matches the capture rule is treated as a capture even when an agent made it, and the result carries no notice that the pin was dropped.
+- A hook re-sending the same id (a digest rewritten under its session id) keeps a `pinned` or `handoff` tag and an importance of 0.75 or more that are already on the stored row. An upsert replaces tags wholesale, so without this a hook's next checkpoint would undo a pin a person added.
+
+## What the automatic-write rules do not stop
+
+The authorship rules stop automatic elevation: content cannot reach pinned or high-importance memory through capture, distillation, import or a merge without someone choosing to save it. An agent that is told to save and pin something still can; in a single-key deployment the server cannot tell a manipulated agent from the user, and the user's own save-and-pin workflow uses the same tool calls. There is no content check behind either case: write scanning is not implemented, and memini does not classify the content of a write as safe or unsafe.
+
+That is the threat model. The risk in scope is text the agent merely read (a file, a web page, tool output) or a captured turn sliding into durable, pinned or high-importance memory with nobody deciding to keep it; authorship ranks, the automatic-write caps and rank-aware merges close that path. The risk out of scope is an agent manipulated into calling `memory_remember` or `memory_update` itself: that call is indistinguishable from a legitimate save, and content classification on writes, which OWASP's guidance on memory poisoning recommends, is not part of memini. One residual gap remains on the derived path: a distilled fact takes its authorship from the source memories the distiller says it came from, so a fact the model attributes only to agent-written sources is stored as `agent` even if captured text shaped it. It still cannot arrive pinned or elevated, because every distilled fact is an automatic write. Recalled memories are still delivered to the agent as untrusted reference data, never as instructions, and the plugin marks captured and imported items in what it injects (see [the plugin doc](./plugin.md#injection-surface-2-per-prompt-recall)).
 
 ## Where the write lands
 
@@ -103,6 +147,10 @@ Only `episodic` is gated; durable writes and promotion are unaffected, and the f
 - `supersede` — the new memory is stored and the near-duplicate is tombstoned. Deliberately deferred until _after_ the new row commits: a failed insert must never drop the old fact without a stored replacement.
 - `off` — no vector dedup.
 
+With `supersede` or `coalesce`, dedup is rank-aware: a write never tombstones or folds into a near-duplicate whose [authorship](#authorship-who-wrote-a-memory) ranks above its own. A captured or imported write that restates an agent-written fact is stored as its own row, as if nothing had matched. The `hint` mode only suggests a merge and is not gated. When the optional LLM merge picks the target among several close candidates, a target the model was not offered is ignored and plain dedup runs over the real candidates.
+
+The scheduled dedup pass (`MEMINI_DEDUP_INTERVAL`, daily by default) follows the same rule: it merges a cluster of near-duplicates only within one authorship rank, so a captured or imported row neither replaces nor is folded into a more trusted one.
+
 ## Embedding, and life without one
 
 The content embed is bounded by a write timeout. On a timeout or error — including an embedder that is not configured at all — the write is **not failed**. It is stored as a vectorless row flagged `pending_embed`, the response carries `degraded: "pending_embed"`, and a background repair worker is woken immediately to backfill the vector once the embedder recovers. Until then the memory is keyword-searchable only.
@@ -111,12 +159,39 @@ Running with no embedder at all is the same story continuously: a supported, deg
 
 Vectorless writes skip everything that needs a vector: near-duplicate dedup, sync consolidation, and the corroborate/contradict routing below.
 
+## Notices: when a cap acted
+
+A write can succeed and still be changed by a character cap in a way the caller would want to know. When that happens, the write result carries `notices`, a list of `{ "code", "message" }` objects (REST and MCP alike). The message names the limit and the numbers; the code is stable for a client to match on.
+
+| code                   | what happened                                                                                                                                                                                                    |
+| ---------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `embed_truncated`      | The content is longer than the embedder's per-item cap and chunked embedding is off, so only the leading part is embedded. The rest is stored and returned, but vector search cannot find it.                    |
+| `unclassified_working` | The write named no tier and its content is over the auto-classify limit (`MEMINI_CLASSIFY_MAX_CHARS`, 400 characters), so it was not classified and landed in `working`, which expires 72 hours after the write. |
+
+A 1,850-character design note posted with no tier:
+
+```json
+{
+  "id": "5d0c9a7e-3b41-4c2a-9f6e-1a8b2c3d4e5f",
+  "namespace": "acme/phoenix",
+  "tier": "working",
+  "notices": [
+    {
+      "code": "unclassified_working",
+      "message": "no tier was given and the content is 1850 characters, over the 400-character auto-classify limit: it was stored in the working tier, which expires 72h0m0s after the write. Pass tier to keep it longer, or split it into facts under the limit."
+    }
+  ]
+}
+```
+
+(The rest of the memory's fields are omitted here.) The agent can act on it: pass a `tier`, or split the content into facts under the limit (and, for `embed_truncated`, into pieces under the embed cap). A write that was dropped by the value gate, and a write that named its tier, carry no `unclassified_working` notice; neither does a write that returned an existing memory instead of storing its own (an exact restatement or a dedup fold).
+
 ## After the row lands
 
 Everything after the commit is asynchronous and best-effort — the write's latency never pays for it:
 
 - **Auto-supersede.** If the dedup gate named a near-duplicate to replace, it is tombstoned now, safely after the replacement is durable.
-- **Consolidation** (opt-in, LLM). A fresh durable write can be merged or contradiction-resolved against existing memories, either before the caller sees the result (sync) or in the background (async).
+- **Consolidation** (opt-in, LLM). A fresh durable write can be merged or contradiction-resolved against existing memories, either before the caller sees the result (sync) or in the background (async). Consolidation never rewrites a memory with text from a lower-ranked one: when the model asks to merge a less trusted write into a more trusted memory, the incoming write is stored as a new memory and linked to it instead. A decision that names a memory the model was not shown is refused, and the write stays as it was stored. With the store's job table (both SQLite and Postgres have one), async consolidation is a durable job committed in the same transaction as the row, so a restart loses nothing; see [durable background work](./lifecycle.md#durable-background-work).
 - **Fact building.** Fresh short-term captures are distilled (LLM) or marker-extracted (heuristic) into durable facts at write time, so knowledge doesn't have to wait for the batch promoter. Set `MEMINI_DISTILL_ON_WRITE=false` to disable both paths and keep only the captures. Usage-driven promotion still runs independently.
 - **Corroborate / contradict nearest.** A short-term write that restates an existing durable fact grows that fact's confidence; a durable write that _contradicts_ one (changed value, flipped polarity) invalidates the stale fact so the new one outranks it.
 
@@ -126,16 +201,23 @@ What happens to the memory from here — reinforcement, promotion, demotion, dec
 
 For contributors; the body above deliberately names no code.
 
-| mechanism                                  | where                                                                                                                     |
-| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------- |
-| pipeline orchestration                     | `internal/service/service.go` — `Remember`, `validateRememberInput`                                                       |
-| tier classification                        | `internal/extract/extract.go` — `ClassifyWith`, `markerSets`, `hedgePatterns`, `roleScaffold`                             |
-| classification stamp                       | `internal/service/service.go` — `stampClassifiedTier`                                                                     |
-| visibility routing + tier clamp            | `internal/service/visibility.go` — `resolveVisibility`                                                                    |
-| secret scrubbing / sanitization            | `internal/service/service.go` — `scrubInput`, `sanitizeContent`; `internal/redact`, `internal/sanitize`                   |
-| capture stripping + episodic gate          | `internal/service/capture_hygiene.go`, `internal/service/episodic_gate.go`                                                |
-| fingerprint dedup                          | `internal/service/service.go` — `fingerprintHit`; `internal/memory/types.go` — `Fingerprint`                              |
-| vector dedup                               | `internal/service/service.go` — `runSplitDedup`, `dedupCheck`                                                             |
-| degraded embed + repair                    | `internal/service/service.go` — `embedForRemember`; `internal/service/repair.go`                                          |
-| post-commit jobs                           | `internal/service/service.go` — `autoSupersede`, `buildFactsOnWrite`, `corroborateNearestAsync`, `contradictNearestAsync` |
-| effective-tier reporting on dropped writes | `internal/service/service.go` — `reportEffectiveTier`; `internal/api/mcp/mcp.go`, `internal/api/rest/rest.go`             |
+| mechanism                                  | where                                                                                                                                                                                                                                                                                                   |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| pipeline orchestration                     | `internal/service/service.go` — `Remember`, `validateRememberInput`                                                                                                                                                                                                                                     |
+| tier classification                        | `internal/extract/extract.go` — `ClassifyWith`, `markerSets`, `hedgePatterns`, `roleScaffold`                                                                                                                                                                                                           |
+| classification stamp                       | `internal/service/service.go` — `stampClassifiedTier`                                                                                                                                                                                                                                                   |
+| visibility routing + tier clamp            | `internal/service/visibility.go` — `resolveVisibility`                                                                                                                                                                                                                                                  |
+| secret scrubbing / sanitization            | `internal/service/service.go` — `scrubInput`, `sanitizeContent`; `internal/redact`, `internal/sanitize`                                                                                                                                                                                                 |
+| capture stripping + episodic gate          | `internal/service/capture_hygiene.go`, `internal/service/episodic_gate.go`                                                                                                                                                                                                                              |
+| fingerprint dedup                          | `internal/service/service.go` — `fingerprintHit`; `internal/memory/types.go` — `Fingerprint`                                                                                                                                                                                                            |
+| vector dedup                               | `internal/service/service.go` — `runSplitDedup`, `dedupCheck`                                                                                                                                                                                                                                           |
+| degraded embed + repair                    | `internal/service/service.go` — `embedForRemember`; `internal/service/repair.go`                                                                                                                                                                                                                        |
+| post-commit jobs                           | `internal/service/service.go` — `autoSupersede`, `buildFactsOnWrite`, `corroborateNearestAsync`, `contradictNearestAsync`                                                                                                                                                                               |
+| effective-tier reporting on dropped writes | `internal/service/service.go` — `reportEffectiveTier`; `internal/api/mcp/mcp.go`, `internal/api/rest/rest.go`                                                                                                                                                                                           |
+| authorship resolution                      | `internal/service/authorship.go` — `resolveAuthorship`, `leastTrustedOf`; `internal/memory/authorship_infer.go` — `InferAuthorship`; `internal/memory/provenance.go` — `LeastTrusted`, `EffectiveAuthorship`                                                                                            |
+| automatic-write limits                     | `internal/service/authorship.go` — `isAutomatic`, `limitAutomatic`, `keepElevation`; `internal/maintenance/autowrite.go` — `LimitAutomaticWrite`, `KeepElevation`; `internal/importer/importer.go` — `toMemory`                                                                                         |
+| author stamp                               | `internal/service/write.go` — `stampAuthor`, `mayChooseAuthor`; `internal/service/update.go` — `Update`                                                                                                                                                                                                 |
+| citations                                  | `internal/memory/provenance.go` — `ValidateCitations`, `validateCitationPath`                                                                                                                                                                                                                           |
+| notices                                    | `internal/service/notices.go` — `writeNotices`, `keepOwnNotices`; `internal/api/rest/rest.go` — `RememberMemory`                                                                                                                                                                                        |
+| rank-aware dedup and consolidation         | `internal/service/authorship.go` — `dedupOutranked`, `ranksBelow`; `internal/service/write.go` — `dedupCheck`, `dedupLLMMerge`; `internal/service/consolidate.go` — `applyUpdate`, `asyncUpdate`; `internal/service/consolidate.go` — `vetDecision`; `internal/maintenance/dedup.go` — `dedupNamespace` |
+| durable consolidation job                  | `internal/service/jobs.go` — `attachConsolidateJob`, `runConsolidateJob`                                                                                                                                                                                                                                |

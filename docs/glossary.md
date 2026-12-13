@@ -74,6 +74,39 @@ if you find a use that doesn't, it's a bug worth a PR.
   [tiers](tiers.md) decide durability and whether a memory may cross a
   namespace boundary; [categories](categories.md) say what it's about.
 
+- **authorship** — who wrote a memory: `agent` (someone chose to save
+  it), `imported` (brought in from another system) or `captured` (recorded
+  automatically by a hook), ranked in that order of trust. It bounds what
+  automatic processes may do with the memory: an automatic write cannot
+  arrive pinned or highly important, and a less trusted memory never
+  rewrites a more trusted one. Not the same as `level` (how a memory was
+  derived), as `metadata.author` (which API key wrote it), or as a read
+  set's origin (where a result was found). See
+  [the write path](how-it-works/write-path.md#authorship-who-wrote-a-memory).
+
+- **verdict** — a recorded judgment on a memory after checking it:
+  `confirmed`, or `invalid` with a reason (`refuted`: it was never true;
+  `outdated`: it was true and has changed). Recorded with `memory_validate`.
+  An invalid memory leaves recall but is not deleted. See
+  [recall](how-it-works/recall.md#verdicts-confirmed-and-invalid).
+
+- **citation** — a pointer from a memory to the code its claim rests on: a
+  repository-relative path, optionally with a line range, a symbol and a
+  short quote. Up to 8 per memory. The plugin checks cited quotes against
+  the checkout and marks a hit whose text is gone; it never changes the
+  memory. See [the plugin doc](how-it-works/plugin.md#the-citation-check).
+
+- **revision** — the text a memory held before one change to its content
+  or summary, numbered per memory from 1, with who made the change and why.
+  Revisions are what `memory_revert` restores. Not the same as
+  supersession, which replaces one memory record with another. See
+  [lifecycle](how-it-works/lifecycle.md#revisions-what-a-memory-used-to-say).
+
+- **notice** — a `{ "code", "message" }` entry in a write result saying a
+  character cap changed what happened to a write that otherwise succeeded
+  (`embed_truncated`, `unclassified_working`). Not an error. See
+  [the write path](how-it-works/write-path.md#notices-when-a-cap-acted).
+
 ## Why `scope:"project"` is not a contradiction
 
 If "project" is a client-side word, why do the `scope` and `visibility`
