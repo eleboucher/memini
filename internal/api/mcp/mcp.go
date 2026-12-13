@@ -236,9 +236,12 @@ func NewServer(svc *service.Service, defaultNS, home, author, authorKind string,
 		}
 	})
 
-	// Authorization, when the session's credential carries it. Registered after
-	// attribution so a refused call is still attributed, and only when needed so
-	// an ordinary session pays nothing for it.
+	// Authorization, when the session's credential carries it, registered only
+	// when needed so an ordinary session pays nothing for it. The SDK wraps each
+	// AddReceivingMiddleware call around the handler built so far, so the last
+	// one added runs first: a call passes the tool timeout, then the read-only
+	// refusals, then the limiter, then attribution. A refusal returns before
+	// attribution stamps the context.
 	var cfg serverOpts
 	for _, opt := range opts {
 		opt(&cfg)
