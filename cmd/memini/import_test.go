@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"path/filepath"
 	"sort"
 	"strings"
 	"testing"
@@ -285,4 +286,22 @@ func TestLoadLinksRejectsBadCreatedAt(t *testing.T) {
 	if _, err := loadLinks(importer.SourceMemini, bad); err == nil {
 		t.Fatal("expected an unparseable created_at to be rejected on import")
 	}
+}
+
+// The three sources that carry no namespace refuse to guess one.
+func TestImportNewSourcesRequireANamespace(t *testing.T) {
+	t.Setenv("MEMINI_SQLITE_PATH", filepath.Join(t.TempDir(), "m.db"))
+	for _, src := range []string{"chatgpt", "claude", "claude-code-memory"} {
+		importNamespace, importMergeInto, importDryRun = "", "", false
+		if f := importCmd.Flags().Lookup("namespace"); f != nil {
+			f.Changed = false
+		}
+		rootCmd.SetArgs([]string{"import", "--source", src, "--dry-run", filepath.Join(t.TempDir(), "absent")})
+		err := rootCmd.Execute()
+		if err == nil || !strings.Contains(err.Error(), "--namespace") {
+			t.Errorf("%s without --namespace: %v", src, err)
+		}
+	}
+	rootCmd.SetArgs(nil)
+	importSource, importDryRun = "memini", false
 }

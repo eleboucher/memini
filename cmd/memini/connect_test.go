@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"maps"
 	"os"
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/eleboucher/memini/internal/config"
 	"github.com/eleboucher/memini/internal/jsonedit"
 )
 
@@ -24,7 +26,10 @@ func connectEnvFor(t *testing.T) (home, project string) {
 	t.Setenv("HOME", home)
 	t.Chdir(project)
 	t.Setenv("MEMINI_SQLITE_PATH", filepath.Join(home, "db", "memini.db"))
-	for _, k := range []string{"COPILOT_HOME", "CLINE_MCP_SETTINGS_PATH", "APPDATA", "XDG_CONFIG_HOME"} {
+	for _, k := range []string{
+		"COPILOT_HOME", "CLINE_MCP_SETTINGS_PATH", "APPDATA", "XDG_CONFIG_HOME",
+		"MEMINI_BACKEND", "MEMINI_EMBED_MODEL", "MEMINI_EMBED_DIMS", "MEMINI_EMBED_BASE_URL", "MEMINI_POSTGRES_DSN",
+	} {
 		t.Setenv(k, "")
 	}
 	// A key in the environment must never be written anywhere.
@@ -132,12 +137,13 @@ func TestConnectEveryHost(t *testing.T) {
 	shapes := map[string]shape{
 		"claude-desktop": {key: "mcpServers"},
 		"claude-code":    {key: "mcpServers", stdio: map[string]any{"type": "stdio"}, httpURL: "url", httpExtra: map[string]any{"type": "http"}},
-		"vscode":         {key: "mcpServers", stdio: map[string]any{"type": "stdio"}, httpURL: "url", httpExtra: map[string]any{"type": "http"}},
-		"cursor":         {key: "mcpServers", httpURL: "url"},
-		"zed":            {key: "context_servers", httpURL: "url"},
-		"gemini-cli":     {key: "mcpServers", httpURL: "httpUrl"},
-		"cline":          {key: "mcpServers", httpURL: "url", httpExtra: map[string]any{"type": "streamableHttp"}},
-		"roo":            {key: "mcpServers", httpURL: "url", httpExtra: map[string]any{"type": "streamable-http"}},
+		"vscode": {key: "mcpServers", stdio: map[string]any{"type": "stdio", "tools": []any{"*"}}, httpURL: "url",
+			httpExtra: map[string]any{"type": "http", "tools": []any{"*"}}},
+		"cursor":     {key: "mcpServers", httpURL: "url"},
+		"zed":        {key: "context_servers", httpURL: "url"},
+		"gemini-cli": {key: "mcpServers", httpURL: "httpUrl"},
+		"cline":      {key: "mcpServers", httpURL: "url", httpExtra: map[string]any{"type": "streamableHttp"}},
+		"roo":        {key: "mcpServers", httpURL: "url", httpExtra: map[string]any{"type": "streamable-http"}},
 	}
 	if len(shapes) != len(connectHosts) {
 		t.Fatalf("%d hosts registered, %d covered here", len(connectHosts), len(shapes))
@@ -356,5 +362,91 @@ func TestConnectFlagCombinations(t *testing.T) {
 	env := readJSONPath(t, file, "mcpServers", "memini", "env").(map[string]any)
 	if env["MEMINI_NAMESPACE"] != "team/app" {
 		t.Errorf("env = %v", env)
+	}
+}
+
+// The entry must be able to open the store the shell uses: a store created
+// under a non-default embedding model and width refuses any other.
+func TestConnectAndServiceEntriesOpenTheShellsStore(t *testing.T) {
+	home, _ := connectEnvFor(t)
+	dbPath := filepath.Join(home, "db", "memini.db")
+	if err := os.MkdirAll(filepath.Dir(dbPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("MEMINI_EMBED_MODEL", "fake-model")
+	t.Setenv("MEMINI_EMBED_DIMS", "8")
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	st, err := buildStore(context.Background(), cfg)
+	if err != nil {
+		t.Fatalf("creating the shell's store: %v", err)
+	}
+	_ = st.Close()
+
+	file := filepath.Join(t.TempDir(), "mcp.json")
+	out, err := runConnectCmd(t, "cursor", "--file", file)
+	if err != nil {
+		t.Fatalf("connect: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "MEMINI_API_KEY") || strings.Contains(out, "key-from-environment") {
+		t.Errorf("want the uncarried MEMINI_API_KEY named, without its value: %s", out)
+	}
+	env := readJSONPath(t, file, "mcpServers", "memini", "env").(map[string]any)
+
+	serviceDirPath := t.TempDir()
+	if out, err = runService(t, "install", "--dir", serviceDirPath); err != nil {
+		t.Fatalf("service install: %v\n%s", err, out)
+	}
+	t.Setenv("HOME", home)
+	unit, _ := os.ReadFile(serviceFileIn(t, serviceDirPath))
+	for _, want := range []string{dbPath, "fake-model", "MEMINI_EMBED_DIMS"} {
+		if !strings.Contains(string(unit), want) {
+			t.Errorf("service file lacks %q:\n%s", want, unit)
+		}
+	}
+
+	// Start from nothing but the entry's own environment, in another directory.
+	for _, kv := range os.Environ() {
+		if k, _, _ := strings.Cut(kv, "="); strings.HasPrefix(k, "MEMINI_") {
+			t.Setenv(k, "")
+		}
+	}
+	for k, v := range env {
+		t.Setenv(k, v.(string))
+	}
+	t.Chdir(t.TempDir())
+	hostCfg, err := config.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	hostStore, err := buildStore(context.Background(), hostCfg)
+	if err != nil {
+		t.Fatalf("the written entry cannot open the store: %v", err)
+	}
+	_ = hostStore.Close()
+}
+
+func TestConnectFromAPostgresShellCarriesTheBackendButNotTheDSN(t *testing.T) {
+	connectEnvFor(t)
+	t.Setenv("MEMINI_SQLITE_PATH", "")
+	t.Setenv("MEMINI_BACKEND", "postgres")
+	t.Setenv("MEMINI_POSTGRES_DSN", "postgres://u:hunter2@db/memini")
+	file := filepath.Join(t.TempDir(), "mcp.json")
+	out, err := runConnectCmd(t, "cursor", "--file", file)
+	if err != nil {
+		t.Fatalf("connect: %v\n%s", err, out)
+	}
+	data, _ := os.ReadFile(file)
+	env := readJSONPath(t, file, "mcpServers", "memini", "env").(map[string]any)
+	if env["MEMINI_BACKEND"] != "postgres" || env["MEMINI_SQLITE_PATH"] != nil {
+		t.Errorf("env = %v", env)
+	}
+	if strings.Contains(string(data)+out, "hunter2") {
+		t.Errorf("the DSN was written or printed:\n%s\n%s", data, out)
+	}
+	if !strings.Contains(out, "MEMINI_POSTGRES_DSN") {
+		t.Errorf("want MEMINI_POSTGRES_DSN named as not written: %s", out)
 	}
 }

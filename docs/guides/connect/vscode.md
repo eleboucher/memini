@@ -36,7 +36,8 @@ Over stdio, with the binary's absolute path and the database it should open:
       "env": {
         "MEMINI_SQLITE_PATH": "/home/you/.local/share/memini/memini.db"
       },
-      "type": "stdio"
+      "type": "stdio",
+      "tools": ["*"]
     }
   }
 }
@@ -52,7 +53,8 @@ Against a running server (leave `headers` out when the server has no API key):
       "headers": {
         "Authorization": "Bearer YOUR_KEY"
       },
-      "type": "http"
+      "type": "http",
+      "tools": ["*"]
     }
   }
 }
@@ -75,4 +77,4 @@ save it with `memory_remember`.
 
 ## Notes
 
-The project file `.mcp.json` is the same file Claude Code reads at project scope, with the same format, so one entry serves both.
+The entry carries `"tools": ["*"]`, which makes every memini tool available, as in VS Code's own examples. `.mcp.json` at the workspace root is also the name of Claude Code's project-scope file; whether one entry suits both hosts was not checked.

@@ -388,7 +388,7 @@ Every command resolves the path the same way: the server, `memini mcp`, `doctor`
 
 What to check: if you ran memini with no path set from several directories, each has its own `memini.db`, and each keeps being used from its own directory. A directory with no `memini.db` now opens the shared data-directory store instead of creating a new empty one there.
 
-The container image sets `MEMINI_SQLITE_PATH=/home/nonroot/memini.db`, the path it already used, so a container's data does not move. The Helm chart already set `/data/memini.db`.
+The container image sets `MEMINI_SQLITE_PATH=/home/nonroot/memini.db`, the path it already used, so a container's data does not move. The one exception: a container started with another working directory (`docker run -w`, or `workingDir` in a pod spec) and no `MEMINI_SQLITE_PATH` kept its database as `memini.db` in that directory; set `MEMINI_SQLITE_PATH` to that file before upgrading. The Helm chart already set `/data/memini.db`.
 
 ## Planned default changes
 

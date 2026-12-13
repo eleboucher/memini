@@ -64,7 +64,7 @@ memini assess [flags]
 
 Write (or with --remove, delete) the memini entry in an agent host's MCP configuration file. Hosts: claude-code, claude-desktop, cline, cursor, gemini-cli, roo, vscode, zed.
 
-By default the entry starts this binary over stdio (`memini mcp`) and pins MEMINI_SQLITE_PATH to the database this command resolves now, so the host opens the same database as your shell. With --url the entry points at a running server's /mcp endpoint instead. An API key is written only when you pass --api-key; it is never taken from the environment.
+By default the entry starts this binary over stdio (`memini mcp`) and pins MEMINI_SQLITE_PATH to the database this command resolves now (plus MEMINI_EMBED_MODEL and MEMINI_EMBED_DIMS when set), so the host opens the same database as your shell; other settings are listed, not copied, and --env adds them. With --url the entry points at a running server's /mcp endpoint instead. An API key is written only when you pass --api-key; it is never taken from the environment.
 
 Only the one entry changes: the rest of the file, including key order, formatting and comments, is kept byte for byte. A file that does not parse is left untouched. Before an existing file is changed, a copy is saved next to it as &lt;file&gt;.memini.bak. Running the command again with the same arguments changes nothing.
 
@@ -135,7 +135,7 @@ memini forget [flags]
 
 Bulk-load an export from another memory system (or memini's own format) into the local store or a remote server (--remote). Reads stdin when the path is "-" or omitted.
 
-The chatgpt and claude sources read the conversations.json of an account export and store each answered exchange as an episodic memory. claude-code-memory reads one Claude Code auto-memory directory (~/.claude/projects/&lt;project&gt;/memory) and stores each topic file as a durable memory. None of the three carries a namespace, so pass --namespace.
+The chatgpt and claude sources read the conversations.json of an account export and store each answered exchange as an episodic memory. claude-code-memory reads one Claude Code auto-memory directory (~/.claude/projects/&lt;project&gt;/memory) and stores each topic file as a durable memory. None of the three carries a namespace, so --namespace is required.
 
 ```
 memini import [file] [flags]
@@ -354,7 +354,7 @@ memini service
 
 Write a service file that runs this memini binary as the current user: a launchd agent in ~/Library/LaunchAgents on macOS, a systemd user unit in ~/.config/systemd/user on Linux. It only writes the file and prints the command that loads it; it never loads, starts or enables anything.
 
-With the SQLite backend the file pins MEMINI_SQLITE_PATH to the database this command resolves now, as an absolute path, so the service opens the same database as your shell whatever its working directory. No other setting is copied from the environment (an API key never reaches the file on its own): pass each one the service needs with --env. The file is written with mode 0600.
+With the SQLite backend the file pins MEMINI_SQLITE_PATH to the database this command resolves now, as an absolute path, and carries MEMINI_EMBED_MODEL and MEMINI_EMBED_DIMS when they are set, so the service opens the same database as your shell whatever its working directory. With Postgres it carries the backend name but not the DSN. No other setting is copied from the environment (an API key never reaches the file on its own): the command lists the ones it left out, and --env adds each one the service needs. The file is written with mode 0600.
 
 ```
 memini service install [flags]

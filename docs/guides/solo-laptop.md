@@ -71,9 +71,11 @@ memini service install \
 ```
 
 A service does not inherit your shell's environment, so pass each setting it
-needs with `--env`. The one thing it works out for you is the database: the file
-pins `MEMINI_SQLITE_PATH` to the absolute path the command resolves when you run
-it, so the service opens the same database as your shell. `memini service
+needs with `--env`; the command lists the `MEMINI_*` variables it left out. What
+it works out for you is the database: the file pins `MEMINI_SQLITE_PATH` to the
+absolute path the command resolves when you run it, and carries
+`MEMINI_EMBED_MODEL` and `MEMINI_EMBED_DIMS` when they are set, so the service
+opens the same database as your shell. `memini service
 uninstall` removes the file and prints the command that stops the service. See
 the [CLI reference](../reference/cli.md#memini-service-install).
 

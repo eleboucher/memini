@@ -49,9 +49,10 @@ var importCmd = &cobra.Command{
 		"The chatgpt and claude sources read the conversations.json of an account export and " +
 		"store each answered exchange as an episodic memory. claude-code-memory reads one " +
 		"Claude Code auto-memory directory (~/.claude/projects/<project>/memory) and stores each " +
-		"topic file as a durable memory. None of the three carries a namespace, so pass --namespace.",
-	Args: cobra.MaximumNArgs(1),
-	RunE: runImport,
+		"topic file as a durable memory. None of the three carries a namespace, so --namespace is required.",
+	Args:    cobra.MaximumNArgs(1),
+	PreRunE: func(cmd *cobra.Command, _ []string) error { return requireNamespace(cmd) },
+	RunE:    runImport,
 }
 
 func init() {
@@ -216,6 +217,19 @@ func runImport(cmd *cobra.Command, args []string) error {
 	if !importDryRun && !importNoDedup && dedup != nil && rep.Imported > 0 {
 		if err := dedup(cmd.Context(), namespacesOf(rep.Namespaces), importDedupSim, out); err != nil {
 			fmt.Fprintln(cmd.ErrOrStderr(), "  dedup warning:", err) //nolint:errcheck
+		}
+	}
+	return nil
+}
+
+// requireNamespace refuses the sources that never carry a namespace unless
+// one is named: otherwise their records would land in whatever namespace the
+// current directory resolves to.
+func requireNamespace(cmd *cobra.Command) error {
+	switch importer.Source(importSource) {
+	case importer.SourceChatGPT, importer.SourceClaude, importer.SourceClaudeCodeMemory:
+		if !cmd.Flags().Changed("namespace") && importMergeInto == "" {
+			return fmt.Errorf("import: %s records carry no namespace; pass --namespace", importSource)
 		}
 	}
 	return nil

@@ -105,8 +105,9 @@ var connectHosts = []connectHost{
 			return filepath.Join(home, ".copilot", "mcp-config.json")
 		},
 		projectFile: ".mcp.json",
-		stdio:       stdioEntry(map[string]any{keyType: "stdio"}),
-		http:        httpEntry("url", map[string]any{keyType: "http"}),
+		// "tools": ["*"] is in every example of the portable format.
+		stdio: stdioEntry(map[string]any{keyType: "stdio", "tools": []string{"*"}}),
+		http:  httpEntry("url", map[string]any{keyType: "http", "tools": []string{"*"}}),
 	},
 	{
 		name: "cursor", title: "Cursor", key: keyMCPServers,
@@ -178,8 +179,9 @@ var connectCmd = &cobra.Command{
 	Long: "Write (or with --remove, delete) the memini entry in an agent host's MCP " +
 		"configuration file. Hosts: " + strings.Join(connectHostNames(), ", ") + ".\n\n" +
 		"By default the entry starts this binary over stdio (`memini mcp`) and pins " +
-		"MEMINI_SQLITE_PATH to the database this command resolves now, so the host opens the " +
-		"same database as your shell. With --url the entry points at a running server's /mcp " +
+		"MEMINI_SQLITE_PATH to the database this command resolves now (plus MEMINI_EMBED_MODEL " +
+		"and MEMINI_EMBED_DIMS when set), so the host opens the same database as your shell; " +
+		"other settings are listed, not copied, and --env adds them. With --url the entry points at a running server's /mcp " +
 		"endpoint instead. An API key is written only when you pass --api-key; it is never " +
 		"taken from the environment.\n\n" +
 		"Only the one entry changes: the rest of the file, including key order, formatting and " +
@@ -254,15 +256,16 @@ func connectTarget(h connectHost, scope, file, goos, home string) (string, error
 	return "", fmt.Errorf("--scope %q: want user or project", scope)
 }
 
-// connectEntry builds the entry the flags ask for.
-func connectEntry(h connectHost) (map[string]any, error) {
+// connectEntry builds the entry the flags ask for, and names the MEMINI_*
+// variables of this shell a stdio entry does not carry.
+func connectEntry(h connectHost) (map[string]any, []string, error) {
 	if connectURL != "" {
 		if h.http == nil {
-			return nil, fmt.Errorf("%s's configuration file takes local (stdio) servers only; "+
+			return nil, nil, fmt.Errorf("%s's configuration file takes local (stdio) servers only; "+
 				"run without --url, or add the remote server in the app", h.title)
 		}
 		if len(connectEnv) > 0 {
-			return nil, errors.New("--env applies to stdio only; a remote server has its own environment")
+			return nil, nil, errors.New("--env applies to stdio only; a remote server has its own environment")
 		}
 		headers := map[string]string{}
 		if connectAPIKey != "" {
@@ -271,29 +274,30 @@ func connectEntry(h connectHost) (map[string]any, error) {
 		if connectNamespace != "" {
 			headers[config.DefaultNamespaceHeader] = connectNamespace
 		}
-		return h.http(connectURL, headers), nil
+		return h.http(connectURL, headers), nil, nil
 	}
 	if connectAPIKey != "" {
-		return nil, errors.New("--api-key applies with --url; over stdio the server opens the local store directly")
+		return nil, nil, errors.New("--api-key applies with --url; over stdio the server opens the local store directly")
 	}
 	env, err := parseServiceEnv(connectEnv)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if connectNamespace != "" {
 		env["MEMINI_NAMESPACE"] = connectNamespace
 	}
-	if err := pinSQLitePath(env); err != nil {
-		return nil, err
+	left, err := pinStoreEnv(env)
+	if err != nil {
+		return nil, nil, err
 	}
 	binary, err := os.Executable()
 	if err != nil {
-		return nil, fmt.Errorf("locating the memini binary: %w", err)
+		return nil, nil, fmt.Errorf("locating the memini binary: %w", err)
 	}
 	if resolved, err := filepath.EvalSymlinks(binary); err == nil {
 		binary = resolved
 	}
-	return h.stdio(binary, []string{"mcp"}, env), nil
+	return h.stdio(binary, []string{"mcp"}, env), left, nil
 }
 
 // redactEntry returns the entry as indented JSON with any Authorization
@@ -370,7 +374,7 @@ func runConnect(cmd *cobra.Command, args []string) error {
 		return nil
 	}
 
-	entry, err := connectEntry(h)
+	entry, left, err := connectEntry(h)
 	if err != nil {
 		return err
 	}
@@ -394,6 +398,7 @@ func runConnect(cmd *cobra.Command, args []string) error {
 	}
 	if connectDryRun {
 		fmt.Fprintf(out, "would %s the %q entry under %q in %s:\n\n%s\n", verb, connectName, h.key, path, redactEntry(entry)) //nolint:errcheck
+		fmt.Fprint(out, notCarriedNote(left))                                                                                 //nolint:errcheck
 		return nil
 	}
 	if !exists {
@@ -405,8 +410,9 @@ func runConnect(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	fmt.Fprintf(out, "%s: %s the %q entry under %q:\n\n%s\n", path, done, connectName, h.key, redactEntry(entry)) //nolint:errcheck
+	fmt.Fprint(out, notCarriedNote(left))                                                                         //nolint:errcheck
 	if exists {
-		fmt.Fprintf(out, "\nprevious version: %s\n", path+backupSuffix) //nolint:errcheck
+		fmt.Fprintf(out, "previous version: %s\n", path+backupSuffix) //nolint:errcheck
 	}
 	fmt.Fprintf(out, "restart %s (or reload its MCP servers) to pick it up\n", h.title) //nolint:errcheck
 	return nil

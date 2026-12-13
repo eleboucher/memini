@@ -47,10 +47,12 @@ var serviceInstallCmd = &cobra.Command{
 		"on Linux. It only writes the file and prints the command that loads it; it never " +
 		"loads, starts or enables anything.\n\n" +
 		"With the SQLite backend the file pins MEMINI_SQLITE_PATH to the database this " +
-		"command resolves now, as an absolute path, so the service opens the same database " +
-		"as your shell whatever its working directory. No other setting is copied from the " +
-		"environment (an API key never reaches the file on its own): pass each one the " +
-		"service needs with --env. The file is written with mode 0600.",
+		"command resolves now, as an absolute path, and carries MEMINI_EMBED_MODEL and " +
+		"MEMINI_EMBED_DIMS when they are set, so the service opens the same database as your " +
+		"shell whatever its working directory. With Postgres it carries the backend name but " +
+		"not the DSN. No other setting is copied from the environment (an API key never " +
+		"reaches the file on its own): the command lists the ones it left out, and --env " +
+		"adds each one the service needs. The file is written with mode 0600.",
 	Args: cobra.NoArgs,
 	RunE: runServiceInstall,
 }
@@ -213,28 +215,61 @@ func parseServiceEnv(pairs []string) (map[string]string, error) {
 	return env, nil
 }
 
-// pinSQLitePath adds MEMINI_SQLITE_PATH to env as the absolute path of the
-// database this process resolves now, unless env already chooses a path or
-// the Postgres backend. A program started by a service manager or an agent
-// host has its own working directory and environment, so without the pin it
-// could open a different database than the user's shell does.
-func pinSQLitePath(env map[string]string) error {
-	if _, set := env["MEMINI_SQLITE_PATH"]; set || env["MEMINI_BACKEND"] == string(config.BackendPostgres) {
-		return nil
+// pinStoreEnv adds to env what a process started outside this shell needs to
+// open the same store as this shell does: the SQLite path as an absolute path,
+// plus the embedding model and width when the environment sets them (a store
+// refuses to open under another model or width). A service manager or an agent
+// host starts the process with its own working directory and environment, so
+// without these it could open, or fail to open, a different database. Values
+// already in env win. For Postgres only the backend name is carried: the DSN
+// usually holds a password and is never copied.
+//
+// It returns the names of the MEMINI_* variables set in this environment that
+// were not carried, for the caller to list.
+func pinStoreEnv(env map[string]string) ([]string, error) {
+	_, pathSet := env["MEMINI_SQLITE_PATH"]
+	_, backendSet := env["MEMINI_BACKEND"]
+	if !pathSet && !backendSet {
+		cfg, err := config.Load()
+		if err != nil {
+			return nil, err
+		}
+		if cfg.Backend == config.BackendSQLite {
+			abs, err := filepath.Abs(cfg.SQLitePath)
+			if err != nil {
+				return nil, err
+			}
+			env["MEMINI_SQLITE_PATH"] = abs
+		} else {
+			env["MEMINI_BACKEND"] = string(cfg.Backend)
+		}
 	}
-	cfg, err := config.Load()
-	if err != nil {
-		return err
+	for _, k := range []string{"MEMINI_EMBED_MODEL", "MEMINI_EMBED_DIMS"} {
+		if v := os.Getenv(k); v != "" {
+			if _, set := env[k]; !set {
+				env[k] = v
+			}
+		}
 	}
-	if cfg.Backend != config.BackendSQLite {
-		return nil
+	var left []string
+	for _, kv := range os.Environ() {
+		k, v, _ := strings.Cut(kv, "=")
+		if _, carried := env[k]; strings.HasPrefix(k, "MEMINI_") && v != "" && !carried {
+			left = append(left, k)
+		}
 	}
-	abs, err := filepath.Abs(cfg.SQLitePath)
-	if err != nil {
-		return err
+	sort.Strings(left)
+	return left, nil
+}
+
+// notCarriedNote tells the user which settings of this shell the written
+// entry does not have.
+func notCarriedNote(left []string) string {
+	if len(left) == 0 {
+		return ""
 	}
-	env["MEMINI_SQLITE_PATH"] = abs
-	return nil
+	return "set in this shell but not written (pass --env NAME=VALUE for each one it needs): " +
+		strings.Join(left, ", ") + "\n"
 }
 
 // serviceLoadHint is the command the user runs to load and start the service.
@@ -279,7 +314,8 @@ func runServiceInstall(cmd *cobra.Command, _ []string) error {
 	if resolved, err := filepath.EvalSymlinks(binary); err == nil {
 		binary = resolved
 	}
-	if err := pinSQLitePath(env); err != nil {
+	left, err := pinStoreEnv(env)
+	if err != nil {
 		return err
 	}
 	spec := serviceSpec{Binary: binary, Env: env, Home: home}
@@ -308,6 +344,7 @@ func runServiceInstall(cmd *cobra.Command, _ []string) error {
 		}
 		fmt.Fprintf(out, "wrote %s\n", path) //nolint:errcheck
 	}
+	fmt.Fprint(out, notCarriedNote(left))                                                               //nolint:errcheck
 	fmt.Fprintf(out, "nothing was loaded or started. To load it:\n  %s\n", serviceLoadHint(kind, path)) //nolint:errcheck
 	if kind == kindLaunchd {
 		fmt.Fprintf(out, "the server log goes to %s\n", launchdLogPath(home)) //nolint:errcheck

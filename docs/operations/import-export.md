@@ -56,7 +56,10 @@ and the exchange's position, so importing a newer export of the same account
 adds only what is new. Neither vendor publishes a schema for these files; the
 importer reads the fields the public open-source converters agree on and skips
 what it does not recognise. The other files in the archives (projects, saved
-memories, user details) are not read.
+memories, user details) are not read. A large ChatGPT export may split its
+conversations over several numbered files; import each one in turn. If you
+edit a prompt or regenerate a reply in a conversation that was already imported,
+the changed exchange keeps its ID and is skipped as a duplicate.
 
 ```sh
 memini import --source chatgpt --namespace personal ./conversations.json
@@ -74,9 +77,13 @@ memini import --source claude-code-memory --namespace my-project \
   ~/.claude/projects/<project>/memory
 ```
 
-None of these three sources carries a namespace, so pass `--namespace`:
-without it the records land in the default namespace resolved from the
-directory you run the command in. Preview with `--dry-run` first.
+None of these three sources carries a namespace, so `--namespace` (or
+`--merge-into`) is required. Preview with `--dry-run` first.
+
+A local import embeds each record, so it needs `MEMINI_EMBED_BASE_URL`. To
+import into a server running in keyword-only mode, send the records to it with
+`--remote http://localhost:8080`; they get their vectors when an embeddings
+endpoint is added.
 
 ### Quality gates
 
