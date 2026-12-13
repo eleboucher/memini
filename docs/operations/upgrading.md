@@ -871,6 +871,10 @@ Cost: one briefing request per session every five minutes at most (the text is c
 
 When a shell command moved a Claude Code session into a different project, the cached handshake was replaced only by the next prompt or file recall, inside its 2 second budget. The plugin now handles `CwdChanged` as a background (`async`) hook and does that handshake as soon as the directory changes; a move inside the same repository does nothing. Nothing is injected and the shell command does not wait for it. The MCP tools still take their namespace when the MCP server connects, so they follow only after `/reload-plugins` or a reconnect, as before.
 
+### Claude Code: the plugin declares Claude Code 2.1.83 or later
+
+The plugin's `plugin.json` now carries `"engines": { "claude-code": ">=2.1.83" }`, the first version with the `CwdChanged` event the hooks register. Claude Code 2.1.323 and later refuse to install or update the plugin on an older version; earlier versions ignore the field. It is set in `plugin.json` only, not in the marketplace entry, because Claude Code 2.0.15 to 2.1.75 reject a whole `marketplace.json` whose entries carry it.
+
 ### Claude Code: the Stop hook's server writes moved to a background hook
 
 The plugin's `Stop` hook did everything in one process: the checkpoint, the turn capture, the legacy `<memory>` scrape, then the auto-save decision. The agent waited for all of it, including a slow or unreachable server. On Claude Code it is now two hooks on the same event. The synchronous one makes the auto-save decision exactly as before and writes nothing to the server. The other is declared `async: true` and does the writes; it passes its payload to a detached process and exits, so the writes also complete when a `claude -p` session ends right after the turn. Codex and Cursor are unchanged.

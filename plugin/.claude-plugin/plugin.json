@@ -11,5 +11,6 @@
   "repository": "https://github.com/eleboucher/memini",
   "keywords": ["memory", "agent", "claude-code"],
   "skills": "./skills/",
-  "hooks": "./hooks/hooks.claude.json"
+  "hooks": "./hooks/hooks.claude.json",
+  "engines": { "claude-code": ">=2.1.83" }
 }

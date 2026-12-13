@@ -464,6 +464,10 @@ Both the hooks (REST) and the MCP tools then send `Authorization: Bearer $MEMINI
 
 `/memini:status` verifies all of this against the live server and is the fastest way to confirm a remote setup is actually wired the way you think it is.
 
+## Supported Claude Code versions
+
+The manifest declares `"engines": { "claude-code": ">=2.1.83" }`, the first version with every hook event the plugin registers (`CwdChanged` is the newest). Claude Code enforces the range from 2.1.323 on. The range lives in `plugin.json` only: an `engines` key in the marketplace entry would make Claude Code 2.0.15 to 2.1.75 reject the whole marketplace.
+
 ## Claude Code 2.1.238 and credential env vars
 
 Claude Code 2.1.238's changelog, verbatim:
