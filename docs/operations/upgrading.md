@@ -392,19 +392,19 @@ The container image sets `MEMINI_SQLITE_PATH=/home/nonroot/memini.db`, the path 
 
 ## Changed defaults
 
-### MCP recall, briefing and list have a token budget of 10000
+### MCP recall, briefing and list have a token budget of 20000
 
-[`MEMINI_MCP_MAX_TOKENS`](../reference/configuration.md#memini_mcp_max_tokens) now defaults to `10000` instead of `0`. When a `memory_recall`, `memory_briefing` or `memory_list` call passes no `max_tokens` of its own, items past 10000 estimated tokens are dropped whole and counted in the result's `omitted` field. The first item always ships, and a briefing's handoff pointers are never dropped. A result that fits is unchanged, and carries no `omitted` field, as before. REST is unaffected.
+[`MEMINI_MCP_MAX_TOKENS`](../reference/configuration.md#memini_mcp_max_tokens) now defaults to `20000` instead of `0`. When a `memory_recall`, `memory_briefing` or `memory_list` call passes no `max_tokens` of its own, items past 20000 estimated tokens are dropped whole and counted in the result's `omitted` field. The first item always ships, and a briefing's handoff pointers are never dropped. A result that fits is unchanged, and carries no `omitted` field, as before. REST is unaffected.
 
 To keep the old behaviour, set `MEMINI_MCP_MAX_TOKENS=0`.
 
-Who notices: an agent whose call returns many long memories. A result made of distilled facts is far below the budget. A result made of captured turns at the client's default length caps comes close to it at ten items (recall's default limit) and is cut well before twenty (the default limit of `memory_list`). A memory longer than that, such as an imported document or a long `memory_remember`, is cut sooner: after the first item, everything past the budget is dropped, so one long memory ranked second can drop everything after it. The agent can page `memory_list` with `offset`, or pass a larger `max_tokens`. What the plugins inject (the session briefing and per-prompt recall) and the plugins' own `memory_*` tools go through REST, so they do not change.
+Who notices: an agent whose call returns many long memories. A result made of distilled facts is far below the budget. A result made of captured turns at the client's default length caps fits at twenty items (the default limit of `memory_list`) and is cut after twenty-two. A memory longer than that, such as an imported document or a long `memory_remember`, is cut sooner: after the first item, everything past the budget is dropped, so one long memory ranked second can drop everything after it. The agent can page `memory_list` with `offset`, or pass a larger `max_tokens`. What the plugins inject (the session briefing and per-prompt recall) and the plugins' own `memory_*` tools go through REST, so they do not change.
 
 This value was chosen by arithmetic, not by a benchmark:
 
 - The estimate is `ceil(words × 4 / 3)` per item, over the whitespace-separated words of its content, plus 10 per item.
 - Typical memories: across the 206 hand-written notes of the coding-agent bench corpus (`bench/data/codingagent_v1.json`), an item costs 42 estimated tokens at the median and 78 at most. The largest default result, 20 items, costs at most 20 × 78 = 1560.
-- Captured turns: the client caps a turn at 1000 user and 3000 assistant characters by default. At six characters per word (the bench notes average 7.5, so this errs high), that is about 670 words, or 903 tokens with the overhead. Ten of them, a default-sized recall, cost about 9030 and fit. Twenty of them, a default-sized list, cost about 18060 and are cut after eleven.
+- Captured turns: the client caps a turn at 1000 user and 3000 assistant characters by default. At six characters per word (the bench notes average 7.5, so this errs high), that is about 670 words, or 903 tokens with the overhead. Twenty of them, a default-sized list, cost about 18060 and fit; the budget was set above that so no default-sized result is cut.
 
 What the budget does not bound: the first item, which always ships whatever its size; content with few spaces (minified JSON, base64, Chinese or Japanese text), which the word count prices far below its real size; and everything around the content. Every MCP tool result carries its output twice, as structured content and as a JSON copy in a text block, with ids, dates and other fields, so what a host receives is more than twice the estimate.
 
@@ -524,7 +524,7 @@ Before turning it on:
 
 The REST API has honoured `max_tokens` for a while; the MCP tools never set it, so a `memory_recall`, `memory_briefing` or `memory_list` result was as large as its items happened to be. Two additions, both optional:
 
-- [`MEMINI_MCP_MAX_TOKENS`](../reference/configuration.md#memini_mcp_max_tokens) sets a budget those three tools apply to every call, over HTTP and stdio. Items past the budget are dropped whole and counted in a new `omitted` field; the first item always ships and a briefing's handoff pointers are never dropped. The count is the word-based estimate REST uses, over memory content only, so it is approximate. `0` applies none. It was added with a default of `0`; the default is now `10000` (see [Changed defaults](#changed-defaults)).
+- [`MEMINI_MCP_MAX_TOKENS`](../reference/configuration.md#memini_mcp_max_tokens) sets a budget those three tools apply to every call, over HTTP and stdio. Items past the budget are dropped whole and counted in a new `omitted` field; the first item always ships and a briefing's handoff pointers are never dropped. The count is the word-based estimate REST uses, over memory content only, so it is approximate. `0` applies none. It was added with a default of `0`; the default is now `20000` (see [Changed defaults](#changed-defaults)).
 - The three tools accept an optional `max_tokens` argument, which replaces the server budget for that call, and `memory_briefing` and `memory_list` accept the `response_format` (`concise` or `detailed`) that `memory_recall` already had. An agent can use both whether or not the server setting is on.
 
 Nothing changes for a client that sends neither argument to a server with the setting at `0`. The tools' input and output schemas gain the optional fields.

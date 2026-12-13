@@ -133,7 +133,7 @@ func TestMCPOutputSettingsReachTheHTTPServer(t *testing.T) {
 // shipped default applies, and checks the default against what it was chosen
 // for: recall, briefing and list on the fixed recall corpus come back exactly
 // as with no budget, a default-sized recall of ten turns captured at the
-// client's default length caps is not cut, and a 20-item list of them is.
+// client's default length caps is not cut at the default limits, and a 30-item list of them is.
 func TestDefaultMCPBudget(t *testing.T) {
 	type served struct {
 		ids     []string
@@ -245,7 +245,7 @@ func TestDefaultMCPBudget(t *testing.T) {
 	}
 	t.Run("captured turns", func(t *testing.T) {
 		cs, st := connect(t, "")
-		for i := range 20 {
+		for i := range 30 {
 			at := recalltest.Now.Add(time.Duration(i) * time.Minute)
 			if err := st.Upsert(context.Background(), &memory.Memory{
 				ID: fmt.Sprintf("turn-%02d", i), Namespace: "proj/app", Tier: memory.TierEpisodic,
@@ -257,8 +257,11 @@ func TestDefaultMCPBudget(t *testing.T) {
 		if got := call(t, cs, "memory_recall", map[string]any{"query": "deploy", "include_fresh_turns": true}); len(got.ids) != 10 || got.omitted != 0 {
 			t.Errorf("recall at the default limit: %d results, omitted %d; want 10, none omitted", len(got.ids), got.omitted)
 		}
-		if got := call(t, cs, "memory_list", map[string]any{}); len(got.ids) == 20 || got.omitted == 0 {
-			t.Errorf("list of 20 captured turns: %d memories, omitted %d; want it cut", len(got.ids), got.omitted)
+		if got := call(t, cs, "memory_list", map[string]any{}); len(got.ids) != 20 || got.omitted != 0 {
+			t.Errorf("list at the default limit: %d memories, omitted %d; want 20, none omitted", len(got.ids), got.omitted)
+		}
+		if got := call(t, cs, "memory_list", map[string]any{"limit": 30}); len(got.ids) == 30 || got.omitted == 0 {
+			t.Errorf("list of 30 captured turns: %d memories, omitted %d; want it cut", len(got.ids), got.omitted)
 		}
 	})
 }

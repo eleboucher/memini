@@ -1044,7 +1044,7 @@ func TestTrustedOrigins(t *testing.T) {
 }
 
 // TestLoadOptInOutputSettings pins that the MCP and handoff output settings
-// are off when unset (the MCP token budget at its default of 10000), load when
+// are off when unset (the MCP token budget at its default of 20000), load when
 // set, and reject a negative value.
 func TestLoadOptInOutputSettings(t *testing.T) {
 	clearMeminiEnv(t)
@@ -1053,8 +1053,8 @@ func TestLoadOptInOutputSettings(t *testing.T) {
 		t.Fatalf("Load: %v", err)
 	}
 	if cfg.HandoffSameKeyOnly || cfg.MCPCompactText ||
-		cfg.MCPMaxTokens != 10000 || cfg.MCPListMaxLimit != 0 || cfg.MCPHistoryMax != 0 {
-		t.Errorf("unset: HandoffSameKeyOnly=%v MCPCompactText=%v MCPMaxTokens=%d MCPListMaxLimit=%d MCPHistoryMax=%d, want a 10000 budget and the rest off",
+		cfg.MCPMaxTokens != 20000 || cfg.MCPListMaxLimit != 0 || cfg.MCPHistoryMax != 0 {
+		t.Errorf("unset: HandoffSameKeyOnly=%v MCPCompactText=%v MCPMaxTokens=%d MCPListMaxLimit=%d MCPHistoryMax=%d, want a 20000 budget and the rest off",
 			cfg.HandoffSameKeyOnly, cfg.MCPCompactText, cfg.MCPMaxTokens, cfg.MCPListMaxLimit, cfg.MCPHistoryMax)
 	}
 
