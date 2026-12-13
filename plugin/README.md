@@ -39,7 +39,7 @@ Two layers run at every `Stop`, both **on by default** so the plugin produces re
 - **Turn capture** (`MEMINI_CAPTURE_TURNS`): the last user→assistant turn is stored as an **episodic** memory (deduped on the assistant message id), the same automatic per-turn recall layer the opencode plugin gets from `session.idle`. Set to `0` to disable. The shared `capture` switch (`MEMINI_CAPTURE`) also turns it off, and `min_capture_chars` skips turns whose user message is too short.
 - **Memory directive** (`MEMINI_INLINE_EXTRACT`): `SessionStart` injects a short directive asking the agent to persist durable facts via the `memory_remember` MCP tool (tier `semantic`) instead of printing them into its reply. After a context **compaction**, `SessionStart` re-fires and appends a short **recovery note** to that directive, prompting the agent to flush any durable fact it learned before the compaction — which may have scrolled out of the rebuilt context — but never saved. The note rides this same switch. `Stop` still scans transcripts for legacy `<memory>` blocks and persists those too, as a back-compat fallback for sessions started under the old directive. Model-curated, so it stays low-noise. Set to `0` to disable both.
 
-Plus 10 skills (`remember`, `recall`, `recap`, `forget`, `pin`, `handoff`, `status`, `namespace`, `doctor`, `backfill`) the agent invokes directly.
+Plus 11 skills (`remember`, `recall`, `recap`, `forget`, `pin`, `handoff`, `status`, `namespace`, `capture`, `doctor`, `backfill`) the agent invokes directly.
 
 ### Capture controls
 
@@ -60,6 +60,17 @@ The rules err on the side of removing too much:
 - a user message that is private in full skips the whole turn capture, reply included.
 
 What it does not cover: the model still reads the text (the tags only affect what the plugin captures), a reply that repeats private text outside the tags is captured as written, and a memory the agent saves itself through `memory_remember` is not filtered by the plugin. The function is `stripPrivate` in `@memini/client`; the other integrations do not call it yet.
+
+#### Pausing capture
+
+`/memini:capture pause` stops automatic capture; `/memini:capture resume` turns it back on; `/memini:capture` alone shows the state. While paused the hooks store nothing on their own: no turn capture, no `Stop` or `PreCompact` checkpoint, no session digest, no tool-event buffering (so the paused stretch never appears in a later digest), and no auto-save nudge. Recall and the session briefing keep working.
+
+| Scope             | Command                        | Lasts until                                                                                                                                                                    |
+| ----------------- | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Project (default) | `capture pause`                | `capture resume`. Applies to every session in the project on this machine. The project is the git remote when there is one, else the git toplevel, else the directory          |
+| Session           | `capture pause --session <id>` | the session ends, or `capture resume --session <id>`. Claude Code only: the skill gets the id from `${CLAUDE_SESSION_ID}`; Codex and Cursor do not give a skill its session id |
+
+The pause is a flag file under `${XDG_CACHE_HOME:-~/.cache}/memini/capture-paused/` (`project-<hash>` or `session-<id>`); deleting the file resumes capture. It is local to the machine and unknown to the server, so other clients and the MCP tools are not affected: an explicit `memory_remember` is still stored (the skill tells the agent not to save on its own while paused). A session that ends while paused writes no digest. Legacy `<memory>` blocks printed during a pause are still picked up by the first `Stop` after a resume, because that scan rereads the whole transcript.
 
 ### Turning session digests off (`MEMINI_SESSION_DIGEST=0`)
 
@@ -96,6 +107,7 @@ Each of these is a plugin skill; Claude Code exposes plugin skills as `/memini:<
 | `/memini:pin`       | Pin a memory so it surfaces in every briefing                                       |
 | `/memini:handoff`   | Save, list, or resume the fresh-session prompt for this project                     |
 | `/memini:forget`    | Delete a memory (confirms first)                                                    |
+| `/memini:capture`   | Pause or resume automatic capture for this project or session                       |
 | `/memini:doctor`    | Store-level diagnostics — **needs the `memini` binary**                             |
 | `/memini:backfill`  | Import past sessions — **needs the `memini` binary**                                |
 
@@ -213,7 +225,7 @@ plugin/
 ├── rules/
 │   └── memini.mdc               # Cursor always-apply rule: call memory_recall at task start
 └── skills/
-    └── <ten plugin-scoped skills>/SKILL.md
+    └── <eleven plugin-scoped skills>/SKILL.md
 ```
 
 ## How the namespace gets resolved

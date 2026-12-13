@@ -41,6 +41,7 @@ import {
   readTranscript,
   buildTurnCapture,
   stripPrivate,
+  capturePaused,
   DEBUG,
 } from "./_shared.mjs";
 
@@ -192,7 +193,9 @@ async function main() {
   // a local guess. Writing would stall the turn on timeouts or land rows where
   // recall does not look, so every server write below is skipped. The auto-save
   // nudge is local and still runs.
-  const canWrite = hasSessionIdentity && !ctx.degraded;
+  // Capture paused (the capture skill): no server write and no nudge to save.
+  const paused = capturePaused({ sessionId, facts: ctx.facts, cwd });
+  const canWrite = hasSessionIdentity && !ctx.degraded && !paused;
 
   // No buffered events → nothing to checkpoint; a bare marker is just noise.
   // session_digest off → no activity records at all (this checkpoint is the
@@ -249,7 +252,7 @@ async function main() {
 
   if (claudeHost && canWrite) await captureTurn(payload, sessionId, project, ctx);
 
-  const reason = claudeHost ? autoSaveReasonFor(payload, sessionId, project, ctx) : null;
+  const reason = claudeHost && !paused ? autoSaveReasonFor(payload, sessionId, project, ctx) : null;
   if (reason) process.stdout.write(JSON.stringify({ decision: "block", reason }));
   else if (!claudeHost) process.stdout.write("{}");
 }

@@ -920,6 +920,83 @@ export function cleanStaleBuffers(maxAgeMs) {
       } catch {}
     }
   } catch {}
+  // Session-scoped pause flags of sessions that never reached SessionEnd.
+  // Project flags stay until resumed.
+  try {
+    const now = Date.now();
+    for (const name of fs.readdirSync(pauseDir())) {
+      if (!name.startsWith("session-")) continue;
+      const p = join(pauseDir(), name);
+      try {
+        if (now - fs.statSync(p).mtimeMs > maxAgeMs) fs.rmSync(p, { force: true });
+      } catch {}
+    }
+  } catch {}
+}
+
+// --- Capture pause ---------------------------------------------------------
+//
+// A local flag the capture hooks honour: while it is set, nothing is buffered,
+// checkpointed, digested or captured, and the auto-save nudge stays quiet.
+// Recall is not affected. Two scopes, one empty-bodied file each:
+//   capture-paused/session-<id>    this session only (deleted at SessionEnd)
+//   capture-paused/project-<hash>  every session in this project, until resumed
+// Outside sessions/ so the stale-buffer sweep cannot resume a project by age.
+
+function pauseDir() {
+  return join(meminiCacheDir(), "capture-paused");
+}
+
+/**
+ * The project a pause applies to: the git remote when there is one (so every
+ * clone and worktree of the repository agrees, like the namespace), else the
+ * git toplevel, else the directory.
+ */
+function pauseProjectKey(facts, cwd) {
+  let dir = cwd || "";
+  try {
+    // The skill's script sees the resolved directory, a hook payload may not.
+    dir = fs.realpathSync(dir);
+  } catch {}
+  const id = facts?.remote_url ? `remote:${facts.remote_url}` : facts?.toplevel_path ? `top:${facts.toplevel_path}` : `cwd:${dir}`;
+  return crypto.createHash("sha256").update(id).digest("hex").slice(0, 16);
+}
+
+/** Path of a pause flag; `scope` is "session" (key: session id) or "project" (key: facts + cwd). */
+export function pauseFlagPath(scope, { sessionId, facts, cwd } = {}) {
+  return scope === "session"
+    ? join(pauseDir(), `session-${safeId(sessionId)}`)
+    : join(pauseDir(), `project-${pauseProjectKey(facts, cwd)}`);
+}
+
+/** Set or clear a pause flag. Returns false when the filesystem refused. */
+export function setCapturePaused(scope, key, paused) {
+  try {
+    const p = pauseFlagPath(scope, key);
+    if (paused) {
+      fs.mkdirSync(pauseDir(), { recursive: true });
+      fs.writeFileSync(p, new Date().toISOString());
+    } else {
+      fs.rmSync(p, { force: true });
+    }
+    return true;
+  } catch (e) {
+    if (DEBUG) console.error("[memini] setCapturePaused failed:", e?.message || e);
+    return false;
+  }
+}
+
+/**
+ * Which pause applies to this hook run: "session", "project" or "" (capture
+ * runs). Two stat calls, no network. An unreadable flag directory reads as
+ * not paused, which is today's behaviour.
+ */
+export function capturePaused({ sessionId, facts, cwd } = {}) {
+  try {
+    if (sessionId && sessionId !== "unknown" && fs.existsSync(pauseFlagPath("session", { sessionId }))) return "session";
+    if (fs.existsSync(pauseFlagPath("project", { facts, cwd }))) return "project";
+  } catch {}
+  return "";
 }
 
 // --- Last-recall fingerprint state ----------------------------------------

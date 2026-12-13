@@ -22,6 +22,8 @@ import {
   deleteLastRecallState,
   deleteInjectedState,
   stripPrivate,
+  capturePaused,
+  setCapturePaused,
   DEBUG,
 } from "./_shared.mjs";
 
@@ -45,6 +47,9 @@ async function main() {
   deleteSessionBuffer(sessionId); // always, even when no digest is written
   deleteLastRecallState(sessionId); // one of the other per-session state files
   deleteInjectedState(sessionId); // ditto — injected-id state dies with the session
+  // A session-scoped capture pause ends with its session; read it first.
+  const paused = capturePaused({ sessionId, facts: ctx.facts, cwd });
+  setCapturePaused("session", { sessionId }, false);
 
   // Drop this session's recorded project dir AND its cached handshake. A pid is
   // not a durable identity — the OS recycles them, Windows especially fast — so
@@ -61,7 +66,7 @@ async function main() {
   // No session identity → no write either: a digest tagged session_id:"unknown"
   // shares one exclusion bucket with every other unknown-id session, so
   // cross-session rows would echo into each other.
-  if (events.length === 0 || sessionId === "unknown") return;
+  if (events.length === 0 || sessionId === "unknown" || paused) return;
 
   // The cache had lapsed (or never existed): one live handshake, not persisted
   // because the session is over.

@@ -8270,3 +8270,90 @@ test("<private>: stripped from the per-prompt recall query", async () => {
     await close();
   }
 });
+
+test("capture pause (project): no buffer, no writes, no nudge; recall still runs; resume restores capture", async () => {
+  const cache = freshCache();
+  const cwd = tmpDir("pause");
+  const { url, close, writes } = await startWriteMock();
+  const env = { MEMINI_BASE_URL: url, XDG_CACHE_HOME: cache, MEMINI_AUTO_SAVE_INTERVAL: "5", MEMINI_AUTO_SAVE_MIN_EVENTS: "0" };
+  const stop = (tp) => runHook("stop.mjs", JSON.stringify({ hook_event_name: "Stop", session_id: "pz1", cwd, transcript_path: tp }), env);
+  const tool = (command) =>
+    runHook("post-tool-use.mjs", JSON.stringify({ hook_event_name: "PostToolUse", session_id: "pz1", cwd, tool_name: "Bash", tool_input: { command } }), env);
+  try {
+    const tp = join(cache, "pz.jsonl");
+    writeTranscript(tp, 3);
+    await stop(tp); // baseline the nudge while running
+    writes.length = 0;
+
+    let r = await runCommand("capture.mjs", ["pause"], env, cwd);
+    assert.equal(r.code, 0, r.stderr);
+    assert.match(r.stdout, /Capture paused/);
+    r = await runCommand("capture.mjs", ["status"], env, cwd);
+    assert.match(r.stdout, /paused \(project scope\)/);
+
+    await tool("echo during-pause");
+    writeTranscript(tp, 9);
+    const paused = await stop(tp);
+    assert.equal(paused.stdout.trim(), "", "no auto-save nudge while paused");
+    await runHook("pre-compact.mjs", JSON.stringify({ hook_event_name: "PreCompact", session_id: "pz1", cwd }), env);
+    assert.equal(writes.filter((w) => w.url.startsWith("/v1/memories")).length, 0, "nothing is written while paused");
+
+    await runHook("user-prompt-submit.mjs", JSON.stringify({ hook_event_name: "UserPromptSubmit", session_id: "pz1", cwd, prompt: "what did we decide about the build cache" }), env);
+    assert.equal(writes.filter((w) => w.url === "/v1/search").length, 1, "recall keeps working while paused");
+
+    r = await runCommand("capture.mjs", ["resume"], env, cwd);
+    assert.match(r.stdout, /Capture resumed/);
+    await tool("echo after-resume");
+    const resumed = await stop(tp);
+    assert.equal(JSON.parse(resumed.stdout).decision, "block", "the nudge is back once resumed");
+    const checkpoint = writes.find((w) => w.body?.id === "stop:pz1");
+    assert.ok(checkpoint, "checkpoint written after resume");
+    assert.match(checkpoint.body.content, /after-resume/);
+    assert.doesNotMatch(checkpoint.body.content, /during-pause/, "the paused window never reaches a digest");
+  } finally {
+    await close();
+  }
+});
+
+test("capture pause (session): applies to that session only, and ends with it", async () => {
+  const cache = freshCache();
+  const cwd = tmpDir("pause-s");
+  const { url, close, writes } = await startWriteMock();
+  const env = { MEMINI_BASE_URL: url, XDG_CACHE_HOME: cache, MEMINI_AUTO_SAVE: "0" };
+  const turn = (sid, name) =>
+    runHook("stop.mjs", JSON.stringify({ hook_event_name: "Stop", session_id: sid, cwd, transcript_path: turnTranscript(cache, name, "a question worth keeping", "an answer", `msg_${sid}`) }), env);
+  try {
+    let r = await runCommand("capture.mjs", ["pause", "--session", "${CLAUDE_SESSION_ID}"], env, cwd);
+    assert.equal(r.code, 1, "an unsubstituted placeholder is refused");
+    assert.equal(existsSync(join(cache, "memini", "capture-paused")), false);
+
+    r = await runCommand("capture.mjs", ["pause", "--session", "ps1"], env, cwd);
+    assert.equal(r.code, 0, r.stderr);
+    await turn("ps1", "a.jsonl");
+    assert.equal(writes.filter((w) => w.url === "/v1/memories").length, 0, "paused session writes nothing");
+    await turn("ps2", "b.jsonl");
+    assert.equal(writes.filter((w) => w.body?.metadata?.session_id === "ps2").length, 1, "another session still captures");
+
+    await runHook("session-end.mjs", JSON.stringify({ hook_event_name: "SessionEnd", session_id: "ps1", cwd }), env);
+    assert.deepEqual(readdirSync(join(cache, "memini", "capture-paused")), [], "the session flag is removed at SessionEnd");
+  } finally {
+    await close();
+  }
+});
+
+test("capture pause: a paused session ending writes no digest", async () => {
+  const cache = freshCache();
+  const cwd = tmpDir("pause-e");
+  const { url, close, writes } = await startWriteMock();
+  const env = { MEMINI_BASE_URL: url, XDG_CACHE_HOME: cache };
+  try {
+    await primeSessionCache(cache, cwd, mkHS({ namespace: "memini" }), "pe1");
+    await runHook("post-tool-use.mjs", JSON.stringify({ hook_event_name: "PostToolUse", session_id: "pe1", cwd, tool_name: "Bash", tool_input: { command: "echo before" } }), env);
+    await runCommand("capture.mjs", ["pause"], env, cwd);
+    await runHook("session-end.mjs", JSON.stringify({ hook_event_name: "SessionEnd", session_id: "pe1", cwd }), env);
+    assert.equal(writes.filter((w) => w.url.startsWith("/v1/memories")).length, 0);
+    assert.equal(existsSync(join(cache, "memini", "sessions", "pe1.jsonl")), false, "the buffer is still cleaned up");
+  } finally {
+    await close();
+  }
+});

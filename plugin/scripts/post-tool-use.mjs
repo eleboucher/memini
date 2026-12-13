@@ -23,6 +23,7 @@ import {
   writeInjectedState,
   recordInjected,
   stripPrivate,
+  capturePaused,
   DEBUG,
 } from "./_shared.mjs";
 
@@ -174,6 +175,8 @@ async function main() {
   const autoSaveOn = ctx.setting("auto_save").value;
   const minEvents = Math.max(0, ctx.setting("auto_save_min_events").value ?? 3);
   if (!digestOn && !(autoSaveOn && minEvents > 0)) return;
+  // Paused: what happens now must not show up in a digest after a resume.
+  if (capturePaused({ sessionId, facts: ctx.facts, cwd })) return;
 
   appendSessionEvent(sessionId, event);
 }

@@ -24,9 +24,9 @@ export MEMINI_HOME="personal/me"      # optional
 
 `MEMINI_API_KEY` is Codex's bearer variable. The legacy `MEMINI_TOKEN` alias is Claude-only because Codex accepts one `bearer_token_env_var`.
 
-Installing does not trust plugin hooks. Open `/hooks`, review the Memini commands, and trust the current definition. Start a new thread after install so Codex discovers all nine skills, the `memory_*` tools, and lifecycle hooks. Verify with `codex plugin list`, `codex mcp list`, `/hooks`, and a `memory_recall` call.
+Installing does not trust plugin hooks. Open `/hooks`, review the Memini commands, and trust the current definition. Start a new thread after install so Codex discovers all eleven skills, the `memory_*` tools, and lifecycle hooks. Verify with `codex plugin list`, `codex mcp list`, `/hooks`, and a `memory_recall` call.
 
-The plugin provides session briefing and compaction recovery, prompt/file/tool recall, local tool-event buffering, rolling `Stop` checkpoints, PreCompact episodic checkpoints, and skills for remember, recall, recap, forget, pin, status, namespace, doctor, and backfill. Doctor and backfill require the local `memini` binary.
+The plugin provides session briefing and compaction recovery, prompt/file/tool recall, local tool-event buffering, rolling `Stop` checkpoints, PreCompact episodic checkpoints, and skills for remember, recall, recap, forget, pin, handoff, status, namespace, capture, doctor, and backfill. Doctor and backfill require the local `memini` binary.
 
 ## Remote or custom server URL
 

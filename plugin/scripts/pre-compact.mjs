@@ -18,6 +18,7 @@ import {
   buildSessionDigest,
   deleteLastRecallState,
   deleteInjectedState,
+  capturePaused,
   DEBUG,
 } from "./_shared.mjs";
 
@@ -49,6 +50,10 @@ async function main() {
   // rescue the digest from a compaction, so with digests off there is nothing
   // to rescue.
   if (!ctx.setting("session_digest").value) {
+    if (jsonHost) process.stdout.write("{}");
+    return;
+  }
+  if (capturePaused({ sessionId, facts: ctx.facts, cwd })) {
     if (jsonHost) process.stdout.write("{}");
     return;
   }

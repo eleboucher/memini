@@ -801,3 +801,7 @@ Every Codex hook entry now sets a `timeout` in seconds (10 to 60, depending on t
 ### `<private>` spans are stripped before capture
 
 The Claude Code, Codex and Cursor plugin now removes text wrapped in `<private>…</private>` before it stores or sends anything: turn captures, the Stop checkpoint, the PreCompact and SessionEnd digests, buffered shell commands, legacy `<memory>` blocks, and the per-prompt recall query. An unclosed `<private>` removes everything after it, and a user message that is private in full skips that turn's capture. Text that does not contain the tag is captured exactly as before. The rules and limits are in the [plugin README](../../plugin/README.md#capture-controls). The pi, OpenClaw, opencode, Hermes and Open WebUI integrations do not strip yet.
+
+### A skill to pause and resume capture
+
+New skill `capture` (`/memini:capture pause`, `resume`, `status` on Claude Code). A pause stops turn capture, checkpoints, session digests, tool-event buffering and the auto-save nudge for the project, or with `--session <id>` for one Claude Code session; recall is unaffected. The flag is a local file under `$XDG_CACHE_HOME/memini/capture-paused/`. Nothing changes until someone runs it. Codex users who list skills will see eleven instead of ten; run `/reload-plugins` (Claude Code) or start a new thread (Codex) to pick it up.
