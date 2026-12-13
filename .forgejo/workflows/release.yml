@@ -316,6 +316,16 @@ jobs:
           registry: registry.erwanleboucher.dev
           username: ${{ vars.USERNAME }}
           password: ${{ secrets.APOCI_REGISTRY_TOKEN }}
+      # GHCR mirror: off until the GHCR_USERNAME variable and GHCR_TOKEN secret
+      # (a classic token with write:packages) exist. See
+      # docs/operations/distribution.md.
+      - name: Login to ghcr.io
+        if: ${{ vars.GHCR_USERNAME != '' }}
+        uses: https://data.forgejo.org/docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ vars.GHCR_USERNAME }}
+          password: ${{ secrets.GHCR_TOKEN }}
       - name: Compute image metadata
         id: meta
         uses: https://data.forgejo.org/docker/metadata-action@v6
@@ -323,6 +333,7 @@ jobs:
           images: |
             git.erwanleboucher.dev/${{ vars.USERNAME }}/memini
             registry.erwanleboucher.dev/${{ vars.USERNAME }}/memini
+            ${{ vars.GHCR_USERNAME != '' && format('ghcr.io/{0}/memini', vars.GHCR_USERNAME) || '' }}
           tags: |
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
@@ -380,11 +391,12 @@ jobs:
           COSIGN_PASSWORD: ${{ secrets.COSIGN_PASSWORD }}
           DIGEST: ${{ steps.build.outputs.digest }}
           USERNAME: ${{ vars.USERNAME }}
+          GHCR_USERNAME: ${{ vars.GHCR_USERNAME }}
         run: |
           set -euo pipefail
-          cosign sign --yes --key env://COSIGN_KEY \
-            "git.erwanleboucher.dev/${USERNAME}/memini@${DIGEST}" \
-            "registry.erwanleboucher.dev/${USERNAME}/memini@${DIGEST}"
+          REFS=("git.erwanleboucher.dev/${USERNAME}/memini@${DIGEST}" "registry.erwanleboucher.dev/${USERNAME}/memini@${DIGEST}")
+          if [ -n "${GHCR_USERNAME:-}" ]; then REFS+=("ghcr.io/${GHCR_USERNAME}/memini@${DIGEST}"); fi
+          cosign sign --yes --key env://COSIGN_KEY "${REFS[@]}"
       - name: Stage and archive
         env:
           TAG: ${{ needs.release.outputs.tag }}
@@ -443,6 +455,37 @@ jobs:
           done
           upload "${CHECKSUMS}"
           upload "${CHECKSUMS}.cosign.bundle"
+      # GitHub mirror of the release archives: off until the GH_MIRROR_REPOSITORY
+      # variable (owner/repo) and GH_RELEASE_TOKEN secret exist. See
+      # docs/operations/distribution.md.
+      - name: Mirror release assets to GitHub
+        if: ${{ vars.GH_MIRROR_REPOSITORY != '' }}
+        env:
+          GH_TOKEN: ${{ secrets.GH_RELEASE_TOKEN }}
+          GH_REPO: ${{ vars.GH_MIRROR_REPOSITORY }}
+          TAG: ${{ needs.release.outputs.tag }}
+        run: |
+          set -euo pipefail
+          if [ -z "${GH_TOKEN:-}" ]; then
+            echo "GH_MIRROR_REPOSITORY is set but the GH_RELEASE_TOKEN secret is missing" >&2
+            exit 1
+          fi
+          VERSION="${TAG#v}"
+          RELEASE_ID="$(jq -n --arg tag "$TAG" --arg sha "$GITHUB_SHA" \
+            '{tag_name: $tag, name: $tag, target_commitish: $sha, draft: false, prerelease: false}' \
+            | curl -fsS -X POST \
+                -H "Authorization: Bearer ${GH_TOKEN}" \
+                -H "Accept: application/vnd.github+json" \
+                --data-binary @- \
+                "https://api.github.com/repos/${GH_REPO}/releases" \
+            | jq -r '.id')"
+          for FILE in memini_"${VERSION}"_*.tar.gz "memini_${VERSION}_checksums.txt" "memini_${VERSION}_checksums.txt.cosign.bundle"; do
+            curl -fsS -X POST \
+              -H "Authorization: Bearer ${GH_TOKEN}" \
+              -H "Content-Type: application/octet-stream" \
+              --data-binary "@${FILE}" \
+              "https://uploads.github.com/repos/${GH_REPO}/releases/${RELEASE_ID}/assets?name=${FILE}" > /dev/null
+          done
   helm:
     needs: [container]
     runs-on: multiarch

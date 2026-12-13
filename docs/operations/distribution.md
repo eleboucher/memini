@@ -81,39 +81,7 @@ GitHub can hold a copy of each release's archives so that people who do not reac
 1. A GitHub repository for the mirror. If it should also carry the source, Forgejo can push to it: repository **Settings → Repository → Mirror Settings → Add Push Mirror**, with a GitHub fine-grained token that has **Contents** (and **Workflows**, if `.github/workflows` is pushed) on that repository. Forgejo's documentation warns that a push mirror force-pushes and overwrites the remote.
 2. A token that can create releases there: a fine-grained token with **Contents: read and write** on that repository. Store it as a Forgejo secret, for example `GH_RELEASE_TOKEN`, and the repository as a variable, for example `GH_MIRROR_REPOSITORY` (`owner/repo`).
 
-Then add this step to the `container` job in `release.yml`, after `Upload assets to release`, where the archives already exist in the workspace. It follows the style of the Forgejo upload above it and needs only `curl` and `jq`:
-
-```yaml
-- name: Mirror release assets to GitHub
-  env:
-    GH_TOKEN: ${{ secrets.GH_RELEASE_TOKEN }}
-    GH_REPO: ${{ vars.GH_MIRROR_REPOSITORY }}
-    TAG: ${{ needs.release.outputs.tag }}
-  run: |
-    set -euo pipefail
-    if [ -z "${GH_TOKEN:-}" ]; then
-      echo "GH_RELEASE_TOKEN secret is empty or missing" >&2
-      exit 1
-    fi
-    VERSION="${TAG#v}"
-    # target_commitish only matters when the tag is not on GitHub yet; it
-    # must name a commit GitHub has (a push mirror provides it).
-    RELEASE_ID="$(jq -n --arg tag "$TAG" --arg sha "$GITHUB_SHA" \
-      '{tag_name: $tag, name: $tag, target_commitish: $sha, draft: false, prerelease: false}' \
-      | curl -fsS -X POST \
-          -H "Authorization: Bearer ${GH_TOKEN}" \
-          -H "Accept: application/vnd.github+json" \
-          --data-binary @- \
-          "https://api.github.com/repos/${GH_REPO}/releases" \
-      | jq -r '.id')"
-    for FILE in memini_"${VERSION}"_*.tar.gz "memini_${VERSION}_checksums.txt" "memini_${VERSION}_checksums.txt.cosign.bundle"; do
-      curl -fsS -X POST \
-        -H "Authorization: Bearer ${GH_TOKEN}" \
-        -H "Content-Type: application/octet-stream" \
-        --data-binary "@${FILE}" \
-        "https://uploads.github.com/repos/${GH_REPO}/releases/${RELEASE_ID}/assets?name=${FILE}" > /dev/null
-    done
-```
+The `container` job in `release.yml` already carries the step `Mirror release assets to GitHub`, after `Upload assets to release`. It is skipped while the `GH_MIRROR_REPOSITORY` variable is unset, and fails the job if the variable is set without the `GH_RELEASE_TOKEN` secret.
 
 The release notes stay on Forgejo; pass `--arg body` the way the `release` job does if GitHub should carry them too.
 
@@ -121,18 +89,7 @@ The release notes stay on Forgejo; pass `--arg body` the way the `release` job d
 
 GitHub Packages accepts only a classic personal access token; to push it needs the `write:packages` scope. Store it as a Forgejo secret, for example `GHCR_TOKEN`, with the GitHub user as a variable, for example `GHCR_USERNAME`.
 
-The cheapest mirror is a third destination on the existing build, so GHCR receives the same digest as the two personal registries and the archives are still extracted from that one build. In the `container` job of `release.yml`:
-
-```yaml
-- name: Login to ghcr.io
-  uses: https://data.forgejo.org/docker/login-action@v4
-  with:
-    registry: ghcr.io
-    username: ${{ vars.GHCR_USERNAME }}
-    password: ${{ secrets.GHCR_TOKEN }}
-```
-
-then add `ghcr.io/${{ vars.GHCR_USERNAME }}/memini` to the `images:` list of the `Compute image metadata` step, and the same reference with `@${DIGEST}` to the `cosign sign` command (cosign reads the Docker login the step above writes, as it already does for the two personal registries). A package published for the first time is private on GHCR; make it public in the package's settings once, which GitHub does not let you undo.
+GHCR is wired as a third destination of the existing build, so it receives the same digest as the two personal registries and the archives are still extracted from that one build. The `container` job logs in to `ghcr.io`, adds `ghcr.io/<GHCR_USERNAME>/memini` to the image list and signs that reference with cosign, all only when the `GHCR_USERNAME` variable is set; unset, the job runs exactly as before. A package published for the first time is private on GHCR; make it public in the package's settings once, which GitHub does not let you undo.
 
 A Helm release then pulls from GHCR by setting `controllers.main.containers.main.image.repository` to `ghcr.io/<user>/memini`. Because GHCR receives the same digest, the digest the released chart pins still matches and can stay.
 
