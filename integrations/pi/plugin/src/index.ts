@@ -55,6 +55,8 @@ import {
   createPlaintextBearerAuthGuard,
   gateTurnCapture,
   DEFAULT_TIMEOUT_MS,
+  envRecallBudgetMs,
+  recallAttemptTimeoutMs,
   // The shared injection-enforcement core (packages/memini-client/src/enforce/),
   // pinned by packages/memini-client/vectors/enforcement.json — pi consumes the
   // same primitives the Claude Code hooks do instead of hand-rolled copies.
@@ -240,6 +242,8 @@ export interface StaticConfig {
   home?: string;
   timeout_ms: number;
   fallback_on_error: boolean;
+  // How long per-prompt recall may hold up a run; 0 = only timeout_ms applies.
+  recall_budget_ms: number;
 }
 
 /**
@@ -255,6 +259,7 @@ export function resolveStaticConfig(env: NodeJS.ProcessEnv = process.env): Stati
     home: homeEnv || undefined,
     timeout_ms: Number(e.MEMINI_TIMEOUT_MS || DEFAULT_TIMEOUT_MS),
     fallback_on_error: envBool(e.MEMINI_FALLBACK, true),
+    recall_budget_ms: envRecallBudgetMs(e.MEMINI_RECALL_BUDGET_MS),
   };
 }
 
@@ -504,7 +509,10 @@ function createClient(staticCfg: StaticConfig, boot: Bootstrap, warn: (m: string
       }
       return { ok: true, status: res.status, data: await res.json().catch(() => ({})) };
     } catch (error) {
-      warn(`memini: ${String(error)}`);
+      // A recall budget shorter than the request timeout expiring is expected
+      // on a slow server, not a failure worth reporting.
+      const budgetExpired = timeoutMs < staticCfg.timeout_ms && (error as any)?.name === "TimeoutError";
+      if (!budgetExpired) warn(`memini: ${String(error)}`);
       return { ok: false, error: String(error) };
     }
   }
@@ -1891,19 +1899,26 @@ export default function meminiExtension(pi: ExtensionAPI): void {
     }
     return null;
   };
+  // `deadline` bounds every attempt (recallAttemptTimeoutMs); once it has
+  // passed, the search is skipped rather than failed.
   const searchExcluding = async (
     body: any,
     excludeIds: string[],
     namespace: string,
+    deadline: number | undefined,
   ): Promise<{ data: any; rankFloorStripped: boolean }> => {
+    const search = async (payload: any): Promise<RequestResult | undefined> => {
+      const timeoutMs = recallAttemptTimeoutMs(deadline, Date.now(), staticCfg.timeout_ms);
+      if (timeoutMs === 0) return undefined;
+      const result = await client.postJsonResult("/v1/search", payload, namespace, timeoutMs);
+      if (!result.ok && deadline !== undefined && Date.now() >= deadline) return undefined;
+      return result;
+    };
     const rankFloorInBody = body.min_rank_score !== undefined;
     const capped = excludeIds.slice(0, MAX_SERVER_EXCLUDE_IDS);
     const withExcludeIds = serverExcludeIds && capped.length > 0;
-    const first = await client.postJsonResult(
-      "/v1/search",
-      withExcludeIds ? { ...body, exclude_ids: capped } : body,
-      namespace,
-    );
+    const first = await search(withExcludeIds ? { ...body, exclude_ids: capped } : body);
+    if (!first) return { data: null, rankFloorStripped: false };
     if (first.ok) return { data: first.data, rankFloorStripped: false };
     // Newer-than-server optional fields (min_rank_score, exclude_ids): an older
     // server's strict decoder 400s any request carrying one. Retry ONCE with
@@ -1920,7 +1935,8 @@ export default function meminiExtension(pi: ExtensionAPI): void {
     }
     const stripped = { ...body };
     delete stripped.min_rank_score;
-    const retry = await client.postJsonResult("/v1/search", stripped, namespace);
+    const retry = await search(stripped);
+    if (!retry) return { data: null, rankFloorStripped: false };
     if (retry.ok) return { data: retry.data, rankFloorStripped: rankFloorInBody };
     return { data: searchFailure(retry), rankFloorStripped: false };
   };
@@ -1936,6 +1952,7 @@ export default function meminiExtension(pi: ExtensionAPI): void {
     const reason = (event as any).reason;
     if (typeof reason === "string") agentEndSettles = true;
     if (reason === "revive") return;
+    const deadline = staticCfg.recall_budget_ms > 0 ? Date.now() + staticCfg.recall_budget_ms : undefined;
     const sid = sessionIdOf(ctx);
     const live = await sessionLive(sessionCtx);
     // Count literal prompts before every shape/recall gate. With dedupe disabled,
@@ -1968,7 +1985,12 @@ export default function meminiExtension(pi: ExtensionAPI): void {
     const inWindow = injectedInWindow(live);
     const readVersion = mutationClock;
     const readEpoch = stateEpoch;
-    const searchResult = await searchExcluding(body, live.inject_dedupe ? [...inWindow.keys()] : [], live.namespace);
+    const searchResult = await searchExcluding(
+      body,
+      live.inject_dedupe ? [...inWindow.keys()] : [],
+      live.namespace,
+      deadline,
+    );
     const result = searchResult.data;
     // The client composite floor is a fallback ONLY: it runs when the knob was
     // clamped to client-only (>= 1) or the retry stripped min_rank_score for an

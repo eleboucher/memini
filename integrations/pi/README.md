@@ -52,7 +52,9 @@ hot-reloaded with `/reload`.
 - **`before_agent_start`** searches for the submitted prompt and injects useful
   matches as untrusted, read-only context. Blank text, command-shaped prompts,
   and steering text shorter than 12 characters are skipped; search queries are
-  capped at 2,000 characters.
+  capped at 2,000 characters. The run waits at most `MEMINI_RECALL_BUDGET_MS` (two
+  seconds by default) for the search; past that it starts without recalled
+  memories.
 - **`agent_settled`** captures the final successful user/assistant turn only
   after retries, overflow compaction, and queued continuations have settled.
   Repeated settled events for the same assistant entry are idempotent.
@@ -138,17 +140,18 @@ The extension has two configuration layers:
 
 ### Transport and identity environment
 
-| Environment variable      | Default                 | Effect                                                                                                   |
-| ------------------------- | ----------------------- | -------------------------------------------------------------------------------------------------------- |
-| `MEMINI_BASE_URL`         | `http://localhost:8080` | memini REST base URL.                                                                                    |
-| `MEMINI_API_KEY`          | unset                   | Bearer token.                                                                                            |
-| `MEMINI_REQUIRE_HTTPS`    | off                     | `1` (or `true`, `yes`, `on`) refuses a bearer token over non-loopback plaintext HTTP.                    |
-| `MEMINI_HOME`             | unset                   | Personal namespace sent as `X-Memini-Home`; unset means no personal read leg.                            |
-| `MEMINI_NAMESPACE`        | unset                   | Declared namespace fact and offline machine-local fallback; a server pin still wins.                     |
-| `MEMINI_NAMESPACE_PREFIX` | unset                   | Prefix applied only to derived namespaces, online and in degraded fallback.                              |
-| `MEMINI_AGENT`            | unset                   | Optional per-agent namespace suffix fact.                                                                |
-| `MEMINI_TIMEOUT_MS`       | `30000`                 | Per-request timeout in milliseconds.                                                                     |
-| `MEMINI_FALLBACK`         | on                      | `0`/`false` makes automatic lifecycle transport failures surface instead of degrading to warnings/no-op. |
+| Environment variable      | Default                 | Effect                                                                                                                                                                                                          |
+| ------------------------- | ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `MEMINI_BASE_URL`         | `http://localhost:8080` | memini REST base URL.                                                                                                                                                                                           |
+| `MEMINI_API_KEY`          | unset                   | Bearer token.                                                                                                                                                                                                   |
+| `MEMINI_REQUIRE_HTTPS`    | off                     | `1` (or `true`, `yes`, `on`) refuses a bearer token over non-loopback plaintext HTTP.                                                                                                                           |
+| `MEMINI_HOME`             | unset                   | Personal namespace sent as `X-Memini-Home`; unset means no personal read leg.                                                                                                                                   |
+| `MEMINI_NAMESPACE`        | unset                   | Declared namespace fact and offline machine-local fallback; a server pin still wins.                                                                                                                            |
+| `MEMINI_NAMESPACE_PREFIX` | unset                   | Prefix applied only to derived namespaces, online and in degraded fallback.                                                                                                                                     |
+| `MEMINI_AGENT`            | unset                   | Optional per-agent namespace suffix fact.                                                                                                                                                                       |
+| `MEMINI_TIMEOUT_MS`       | `30000`                 | Per-request timeout in milliseconds.                                                                                                                                                                            |
+| `MEMINI_FALLBACK`         | on                      | `0`/`false` makes automatic lifecycle transport failures surface instead of degrading to warnings/no-op.                                                                                                        |
+| `MEMINI_RECALL_BUDGET_MS` | `2000`                  | How long per-prompt recall may hold up a run before it starts without recalled memories. `0` removes the limit (only `MEMINI_TIMEOUT_MS` applies). Briefings, captures and tool calls keep `MEMINI_TIMEOUT_MS`. |
 
 The initial handshake sends git remote, repository root, cwd basename, and the
 identity facts above. The server resolves pins and other server-side policy and

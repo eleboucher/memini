@@ -880,6 +880,12 @@ The opencode plugin (both generations) and the Hermes provider captured every tu
 
 The opencode plugin, Pi, OpenClaw and Hermes refused to send an API key over plaintext HTTP to a remote host only when `MEMINI_REQUIRE_HTTPS` was exactly `1`; any other value only logged a warning. They now read it like the hook plugin does: any value other than empty, `0`, `false`, `no` or `off` (any case) refuses. If you set it to `true` and an agent reaches the server over plaintext `http://` at an address other than localhost (an in-cluster Service URL, for example), that agent now sends nothing and recalls and captures nothing, where it used to warn. Use HTTPS, or unset the variable.
 
+### Pi: per-prompt recall now has a 2 second limit
+
+Per-prompt recall on Pi used to wait up to the request timeout (`MEMINI_TIMEOUT_MS`, 30 s by default) when the server was slow or unreachable, so a remote server that stopped answering held up every prompt. It now gives up after `MEMINI_RECALL_BUDGET_MS` (default `2000`, the variable and default the hook plugin and opencode already use) and the prompt proceeds without recalled memories, with nothing reported. The session briefing, captures, checkpoints and explicit tool calls such as `memory_recall` keep `MEMINI_TIMEOUT_MS`.
+
+If your server takes longer than 2 seconds to answer a search (a cross-encoder reranker, a cold model), per-prompt recall comes back empty after this update. Set `MEMINI_RECALL_BUDGET_MS` in the agent's environment above your search latency, or to `0` to wait for `MEMINI_TIMEOUT_MS` as before.
+
 ### Codex: the session digest is written at `SessionEnd`
 
 The Codex hooks file now registers `SessionEnd` (added to Codex in July 2026; a Codex without the event ignores the entry). When a thread is torn down the plugin deletes the session's local state and writes the same final session digest it writes on Claude Code, replacing that session's `Stop` checkpoint. Codex gives the hook at most 3 seconds: the digest is queued before it is sent, so one that is cut off is delivered by the next session. Codex lists one more hook under `/hooks` to review and trust; until it is trusted nothing changes. `MEMINI_SESSION_DIGEST=0` (or the server setting) still turns the digest off.

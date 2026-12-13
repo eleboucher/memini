@@ -83,11 +83,13 @@ test("resolveStaticConfig: defaults and env overrides", () => {
   assert.equal(base.home, undefined);
   assert.equal(base.timeout_ms, 30000);
   assert.equal(base.fallback_on_error, true);
+  assert.equal(base.recall_budget_ms, 2000);
 
-  const env = resolveStaticConfig({ MEMINI_HOME: "personal/acme", MEMINI_TIMEOUT_MS: "1234", MEMINI_FALLBACK: "0" });
+  const env = resolveStaticConfig({ MEMINI_HOME: "personal/acme", MEMINI_TIMEOUT_MS: "1234", MEMINI_FALLBACK: "0", MEMINI_RECALL_BUDGET_MS: "0" });
   assert.equal(env.home, "personal/acme");
   assert.equal(env.timeout_ms, 1234);
   assert.equal(env.fallback_on_error, false);
+  assert.equal(env.recall_budget_ms, 0);
 });
 
 // --- resolveLiveConfig: namespace precedence ----------------------------------
@@ -1190,6 +1192,81 @@ test("recall retries without min_rank_score on an old server and applies the flo
   } finally {
     globalThis.fetch = realFetch;
   }
+});
+
+// Per-prompt recall against a server that answers its handshake but then
+// holds /v1/search for `delayMs` (Infinity: never answers). The fake honours
+// the request's abort signal the way fetch does.
+async function recallWithSlowSearch(
+  env: Record<string, string>,
+  delayMs: number,
+  run: (hooks: Record<string, any>, tools: Record<string, any>) => Promise<any> = (hooks) =>
+    hooks.before_agent_start({ prompt: "what did we decide about budgets" }, { sessionManager: { getSessionId: () => "sess-budget" } }),
+) {
+  const { default: meminiExtension } = await import(`../src/index.ts?cb=recall-budget-${Date.now()}-${Math.random()}`);
+  const hooks: Record<string, any> = {};
+  const tools: Record<string, any> = {};
+  const realFetch = globalThis.fetch;
+  const realError = console.error;
+  const errors: string[] = [];
+  console.error = (m: string) => { errors.push(String(m)); };
+  for (const [k, v] of Object.entries(env)) process.env[k] = v;
+  globalThis.fetch = (async (url: any, init: any) => {
+    const u = String(url);
+    if (u.endsWith("/v1/handshake")) {
+      return { ok: true, status: 200, async json() { return fakeHandshake({ namespace: "server/project" }); }, async text() { return ""; } };
+    }
+    await new Promise<void>((resolve, reject) => {
+      const signal: AbortSignal | undefined = init?.signal;
+      if (Number.isFinite(delayMs)) setTimeout(resolve, delayMs);
+      signal?.addEventListener("abort", () => reject(signal.reason), { once: true });
+    });
+    const result = { results: [{ memory: { id: "m1", content: "slow but useful note", summary: "slow but useful note", tier: "semantic" }, score: 0.9 }] };
+    return { ok: true, status: 200, async json() { return result; }, async text() { return JSON.stringify(result); } };
+  }) as any;
+  try {
+    meminiExtension({
+      on(name: string, handler: any) { hooks[name] = handler; },
+      registerTool(tool: any) { tools[tool.name] = tool; },
+    } as any);
+    const started = Date.now();
+    const out = await run(hooks, tools);
+    return { out, elapsed: Date.now() - started, errors };
+  } finally {
+    globalThis.fetch = realFetch;
+    console.error = realError;
+    for (const k of Object.keys(env)) delete process.env[k];
+  }
+}
+
+test("recall budget: a server that never answers search costs the prompt the budget, silently", async () => {
+  const { out, elapsed, errors } = await recallWithSlowSearch({ MEMINI_RECALL_BUDGET_MS: "300" }, Infinity);
+  assert.equal(out, undefined, "no recall is injected");
+  assert.ok(elapsed < 1500, `prompt proceeded after ${elapsed}ms`);
+  assert.deepEqual(errors, [], "an expired budget is not reported");
+});
+
+test("recall budget: an expired budget is skipped, not thrown, with MEMINI_FALLBACK=0", async () => {
+  const { out, elapsed } = await recallWithSlowSearch({ MEMINI_RECALL_BUDGET_MS: "300", MEMINI_FALLBACK: "0" }, Infinity);
+  assert.equal(out, undefined);
+  assert.ok(elapsed < 1500, `prompt proceeded after ${elapsed}ms`);
+});
+
+test("recall budget: a search answered inside the budget is injected", async () => {
+  const { out } = await recallWithSlowSearch({ MEMINI_RECALL_BUDGET_MS: "2000" }, 50);
+  assert.match(out.message.content, /slow but useful note/);
+});
+
+test("recall budget: 0 waits for the request timeout as before", async () => {
+  const { out, elapsed } = await recallWithSlowSearch({ MEMINI_RECALL_BUDGET_MS: "0" }, 2500);
+  assert.ok(elapsed >= 2400, `waited ${elapsed}ms`);
+  assert.match(out.message.content, /slow but useful note/);
+});
+
+test("recall budget: an explicit memory_recall call keeps the request timeout", async () => {
+  const { out } = await recallWithSlowSearch({ MEMINI_RECALL_BUDGET_MS: "300" }, 800, (_hooks, tools) =>
+    tools.memory_recall.execute("id", { query: "what did we decide about budgets" }));
+  assert.match(JSON.stringify(out), /slow but useful note/);
 });
 
 test("transient and unrelated search failures neither retry nor disable exclude_ids", async (t) => {
