@@ -521,6 +521,23 @@ To read a gate value, convert it to a cosine similarity for unit-norm embeddings
 
 That table is arithmetic, not a measurement. `0.5` to `0.6` is the range to try first: raise the gate, watch the pass share fall, and check that merges and supersedes you expect still happen (`memini_consolidate_results_total{result=~"update|supersede"}`). No value has been benchmarked: the benchmark has an arm for it, `TestConsolidateGateSweep` (see `bench/README.md`), which needs an embedding endpoint and has not been run. When a namespace holds no embedded durable memory, the nearest candidate comes from keyword search and its score is on the keyword scale, so the gate compares a different quantity for that write.
 
+### The Postgres keyword ranking function is a setting
+
+On Postgres the keyword half of recall scores matches with `ts_rank`, which counts matching terms and ignores how long the memory is, so a long memory that mentions a query word several times outranks a short one that is about it. Two settings change that, on the Postgres backend only:
+
+- [`MEMINI_POSTGRES_KEYWORD_RANK`](../reference/configuration.md#memini_postgres_keyword_rank): `ts_rank` (default) or `ts_rank_cd`, Postgres's cover-density ranking, which also rewards query terms that sit close together.
+- [`MEMINI_POSTGRES_KEYWORD_RANK_NORMALIZATION`](../reference/configuration.md#memini_postgres_keyword_rank_normalization): the normalization bit mask either function accepts. `1` divides the rank by 1 + log(length), `2` by the length, `4` by the mean harmonic distance between matches (`ts_rank_cd` only), `8` by the number of unique words, `16` by 1 + log(unique words), `32` by itself + 1. Add values to combine them. Default `0`.
+
+Unset, the query memini sends is the one it sent before. Neither function is BM25: there is still no weighting of rare terms over common ones, and memini does not install a BM25 extension. Recall uses only the order and relative size of keyword scores, so no score threshold needs retuning; the one absolute use is the consolidation gate on a write whose namespace has no embedded durable memory. Pods with different values can share a database during a rollout, since nothing is stored.
+
+Whether any combination retrieves better than the default has not been measured. To compare on your own data, run the benchmark's Postgres backend once per setting, with a separate `-out` directory each so the result files do not overwrite each other:
+
+```sh
+go run ./cmd/bench -backend postgres -suite locomo -data ./locomo.json -k 5,10 -out results-ts_rank
+go run ./cmd/bench -backend postgres -suite locomo -data ./locomo.json -k 5,10 -out results-cd \
+  -pg-keyword-rank ts_rank_cd -pg-keyword-normalization 1
+```
+
 ## The admin UI now requires signing in
 
 Before this release, when `MEMINI_API_KEY` was set the server **injected** that key into the UI shell (a `<meta name="memini-token">` tag) so the same-origin browser authenticated with no interaction. That injection is **removed**. The served shell is now credential-free (it never contains `MEMINI_API_KEY`), and the UI is a real login: you paste an API key once per browser, it is verified against `GET /v1/self`, and it persists in that browser's `localStorage`.

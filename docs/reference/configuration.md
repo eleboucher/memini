@@ -41,6 +41,8 @@ server deployment. Treat the rest as tuning you reach for when you have a reason
 | [`MEMINI_BACKEND`](#memini_backend) | `sqlite` | [Storage](#storage) |
 | [`MEMINI_SQLITE_PATH`](#memini_sqlite_path) | `memini.db` | [Storage](#storage) |
 | [`MEMINI_POSTGRES_DSN`](#memini_postgres_dsn) | none | [Storage](#storage) |
+| [`MEMINI_POSTGRES_KEYWORD_RANK`](#memini_postgres_keyword_rank) | `ts_rank` | [Storage](#storage) |
+| [`MEMINI_POSTGRES_KEYWORD_RANK_NORMALIZATION`](#memini_postgres_keyword_rank_normalization) | `0` | [Storage](#storage) |
 | [`MEMINI_EMBED_BASE_URL`](#memini_embed_base_url) | none | [Embeddings](#embeddings) |
 | [`MEMINI_EMBED_API_KEY`](#memini_embed_api_key) | none | [Embeddings](#embeddings) |
 | [`MEMINI_EMBED_MODEL`](#memini_embed_model) | `text-embedding-3-small` | [Embeddings](#embeddings) |
@@ -239,6 +241,18 @@ string, default `memini.db`. Set by `Config.SQLitePath`.
 string, default none. Set by `Config.PostgresDSN`.
 
 `MEMINI_POSTGRES_DSN` is the connection string used when Backend is postgres, e.g. postgres://user:pass@host:5432/memini?sslmode=disable. Required in that mode; the server refuses to start without it.
+
+### `MEMINI_POSTGRES_KEYWORD_RANK`
+
+string, default `ts_rank`. Set by `Config.PostgresKeywordRank`.
+
+`MEMINI_POSTGRES_KEYWORD_RANK` is the Postgres function that scores keyword matches: `ts_rank` (the default, counts matching terms) or `ts_rank_cd` (cover density, which also rewards query terms sitting close together). Neither weighs rare terms above common ones the way BM25 does. Only the order and relative size of keyword scores reach recall, so changing it reorders the keyword leg without moving any score threshold. Postgres backend only.
+
+### `MEMINI_POSTGRES_KEYWORD_RANK_NORMALIZATION`
+
+int, default `0`. Set by `Config.PostgresKeywordRankNormalization`.
+
+`MEMINI_POSTGRES_KEYWORD_RANK_NORMALIZATION` is the normalization bit mask passed to the ranking function, to stop long memories outranking short ones just by containing more words. Add the values to combine them: 1 divides the rank by 1 + log(length), 2 by the length, 4 by the mean harmonic distance between matches (`ts_rank_cd` only), 8 by the number of unique words, 16 by 1 + log(unique words), 32 by itself + 1. 0, the default, ignores length. No value has been benchmarked. Postgres backend only.
 
 ## Embeddings
 

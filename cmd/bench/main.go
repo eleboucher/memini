@@ -20,6 +20,7 @@ import (
 	"github.com/eleboucher/memini/internal/llm"
 	rerankpkg "github.com/eleboucher/memini/internal/rerank"
 	"github.com/eleboucher/memini/internal/store"
+	"github.com/eleboucher/memini/internal/store/postgres"
 	"github.com/eleboucher/memini/internal/store/sqlitevec"
 )
 
@@ -95,6 +96,10 @@ func run() error {
 		"store backend: sqlite (default, every published number) | postgres (Postgres+VectorChord)")
 	postgresDSN := flag.String("postgres-dsn", os.Getenv("MEMINI_TEST_POSTGRES_DSN"),
 		"URL-form DSN for -backend=postgres; the run uses a scratch database created beside it and dropped at exit")
+	pgKeywordRank := flag.String("pg-keyword-rank", postgres.KeywordRankTSRank,
+		"keyword ranking function for -backend=postgres: ts_rank | ts_rank_cd (MEMINI_POSTGRES_KEYWORD_RANK)")
+	pgKeywordNorm := flag.Int("pg-keyword-normalization", 0,
+		"normalization bit mask for -pg-keyword-rank (MEMINI_POSTGRES_KEYWORD_RANK_NORMALIZATION)")
 	tables := flag.String("tables", "",
 		"regenerate the generated tables in this README from the result JSON under -out, then exit")
 	flag.Parse()
@@ -135,7 +140,8 @@ func run() error {
 
 	ctx := context.Background()
 	anchored := *rankingMode == config.RankingAnchored
-	st, closeStore, err := openStore(ctx, *backend, *postgresDSN, dim, *rankingMode)
+	pgOpts := []postgres.Option{postgres.WithKeywordRank(*pgKeywordRank, *pgKeywordNorm)}
+	st, closeStore, err := openStore(ctx, *backend, *postgresDSN, dim, *rankingMode, pgOpts)
 	if err != nil {
 		return err
 	}
@@ -218,7 +224,7 @@ func run() error {
 	runs := []armRun{{ds: ds, systems: bench.MeminiSystemsOpts(st, embedder, opts)}}
 	if *arm != "" {
 		// The read-set arms score a flat control in a second store.
-		flatStore, closeFlat, err := openStore(ctx, *backend, *postgresDSN, dim, *rankingMode)
+		flatStore, closeFlat, err := openStore(ctx, *backend, *postgresDSN, dim, *rankingMode, pgOpts)
 		if err != nil {
 			return err
 		}
@@ -360,7 +366,9 @@ const (
 // scratch Postgres+VectorChord database. In the anchored ranking mode sqlite is
 // opened with the stopword filter the mode turns on (Postgres already drops
 // them).
-func openStore(ctx context.Context, backend, dsn string, dims int, rankingMode string) (store.Store, func(), error) {
+func openStore(
+	ctx context.Context, backend, dsn string, dims int, rankingMode string, pgOpts []postgres.Option,
+) (store.Store, func(), error) {
 	if rankingMode != config.RankingLegacy && rankingMode != config.RankingAnchored {
 		return nil, nil, fmt.Errorf("unknown -ranking-mode %q (want legacy|anchored)", rankingMode)
 	}
@@ -387,7 +395,7 @@ func openStore(ctx context.Context, backend, dsn string, dims int, rankingMode s
 		if dsn == "" {
 			return nil, nil, fmt.Errorf("-backend=postgres needs -postgres-dsn (or MEMINI_TEST_POSTGRES_DSN)")
 		}
-		return bench.OpenPostgres(ctx, dsn, dims)
+		return bench.OpenPostgres(ctx, dsn, dims, pgOpts...)
 	default:
 		return nil, nil, fmt.Errorf("unknown -backend %q (want sqlite|postgres)", backend)
 	}

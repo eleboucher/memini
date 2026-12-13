@@ -146,6 +146,22 @@ type Config struct {
 	// postgres://user:pass@host:5432/memini?sslmode=disable. Required in that
 	// mode; the server refuses to start without it.
 	PostgresDSN string `env:"MEMINI_POSTGRES_DSN"`
+	// PostgresKeywordRank is the Postgres function that scores keyword
+	// matches: `ts_rank` (the default, counts matching terms) or `ts_rank_cd`
+	// (cover density, which also rewards query terms sitting close together).
+	// Neither weighs rare terms above common ones the way BM25 does. Only the
+	// order and relative size of keyword scores reach recall, so changing it
+	// reorders the keyword leg without moving any score threshold. Postgres
+	// backend only.
+	PostgresKeywordRank string `env:"MEMINI_POSTGRES_KEYWORD_RANK" envDefault:"ts_rank"`
+	// PostgresKeywordRankNormalization is the normalization bit mask passed to
+	// the ranking function, to stop long memories outranking short ones just
+	// by containing more words. Add the values to combine them: 1 divides the
+	// rank by 1 + log(length), 2 by the length, 4 by the mean harmonic distance
+	// between matches (`ts_rank_cd` only), 8 by the number of unique words, 16
+	// by 1 + log(unique words), 32 by itself + 1. 0, the default, ignores
+	// length. No value has been benchmarked. Postgres backend only.
+	PostgresKeywordRankNormalization int `env:"MEMINI_POSTGRES_KEYWORD_RANK_NORMALIZATION" envDefault:"0"`
 
 	// Embeddings (external OpenAI-compatible endpoint, required for vector search).
 
@@ -1426,6 +1442,23 @@ func (c *Config) validateRepair() error {
 	return nil
 }
 
+// validatePostgres checks the Postgres-only tuning settings. They are checked
+// on every backend so a typo is not hidden until the backend changes.
+func (c *Config) validatePostgres() error {
+	switch c.PostgresKeywordRank {
+	case "ts_rank", "ts_rank_cd":
+	default:
+		return fmt.Errorf("unknown MEMINI_POSTGRES_KEYWORD_RANK %q (want ts_rank|ts_rank_cd)", c.PostgresKeywordRank)
+	}
+	if n := c.PostgresKeywordRankNormalization; n < 0 || n > 63 {
+		return fmt.Errorf("MEMINI_POSTGRES_KEYWORD_RANK_NORMALIZATION must be a bit mask in [0,63], got %d", n)
+	}
+	if c.PostgresKeywordRank == "ts_rank" && c.PostgresKeywordRankNormalization&4 != 0 {
+		return fmt.Errorf("MEMINI_POSTGRES_KEYWORD_RANK_NORMALIZATION includes 4, which needs MEMINI_POSTGRES_KEYWORD_RANK=ts_rank_cd")
+	}
+	return nil
+}
+
 // validateAssess checks the importance-backfill knobs. Split out of validate to
 // keep it under the cyclomatic budget, matching validateChunking, validateRepair
 // and validateRecallScores.
@@ -1460,7 +1493,7 @@ func (c *Config) validateBackend() error {
 	default:
 		return fmt.Errorf("unknown MEMINI_BACKEND %q (want sqlite|postgres)", c.Backend)
 	}
-	return nil
+	return c.validatePostgres()
 }
 
 // validateHTTP checks the request-handling knobs. Split out of validate to keep

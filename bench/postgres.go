@@ -17,7 +17,7 @@ import (
 // cleanup, so a run starts from an empty store and leaves nothing behind in a
 // database that other runs or tests share. dsn must be URL-form
 // (postgres://...) and its role must be allowed to create databases.
-func OpenPostgres(ctx context.Context, dsn string, dims int) (st store.Store, cleanup func(), err error) {
+func OpenPostgres(ctx context.Context, dsn string, dims int, opts ...postgres.Option) (st store.Store, cleanup func(), err error) {
 	u, err := url.Parse(dsn)
 	if err != nil || u.Scheme == "" {
 		return nil, nil, fmt.Errorf("bench: postgres DSN must be URL-form to derive a scratch database")
@@ -36,7 +36,7 @@ func OpenPostgres(ctx context.Context, dsn string, dims int) (st store.Store, cl
 		return nil, nil, fmt.Errorf("bench: create scratch database: %w", err)
 	}
 	u.Path = "/" + scratch
-	pg, err := postgres.Open(ctx, u.String(), dims)
+	pg, err := postgres.Open(ctx, u.String(), dims, opts...)
 	if err != nil {
 		drop()
 		return nil, nil, err

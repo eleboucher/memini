@@ -264,6 +264,18 @@ func TestLoadValidationErrors(t *testing.T) {
 			env:  map[string]string{"MEMINI_BACKEND": "postgres", "MEMINI_POSTGRES_DSN": ""},
 		},
 		{
+			name: "unknown postgres keyword rank",
+			env:  map[string]string{"MEMINI_POSTGRES_KEYWORD_RANK": "bm25"},
+		},
+		{
+			name: "postgres keyword rank normalization out of range",
+			env:  map[string]string{"MEMINI_POSTGRES_KEYWORD_RANK_NORMALIZATION": "64"},
+		},
+		{
+			name: "harmonic-distance normalization without ts_rank_cd",
+			env:  map[string]string{"MEMINI_POSTGRES_KEYWORD_RANK_NORMALIZATION": "4"},
+		},
+		{
 			name: "unknown backend",
 			env:  map[string]string{"MEMINI_BACKEND": "mysql"},
 		},

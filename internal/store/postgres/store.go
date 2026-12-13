@@ -25,6 +25,46 @@ type Store struct {
 	pool    *pgxpool.Pool
 	dims    int
 	metrics store.Metrics
+	// keywordRank is the SQL ranking call of the keyword leg, with one %s for
+	// the tsquery parameter.
+	keywordRank string
+}
+
+// defaultKeywordRank is the keyword ranking a store uses unless
+// WithKeywordRank says otherwise.
+const defaultKeywordRank = `ts_rank(fts, to_tsquery('english', %s))`
+
+// Option configures a Store at Open.
+type Option func(*Store) error
+
+// Keyword ranking functions accepted by WithKeywordRank.
+const (
+	KeywordRankTSRank   = "ts_rank"
+	KeywordRankTSRankCD = "ts_rank_cd"
+)
+
+// WithKeywordRank picks the Postgres function that scores keyword matches
+// and its normalization bit mask (see "Ranking Search Results" in the
+// Postgres text-search docs). ts_rank with 0 is the default. Bit 4 (harmonic
+// distance between extents) exists only in ts_rank_cd.
+func WithKeywordRank(fn string, normalization int) Option {
+	return func(s *Store) error {
+		if fn != KeywordRankTSRank && fn != KeywordRankTSRankCD {
+			return fmt.Errorf("postgres: unknown keyword rank function %q (want %s|%s)", fn, KeywordRankTSRank, KeywordRankTSRankCD)
+		}
+		if normalization < 0 || normalization > 63 {
+			return fmt.Errorf("postgres: keyword rank normalization must be a bit mask in [0,63], got %d", normalization)
+		}
+		if fn == KeywordRankTSRank && normalization&4 != 0 {
+			return fmt.Errorf("postgres: keyword rank normalization bit 4 needs %s", KeywordRankTSRankCD)
+		}
+		s.keywordRank = fn + `(fts, to_tsquery('english', %s)`
+		if normalization != 0 {
+			s.keywordRank += fmt.Sprintf(", %d", normalization)
+		}
+		s.keywordRank += ")"
+		return nil
+	}
 }
 
 var _ store.Store = (*Store)(nil)
@@ -40,9 +80,15 @@ func (s *Store) SetMetrics(m store.Metrics) {
 
 // Open connects to Postgres, ensures the schema exists for the given embedding
 // dimensionality, and returns a ready Store.
-func Open(ctx context.Context, dsn string, dims int) (*Store, error) {
+func Open(ctx context.Context, dsn string, dims int, opts ...Option) (*Store, error) {
 	if dims <= 0 {
 		return nil, fmt.Errorf("postgres: dims must be positive, got %d", dims)
+	}
+	s := &Store{dims: dims, metrics: store.NopMetrics(), keywordRank: defaultKeywordRank}
+	for _, opt := range opts {
+		if err := opt(s); err != nil {
+			return nil, err
+		}
 	}
 
 	// Migrate on a single connection first: CREATE EXTENSION must run before the
@@ -68,7 +114,8 @@ func Open(ctx context.Context, dsn string, dims int) (*Store, error) {
 	if err != nil {
 		return nil, fmt.Errorf("postgres: pool: %w", err)
 	}
-	return &Store{pool: pool, dims: dims, metrics: store.NopMetrics()}, nil
+	s.pool = pool
+	return s, nil
 }
 
 func migrate(ctx context.Context, conn *pgx.Conn, dims int) error {
@@ -673,12 +720,12 @@ func (s *Store) KeywordSearch(ctx context.Context, namespace, query string, f st
 	ns := b.add(namespace)
 	where := filterClause(b, f)
 	q := fmt.Sprintf(`
-		SELECT %s, ts_rank(fts, to_tsquery('english', %s)) AS rank
+		SELECT %s, %s AS rank
 		FROM memories
 		WHERE fts @@ to_tsquery('english', %s) AND namespace = %s%s
 		ORDER BY rank DESC
 		LIMIT %s`,
-		memoryColumns, qq, qq, ns, where, b.add(k))
+		memoryColumns, fmt.Sprintf(s.keywordRank, qq), qq, ns, where, b.add(k))
 	return s.queryScored(ctx, q, b.vals, func(r float64) float64 { return r })
 }
 

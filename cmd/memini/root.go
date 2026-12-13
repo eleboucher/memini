@@ -633,7 +633,8 @@ func openStore(ctx context.Context, cfg *config.Config) (store.Store, error) {
 		}
 		return sqlitevec.Open(ctx, cfg.SQLitePath, cfg.EmbedDims, opts...)
 	case config.BackendPostgres:
-		return postgres.Open(ctx, cfg.PostgresDSN, cfg.EmbedDims)
+		return postgres.Open(ctx, cfg.PostgresDSN, cfg.EmbedDims,
+			postgres.WithKeywordRank(cfg.PostgresKeywordRank, cfg.PostgresKeywordRankNormalization))
 	default:
 		return nil, fmt.Errorf("unknown backend %q", cfg.Backend)
 	}

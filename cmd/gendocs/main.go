@@ -76,7 +76,10 @@ var groups = []group{
 		Title: "Storage",
 		Intro: "memini runs on an embedded SQLite file by default and needs no configuration to start. Point it at " +
 			"Postgres when you outgrow one machine.",
-		Vars: []string{"MEMINI_BACKEND", "MEMINI_SQLITE_PATH", "MEMINI_POSTGRES_DSN"},
+		Vars: []string{
+			"MEMINI_BACKEND", "MEMINI_SQLITE_PATH", "MEMINI_POSTGRES_DSN",
+			"MEMINI_POSTGRES_KEYWORD_RANK", "MEMINI_POSTGRES_KEYWORD_RANK_NORMALIZATION",
+		},
 	},
 	{
 		Key:   "embeddings",
