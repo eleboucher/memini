@@ -319,9 +319,10 @@ test("Copilot manifest sits where Copilot CLI looks before the Claude one, and n
   assert.equal(fs.existsSync(path.join(root, "hooks", "hooks.json")), false);
 });
 
-test("Copilot MCP config is a static localhost server", () => {
+test("Copilot MCP config bundles no server", () => {
   // Plugin MCP config for remote servers is passed through without variable
-  // expansion, so the entry carries no headers.
-  const server = JSON.parse(fs.readFileSync(path.join(root, ".mcp.copilot.json"))).mcpServers.memini;
-  assert.deepEqual(server, { type: "http", url: "http://localhost:8080/mcp", tools: ["*"] });
+  // expansion and replaces a same-named server in the user's own config, so a
+  // bundled entry would shadow the user's remote server with a fixed URL.
+  const config = JSON.parse(fs.readFileSync(path.join(root, ".mcp.copilot.json")));
+  assert.deepEqual(config, { mcpServers: {} });
 });

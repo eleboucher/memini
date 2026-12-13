@@ -236,7 +236,22 @@ copilot plugin install memini@memini
 
 Copilot CLI reads `.github/plugin/plugin.json` before the Claude manifest, and that manifest names `hooks/hooks.copilot.json`: seven events under their PascalCase names (which select the snake_case payloads), each command addressed through `$COPILOT_PLUGIN_ROOT`, with a `powershell` twin that calls `node` directly. `SessionStart` injects the briefing as `additionalContext`. There is no `PreToolUse` entry, because a command hook that crashes there denies the tool call: per-file recall runs from `PostToolUse` on `view`, `edit` and `create` and is appended to the tool result. `UserPromptSubmit` only counts the prompt, since Copilot CLI drops a command hook's output on that event, so there is no per-prompt recall. `Stop` writes the rolling checkpoint and never asks for another turn; `PreCompact` and `SessionEnd` write the checkpoint and the digest. Turn capture, inline `<memory>` extraction and the auto-save nudge stay Claude-only, and memory reads through the MCP tools are not tracked for injection dedupe.
 
-The manifest points at `.mcp.copilot.json`, a static `http://localhost:8080/mcp` entry with no headers: Copilot CLI does not expand variables in a plugin's remote MCP config. The memory tools therefore use the server's default namespace, not the per-project one the hooks resolve. A plugin's server replaces a server of the same name in `~/.copilot/mcp-config.json`, so for a remote server or one with authentication add yours under another name (`copilot mcp add --transport http --header "Authorization: Bearer …" memini-remote https://memini.example.com/mcp`) and disable the bundled one.
+The manifest points at `.mcp.copilot.json`, which bundles no server. Copilot CLI does not expand variables in a plugin's remote MCP config, so a bundled entry could only name a fixed URL with no credentials, and a plugin's server replaces a server of the same name in your own configuration. Add the memory tools yourself, pointing at your server, in `~/.copilot/mcp-config.json` (or with `/mcp add` inside a session):
+
+```json
+{
+  "mcpServers": {
+    "memini": {
+      "type": "http",
+      "url": "https://memini.example.com/mcp",
+      "headers": { "Authorization": "Bearer <your API key>" },
+      "tools": ["*"]
+    }
+  }
+}
+```
+
+For a server on your own machine use `http://localhost:8080/mcp` and drop the header if it runs without keys. The tools use the namespace the server resolves for the key (add an `X-Memini-Namespace` header to pin one), not the per-project one the hooks resolve.
 
 The hooks read `MEMINI_BASE_URL` / `MEMINI_API_KEY` from the environment Copilot CLI was started in.
 
@@ -254,7 +269,7 @@ plugin/
 ├── .github/plugin/plugin.json   # GitHub Copilot CLI manifest
 ├── .mcp.codex.json              # Codex local HTTP MCP server
 ├── .mcp.cursor.json             # Cursor local HTTP MCP server (static env headers)
-├── .mcp.copilot.json            # Copilot CLI local HTTP MCP server (static)
+├── .mcp.copilot.json            # Copilot CLI: no bundled MCP server (add your own)
 ├── hooks/
 │   ├── hooks.codex.json         # Codex wiring (${PLUGIN_ROOT}, commandWindows)
 │   ├── hooks.cursor.json        # Cursor wiring (${CURSOR_PLUGIN_ROOT}, camelCase events)
