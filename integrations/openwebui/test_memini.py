@@ -132,7 +132,7 @@ class FilterFlow(unittest.TestCase):
         # the network.
         f._handshake = _no_handshake
 
-        async def fake_post(path, payload, namespace):
+        async def fake_post(path, payload, namespace, timeout_ms=None):
             captured_calls.append((path, payload, namespace))
             if path == "/v1/search":
                 return {
@@ -172,7 +172,7 @@ class FilterFlow(unittest.TestCase):
         calls = []
         f = self._filter(calls)
 
-        async def fake_post(path, payload, namespace):
+        async def fake_post(path, payload, namespace, timeout_ms=None):
             if path == "/v1/search":
                 return {
                     "degraded": "keyword_only",
@@ -580,7 +580,7 @@ class FilterInjectionCooldown(unittest.TestCase):
 
             f._handshake = _hs
 
-        async def fake_post(path, payload, namespace):
+        async def fake_post(path, payload, namespace, timeout_ms=None):
             calls.append((path, payload, namespace))
             if path == "/v1/search":
                 return {"results": results_fn(payload)}
@@ -626,7 +626,7 @@ class FilterInjectionCooldown(unittest.TestCase):
         f = flt.Filter()
         f._handshake = _no_handshake
 
-        async def fake_post(path, payload, namespace):
+        async def fake_post(path, payload, namespace, timeout_ms=None):
             calls.append((path, payload, namespace))
             if "exclude_ids" in payload:
                 return None
@@ -788,9 +788,21 @@ def _fixture(name):
 
 @unittest.skipUnless(_HAVE_DEPS, "pydantic/aiohttp not installed")
 class SharedVectorsTest(_AiohttpSessionPatchMixin, unittest.TestCase):
-    """Replays the capture-gate and transport fixtures that the TypeScript
-    client core also replays. Cases go in the fixtures. The filter has no
-    recall budget, so recall-budget-vectors.json is not replayed here."""
+    """Replays the capture-gate, recall budget and transport fixtures that the
+    TypeScript client core also replays. Cases go in the fixtures."""
+
+    def test_recall_budget_env_vectors(self):
+        for case in _fixture("recall-budget-vectors.json")["env"]:
+            with self.subTest(case["name"]):
+                self.assertEqual(flt.env_recall_budget_ms(case["raw"]), case["expect"])
+
+    def test_recall_attempt_vectors(self):
+        for case in _fixture("recall-budget-vectors.json")["attempt"]:
+            with self.subTest(case["name"]):
+                now = 1000.0
+                deadline = None if case["left_ms"] is None else now + case["left_ms"]
+                got = flt.recall_attempt_timeout_ms(deadline, now, case["timeout_ms"])
+                self.assertEqual(got, case["expect"])
 
     def test_capture_gate_vectors(self):
         for case in _fixture("capture-gate-vectors.json")["cases"]:
@@ -842,6 +854,90 @@ class SharedVectorsTest(_AiohttpSessionPatchMixin, unittest.TestCase):
                 except RuntimeError:
                     got = "refuse"
                 self.assertEqual(got, case["expect"])
+
+
+async def _inlet_against_slow_search(f, delay_s):
+    """Run f.inlet against a local server that answers /v1/search after
+    `delay_s` seconds (None: never). Returns (body, elapsed seconds)."""
+
+    async def handle(reader, writer):
+        try:
+            await reader.readuntil(b"\r\n\r\n")
+            if delay_s is None:
+                await asyncio.Event().wait()
+            await asyncio.sleep(delay_s)
+            payload = json.dumps(
+                {"results": [{"memory": {"id": "m1", "summary": "slow but useful note", "tier": "semantic"}, "score": 0.9}]}
+            ).encode()
+            writer.write(
+                b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\n"
+                + f"Content-Length: {len(payload)}\r\n\r\n".encode()
+                + payload
+            )
+            await writer.drain()
+        except (asyncio.CancelledError, ConnectionError):
+            pass
+        finally:
+            writer.close()
+
+    server = await asyncio.start_server(handle, "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+    f.valves.base_url = f"http://127.0.0.1:{port}"
+    body = {"messages": [{"role": "user", "content": "what did we decide about budgets"}]}
+    started = asyncio.get_running_loop().time()
+    try:
+        out = await f.inlet(body, __chat_id__="c1")
+    finally:
+        server.close()
+    return out, asyncio.get_running_loop().time() - started
+
+
+@unittest.skipUnless(_HAVE_DEPS, "pydantic/aiohttp not installed")
+class RecallBudgetTest(unittest.TestCase):
+    def _filter(self, **valves):
+        f = flt.Filter()
+        f._handshake = _no_handshake
+        for k, v in valves.items():
+            setattr(f.valves, k, v)
+        return f
+
+    def _run(self, f, delay_s):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            body, elapsed = asyncio.run(_inlet_against_slow_search(f, delay_s))
+        return body, elapsed, out.getvalue()
+
+    def test_valve_defaults_to_the_env_value(self):
+        prev = os.environ.get("MEMINI_RECALL_BUDGET_MS")
+        self.addCleanup(
+            lambda: os.environ.pop("MEMINI_RECALL_BUDGET_MS", None)
+            if prev is None
+            else os.environ.__setitem__("MEMINI_RECALL_BUDGET_MS", prev)
+        )
+        os.environ.pop("MEMINI_RECALL_BUDGET_MS", None)
+        self.assertEqual(flt.Filter().valves.recall_budget_ms, 2000)
+        os.environ["MEMINI_RECALL_BUDGET_MS"] = "0"
+        self.assertEqual(flt.Filter().valves.recall_budget_ms, 0)
+
+    def test_server_that_never_answers_costs_the_budget_silently(self):
+        body, elapsed, printed = self._run(self._filter(recall_budget_ms=300), None)
+        self.assertEqual(len(body["messages"]), 1, "no recall is injected")
+        self.assertLess(elapsed, 1.5)
+        self.assertEqual(printed, "", "an expired budget is not reported")
+
+    def test_expired_budget_is_skipped_not_raised_without_fallback(self):
+        body, elapsed, _ = self._run(self._filter(recall_budget_ms=300, fallback_on_error=False), None)
+        self.assertEqual(len(body["messages"]), 1)
+        self.assertLess(elapsed, 1.5)
+
+    def test_answer_inside_the_budget_is_injected(self):
+        body, _, _ = self._run(self._filter(recall_budget_ms=2000), 0.05)
+        self.assertIn("slow but useful note", body["messages"][0]["content"])
+
+    def test_zero_waits_for_the_request_timeout(self):
+        body, elapsed, _ = self._run(self._filter(recall_budget_ms=0), 2.5)
+        self.assertGreaterEqual(elapsed, 2.4)
+        self.assertIn("slow but useful note", body["messages"][0]["content"])
 
 
 if __name__ == "__main__":

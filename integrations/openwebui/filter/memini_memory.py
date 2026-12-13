@@ -22,7 +22,9 @@ description: Automatic cross-session memory via memini — recall relevant memor
 # the valve value alone — see _handshake/_get_handshake) and memoized on this
 # Filter instance with a 10-minute TTL.
 
+import asyncio
 import hashlib
+import math
 import os
 import re
 import time
@@ -53,6 +55,33 @@ INJECT_COOLDOWN_PROMPTS_DEFAULT = 3
 # cap — keeping more than can be sent is pure growth with no dedupe value).
 MAX_SEEN_CHATS = 200
 MAX_INJECTED_PER_CHAT = 512
+DEFAULT_RECALL_BUDGET_MS = 2000
+
+
+def env_recall_budget_ms(raw: Optional[str]) -> int:
+    """MEMINI_RECALL_BUDGET_MS: unset, empty, unparseable or negative falls
+    back to DEFAULT_RECALL_BUDGET_MS; 0 means no budget. Mirrors
+    @memini/client's envRecallBudgetMs; recall-budget-vectors.json pins both."""
+    if raw is None or not raw.strip():
+        return DEFAULT_RECALL_BUDGET_MS
+    try:
+        n = float(raw.strip())
+    except ValueError:
+        return DEFAULT_RECALL_BUDGET_MS
+    if not math.isfinite(n) or n < 0:
+        return DEFAULT_RECALL_BUDGET_MS
+    return int(n)
+
+
+def recall_attempt_timeout_ms(deadline: Optional[float], now: float, request_timeout_ms: float) -> float:
+    """The timeout of one recall request: what is left of the budget's
+    `deadline` (None: no budget), capped by the request timeout; 0 when the
+    budget is spent and the request is not sent. Mirrors @memini/client's
+    recallAttemptTimeoutMs; recall-budget-vectors.json pins both."""
+    if deadline is None:
+        return request_timeout_ms
+    left = deadline - now
+    return min(left, request_timeout_ms) if left > 0 else 0
 
 
 def truncate_for_capture(text: str, max_chars: int) -> str:
@@ -340,6 +369,14 @@ class Filter:
                 "nothing at all instead of an unranked result."
             ),
         )
+        recall_budget_ms: int = Field(
+            default_factory=lambda: env_recall_budget_ms(os.environ.get("MEMINI_RECALL_BUDGET_MS")),
+            description=(
+                "How long recall may hold up a turn (ms) before the turn proceeds "
+                "without it; 0 = wait for timeout_ms. Defaults from "
+                "MEMINI_RECALL_BUDGET_MS env, else 2000."
+            ),
+        )
         fallback_on_error: bool = Field(
             default=True,
             description="Degrade silently on memini errors instead of surfacing them",
@@ -539,8 +576,11 @@ class Filter:
         return headers
 
     async def _post_json(
-        self, path: str, payload: dict, namespace: str
+        self, path: str, payload: dict, namespace: str, timeout_ms: Optional[float] = None
     ) -> Optional[dict]:
+        """POST to memini. `timeout_ms` replaces the timeout_ms valve for this
+        request; when it is the shorter of the two its expiry is raised to the
+        caller instead of printed."""
         base_url = str(self.valves.base_url).rstrip("/")
         secret = os.environ.get("MEMINI_API_KEY") or ""
         # Deliberate exception to the "degrade gracefully by design" except below: this raise escapes it, matching @memini/client's assertBearerTransportSafe.
@@ -554,7 +594,9 @@ class Filter:
             print(f"[memini] {message}")
 
         headers = self._headers(namespace, secret)
-        timeout = aiohttp.ClientTimeout(total=self.valves.timeout_ms / 1000)
+        if timeout_ms is None:
+            timeout_ms = self.valves.timeout_ms
+        timeout = aiohttp.ClientTimeout(total=timeout_ms / 1000)
         try:
             async with aiohttp.ClientSession(timeout=timeout) as session:
                 async with session.post(
@@ -569,6 +611,8 @@ class Filter:
         except Exception as error:  # noqa: BLE001 — degrade gracefully by design
             if not self.valves.fallback_on_error:
                 raise
+            if timeout_ms < self.valves.timeout_ms and isinstance(error, asyncio.TimeoutError):
+                raise
             print(f"[memini] {error}")
             return None
 
@@ -581,6 +625,8 @@ class Filter:
     ) -> dict:
         if not self.valves.recall:
             return body
+        budget_ms = self.valves.recall_budget_ms
+        deadline = time.monotonic() * 1000.0 + budget_ms if budget_ms > 0 else None
         messages = body.get("messages")
         # <private> spans are removed from the query: it is sent to the server
         # and recorded in its activity feed.
@@ -630,18 +676,32 @@ class Filter:
             if in_cooldown:
                 payload["exclude_ids"] = in_cooldown[-MAX_INJECTED_PER_CHAT:]
         namespace = await self._namespace(__user__)
-        result = await self._post_json("/v1/search", payload, namespace)
-        # An older server 400s the whole request on the unknown exclude_ids
-        # field, degraded to None above — indistinguishable from a dead server,
-        # so retry once without the field. If THAT lands, the field was the
-        # problem: latch it off for this filter instance. Gate strictly on
-        # whether THIS request carried exclude_ids, so a transient failure on
-        # an exclude-less request can't latch spuriously.
-        if result is None and "exclude_ids" in payload and not self._exclude_ids_unsupported:
-            retry_payload = {k: v for k, v in payload.items() if k != "exclude_ids"}
-            result = await self._post_json("/v1/search", retry_payload, namespace)
-            if result is not None:
-                self._exclude_ids_unsupported = True
+
+        # Every attempt is bounded by what is left of the budget; one the
+        # budget cut short raises, and once it is spent nothing more is sent.
+        async def search(p: dict) -> Optional[dict]:
+            timeout_ms = recall_attempt_timeout_ms(deadline, time.monotonic() * 1000.0, self.valves.timeout_ms)
+            if timeout_ms == 0:
+                return None
+            return await self._post_json("/v1/search", p, namespace, timeout_ms)
+
+        try:
+            result = await search(payload)
+            # An older server 400s the whole request on the unknown exclude_ids
+            # field, degraded to None above — indistinguishable from a dead server,
+            # so retry once without the field. If THAT lands, the field was the
+            # problem: latch it off for this filter instance. Gate strictly on
+            # whether THIS request carried exclude_ids, so a transient failure on
+            # an exclude-less request can't latch spuriously.
+            if result is None and "exclude_ids" in payload and not self._exclude_ids_unsupported:
+                retry_payload = {k: v for k, v in payload.items() if k != "exclude_ids"}
+                result = await search(retry_payload)
+                if result is not None:
+                    self._exclude_ids_unsupported = True
+        except asyncio.TimeoutError:
+            if deadline is None or time.monotonic() * 1000.0 < deadline:
+                raise
+            return body
         results = (result or {}).get("results") or []
         # Belt-and-braces client-side drop (the only layer on the old-server
         # fallback path), judged PER HIT against its content identity: an
