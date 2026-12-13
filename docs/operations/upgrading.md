@@ -496,7 +496,7 @@ Without an LLM, memini builds durable facts from captures with a marker heuristi
 - a paragraph that is hedged ("maybe", "I think", "probably") or longer than 400 characters is skipped;
 - a paragraph needs two separate markers of the same kind, and length no longer counts towards the bar.
 
-It applies to write-time extraction, to promotion without an LLM, and to `memini import --extract` (which reads the variable from the environment of the command). It does nothing when an LLM distils captures. Expect fewer extracted facts; how many fewer on real captures has not been measured. Facts already stored are not re-examined or removed. Promotion still stores a short, often-recalled capture whole when the extractor finds nothing in it.
+It applies to write-time extraction, to promotion without an LLM, and to `memini import --extract` (which reads the variable from the environment of the command). It does nothing when an LLM distils captures. Expect fewer extracted facts; how many fewer on real captures has not been measured. Facts already stored are not re-examined. Narration promoted earlier leaves the durable tiers the way any unused durable memory does, through the demotion sweep described under "Durable memories now demote after 7 days", or `memini doctor --fix --yes`. Promotion still stores a short, often-recalled capture whole when the extractor finds nothing in it.
 
 ### The consolidation gate: a boot notice, a metric, and what the score means
 
@@ -525,10 +525,10 @@ That table is arithmetic, not a measurement. `0.5` to `0.6` is the range to try 
 
 On Postgres the keyword half of recall scores matches with `ts_rank`, which counts matching terms and ignores how long the memory is, so a long memory that mentions a query word several times outranks a short one that is about it. Two settings change that, on the Postgres backend only:
 
-- [`MEMINI_POSTGRES_KEYWORD_RANK`](../reference/configuration.md#memini_postgres_keyword_rank): `ts_rank` (default) or `ts_rank_cd`, Postgres's cover-density ranking, which also rewards query terms that sit close together.
+- [`MEMINI_POSTGRES_KEYWORD_RANK`](../reference/configuration.md#memini_postgres_keyword_rank): `ts_rank` (default) or `ts_rank_cd`, Postgres's cover-density ranking. memini searches for any of the query's words, and for that kind of query `ts_rank_cd` only takes the distance between matches into account with normalization `4`.
 - [`MEMINI_POSTGRES_KEYWORD_RANK_NORMALIZATION`](../reference/configuration.md#memini_postgres_keyword_rank_normalization): the normalization bit mask either function accepts. `1` divides the rank by 1 + log(length), `2` by the length, `4` by the mean harmonic distance between matches (`ts_rank_cd` only), `8` by the number of unique words, `16` by 1 + log(unique words), `32` by itself + 1. Add values to combine them. Default `0`.
 
-Unset, the query memini sends is the one it sent before. Neither function is BM25: there is still no weighting of rare terms over common ones, and memini does not install a BM25 extension. Recall uses only the order and relative size of keyword scores, so no score threshold needs retuning; the one absolute use is the consolidation gate on a write whose namespace has no embedded durable memory. Pods with different values can share a database during a rollout, since nothing is stored.
+Unset, the query memini sends is the one it sent before. Neither function is BM25: there is still no weighting of rare terms over common ones, and memini does not install a BM25 extension. Recall rescales keyword scores within each result list (or uses only their order), so a different function reorders the keyword leg rather than shifting scores against a threshold; the one place a raw keyword score is compared with a fixed number is the consolidation gate on a write whose namespace has no embedded durable memory. Pods with different values can share a database during a rollout, since nothing is stored.
 
 Whether any combination retrieves better than the default has not been measured. To compare on your own data, run the benchmark's Postgres backend once per setting, with a separate `-out` directory each so the result files do not overwrite each other:
 

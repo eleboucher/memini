@@ -248,7 +248,7 @@ string, default none. Set by `Config.PostgresDSN`.
 
 string, default `ts_rank`. Set by `Config.PostgresKeywordRank`.
 
-`MEMINI_POSTGRES_KEYWORD_RANK` is the Postgres function that scores keyword matches: `ts_rank` (the default, counts matching terms) or `ts_rank_cd` (cover density, which also rewards query terms sitting close together). Neither weighs rare terms above common ones the way BM25 does. Only the order and relative size of keyword scores reach recall, so changing it reorders the keyword leg without moving any score threshold. Postgres backend only.
+`MEMINI_POSTGRES_KEYWORD_RANK` is the Postgres function that scores keyword matches: `ts_rank` (the default, counts matching terms) or `ts_rank_cd` (cover density). memini searches for any of the query's words, and for such a query `ts_rank_cd` takes the distance between matches into account only with normalization 4. Neither weighs rare terms above common ones the way BM25 does. Recall rescales keyword scores within each result list, so changing this reorders the keyword leg rather than shifting scores against a threshold. Postgres backend only.
 
 ### `MEMINI_POSTGRES_KEYWORD_RANK_NORMALIZATION`
 

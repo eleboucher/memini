@@ -149,11 +149,12 @@ type Config struct {
 	PostgresDSN string `env:"MEMINI_POSTGRES_DSN"`
 	// PostgresKeywordRank is the Postgres function that scores keyword
 	// matches: `ts_rank` (the default, counts matching terms) or `ts_rank_cd`
-	// (cover density, which also rewards query terms sitting close together).
-	// Neither weighs rare terms above common ones the way BM25 does. Only the
-	// order and relative size of keyword scores reach recall, so changing it
-	// reorders the keyword leg without moving any score threshold. Postgres
-	// backend only.
+	// (cover density). memini searches for any of the query's words, and for
+	// such a query `ts_rank_cd` takes the distance between matches into
+	// account only with normalization 4. Neither weighs rare terms above
+	// common ones the way BM25 does. Recall rescales keyword scores within
+	// each result list, so changing this reorders the keyword leg rather than
+	// shifting scores against a threshold. Postgres backend only.
 	PostgresKeywordRank string `env:"MEMINI_POSTGRES_KEYWORD_RANK" envDefault:"ts_rank"`
 	// PostgresKeywordRankNormalization is the normalization bit mask passed to
 	// the ranking function, to stop long memories outranking short ones just
