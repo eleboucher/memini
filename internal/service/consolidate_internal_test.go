@@ -802,3 +802,55 @@ func TestFactSources(t *testing.T) {
 		}
 	}
 }
+
+// duringCallConsolidator returns dec after running during, standing in for a change
+// made to the stored memory while the LLM call is in flight.
+type duringCallConsolidator struct {
+	dec    llm.Decision
+	during func()
+}
+
+func (h *duringCallConsolidator) Consolidate(_ context.Context, _ llm.Input) (llm.Decision, error) {
+	if h.during != nil {
+		h.during()
+	}
+	return h.dec, nil
+}
+
+// The lower-rank fallback adds its links to the row as it stands after the LLM
+// call, keeping links and tags set meanwhile instead of writing them over.
+func TestAsyncUpdateFromLowerRankKeepsChangesMadeDuringTheCall(t *testing.T) {
+	ctx := context.Background()
+	hc := &duringCallConsolidator{}
+	svc, st := newAsyncSvc(t, hc, 0.5, newCountingMetrics())
+	e := embedtest.New(testDims)
+	target := putAuthoredFact(t, st, e, "a", "the sky is blue", memory.AuthorshipAgent)
+	incoming := putAuthoredFact(t, st, e, "b", "the sky is blue and wide", memory.AuthorshipCaptured)
+	// The linked id must be an offered candidate: vetDecision drops any other.
+	putAuthoredFact(t, st, e, "z", "the sky is blue today", memory.AuthorshipAgent)
+	hc.dec = llm.Decision{Action: llm.ActionUpdate, Target: target.ID, Content: "the sky is azure", LinkedIDs: []string{"z"}}
+	hc.during = func() {
+		b, err := st.Get(ctx, "ns", "b")
+		if err != nil {
+			t.Fatal(err)
+		}
+		b.LinkedMemoryIDs = []string{"y"}
+		b.Tags = append(b.Tags, "kept")
+		if b.Embedding, err = embed.EmbedOne(ctx, e, b.Content); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.Upsert(ctx, b); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	svc.consolidateOne(ctx, consolidateJob{namespace: "ns", id: incoming.ID})
+
+	b, _ := st.Get(ctx, "ns", "b")
+	if !slices.Equal(b.LinkedMemoryIDs, []string{"y", "z", "a"}) {
+		t.Fatalf("links = %v, want [y z a]", b.LinkedMemoryIDs)
+	}
+	if !slices.Contains(b.Tags, "kept") {
+		t.Fatalf("tags = %v, want the tag added during the call kept", b.Tags)
+	}
+}

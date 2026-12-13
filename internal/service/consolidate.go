@@ -681,7 +681,8 @@ func (s *Service) asyncUpdate(ctx context.Context, m *memory.Memory, dec llm.Dec
 	}
 	// m was read before the LLM call. If a verdict closed it meanwhile, its
 	// refuted text must not be merged into the live target.
-	if _, ok, err := s.liveForConsolidate(ctx, m.Namespace, m.ID, "source"); !ok {
+	src, ok, err := s.liveForConsolidate(ctx, m.Namespace, m.ID, "source")
+	if !ok {
 		return err
 	}
 	// A target closed while the LLM decided is left alone too: rewriting it
@@ -701,10 +702,23 @@ func (s *Service) asyncUpdate(ctx context.Context, m *memory.Memory, dec llm.Dec
 	}
 	if ranksBelow(rankedAs(m, writtenAs), target) {
 		// Less trusted text never rewrites a more trusted fact: keep m as its
-		// own memory linked to the target, as the ActionNew branch does.
-		m.LinkedMemoryIDs = dec.LinkedIDs
-		linkTo(m, target.ID)
-		if err := s.store.Upsert(ctx, m); err != nil {
+		// own memory linked to the target, as the ActionNew branch does. The
+		// links go onto the row as re-read after the LLM call, added to the
+		// ones it carries, so a change made meanwhile is not written over.
+		for _, id := range dec.LinkedIDs {
+			linkTo(src, id)
+		}
+		linkTo(src, target.ID)
+		// Get omits the embedding; reuse m's when the text is unchanged.
+		src.Embedding = m.Embedding
+		if src.Content != m.Content {
+			if src.Embedding, err = s.embedBounded(ctx, s.indexText(src.Content)); err != nil {
+				slog.WarnContext(ctx, "consolidate: re-embed stored memory", "id", m.ID, "err", err)
+				s.metrics.ConsolidateResult("error")
+				return err
+			}
+		}
+		if err := s.store.Upsert(ctx, src); err != nil {
 			slog.WarnContext(ctx, "consolidate: link stored memory", "id", m.ID, "err", err)
 		}
 		s.metrics.ConsolidateResult("new")
