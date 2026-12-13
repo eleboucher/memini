@@ -13,7 +13,7 @@ The short answer: when memini's plugin or integration is installed for a host, t
 
 ## What memini adds over all of them
 
-Each native memory lives with one host, and usually on one machine. memini is a server: the same memories are recalled from Claude Code, Codex, Cursor, opencode, Pi, OpenClaw, Hermes and Open WebUI, on any machine that reaches it. On top of that it has namespaces per project with a personal home namespace merged into every recall ([scopes](../scopes.md)), memories that age, get promoted or expire by tier ([tiers](../tiers.md)), keys per person or agent for a shared team server ([API keys](../api-keys.md)), handoffs from one session to the next ([handoffs](../handoffs.md)), and an activity log of what was recalled and written.
+Each native memory lives with one host, and usually on one machine. memini is a server, usually deployed once (on Kubernetes with the Helm chart, behind HTTPS) with each laptop's plugins pointing at it through `MEMINI_BASE_URL` and `MEMINI_API_KEY`: the same memories are recalled from Claude Code, Codex, Cursor, opencode, Pi, OpenClaw, Hermes and Open WebUI, on any machine that reaches it. On top of that it has namespaces per project with a personal home namespace merged into every recall ([scopes](../scopes.md)), memories that age, get promoted or expire by tier ([tiers](../tiers.md)), keys per person or agent for a shared team server ([API keys](../api-keys.md)), handoffs from one session to the next ([handoffs](../handoffs.md)), and an activity log of what was recalled and written.
 
 ## Claude Code: auto memory
 
@@ -25,14 +25,14 @@ It is on by default in local sessions. With the memini plugin installed, the plu
 - set `"autoMemoryEnabled": false` in a project's `.claude/settings.json` to turn it off for that project only;
 - set `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` in the environment, which overrides the setting for that session.
 
-Turned off, Claude Code stops reading and writing the directory; the files stay. To bring them into memini first:
+Turned off, Claude Code stops reading and writing the directory; the files stay. To bring them into memini first, send them from the laptop that holds them to your server, using the same `MEMINI_BASE_URL` and `MEMINI_API_KEY` the plugin uses:
 
 ```sh
 memini import --source claude-code-memory --namespace <your-project-namespace> --dry-run \
-  ~/.claude/projects/<project>/memory
+  --remote "$MEMINI_BASE_URL" ~/.claude/projects/<project>/memory
 ```
 
-then run it again without `--dry-run`. Each topic file becomes one durable memory and `MEMORY.md` is skipped; re-running skips unchanged files. `--namespace` is required. A local import embeds each record, so it needs `MEMINI_EMBED_BASE_URL`; against a server in keyword-only mode, add `--remote http://localhost:8080`. See [import and export](../operations/import-export.md).
+then run it again without `--dry-run`. `--token` defaults to `MEMINI_API_KEY`. Each topic file becomes one durable memory and `MEMORY.md` is skipped; re-running skips unchanged files. `--namespace` is required: use the namespace the plugin resolves for that project (`/memini:status` shows it). If memini runs as a single binary on the same machine, drop `--remote` to write to the local store directly; a local import embeds each record, so it then needs `MEMINI_EMBED_BASE_URL`. See [import and export](../operations/import-export.md).
 
 ## Codex: memories
 

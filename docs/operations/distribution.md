@@ -15,12 +15,26 @@ This page lists what it takes to publish the same artifacts in four more places.
 | Homebrew tap          | `packaging/homebrew/memini.rb`       | a tap repository, and checksums from a real release   |
 | MCP registry          | `packaging/mcp-registry/server.json` | the GHCR image, a label on it, and a GitHub login     |
 
+Most deployments run the image on Kubernetes from the Helm chart, behind HTTPS, with the plugins on each laptop pointing at it through `MEMINI_BASE_URL` and `MEMINI_API_KEY`. For that case the image targets matter most: a GHCR copy the chart can pull without access to the personal registries, and optionally the tag without a shell. The Homebrew formula puts the `memini` binary on a laptop, which is what the CLI's remote commands need and also the single-binary install. The MCP registry entry only describes the local, single-binary form: a self-hosted server has no public URL a registry could list.
+
 ## The image without a shell
 
 The released image is built on `gcr.io/distroless/static-debian13:debug-nonroot`, which carries a busybox shell. The `Dockerfile` now also has a `nonroot` stage: the same binary, user, environment, port and entrypoint on `gcr.io/distroless/static-debian13:nonroot`, which has no shell. It is not the default target: a build without `--target` still produces the debug image, so the existing workflows are unchanged.
 
 ```sh
 docker build --target nonroot -t memini:nonroot .
+```
+
+Once a tag like `<version>-nonroot` is published (snippet below), a Helm release switches to it by overriding the image tag, and the digest, because the released chart pins the default image's digest and a digest takes precedence over the tag:
+
+```yaml
+controllers:
+  main:
+    containers:
+      main:
+        image:
+          tag: "<version>-nonroot"
+          digest: ""
 ```
 
 Built locally, it served `/readyz`, stored a memory over REST and answered an MCP `initialize` over stdio (`memini mcp`); `docker run --entrypoint sh` failed with `executable file not found`. What it loses is only the shell: `docker exec … sh` and `kubectl exec … sh` stop working. Nothing in `compose.yaml`, `compose.sqlite.yaml` or the Helm chart runs a shell inside the memini container (the chart's `fsck` CronJob uses its own `curlimages/curl` image).
@@ -120,6 +134,8 @@ The cheapest mirror is a third destination on the existing build, so GHCR receiv
 
 then add `ghcr.io/${{ vars.GHCR_USERNAME }}/memini` to the `images:` list of the `Compute image metadata` step, and the same reference with `@${DIGEST}` to the `cosign sign` command (cosign reads the Docker login the step above writes, as it already does for the two personal registries). A package published for the first time is private on GHCR; make it public in the package's settings once, which GitHub does not let you undo.
 
+A Helm release then pulls from GHCR by setting `controllers.main.containers.main.image.repository` to `ghcr.io/<user>/memini`. Because GHCR receives the same digest, the digest the released chart pins still matches and can stay.
+
 ## Homebrew tap
 
 `packaging/homebrew/memini.rb` is a formula for the four release archives. Homebrew changes into the archive's single top-level directory before `install` runs, so `bin.install "memini"` finds the binary. It loads with Homebrew and resolves the right URL on macOS and Linux for both architectures, and `brew style` reports no offenses, but it has never installed anything: its version is the last tag in this repository (`0.7.41`) and its four checksums are zeros, which brew refuses.
@@ -130,6 +146,8 @@ To use it:
 2. Copy the formula to `Formula/memini.rb` in the tap.
 3. For each release, set `version` and replace each `sha256` with the matching line from `memini_<version>_checksums.txt`.
 4. Users then run `brew install <user>/<name>/memini`; `brew test memini` checks that `memini version` prints the version.
+
+On a laptop that talks to a remote server, the binary is for the commands that take its URL, for example `memini import --remote "$MEMINI_BASE_URL"` (the token defaults to `MEMINI_API_KEY`) and `memini connect <host> --url "$MEMINI_BASE_URL/mcp" --api-key …`. Run without those flags, the same binary is a complete local install: `memini` serves HTTP and `memini mcp` serves stdio on a local SQLite store.
 
 Step 3 can be automated later as one more job in `release.yml` that edits the formula from the checksums file and pushes to the tap with its own token. That job is not written here because it would push to a repository that does not exist yet.
 
@@ -145,6 +163,7 @@ The entry runs the image as a stdio server (`docker run … <image> mcp`) with a
 
 - Every client that installs it this way starts its own container. Two running at once open the same SQLite file from two processes.
 - Without `MEMINI_NAMESPACE`, the namespace comes from the container's working directory (`nonroot`), not from the user's project.
+- It is a separate, local memory store. Someone who already runs a shared server should not install this entry; their host connects to that server's `/mcp` over HTTPS with an API key instead (see [Connect an agent host](../guides/connect/README.md)).
 
 To publish, once the image is on GHCR with the label:
 
