@@ -39,6 +39,8 @@ export {
   buildTurnCapture,
   stripInjectedContext,
   stripPrivate,
+  gateTurnCapture,
+  type CaptureSkip,
 } from "./capture.js";
 
 export {
@@ -84,6 +86,8 @@ export {
   type Bootstrap,
   DEFAULT_RECALL_BUDGET_MS,
   envRecallBudgetMs,
+  recallAttemptTimeoutMs,
+  createPlaintextBearerAuthGuard,
 } from "./bootstrap.js";
 
 export {

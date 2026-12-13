@@ -102,6 +102,20 @@ export function envRecallBudgetMs(raw: string | undefined): number {
   return Math.trunc(n);
 }
 
+/**
+ * The timeout for one recall request against a budget's `deadline` (epoch ms;
+ * undefined when there is no budget): what is left of the budget, capped by
+ * the request timeout. 0 means do not send it: with MIN_TIMEOUT_MS or less
+ * left, a request could not get an answer back in time. Applies to every
+ * attempt of a retry chain, so the chain as a whole stays inside the budget.
+ * Fixtures: test/fixtures/recall-budget-vectors.json.
+ */
+export function recallAttemptTimeoutMs(deadline: number | undefined, now: number, requestTimeoutMs: number): number {
+  if (deadline === undefined) return requestTimeoutMs;
+  const left = deadline - now;
+  return left > MIN_TIMEOUT_MS ? Math.min(left, requestTimeoutMs) : 0;
+}
+
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "::1"]);
 
 /**
@@ -189,4 +203,28 @@ export function assertBearerTransportSafe(
     `memini: a bearer token is configured for plaintext HTTP to ${baseUrl}. ` +
       "The token and memory payloads can be observed on the network; use HTTPS or an SSH tunnel.",
   );
+}
+
+/**
+ * The plaintext-bearer guard for long-lived integrations (opencode, pi,
+ * openclaw): the same rule as assertBearerTransportSafe, but without
+ * MEMINI_REQUIRE_HTTPS it warns once per guard instead of staying silent, so
+ * an operator sees the exposure in the host's log.
+ */
+export function createPlaintextBearerAuthGuard(
+  warn: (message: string) => void,
+  env?: Record<string, string | undefined>,
+): (baseUrl: string, secret?: string) => void {
+  let warned = false;
+  return function guardPlaintextBearerAuth(baseUrl: string, secret?: string): void {
+    if (!isPlaintextBearerUnsafe(baseUrl, secret || "")) return;
+    const message =
+      `memini: MEMINI_API_KEY is configured for plaintext HTTP to ${baseUrl}. ` +
+      "Bearer tokens and memory payloads can be observed on the network; use HTTPS or an SSH tunnel.";
+    if (envEnabled((env || process.env)["MEMINI_REQUIRE_HTTPS"], false)) throw new Error(message);
+    if (!warned) {
+      warned = true;
+      warn(message);
+    }
+  };
 }

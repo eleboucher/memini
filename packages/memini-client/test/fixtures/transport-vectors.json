@@ -1,0 +1,93 @@
+{
+  "_comment": [
+    "Conformance vectors for the plaintext-bearer guard: what a client does before",
+    "sending its API key to `base_url`. \"ok\" sends it, \"warn\" sends it and logs",
+    "the exposure, \"refuse\" does not send it. `require_https` is the raw",
+    "MEMINI_REQUIRE_HTTPS value (null when unset); 1, true, yes and on enable it.",
+    "",
+    "createPlaintextBearerAuthGuard (packages/memini-client/src/bootstrap.ts) is",
+    "the TypeScript implementation; hermes replays this file, and the Open WebUI",
+    "filter replays it with its require_https valve set from the same value.",
+    "",
+    "Add a case here first, then make every implementation pass it."
+  ],
+  "cases": [
+    {
+      "name": "https to a remote host",
+      "base_url": "https://memini.example.com",
+      "secret": "k",
+      "require_https": "1",
+      "expect": "ok"
+    },
+    {
+      "name": "no key: nothing to expose",
+      "base_url": "http://memini.example.com",
+      "secret": "",
+      "require_https": "1",
+      "expect": "ok"
+    },
+    {
+      "name": "http to localhost",
+      "base_url": "http://localhost:8080",
+      "secret": "k",
+      "require_https": "1",
+      "expect": "ok"
+    },
+    {
+      "name": "http to 127.0.0.1",
+      "base_url": "http://127.0.0.1:8080",
+      "secret": "k",
+      "require_https": "1",
+      "expect": "ok"
+    },
+    {
+      "name": "http to [::1]",
+      "base_url": "http://[::1]:8080",
+      "secret": "k",
+      "require_https": "1",
+      "expect": "ok"
+    },
+    {
+      "name": "http to a remote host: warn by default",
+      "base_url": "http://memini.example.com",
+      "secret": "k",
+      "require_https": null,
+      "expect": "warn"
+    },
+    {
+      "name": "http to a remote host, explicitly off: warn",
+      "base_url": "http://memini.example.com",
+      "secret": "k",
+      "require_https": "0",
+      "expect": "warn"
+    },
+    {
+      "name": "http to a remote host, required with 1: refuse",
+      "base_url": "http://memini.example.com",
+      "secret": "k",
+      "require_https": "1",
+      "expect": "refuse"
+    },
+    {
+      "name": "http to a remote host, required with true: refuse",
+      "base_url": "http://memini.example.com",
+      "secret": "k",
+      "require_https": "true",
+      "expect": "refuse"
+    },
+    {
+      "name": "http to a remote host, required with ON: refuse",
+      "base_url": "http://memini.example.com",
+      "secret": "k",
+      "require_https": "ON",
+      "expect": "refuse"
+    },
+    {
+      "name": "http to a private address is still remote",
+      "base_url": "http://10.0.0.5:8080",
+      "secret": "k",
+      "require_https": "yes",
+      "expect": "refuse"
+    }
+  ]
+}

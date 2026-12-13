@@ -1,0 +1,59 @@
+{
+  "_comment": [
+    "Conformance vectors for the recall budget: how long a recall that holds up",
+    "the agent may take before the turn proceeds without it.",
+    "",
+    "`env` pins envRecallBudgetMs (packages/memini-client/src/bootstrap.ts), the",
+    "parse of MEMINI_RECALL_BUDGET_MS; `raw` null means unset. The hook plugin and",
+    "the opencode plugin read the variable through it. Hermes has no such variable:",
+    "its budget is fixed by the host (see its _PREFETCH_BUDGET_S).",
+    "",
+    "`attempt` pins recallAttemptTimeoutMs: the timeout of one request given what",
+    "is left of the budget (`left_ms`, null when there is no budget) and the",
+    "request timeout. 0 means the request is not sent. The hook plugin and hermes",
+    "use it for every attempt of their search retry chain.",
+    "",
+    "Add a case here first, then make every implementation pass it."
+  ],
+  "default_ms": 2000,
+  "env": [
+    { "name": "unset: the default", "raw": null, "expect": 2000 },
+    { "name": "empty: the default", "raw": "", "expect": 2000 },
+    { "name": "whitespace only: the default", "raw": "   ", "expect": 2000 },
+    { "name": "0 removes the budget", "raw": "0", "expect": 0 },
+    { "name": "a value is used as is", "raw": "1500", "expect": 1500 },
+    { "name": "surrounding whitespace is ignored", "raw": " 750 ", "expect": 750 },
+    { "name": "a fraction is truncated", "raw": "1.9", "expect": 1 },
+    { "name": "negative: the default", "raw": "-1", "expect": 2000 },
+    { "name": "not a number: the default", "raw": "two seconds", "expect": 2000 }
+  ],
+  "attempt": [
+    {
+      "name": "no budget: the request timeout",
+      "left_ms": null,
+      "timeout_ms": 30000,
+      "expect": 30000
+    },
+    {
+      "name": "budget shorter than the request timeout",
+      "left_ms": 2000,
+      "timeout_ms": 30000,
+      "expect": 2000
+    },
+    {
+      "name": "request timeout shorter than the budget",
+      "left_ms": 6000,
+      "timeout_ms": 5000,
+      "expect": 5000
+    },
+    {
+      "name": "just over the minimum left: sent",
+      "left_ms": 101,
+      "timeout_ms": 30000,
+      "expect": 101
+    },
+    { "name": "the minimum left: not sent", "left_ms": 100, "timeout_ms": 30000, "expect": 0 },
+    { "name": "nothing left: not sent", "left_ms": 0, "timeout_ms": 30000, "expect": 0 },
+    { "name": "budget overrun: not sent", "left_ms": -250, "timeout_ms": 30000, "expect": 0 }
+  ]
+}

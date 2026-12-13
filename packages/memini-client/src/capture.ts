@@ -98,6 +98,43 @@ export function truncateForCapture(s: string, max: number): string {
   return s.slice(0, i) + TRUNCATION_MARKER;
 }
 
+export type CaptureSkip = "capture-off" | "degraded" | "empty" | "too-short";
+
+/**
+ * Whether a finished turn is captured, and the two sides to store if it is.
+ * Every integration decides this the same way; the inputs are what the caller
+ * resolved (the `capture` setting, whether the server handshake failed, the
+ * `min_capture_chars` setting) plus the raw turn text.
+ *
+ * <private> spans are removed before the length gate, and each side is trimmed.
+ * A side that is empty afterwards skips the turn: a reply alone, or a prompt
+ * alone, is not a turn worth recalling, and a side that was private in full
+ * means the other side is about text the user asked not to keep.
+ * `minCaptureChars` counts characters (code points) of the user side, like the
+ * capture bounds; a value that is not a positive number means no minimum.
+ * Fixtures: test/fixtures/capture-gate-vectors.json.
+ */
+export function gateTurnCapture(input: {
+  capture: boolean;
+  degraded: boolean;
+  minCaptureChars: number;
+  userText: string;
+  assistantText: string;
+}): { userText: string; assistantText: string } | { skip: CaptureSkip } {
+  if (!input.capture) return { skip: "capture-off" };
+  if (input.degraded) return { skip: "degraded" };
+  const userText = stripPrivate(String(input.userText ?? "")).trim();
+  const assistantText = stripPrivate(String(input.assistantText ?? "")).trim();
+  if (!userText || !assistantText) return { skip: "empty" };
+  const min = input.minCaptureChars;
+  if (typeof min === "number" && Number.isFinite(min) && min > 0 && userText.length < 2 * min) {
+    let n = 0;
+    for (const _ of userText) if (++n >= min) break;
+    if (n < min) return { skip: "too-short" };
+  }
+  return { userText, assistantText };
+}
+
 /**
  * Builds the stored body of a captured turn from its two sides, applying each
  * side's bound. Callers pass the resolved settings values; 0 on either side

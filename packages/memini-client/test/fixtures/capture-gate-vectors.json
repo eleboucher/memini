@@ -1,0 +1,144 @@
+{
+  "_comment": [
+    "Conformance vectors for gateTurnCapture (packages/memini-client/src/capture.ts):",
+    "whether a finished turn is stored, and the two sides stored. The opencode",
+    "plugin, pi, openclaw and the hook plugin call that function; hermes and the",
+    "Open WebUI filter replay this file through their own capture entry points.",
+    "",
+    "Inputs: `capture` (the resolved capture setting), `degraded` (the server",
+    "handshake failed), `min_capture_chars`, and the raw `user` / `assistant` text.",
+    "`expect` is either {\"skip\": reason} or the trimmed, <private>-stripped",
+    "{\"user\", \"assistant\"} that is stored. min_capture_chars counts code points of",
+    "the user side, so an astral character counts once in every language.",
+    "",
+    "Add a case here first, then make every implementation pass it."
+  ],
+  "cases": [
+    {
+      "name": "a plain turn is stored, each side trimmed",
+      "capture": true,
+      "degraded": false,
+      "min_capture_chars": 0,
+      "user": "  how do I run the tests?  ",
+      "assistant": "\nmise run test\n",
+      "expect": { "user": "how do I run the tests?", "assistant": "mise run test" }
+    },
+    {
+      "name": "capture off: skipped",
+      "capture": false,
+      "degraded": false,
+      "min_capture_chars": 0,
+      "user": "question",
+      "assistant": "answer",
+      "expect": { "skip": "capture-off" }
+    },
+    {
+      "name": "degraded: skipped",
+      "capture": true,
+      "degraded": true,
+      "min_capture_chars": 0,
+      "user": "question",
+      "assistant": "answer",
+      "expect": { "skip": "degraded" }
+    },
+    {
+      "name": "empty assistant side: skipped",
+      "capture": true,
+      "degraded": false,
+      "min_capture_chars": 0,
+      "user": "question",
+      "assistant": "",
+      "expect": { "skip": "empty" }
+    },
+    {
+      "name": "empty user side: skipped",
+      "capture": true,
+      "degraded": false,
+      "min_capture_chars": 0,
+      "user": "   ",
+      "assistant": "answer",
+      "expect": { "skip": "empty" }
+    },
+    {
+      "name": "user side private in full: skipped",
+      "capture": true,
+      "degraded": false,
+      "min_capture_chars": 0,
+      "user": "<private>my token is abc</private>",
+      "assistant": "noted",
+      "expect": { "skip": "empty" }
+    },
+    {
+      "name": "assistant side private in full: skipped",
+      "capture": true,
+      "degraded": false,
+      "min_capture_chars": 0,
+      "user": "question",
+      "assistant": " <private>secret</private> ",
+      "expect": { "skip": "empty" }
+    },
+    {
+      "name": "private spans removed from both sides before storing",
+      "capture": true,
+      "degraded": false,
+      "min_capture_chars": 0,
+      "user": "deploy with <private>key=abc</private> the usual flags",
+      "assistant": "done <private>abc</private>",
+      "expect": { "user": "deploy with  the usual flags", "assistant": "done" }
+    },
+    {
+      "name": "user side shorter than min_capture_chars: skipped",
+      "capture": true,
+      "degraded": false,
+      "min_capture_chars": 10,
+      "user": "ok thanks",
+      "assistant": "you're welcome",
+      "expect": { "skip": "too-short" }
+    },
+    {
+      "name": "user side exactly min_capture_chars: stored",
+      "capture": true,
+      "degraded": false,
+      "min_capture_chars": 9,
+      "user": "ok thanks",
+      "assistant": "you're welcome",
+      "expect": { "user": "ok thanks", "assistant": "you're welcome" }
+    },
+    {
+      "name": "min_capture_chars measures the trimmed user side",
+      "capture": true,
+      "degraded": false,
+      "min_capture_chars": 5,
+      "user": "   ok   ",
+      "assistant": "sure",
+      "expect": { "skip": "too-short" }
+    },
+    {
+      "name": "min_capture_chars measures after private spans are removed",
+      "capture": true,
+      "degraded": false,
+      "min_capture_chars": 5,
+      "user": "ok <private>a long private remark</private>",
+      "assistant": "sure",
+      "expect": { "skip": "too-short" }
+    },
+    {
+      "name": "min_capture_chars counts an astral character once",
+      "capture": true,
+      "degraded": false,
+      "min_capture_chars": 3,
+      "user": "ok🚀",
+      "assistant": "launched",
+      "expect": { "user": "ok🚀", "assistant": "launched" }
+    },
+    {
+      "name": "the assistant side does not count toward min_capture_chars",
+      "capture": true,
+      "degraded": false,
+      "min_capture_chars": 5,
+      "user": "hi",
+      "assistant": "a long and thorough answer",
+      "expect": { "skip": "too-short" }
+    }
+  ]
+}

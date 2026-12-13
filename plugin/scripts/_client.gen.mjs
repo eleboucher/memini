@@ -74,6 +74,20 @@ function truncateForCapture(s, max) {
   if (i >= s.length) return s;
   return s.slice(0, i) + TRUNCATION_MARKER;
 }
+function gateTurnCapture(input) {
+  if (!input.capture) return { skip: "capture-off" };
+  if (input.degraded) return { skip: "degraded" };
+  const userText = stripPrivate(String(input.userText ?? "")).trim();
+  const assistantText = stripPrivate(String(input.assistantText ?? "")).trim();
+  if (!userText || !assistantText) return { skip: "empty" };
+  const min = input.minCaptureChars;
+  if (typeof min === "number" && Number.isFinite(min) && min > 0 && userText.length < 2 * min) {
+    let n = 0;
+    for (const _ of userText) if (++n >= min) break;
+    if (n < min) return { skip: "too-short" };
+  }
+  return { userText, assistantText };
+}
 function buildTurnCapture(userText, assistantText, userMax, assistantMax) {
   return `${truncateForCapture(stripInjectedContext(userText), userMax)}
 
@@ -230,6 +244,11 @@ function envRecallBudgetMs(raw) {
   if (!Number.isFinite(n) || n < 0) return DEFAULT_RECALL_BUDGET_MS;
   return Math.trunc(n);
 }
+function recallAttemptTimeoutMs(deadline, now, requestTimeoutMs) {
+  if (deadline === void 0) return requestTimeoutMs;
+  const left = deadline - now;
+  return left > MIN_TIMEOUT_MS ? Math.min(left, requestTimeoutMs) : 0;
+}
 var LOOPBACK_HOSTS = /* @__PURE__ */ new Set(["localhost", "127.0.0.1", "::1"]);
 function envTimeoutMs(raw, fallback = DEFAULT_TIMEOUT_MS) {
   if (raw == null || raw.trim() === "") return fallback;
@@ -269,6 +288,18 @@ function assertBearerTransportSafe(baseUrl, secret, env = process.env) {
   throw new Error(
     `memini: a bearer token is configured for plaintext HTTP to ${baseUrl}. The token and memory payloads can be observed on the network; use HTTPS or an SSH tunnel.`
   );
+}
+function createPlaintextBearerAuthGuard(warn, env) {
+  let warned = false;
+  return function guardPlaintextBearerAuth(baseUrl, secret) {
+    if (!isPlaintextBearerUnsafe(baseUrl, secret || "")) return;
+    const message = `memini: MEMINI_API_KEY is configured for plaintext HTTP to ${baseUrl}. Bearer tokens and memory payloads can be observed on the network; use HTTPS or an SSH tunnel.`;
+    if (envEnabled((env || process.env)["MEMINI_REQUIRE_HTTPS"], false)) throw new Error(message);
+    if (!warned) {
+      warned = true;
+      warn(message);
+    }
+  };
 }
 
 // src/settings.ts
@@ -911,6 +942,7 @@ export {
   buildTurnCapture,
   cacheDir,
   cooldownIds,
+  createPlaintextBearerAuthGuard,
   credentialKey,
   credentialsPath,
   defaultOverridesPath,
@@ -925,6 +957,7 @@ export {
   factsFingerprint,
   fitByTokens,
   formatRecallHit,
+  gateTurnCapture,
   gatherFacts,
   handshakeCachePath,
   injectedIdentity,
@@ -952,6 +985,7 @@ export {
   readOverrides,
   readSessionCwd,
   readStoredApiKey,
+  recallAttemptTimeoutMs,
   recallDropFooter,
   recallHitTruncated,
   recordInjected,
