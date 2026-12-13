@@ -158,6 +158,15 @@ async function main() {
   // Mark failures (the harness's error flag) so the session digest can surface
   // failed→fixed command sequences for the distiller to mine.
   if (payload.tool_response?.is_error || payload.is_error) event.failed = true;
+  // Claude Code runs PostToolUse only for a tool that succeeded; a failed one
+  // (a shell command that exited non-zero) arrives as PostToolUseFailure, with
+  // the same tool_name and tool_input. The hooks file routes Bash failures
+  // here so the digest can mark the command. An interrupt is not a failure of
+  // the command, so it is not recorded.
+  if (payload.hook_event_name === "PostToolUseFailure") {
+    if (payload.is_interrupt) return;
+    event.failed = true;
+  }
 
   // The buffer feeds two consumers — the session digest and the auto-save
   // nudge's activity anchor — so buffer when EITHER wants it and skip the write

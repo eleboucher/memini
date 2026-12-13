@@ -819,3 +819,7 @@ What you may notice:
 - Session start and turn end can take up to 2 and 3 seconds longer while there is a queue to deliver.
 
 To discard queued writes, delete the directory. Details are in the [plugin README](../../plugin/README.md#writes-that-fail-while-the-server-is-unreachable).
+
+### Claude Code: failed shell commands reach the session digest
+
+Claude Code runs `PostToolUse` only after a tool succeeds, so a shell command that exited non-zero was never buffered and the digest's `(failed)` marker never appeared for Claude Code sessions. The plugin now also handles `PostToolUseFailure` for `Bash`: the command is buffered as failed (the error output is not stored) and digests read "Ran: npm test (failed); npm test". Expect failed commands in session digests and Stop checkpoints where there were none. Interrupted commands are not recorded. Run `/reload-plugins` after updating.

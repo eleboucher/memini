@@ -8602,3 +8602,44 @@ test("retry queue: a SessionEnd killed mid-request leaves its digest on disk, an
     await close();
   }
 });
+
+// ─── Claude Code hooks: PostToolUseFailure, SubagentStart, CwdChanged ─────
+
+const claudeHooks = () => JSON.parse(readFileSync(resolve(SCRIPTS, "..", "hooks", "hooks.claude.json"), "utf8")).hooks;
+
+test("PostToolUseFailure: a failed Bash command is buffered as failed and marked in the digest; an interrupt is not recorded", async () => {
+  const cache = freshCache();
+  const env = { MEMINI_BASE_URL: DEAD_URL, XDG_CACHE_HOME: cache };
+  const fail = (extra) =>
+    runHook(
+      "post-tool-use.mjs",
+      JSON.stringify({
+        hook_event_name: "PostToolUseFailure",
+        session_id: "ptf1",
+        cwd: __dirname,
+        tool_name: "Bash",
+        tool_input: { command: "npm test", description: "Run test suite" },
+        tool_use_id: "toolu_01",
+        error: "Exit code 1\nError: Cannot find module 'express'",
+        is_interrupt: false,
+        ...extra,
+      }),
+      env,
+    );
+  const out = await fail();
+  assert.equal(out.stdout, "", "the hook adds no context");
+  await fail({ tool_input: { command: "sleep 600" }, is_interrupt: true });
+  await withEnv({ XDG_CACHE_HOME: cache }, async () => {
+    const { readSessionEvents, buildSessionDigest } = await import("./_shared.mjs");
+    const events = readSessionEvents("ptf1");
+    assert.equal(events.length, 1);
+    assert.equal(events[0].cmd, "npm test");
+    assert.equal(events[0].failed, true);
+    assert.doesNotMatch(JSON.stringify(events), /express/, "the error text is not stored");
+    assert.match(buildSessionDigest(events, "memini").content, /npm test \(failed\)/);
+  });
+  const entry = claudeHooks().PostToolUseFailure;
+  assert.equal(entry.length, 1);
+  assert.equal(entry[0].matcher, "Bash");
+  assert.match(entry[0].hooks[0].command, /post-tool-use\.mjs/);
+});

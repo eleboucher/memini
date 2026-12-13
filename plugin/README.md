@@ -4,15 +4,16 @@ A Claude Code / Codex / Cursor / opencode plugin that wires the [memini](../) me
 
 ## What it does
 
-| Hook event         | What memini does                                                                                                                                                                                   |
-| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `SessionStart`     | Searches prior context, writes a short block to the agent's input                                                                                                                                  |
-| `UserPromptSubmit` | Recalls memories relevant to what the user just asked (the prompt is the query) and injects the top hits                                                                                           |
-| `PreToolUse`       | Before Edit/MultiEdit/Write/Read/Glob/Grep, surfaces related memories                                                                                                                              |
-| `PostToolUse`      | Buffers state-changing tool calls locally (no network, no per-call memory)                                                                                                                         |
-| `Stop`             | Distills the buffer into a working-tier checkpoint, captures the last turn as episodic memory, scrapes legacy inline `<memory>` blocks (back-compat), and periodically nudges an auto-save (below) |
-| `PreCompact`       | Before context compaction, distills the buffer into an episodic emergency checkpoint (Claude Code only)                                                                                            |
-| `SessionEnd`       | Distills the buffer into one durable episodic **session digest**                                                                                                                                   |
+| Hook event           | What memini does                                                                                                                                                                                   |
+| -------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `SessionStart`       | Searches prior context, writes a short block to the agent's input                                                                                                                                  |
+| `UserPromptSubmit`   | Recalls memories relevant to what the user just asked (the prompt is the query) and injects the top hits                                                                                           |
+| `PreToolUse`         | Before Edit/MultiEdit/Write/Read/Glob/Grep, surfaces related memories                                                                                                                              |
+| `PostToolUse`        | Buffers state-changing tool calls locally (no network, no per-call memory)                                                                                                                         |
+| `PostToolUseFailure` | Claude Code only: buffers a shell command that failed, so the digest can mark it `(failed)`. No network, no output                                                                                 |
+| `Stop`               | Distills the buffer into a working-tier checkpoint, captures the last turn as episodic memory, scrapes legacy inline `<memory>` blocks (back-compat), and periodically nudges an auto-save (below) |
+| `PreCompact`         | Before context compaction, distills the buffer into an episodic emergency checkpoint (Claude Code only)                                                                                            |
+| `SessionEnd`         | Distills the buffer into one durable episodic **session digest**                                                                                                                                   |
 
 The table describes the full Claude lifecycle. Codex uses the same shared scripts for its documented events but omits `SessionEnd` and all transcript-dependent behavior; see [Codex CLI](#codex-cli) for the stable differences. Cursor wires six of them in its native hook format (no `preToolUse`: file recall runs from `postToolUse`, and there is no per-prompt recall) and shares Codex's transcript-related limitations; see [Cursor](#cursor).
 
