@@ -5,6 +5,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -71,7 +72,12 @@ func compactPair(t *testing.T, plain, compact *mcpsdk.ClientSession, tool string
 // TestMCPCompactText pins the opt-in text rendering of the list-shaped read
 // tools: structured output untouched, and text an agent could work from alone.
 func TestMCPCompactText(t *testing.T) {
-	svc := service.New(openStore(t), embedtest.New(dims))
+	// The plain and compact calls run one after the other and must score alike:
+	// a fixed clock keeps recency still, and synchronous reinforcement makes the
+	// second call see all of the first one's access bumps instead of some.
+	now := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	svc := service.New(openStore(t), embedtest.New(dims),
+		service.WithClock(func() time.Time { return now }), service.WithSyncReinforce())
 	callTool(t, connectIn(t, svc, "acme", "", "none"), "memory_remember",
 		map[string]any{"content": "acme deploys through the forgejo runbook", "tier": "semantic"})
 	plain := connectIn(t, svc, "acme/api", "alice", "key")
