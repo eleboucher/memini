@@ -74,6 +74,8 @@ open http://localhost:8080/      # the admin UI
 
 `docker compose down -v` tears it down and drops the Postgres volume.
 
+For one container on SQLite with no embeddings service, [`compose.sqlite.yaml`](../../compose.sqlite.yaml) is the smaller file: `docker compose -f compose.sqlite.yaml up --build`. It starts in keyword-only mode and keeps the database in a named volume.
+
 The three embedding settings must agree with each other and with the model the embeddings service actually serves. `MEMINI_EMBED_DIMS` is `384` here because `bge-small-en-v1.5` is a 384-dimension model. Get this wrong and the store is built at the wrong width.
 
 To turn on the optional LLM pipeline (background consolidation, `/v1/answer`, `llm` reranking), uncomment `MEMINI_LLM_BASE_URL` and `MEMINI_LLM_MODEL` on the `memini` service and point them at any OpenAI-compatible chat endpoint.
@@ -86,8 +88,7 @@ The default backend is SQLite: embedded, no external database, single writer. Th
 docker build -t memini .
 
 docker run --rm -p 8080:8080 \
-  -v memini-data:/data \
-  -e MEMINI_SQLITE_PATH=/data/memini.db \
+  -v memini-data:/home/nonroot \
   -e MEMINI_EMBED_BASE_URL=http://host.docker.internal:8081/v1 \
   -e MEMINI_EMBED_MODEL=bge-small-en-v1.5 \
   -e MEMINI_EMBED_DIMS=384 \
@@ -98,8 +99,8 @@ Instead of building locally, any prebuilt image from [Prebuilt artifacts](#prebu
 
 Two things to get right:
 
-- **The volume is not optional.** The image is distroless and the container has no useful writable filesystem of its own. Without a volume at `/data`, the database dies with the container.
-- **The image runs as uid `65532`** (non-root, distroless). A bind-mounted host directory must be writable by that uid, or the server cannot create the database file. A named volume (as above) avoids the problem entirely, which is why the example uses one.
+- **The volume is not optional.** The image sets `MEMINI_SQLITE_PATH=/home/nonroot/memini.db`. Without a volume at `/home/nonroot`, the database dies with the container.
+- **The image runs as uid `65532`** (non-root, distroless). `/home/nonroot` belongs to that user in the image, and a new named volume mounted there takes that ownership, which is why the example uses one. A named volume mounted at a path the image does not have, such as `/data`, is created owned by root and the server cannot create the database in it (`unable to open database file`). To keep the database elsewhere, bind-mount a host directory that uid `65532` can write and set `MEMINI_SQLITE_PATH` to a file in it.
 
 On Linux, `host.docker.internal` does not resolve by default. Use the host IP, or add `--add-host=host.docker.internal:host-gateway`.
 

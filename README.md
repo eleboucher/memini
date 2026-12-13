@@ -45,19 +45,56 @@ An LLM is optional. With one configured, writes are stored immediately and then 
 
 ## Quick start
 
-memini boots with zero configuration in its embedded SQLite mode. Vector search is the one thing it cannot invent, so point it at any OpenAI-compatible embeddings endpoint:
+### 1. Run it
+
+Nothing else has to be running: no database, no embeddings endpoint, no LLM.
+
+**Prebuilt binary** (Linux and macOS, amd64 and arm64). Download `memini_<version>_<os>_<arch>.tar.gz` from the [releases page](https://git.erwanleboucher.dev/eleboucher/memini/releases), then:
+
+```sh
+tar -xzf memini_<version>_<os>_<arch>.tar.gz
+./memini_<version>_<os>_<arch>/memini
+```
+
+**Or Docker**, from a checkout of this repository:
+
+```sh
+docker compose -f compose.sqlite.yaml up --build
+```
+
+Either way the API, the MCP endpoint and the admin UI are on port 8080:
+
+```sh
+curl -s localhost:8080/healthz
+open http://localhost:8080/
+```
+
+This is keyword-only mode. Everything works (remember, recall, the memory lifecycle, the UI); recall matches on words rather than meaning until you add an embeddings endpoint in step 2. The binary keeps its database in `~/.local/share/memini/memini.db` (see [`MEMINI_SQLITE_PATH`](docs/reference/configuration.md#memini_sqlite_path)); the container keeps it in a named volume.
+
+To give it to an agent, install a [plugin](#agent-plugin), or let `memini connect <host>` write the MCP entry into the host's configuration ([one page per host](docs/guides/connect/README.md)). `memini service install` writes a launchd agent or systemd user unit that keeps the server running.
+
+Signature verification, the macOS quarantine flag on the downloaded binary, prebuilt container images and the Helm chart are covered in [Deployment](docs/operations/deployment.md#prebuilt-artifacts). To run from source instead, `mise run run`.
+
+### 2. Add embeddings
+
+Point memini at any OpenAI-compatible embeddings endpoint and restart it:
 
 ```sh
 export MEMINI_EMBED_BASE_URL=http://localhost:8081/v1
 export MEMINI_EMBED_MODEL=bge-m3
 export MEMINI_EMBED_DIMS=1024   # must match the model
-mise run run
-curl -s localhost:8080/healthz
 ```
+
+Memories written in keyword-only mode get their vectors in the background once the endpoint answers. There is no command to run; `GET /healthz?verbose=1` shows the count still pending.
+
+One thing to decide early. A store is created for one embedding model and one vector width, taken from `MEMINI_EMBED_MODEL` (default `text-embedding-3-small`) and `MEMINI_EMBED_DIMS` (default `1536`) the first time it starts, whether or not an endpoint is configured. If you already know which model you will use, set those two in step 1; they need no endpoint, and step 2 is then only the base URL. If you started on the defaults and then pick a different model:
+
+- same width: set the new name and run `memini reembed` (see [changing the embedding model later](docs/guides/solo-laptop.md#changing-the-embedding-model-later));
+- different width: the store cannot be converted. `memini export`, start a fresh database with the new settings, `memini import`.
 
 `MEMINI_EMBED_DIMS` has to match the model you point at. That is the most common setup mistake. It does not corrupt anything: vectors of the wrong width are rejected, so every write is stored without a vector and recall is keyword-only until the two match. The boot log and `GET /healthz?verbose=1` name the mismatch, and `MEMINI_EMBED_DIMS_STRICT=true` makes the server refuse to start instead.
 
-For the full walk-through, including wiring it into an agent, see [Solo laptop](docs/guides/solo-laptop.md). For Docker, Compose and Kubernetes, see [Deployment](docs/operations/deployment.md).
+For the full walk-through, including wiring it into an agent, see [Solo laptop](docs/guides/solo-laptop.md). For Compose with Postgres, single containers and Kubernetes, see [Deployment](docs/operations/deployment.md).
 
 ## Agent plugin
 

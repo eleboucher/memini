@@ -1,0 +1,24 @@
+# The smallest deployment: one container on the embedded SQLite store, no
+# embeddings endpoint and no LLM (keyword search only until you add one).
+#   docker compose -f compose.sqlite.yaml up --build
+# compose.yaml is the full stack: Postgres, an embeddings service and memini.
+name: memini-sqlite
+
+services:
+  memini:
+    build: .
+    ports:
+      - "8080:8080"
+    volumes:
+      # The image keeps its database at /home/nonroot/memini.db, a directory
+      # owned by the user it runs as, so a named volume there needs no setup.
+      - memini-data:/home/nonroot
+    # Add embeddings by pointing at any OpenAI-compatible endpoint. Set the
+    # model and its width before the first start if you already know them.
+    # environment:
+    #   MEMINI_EMBED_BASE_URL: http://host.docker.internal:8081/v1
+    #   MEMINI_EMBED_MODEL: bge-small-en-v1.5
+    #   MEMINI_EMBED_DIMS: "384"
+
+volumes:
+  memini-data:
