@@ -15,6 +15,7 @@ func TestValidEventKind(t *testing.T) {
 		store.EventRecall, store.EventGet, store.EventBriefing, store.EventRemember,
 		store.EventUpdate, store.EventForget, store.EventSupersede,
 		store.EventPin, store.EventUnpin, store.EventSettings, store.EventInject,
+		store.EventValidate,
 	} {
 		if !store.ValidEventKind(k) {
 			t.Errorf("ValidEventKind(%q) = false, want true", k)

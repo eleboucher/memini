@@ -5,6 +5,8 @@ import (
 	"strings"
 
 	mcpsdk "github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/eleboucher/memini/internal/memory"
 )
 
 // Compact text (WithCompactText). Every tool result carries the structured
@@ -76,10 +78,46 @@ func writeNotices(b *strings.Builder, omitted int, what, degraded, note string) 
 	}
 }
 
+// writeVerdict renders the latest validation verdict, and the day of a
+// confirmation while the confirmed text is still current. Both are server
+// values, so they belong with the vouched-for fields of an item's first line.
+func writeVerdict(b *strings.Builder, validation, validatedAt string) {
+	kv(b, "validation", validation)
+	kv(b, "validated", date(validatedAt))
+}
+
+// writeCitations renders the code locations a memory cites on an indented
+// line of their own: path, line range and symbol, without the quote.
+func writeCitations(b *strings.Builder, cs []memory.Citation) {
+	if len(cs) == 0 {
+		return
+	}
+	parts := make([]string, len(cs))
+	for i, c := range cs {
+		p := c.Path
+		switch {
+		case c.LineStart > 0 && c.LineEnd > c.LineStart:
+			p += fmt.Sprintf(":%d-%d", c.LineStart, c.LineEnd)
+		case c.LineStart > 0:
+			p += fmt.Sprintf(":%d", c.LineStart)
+		}
+		if c.Symbol != "" {
+			p += " (" + c.Symbol + ")"
+		}
+		parts[i] = p
+	}
+	fmt.Fprintf(b, "\n  cites: %s", oneLine(strings.Join(parts, "; ")))
+}
+
 func writeRecallItem(b *strings.Builder, it recallItem, withScore bool) {
 	fmt.Fprintf(b, "- id=%s tier=%s created=%s", oneLine(it.ID), it.Tier, date(it.CreatedAt))
 	if withScore {
 		fmt.Fprintf(b, " score=%.2f", it.Score)
+	}
+	writeVerdict(b, it.Validation, it.ValidatedAt)
+	if it.Authorship != "" && it.Authorship != string(memory.AuthorshipAgent) {
+		// Only the less-trusted values are worth the tokens: agent is the default.
+		kv(b, "authorship", it.Authorship)
 	}
 	if it.From != "" {
 		// Outside the session's namespace: the namespace is what
@@ -90,7 +128,12 @@ func writeRecallItem(b *strings.Builder, it recallItem, withScore bool) {
 	if it.ContentTruncated {
 		b.WriteString(" truncated")
 	}
+	if it.RerankTruncated {
+		// The reranker judged a prefix, so the rank may not reflect the whole text.
+		b.WriteString(" rerank_truncated")
+	}
 	kv(b, "tags", strings.Join(it.Tags, ",")) // caller-supplied, so last
+	writeCitations(b, it.Citations)
 	fmt.Fprintf(b, "\n%s\n", body(it.Content))
 }
 
@@ -176,6 +219,11 @@ func compactList(b *strings.Builder, out listResult, namespace, omittedWhat stri
 		kv(b, "valid_to", it.ValidTo)
 		kv(b, "superseded_by", it.SupersededBy)
 		kv(b, "expires_at", it.ExpiresAt)
+		writeVerdict(b, it.Validation, it.ValidatedAt)
+		if it.Authorship != string(memory.AuthorshipAgent) {
+			// Only the less-trusted values are worth the tokens: agent is the default.
+			kv(b, "authorship", it.Authorship)
+		}
 		if it.ContentTruncated {
 			b.WriteString(" truncated")
 		}
@@ -183,6 +231,31 @@ func compactList(b *strings.Builder, out listResult, namespace, omittedWhat stri
 		if it.Summary != "" && it.Summary != it.Content {
 			fmt.Fprintf(b, "\n  summary: %s", oneLine(it.Summary))
 		}
+		writeCitations(b, it.Citations)
 		fmt.Fprintf(b, "\n%s\n", body(it.Content))
+	}
+}
+
+// compactRevisions renders memory_history's stored revisions of id, newest
+// first, after the lineage. The server's fields (seq, time, cause, actor) come
+// first; the reason and tags a writer supplied come last.
+func compactRevisions(b *strings.Builder, id string, revs []revisionItem) {
+	fmt.Fprintf(b, "%d revisions of %s (pass seq to memory_revert)\n", len(revs), oneLine(id))
+	for _, r := range revs {
+		fmt.Fprintf(b, "- seq=%d changed=%s", r.Seq, date(r.ChangedAt))
+		kv(b, "cause", r.Cause)
+		kv(b, "actor_kind", r.ActorKind)
+		kv(b, "actor", r.Actor)
+		writeVerdict(b, r.Validation, r.ValidatedAt)
+		if r.Authorship != string(memory.AuthorshipAgent) {
+			kv(b, "authorship", r.Authorship)
+		}
+		kv(b, "reason", r.Reason)
+		kv(b, "tags", strings.Join(r.Tags, ","))
+		if r.Summary != "" && r.Summary != r.Content {
+			fmt.Fprintf(b, "\n  summary: %s", oneLine(r.Summary))
+		}
+		writeCitations(b, r.Citations)
+		fmt.Fprintf(b, "\n%s\n", body(r.Content))
 	}
 }

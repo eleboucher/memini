@@ -7,14 +7,18 @@ from typing import TYPE_CHECKING, Any, TypeVar, cast
 from attrs import define as _attrs_define
 from attrs import field as _attrs_field
 
+from ..models.authorship import Authorship
 from ..models.level import Level
 from ..models.memory_embed_state import MemoryEmbedState
+from ..models.memory_validation import MemoryValidation
 from ..models.tier import Tier
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
+    from ..models.citation import Citation
     from ..models.memory_metadata import MemoryMetadata
     from ..models.merge_hint import MergeHint
+    from ..models.write_notice import WriteNotice
 
 
 T = TypeVar("T", bound="Memory")
@@ -33,6 +37,7 @@ class Memory:
         updated_at (datetime.datetime):
         last_accessed_at (datetime.datetime):
         access_count (int):
+        authorship (Authorship):
         embed_state (MemoryEmbedState | Unset): Deferred-repair state. Empty (or absent) means healthy. "pending" and
             "enrich" are transient: the repair worker clears them within seconds of the embedder recovering. "failed" means
             the repair exhausted its attempt ceiling, so the memory stays keyword-only until the sweeper re-arms it or an
@@ -62,6 +67,12 @@ class Memory:
         assessed_importance (float | None | Unset): System-generated: how intrinsically important the LLM judged this
             content to be, in [0.1,0.9]. Null when never assessed. It refines a tier-seeded importance and is cleared
             whenever a caller supplies an explicit importance, so it never overrides what you asked for.
+        citations (list[Citation] | Unset): Code citations backing the fact. Omitted when there are none.
+        validation (MemoryValidation | Unset): The latest verdict recorded with POST /v1/memories/{id}/validate. Omitted
+            when the memory has never been validated.
+        validated_at (datetime.datetime | Unset): When the memory was last confirmed. Present only while the confirmed
+            text is still the stored content and summary; `validation: confirmed` without it means the text changed
+            afterwards. It appears again if the text is restored to what was confirmed.
         merge_hint (MergeHint | Unset): Optional. Returned on POST /v1/memories when the write's nearest same-tier
             candidate scored at/above MEMINI_WRITE_DEDUP_SCORE and MEMINI_WRITE_DEDUP_ACTION is "hint". The caller can
             decide whether to merge into the near-duplicate via memory_update.
@@ -74,6 +85,10 @@ class Memory:
             MEMINI_WRITE_DEDUP_ACTION="coalesce" when the incoming phrasing is not richer than the stored one. Without this
             flag a 201 would read as "created", which is exactly what did not happen, and the id would appear to belong to a
             memory the caller wrote when it does not.
+        notices (list[WriteNotice] | Unset): Optional. Present only on POST /v1/memories responses when a character cap
+            acted on the write: the content is longer than the embedder's per-item limit and is embedded truncated, or no
+            tier was given and the content was too long to auto-classify so it was filed as working. Omitted when no cap
+            acted.
     """
 
     id: str
@@ -85,6 +100,7 @@ class Memory:
     updated_at: datetime.datetime
     last_accessed_at: datetime.datetime
     access_count: int
+    authorship: Authorship
     embed_state: MemoryEmbedState | Unset = UNSET
     level: Level | Unset = UNSET
     content_hash: str | Unset = UNSET
@@ -98,9 +114,13 @@ class Memory:
     valid_to: datetime.datetime | None | Unset = UNSET
     confidence: float | None | Unset = UNSET
     assessed_importance: float | None | Unset = UNSET
+    citations: list[Citation] | Unset = UNSET
+    validation: MemoryValidation | Unset = UNSET
+    validated_at: datetime.datetime | Unset = UNSET
     merge_hint: MergeHint | Unset = UNSET
     auto_superseded: bool | Unset = UNSET
     reinforced: bool | Unset = UNSET
+    notices: list[WriteNotice] | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -121,6 +141,8 @@ class Memory:
         last_accessed_at = self.last_accessed_at.isoformat()
 
         access_count = self.access_count
+
+        authorship = self.authorship.value
 
         embed_state: str | Unset = UNSET
         if not isinstance(self.embed_state, Unset):
@@ -186,6 +208,21 @@ class Memory:
         else:
             assessed_importance = self.assessed_importance
 
+        citations: list[dict[str, Any]] | Unset = UNSET
+        if not isinstance(self.citations, Unset):
+            citations = []
+            for citations_item_data in self.citations:
+                citations_item = citations_item_data.to_dict()
+                citations.append(citations_item)
+
+        validation: str | Unset = UNSET
+        if not isinstance(self.validation, Unset):
+            validation = self.validation.value
+
+        validated_at: str | Unset = UNSET
+        if not isinstance(self.validated_at, Unset):
+            validated_at = self.validated_at.isoformat()
+
         merge_hint: dict[str, Any] | Unset = UNSET
         if not isinstance(self.merge_hint, Unset):
             merge_hint = self.merge_hint.to_dict()
@@ -193,6 +230,13 @@ class Memory:
         auto_superseded = self.auto_superseded
 
         reinforced = self.reinforced
+
+        notices: list[dict[str, Any]] | Unset = UNSET
+        if not isinstance(self.notices, Unset):
+            notices = []
+            for notices_item_data in self.notices:
+                notices_item = notices_item_data.to_dict()
+                notices.append(notices_item)
 
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
@@ -207,6 +251,7 @@ class Memory:
                 "updated_at": updated_at,
                 "last_accessed_at": last_accessed_at,
                 "access_count": access_count,
+                "authorship": authorship,
             }
         )
         if embed_state is not UNSET:
@@ -235,19 +280,29 @@ class Memory:
             field_dict["confidence"] = confidence
         if assessed_importance is not UNSET:
             field_dict["assessed_importance"] = assessed_importance
+        if citations is not UNSET:
+            field_dict["citations"] = citations
+        if validation is not UNSET:
+            field_dict["validation"] = validation
+        if validated_at is not UNSET:
+            field_dict["validated_at"] = validated_at
         if merge_hint is not UNSET:
             field_dict["merge_hint"] = merge_hint
         if auto_superseded is not UNSET:
             field_dict["auto_superseded"] = auto_superseded
         if reinforced is not UNSET:
             field_dict["reinforced"] = reinforced
+        if notices is not UNSET:
+            field_dict["notices"] = notices
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.citation import Citation  # noqa: PLC0415
         from ..models.memory_metadata import MemoryMetadata  # noqa: PLC0415
         from ..models.merge_hint import MergeHint  # noqa: PLC0415
+        from ..models.write_notice import WriteNotice  # noqa: PLC0415
 
         d = dict(src_dict)
         id = d.pop("id")
@@ -267,6 +322,8 @@ class Memory:
         last_accessed_at = datetime.datetime.fromisoformat(d.pop("last_accessed_at"))
 
         access_count = d.pop("access_count")
+
+        authorship = Authorship(d.pop("authorship"))
 
         _embed_state = d.pop("embed_state", UNSET)
         embed_state: MemoryEmbedState | Unset
@@ -375,6 +432,29 @@ class Memory:
 
         assessed_importance = _parse_assessed_importance(d.pop("assessed_importance", UNSET))
 
+        _citations = d.pop("citations", UNSET)
+        citations: list[Citation] | Unset = UNSET
+        if _citations is not UNSET:
+            citations = []
+            for citations_item_data in _citations:
+                citations_item = Citation.from_dict(citations_item_data)
+
+                citations.append(citations_item)
+
+        _validation = d.pop("validation", UNSET)
+        validation: MemoryValidation | Unset
+        if isinstance(_validation, Unset):
+            validation = UNSET
+        else:
+            validation = MemoryValidation(_validation)
+
+        _validated_at = d.pop("validated_at", UNSET)
+        validated_at: datetime.datetime | Unset
+        if isinstance(_validated_at, Unset):
+            validated_at = UNSET
+        else:
+            validated_at = datetime.datetime.fromisoformat(_validated_at)
+
         _merge_hint = d.pop("merge_hint", UNSET)
         merge_hint: MergeHint | Unset
         if isinstance(_merge_hint, Unset):
@@ -386,6 +466,15 @@ class Memory:
 
         reinforced = d.pop("reinforced", UNSET)
 
+        _notices = d.pop("notices", UNSET)
+        notices: list[WriteNotice] | Unset = UNSET
+        if _notices is not UNSET:
+            notices = []
+            for notices_item_data in _notices:
+                notices_item = WriteNotice.from_dict(notices_item_data)
+
+                notices.append(notices_item)
+
         memory = cls(
             id=id,
             namespace=namespace,
@@ -396,6 +485,7 @@ class Memory:
             updated_at=updated_at,
             last_accessed_at=last_accessed_at,
             access_count=access_count,
+            authorship=authorship,
             embed_state=embed_state,
             level=level,
             content_hash=content_hash,
@@ -409,9 +499,13 @@ class Memory:
             valid_to=valid_to,
             confidence=confidence,
             assessed_importance=assessed_importance,
+            citations=citations,
+            validation=validation,
+            validated_at=validated_at,
             merge_hint=merge_hint,
             auto_superseded=auto_superseded,
             reinforced=reinforced,
+            notices=notices,
         )
 
         memory.additional_properties = d

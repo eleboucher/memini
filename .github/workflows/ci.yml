@@ -93,9 +93,16 @@ jobs:
           MEMINI_TEST_POSTGRES_DSN: postgres://postgres:memini@localhost:5432/memini?sslmode=disable
         run: mise run test-e2e
 
-      # The bench eval harnesses live behind the `bench` tag so they stay out of
-      # the default `go test ./...` (they need a live embedder and take minutes).
-      # Compile them here and let them skip without an embedder, so they can't rot.
+      # The offline retrieval gate: compares a fresh run against bench/baselines.
+      # Its own step because the offline bench tests exceed 15s under the race
+      # detector; they skip in "Run tests" without MEMINI_BENCH_GATE.
+      - name: Run retrieval gate
+        run: mise run bench-gate
+
+      # The tagged bench eval harnesses need a live embedder and take minutes, so
+      # they stay out of the default `go test ./...`; the untagged retrieval gate
+      # above is the offline check. Compile the tagged ones here and let them skip
+      # without an embedder, so they can't rot.
       - name: Compile-check bench harnesses
         run: mise run bench-compile
 

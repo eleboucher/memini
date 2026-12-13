@@ -8,6 +8,8 @@ The short version:
 - Usage moves memories up the [tier](../tiers.md) ladder; a daily promoter distills what keeps getting recalled into durable facts.
 - An hourly sweeper purges the expired, caps the short-term pool, and demotes durable debris that never earned its keep.
 - Durable facts carry a confidence that grows on corroboration and decays with silence — and a validity window, so a superseded fact leaves live recall while staying reachable through time travel.
+- Every change to a memory's text keeps the previous version as a revision, which `memory_revert` can restore. Editing out a secret does not remove it; forgetting the memory does.
+- Consolidation and promotion run as durable jobs in the store, retried and finally kept as `dead` rather than lost; heuristic promotion runs this way even without an LLM.
 
 ## Reinforcement: recall keeps memories alive
 
@@ -21,9 +23,11 @@ Two mechanisms turn short-term intake into lasting knowledge. (A third — write
 
 **Working to episodic.** A `working` memory recalled at least `MEMINI_PROMOTE_MIN_ACCESS` times (default 3) has proven it is worth more than the 72-hour intake window: it is retiered to `episodic` and given the 30-day TTL. The move is stamped in metadata so it happens once.
 
-**The promoter.** Every `MEMINI_PROMOTE_INTERVAL` (default 24h), each namespace's frequently-accessed, not-yet-promoted short-term memories (`working` and `episodic`, same access threshold) are distilled into durable `semantic`/`procedural` facts — by the LLM when one is configured, by the marker extractor otherwise, so usage-earned promotion also works on LLM-less deployments. Distilled facts are written through the normal write path, so they get classification, dedup, and consolidation like any other write, and they carry provenance (`metadata.source_ids` / `metadata.promoted_from`) back to the episodes they came from.
+**The promoter.** Every `MEMINI_PROMOTE_INTERVAL` (default 24h), each namespace's frequently-accessed, not-yet-promoted short-term memories (`working` and `episodic`, same access threshold) are distilled into durable `semantic`/`procedural` facts — by the LLM when one is configured, by the marker extractor otherwise, so usage-earned promotion also works on LLM-less deployments. Distilled facts are written through the normal write path, so they get classification, dedup, and consolidation like any other write, and they carry provenance (`metadata.source_ids` / `metadata.promoted_from`) back to the episodes they came from. A promoted fact is an [automatic write](./write-path.md#what-automatic-writes-cannot-do): it takes the least trusted authorship of its sources and cannot arrive pinned, handoff-tagged or with a caller-set importance of 0.75 or more. An importance the LLM assessed for a distilled fact is not capped: it can still earn a slot in the reranker's importance reserve, but it gives no demotion immunity, which reads only the caller-set importance.
 
-One design choice worth knowing: sources are stamped `promoted_at` **before** distillation, not after. If the fact-write then fails, that batch's facts are lost (logged, recoverable by hand) rather than re-distilled next tick into near-duplicate, non-deterministically reworded facts. Idempotency over completeness — duplicates poison ranking; a missed fact just waits to be restated.
+One design choice worth knowing: promotion never writes the same fact twice. Each batch of sources is first claimed by a promote [job](#durable-background-work); the job distills once, saves the resulting facts in the job itself, and writes them one at a time, recording each as it goes. A retry after a crash or a failed write resumes from that record: it never distills again and never rewrites a fact it already wrote, even one someone has since invalidated or forgotten. Only when every fact is stored are the sources stamped `promoted_at`. (A store with no job table keeps the older order: sources are stamped first, and a failed fact-write loses that batch's facts rather than re-distilling them into reworded duplicates. A failed distill call wrote nothing, so its sources are released for a few more attempts.)
+
+A memory marked [invalid](./recall.md#verdicts-confirmed-and-invalid) is skipped by the promoter and by the dedup job, so it cannot be re-created from itself, and both re-read each row before acting on it. A background job or a repair that writes back an older copy of a row cannot reopen a row marked invalid: while a row is invalid, its closed validity window and its confidence belong to the verdict.
 
 ## Moving down: demotion
 
@@ -35,17 +39,20 @@ The mirror image of promotion. During each sweep, a durable (`semantic`/`procedu
 - its current confidence has decayed **below 0.35** — uncorroborated debris, not an established fact;
 - it is not tagged `pinned`, and not tagged `handoff` (a [handoff](../handoffs.md) is never recalled by design, so it would otherwise match this profile exactly).
 
-A single recall resets the clock permanently (the access count never goes back to zero), and corroboration keeps confidence above the floor. What demotion actually removes is the sediment: low-quality bulk imports and misclassified "facts" that nothing ever asked about.
+The rule is unchanged for memories nobody has refuted: a verdict only adds a way out, never a new reason to demote. A single recall resets the clock permanently (the access count never goes back to zero), and corroboration keeps confidence above the floor. What demotion actually removes is the sediment: low-quality bulk imports and misclassified "facts" that nothing ever asked about.
 
 ## The sweeper
 
-An hourly background sweep (`MEMINI_SWEEP_INTERVAL`, first pass at boot) runs five stages, in order:
+An hourly background sweep (`MEMINI_SWEEP_INTERVAL`, first pass at boot) runs six stages, in order:
 
 1. **Expiry purge.** Memories whose TTL has passed are deleted, in batches. The delete is conditional on the expiry still being in the past — so a concurrent recall that just slid the expiry forward _wins the race_, on purpose. A memory being used at the moment of its scheduled death is exactly the memory reinforcement exists to save.
 2. **Short-term cap.** Each namespace holding more than `MEMINI_SHORT_TERM_CAP` (default 1000) `working`+`episodic` memories has its lowest-retention ones evicted, ranked by the same quality score recall uses — so eviction and ranking agree on what matters least.
 3. **Tombstone GC.** When `MEMINI_TOMBSTONE_TTL` is set, superseded rows tombstoned longer ago than the TTL are hard-deleted (see [bi-temporality](#bi-temporality-supersession-contradiction-and-time-travel) below). The default is 0: tombstones are kept forever.
 4. **Demotion**, as above (when `MEMINI_DEMOTE_AFTER` is set; it is by default).
 5. **Event pruning.** The activity log is bounded by age and row count.
+6. **Revision pruning.** Old [revisions](#revisions-what-a-memory-used-to-say) beyond the retention limits are deleted.
+
+Maintenance that changes rows (demotion, tombstone collection, forget-by-tag, short-term cap eviction, re-embedding and the promoter's working-to-episodic move) reads each row again just before acting on it. A row deleted or changed since it was listed is therefore neither resurrected nor overwritten with a stale copy, and a row that no longer qualifies (recalled, pinned, restored, retagged or moved to a durable tier meanwhile) is left alone.
 
 ## Confidence: how facts earn and lose trust
 
@@ -93,20 +100,87 @@ returns the SQLite-era fact even though the live store now says Postgres — wal
 
 **How far back can you go?** As far as tombstones live. `MEMINI_TOMBSTONE_TTL` defaults to 0 — tombstones are kept indefinitely, and `as_of` can reach the beginning of the store. Setting a TTL trades that reach for space: the sweeper hard-deletes tombstones older than the TTL (aged from when the row was invalidated, not when it was written), and history beyond that horizon is gone. See [upgrading](../operations/upgrading.md) for migration-adjacent knobs.
 
+## Revisions: what a memory used to say
+
+Supersession keeps replaced _records_; revisions keep the earlier _text_ of one record. Whenever a memory's content or summary changes, the version it is replacing is written as a revision in the same transaction. Revisions are numbered per memory from 1 and record who made the change (the API key's name and kind; background work is recorded with the kind `system`) and why:
+
+| cause         | written by                                                                |
+| ------------- | ------------------------------------------------------------------------- |
+| `update`      | `memory_update` or `PATCH /v1/memories/{id}`                              |
+| `consolidate` | a consolidation or LLM dedup merge that rewrote this memory's text        |
+| `dedup_merge` | the dedup job folding near-duplicates into this memory                    |
+| `revert`      | a revert (below)                                                          |
+| `write`       | any other rewrite, such as a `memory_remember` that reuses an existing id |
+
+A tag-only edit, a metadata edit and a re-embed change no text and write no revision.
+
+`memory_history` and `GET /v1/memories/{id}/history` return a `revisions` array, newest first, beside the supersession chain (`memories`). `memory_revert` and `POST /v1/memories/{id}/revert` take a revision number (its `seq`) and restore that revision's content, summary, tags, importance and citations:
+
+```bash
+curl -sS -X POST http://localhost:8080/v1/memories/4c77d1e8/revert \
+    -H "Authorization: Bearer $MEMINI_API_KEY" \
+    -H 'X-Memini-Namespace: acme/phoenix' \
+    -H 'Content-Type: application/json' \
+    -d '{"revision": 2}'
+```
+
+The id may be a unique prefix of at least 8 hex characters, as for [verdicts](./recall.md#verdicts-confirmed-and-invalid). A revert is itself recorded as a revision, so it can be reverted. Authorship and the stored verdict are neither restored nor changed by a revert, which has three visible effects:
+
+- Reverting to a text nobody confirmed reads as unconfirmed: no `validated_at` is shown.
+- Reverting to the text that was last confirmed shows its confirmation date again, because the confirmation is stored against that text.
+- Reverting an invalid memory restores the text and leaves it invalid and out of recall; only a `confirmed` verdict reopens it.
+
+Revisions are kept within two limits, pruned by the [sweeper](#the-sweeper):
+
+| variable                         | default            | meaning                                                                                                           |
+| -------------------------------- | ------------------ | ----------------------------------------------------------------------------------------------------------------- |
+| `MEMINI_REVISION_MAX_PER_MEMORY` | `20`               | Revisions kept per memory; the oldest beyond it are dropped as new ones are written. `0` keeps all.               |
+| `MEMINI_REVISION_MAX_AGE`        | `4320h` (180 days) | Revisions older than this are deleted, except each memory's newest, which is always kept. `0` keeps them forever. |
+
+> [!WARNING]
+> Editing a memory to remove something does not remove it. The old text stays in the revisions, readable through history. Retention drops only older revisions: each memory's newest revision, holding the most recent replaced text, is kept until the memory is forgotten. To remove a secret or any text for good, forget the memory; do not edit it.
+
+A hard delete takes a memory's revisions with it at once: `memory_forget`, forget-by-tag, the expiry purge, short-term cap eviction and deleting a namespace. A superseded memory and a memory marked invalid keep theirs: a superseded one until tombstone collection purges the row, an invalid one for as long as the row exists.
+
+## Durable background work
+
+Background consolidation (`MEMINI_CONSOLIDATE_MODE=async`, the default) and promotion run as jobs stored in the database (both SQLite and Postgres have the job table), not as entries in an in-memory queue, so a restart, a crash or a failed write loses nothing:
+
+- A worker claims a job with a lease. A worker that dies mid-job lets the lease run out and another claim runs it, so every job re-reads the rows it acts on and a repeat is harmless. A promotion retry does not write a fact twice.
+- A failed job is retried with backoff, up to 5 attempts per cycle. After the last attempt it is parked for an hour and then re-armed, up to three times. After that it is marked `dead` and kept for inspection, not deleted.
+- Async consolidation commits its job in the same transaction as the memory, so the job exists exactly when the write does.
+
+What needs an LLM and what runs without an LLM:
+
+| job                 | without an LLM                                                                                                                                                              |
+| ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| heuristic promotion | Runs through these jobs and is active: with no LLM configured the promoter uses the marker extractor, and the job is what makes it survive a crash or a failed write.       |
+| distilled promotion | Needs an LLM; without one the same promotion job takes the heuristic path above instead.                                                                                    |
+| consolidation       | Needs an LLM; without one no consolidation job is created, and one left queued by an earlier configuration stays queued, unclaimed (consolidation is inert without an LLM). |
+
+A job that fails for good is kept and reported in the server log; there is no metric or API for the queue. The job sweeper runs every `MEMINI_BACKFILL_INTERVAL` (default one minute, and still once a minute when that variable is `0`), re-arms parked jobs, and logs a warning whenever the number of dead jobs of a kind changes. The message is `job sweep: dead jobs are kept for inspection in memory_jobs`, with the job `kind`, the dead `count` and the `last_error` as attributes.
+
+With a store that has no job table, the in-memory consolidation queue is used as before.
+
 ## Source map
 
 For contributors; the body above deliberately names no code.
 
-| mechanism                                 | where                                                                                                                 |
-| ----------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| reinforcement on recall                   | `internal/service/service.go` — `reinforceResults`, `reinforce`, `reinforceTTL`                                       |
-| briefings never reinforce                 | `internal/service/query.go` — `Briefing` (comment at `logBriefingEvent`); pinned by `internal/service/events_test.go` |
-| working→episodic retier + promoter        | `internal/service/promote.go` — `Promote`, `retierWorkingToEpisodic`, `promote`, `promoteHeuristic`, `stampPromoted`  |
-| demotion                                  | `internal/maintenance/demote.go` — `DemoteStale`                                                                      |
-| sweeper stages                            | `internal/maintenance/maintenance.go` — `Sweeper.sweep`, `PurgeExpired`, `EnforceShortTermCap`                        |
-| tombstone GC                              | `internal/maintenance/tombstone.go` — `PurgeTombstones`                                                               |
-| confidence math                           | `internal/memory/types.go` — `EffectiveConfidence`, `GrowConfidence`, `decayConfidence`, seed constants               |
-| corroboration / contradiction             | `internal/service/service.go` — `corroborateNearestAsync`, `contradictNearestAsync`, `invalidate`                     |
-| quality / durable score / salience        | `internal/memory/types.go` — `Quality`, `DurableScore`, `Salience`, `tierSalience`                                    |
-| bi-temporal query semantics               | `internal/store/sqlitevec/helpers.go` — `filterClause`                                                                |
-| validity resolution / supersede / history | `internal/service/service.go` — `resolveValidity`, `Supersede`, `History`                                             |
+| mechanism                                   | where                                                                                                                                                                               |
+| ------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| reinforcement on recall                     | `internal/service/service.go` — `reinforceResults`, `reinforce`, `reinforceTTL`                                                                                                     |
+| briefings never reinforce                   | `internal/service/query.go` — `Briefing` (comment at `logBriefingEvent`); pinned by `internal/service/events_test.go`                                                               |
+| working→episodic retier + promoter          | `internal/service/promote.go` — `Promote`, `retierWorkingToEpisodic`, `promote`, `heuristicFacts`, `distillFacts`, `stampPromoted`                                                  |
+| demotion                                    | `internal/maintenance/demote.go` — `DemoteStale`                                                                                                                                    |
+| sweeper stages                              | `internal/maintenance/maintenance.go` — `Sweeper.sweep`, `PurgeExpired`, `EnforceShortTermCap`; `internal/maintenance/revisions.go` — `PruneRevisions`                              |
+| tombstone GC                                | `internal/maintenance/tombstone.go` — `PurgeTombstones`                                                                                                                             |
+| confidence math                             | `internal/memory/types.go` — `EffectiveConfidence`, `GrowConfidence`, `decayConfidence`, seed constants                                                                             |
+| corroboration / contradiction               | `internal/service/service.go` — `corroborateNearestAsync`, `contradictNearestAsync`, `invalidate`                                                                                   |
+| quality / durable score / salience          | `internal/memory/types.go` — `Quality`, `DurableScore`, `Salience`, `tierSalience`                                                                                                  |
+| bi-temporal query semantics                 | `internal/store/sqlitevec/helpers.go` — `filterClause`                                                                                                                              |
+| validity resolution / supersede / history   | `internal/service/service.go` — `resolveValidity`, `Supersede`, `History`                                                                                                           |
+| paged walks and per-row re-read             | `internal/maintenance/maintenance.go` — `eachPage`, `recheck`, `evict`                                                                                                              |
+| revisions: capture, list, revert            | `internal/store/sqlitevec/revisions.go`, `internal/store/postgres/revisions.go` — `captureRevision`; `internal/service/revisions.go` — `Revisions`, `RevertTo`, `withRevisionCause` |
+| durable jobs: worker, retries, sweeper      | `internal/service/jobs.go` — `RunJobWorker`, `jobKindRunnable`, `retireJob`, `RunJobSweeper`, `SweepJobs`; `internal/store/sqlitevec/jobs.go`, `internal/store/postgres/jobs.go`    |
+| durable promotion                           | `internal/service/promote_job.go` — `claimPromoteBatches`, `runPromoteJob`, `loadPromoteSources`                                                                                    |
+| invalid rows skipped by promotion and dedup | `internal/service/validate.go` — `invalidOrClosed`; `internal/maintenance/dedup.go` — `rereadLive`                                                                                  |

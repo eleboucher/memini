@@ -57,6 +57,7 @@ server deployment. Treat the rest as tuning you reach for when you have a reason
 | [`MEMINI_EMBED_MAX_BATCH`](#memini_embed_max_batch) | `20` | [Embeddings](#embeddings) |
 | [`MEMINI_EMBED_MAX_BATCH_CHARS`](#memini_embed_max_batch_chars) | `24000` | [Embeddings](#embeddings) |
 | [`MEMINI_EMBED_MAX_ITEM_CHARS`](#memini_embed_max_item_chars) | `8000` | [Embeddings](#embeddings) |
+| [`MEMINI_EMBED_CONTEXT_TOKENS`](#memini_embed_context_tokens) | none | [Embeddings](#embeddings) |
 | [`MEMINI_EMBED_MAX_CONCURRENCY`](#memini_embed_max_concurrency) | `0` | [Embeddings](#embeddings) |
 | [`MEMINI_EMBED_BACKGROUND_CONCURRENCY`](#memini_embed_background_concurrency) | `1` | [Embeddings](#embeddings) |
 | [`MEMINI_EMBED_KEEPWARM_INTERVAL`](#memini_embed_keepwarm_interval) | `0` | [Embeddings](#embeddings) |
@@ -89,6 +90,7 @@ server deployment. Treat the rest as tuning you reach for when you have a reason
 | [`MEMINI_RERANK_MAX_BATCH_CHARS`](#memini_rerank_max_batch_chars) | `6000` | [Reranking](#reranking) |
 | [`MEMINI_RERANK_MAX_DOC_CHARS`](#memini_rerank_max_doc_chars) | `2048` | [Reranking](#reranking) |
 | [`MEMINI_RERANK_MAX_QUERY_CHARS`](#memini_rerank_max_query_chars) | `512` | [Reranking](#reranking) |
+| [`MEMINI_RERANK_CONTEXT_TOKENS`](#memini_rerank_context_tokens) | none | [Reranking](#reranking) |
 | [`MEMINI_RERANK_LLM_MAX_DOC_CHARS`](#memini_rerank_llm_max_doc_chars) | `300` | [Reranking](#reranking) |
 | [`MEMINI_RERANK_MAX_CONCURRENCY`](#memini_rerank_max_concurrency) | `0` | [Reranking](#reranking) |
 | [`MEMINI_RERANK_PROMPT`](#memini_rerank_prompt) | `true` | [Reranking](#reranking) |
@@ -137,6 +139,8 @@ server deployment. Treat the rest as tuning you reach for when you have a reason
 | [`MEMINI_SHORT_TERM_CAP`](#memini_short_term_cap) | `1000` | [Maintenance and decay](#maintenance-and-decay) |
 | [`MEMINI_DEMOTE_AFTER`](#memini_demote_after) | `168h` | [Maintenance and decay](#maintenance-and-decay) |
 | [`MEMINI_TOMBSTONE_TTL`](#memini_tombstone_ttl) | `0` | [Maintenance and decay](#maintenance-and-decay) |
+| [`MEMINI_REVISION_MAX_PER_MEMORY`](#memini_revision_max_per_memory) | `20` | [Maintenance and decay](#maintenance-and-decay) |
+| [`MEMINI_REVISION_MAX_AGE`](#memini_revision_max_age) | `4320h` | [Maintenance and decay](#maintenance-and-decay) |
 | [`MEMINI_DEDUP_INTERVAL`](#memini_dedup_interval) | `24h` | [Maintenance and decay](#maintenance-and-decay) |
 | [`MEMINI_DEDUP_SIMILARITY`](#memini_dedup_similarity) | `0.85` | [Maintenance and decay](#maintenance-and-decay) |
 | [`MEMINI_DEDUP_TIERS`](#memini_dedup_tiers) | none | [Maintenance and decay](#maintenance-and-decay) |
@@ -357,6 +361,12 @@ This bounds what is findable, not what is stored: a memory longer than this is s
 
 0 disables truncation, and is a foot-gun rather than a faster setting: this is the only guard that keeps an oversized text off the wire, since the batcher always sends the first item of a batch whatever its size. A text past the backend's context is then rejected, the write lands with no vector (metadata pending_embed), and the backfill re-sends the same oversized text on every tick — so the memory is permanently unreachable by vector recall while the API reports the failure as temporary. Set 0 only if you are certain every memory fits your backend's context.
 
+### `MEMINI_EMBED_CONTEXT_TOKENS`
+
+int, default none. Set by `Config.EmbedContextTokens`.
+
+`MEMINI_EMBED_CONTEXT_TOKENS` is the embedding model's context window in tokens. Unset (0) by default, which changes nothing. When set, it derives MEMINI_EMBED_MAX_ITEM_CHARS as 3 characters per token less a 16-token margin: 4096 tokens gives 12240 characters. An explicitly set MEMINI_EMBED_MAX_ITEM_CHARS wins over the derived value. It also lowers MEMINI_CHUNK_SIZE to the derived cap when that is unset and larger; an explicitly set chunk size above the derived cap is refused at boot while MEMINI_CHUNK_EMBED is on. Must be unset or greater than 16.
+
 ### `MEMINI_EMBED_MAX_CONCURRENCY`
 
 int, default `0`. Set by `Config.EmbedMaxConcurrency`.
@@ -570,6 +580,12 @@ int, default `2048`. Set by `Config.RerankMaxDocChars`.
 int, default `512`. Set by `Config.RerankMaxQueryChars`.
 
 `MEMINI_RERANK_MAX_QUERY_CHARS` truncates the query sent to the cross-encoder to this many runes, limiting the query cost repeated for every candidate. Retrieval still uses the full query. 0 disables this cap; the batch cap still applies.
+
+### `MEMINI_RERANK_CONTEXT_TOKENS`
+
+int, default none. Set by `Config.RerankContextTokens`.
+
+`MEMINI_RERANK_CONTEXT_TOKENS` is the cross-encoder's context window in tokens. Unset (0) by default, which changes nothing. When set, it derives MEMINI_RERANK_MAX_DOC_CHARS as 3 characters per token less a 16-token margin, less MEMINI_RERANK_MAX_QUERY_CHARS, because the query shares the model's context with each document: 512 tokens with the default 512-character query cap gives 976 characters. An explicitly set MEMINI_RERANK_MAX_DOC_CHARS wins over the derived value. It applies to a cross-encoder only; with no reranker, MEMINI_RERANK=off or the LLM reranker it is ignored (the LLM reranker's MEMINI_RERANK_LLM_MAX_DOC_CHARS is not derived). Must be unset or greater than 16.
 
 ### `MEMINI_RERANK_LLM_MAX_DOC_CHARS`
 
@@ -901,6 +917,18 @@ duration, default `168h`. Set by `Config.DemoteAfter`.
 duration, default `0`. Set by `Config.TombstoneTTL`.
 
 `MEMINI_TOMBSTONE_TTL` hard-deletes superseded (deduped/contradicted) memories last updated before now-TTL, reclaiming space. Off by default: tombstones are excluded from recall regardless, so GC is purely a space optimization and removing it is the only irreversible maintenance action. Set e.g. 720h (30d) to enable.
+
+### `MEMINI_REVISION_MAX_PER_MEMORY`
+
+int, default `20`. Set by `Config.RevisionMaxPerMemory`.
+
+`MEMINI_REVISION_MAX_PER_MEMORY` is how many prior versions of a memory's text are kept, newest first; each write that changes the text trims the oldest beyond it, and the sweeper trims again. Default 20; 0 keeps every revision.
+
+### `MEMINI_REVISION_MAX_AGE`
+
+duration, default `4320h`. Set by `Config.RevisionMaxAge`.
+
+`MEMINI_REVISION_MAX_AGE` drops prior versions recorded longer ago than this, on the sweeper's schedule. A memory's newest revision is always kept, so revision numbers already shown in its history are never reused. Default 4320h (180d); 0 keeps them forever (bounded only by `MEMINI_REVISION_MAX_PER_MEMORY`).
 
 ### `MEMINI_DEDUP_INTERVAL`
 

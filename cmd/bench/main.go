@@ -7,9 +7,11 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -18,7 +20,6 @@ import (
 	"github.com/eleboucher/memini/internal/chunk"
 	"github.com/eleboucher/memini/internal/config"
 	"github.com/eleboucher/memini/internal/embed"
-	"github.com/eleboucher/memini/internal/embed/embedtest"
 	"github.com/eleboucher/memini/internal/llm"
 	rerankpkg "github.com/eleboucher/memini/internal/rerank"
 	"github.com/eleboucher/memini/internal/store"
@@ -112,10 +113,19 @@ func run() error {
 		"normalization bit mask for -pg-keyword-rank (MEMINI_POSTGRES_KEYWORD_RANK_NORMALIZATION)")
 	tables := flag.String("tables", "",
 		"regenerate the generated tables in this README from the result JSON under -out, then exit")
+	hf := newHarnessFlags()
+	compare := flag.String("compare", "", "a.json,b.json: print the differences between two reports and exit")
 	flag.Parse()
 
 	if *tables != "" {
 		return renderTables(*tables, *outDir)
+	}
+	if *compare != "" {
+		return runCompare(*compare)
+	}
+	harness := bench.IsHarnessSuite(*suite)
+	if err := checkSuiteFlags(harness); err != nil {
+		return err
 	}
 
 	ingestMode, err := parseIngestMode(*ingest)
@@ -127,12 +137,16 @@ func run() error {
 		return err
 	}
 
-	ds, err := prepareDataset(*suite, *data, *sessionDoc, *holdout, *backend, *limit, *distill)
+	ds, meta, err := loadRunDataset(harness, *suite, *data, *sessionDoc, *holdout, *backend, *limit, *distill)
 	if err != nil {
 		return err
 	}
 
-	embedder, dim, saveCache, err := buildEmbedder(*dims)
+	fake, err := useFakeEmbedder(*hf.embedder)
+	if err != nil {
+		return err
+	}
+	embedder, dim, saveCache, err := buildEmbedder(*dims, fake)
 	if err != nil {
 		return err
 	}
@@ -158,17 +172,16 @@ func run() error {
 	defer closeStore()
 
 	ks := parseKs(*k)
+	if harness {
+		return runHarnessSuite(ctx, st, embedder, ds, meta, hf, harnessRun{
+			suite: *suite, mode: ingestMode, outDir: *outDir, queryPrefix: queryPrefix, fake: fake, ks: explicitKs(ks),
+		})
+	}
 
 	// Rerank comparison: isolate the recency-aware re-ranker against pure RRF on
 	// the same retrieved candidates, using each question's reference time.
 	if *rerank {
-		var cats []string
-		for c := range strings.SplitSeq(*rerankCats, ",") {
-			if c = strings.TrimSpace(c); c != "" {
-				cats = append(cats, c)
-			}
-		}
-		rr, err := bench.RerankCompare(ctx, st, embedder, ds, cats, ks[0], queryPrefix)
+		rr, err := bench.RerankCompare(ctx, st, embedder, ds, splitList(*rerankCats), ks[0], queryPrefix)
 		if err != nil {
 			return err
 		}
@@ -209,18 +222,9 @@ func run() error {
 		ExtractStrict: *extractStrict,
 	}
 	if *rewrite {
-		client, err := llm.New(llm.API(os.Getenv("MEMINI_LLM_API")), llm.Config{
-			BaseURL: os.Getenv("MEMINI_LLM_BASE_URL"),
-			APIKey:  os.Getenv("MEMINI_LLM_API_KEY"),
-			Model:   os.Getenv("MEMINI_LLM_MODEL"),
-		})
-		if err != nil {
+		if err := enableQueryRewrite(&opts); err != nil {
 			return err
 		}
-		opts.QueryRewrite = true
-		opts.Answerer = client
-		fmt.Fprintf(os.Stderr, "query-rewrite: model %s via %s\n",
-			os.Getenv("MEMINI_LLM_MODEL"), os.Getenv("MEMINI_LLM_BASE_URL"))
 	}
 	if *chunkEmbed {
 		opts.Chunk = true
@@ -252,24 +256,14 @@ func run() error {
 		return err
 	}
 
-	// One table per K, best system first.
-	for _, kk := range ks {
-		var forK []bench.Result
-		for _, r := range results {
-			if r.K == kk {
-				forK = append(forK, r)
-			}
-		}
-		fmt.Println(bench.Markdown(forK))
-	}
-	printPerCategory(results, ks[len(ks)-1])
+	printPerK(results, ks)
 	printDistillStats(counting)
 
 	cfg := runConfig{
 		Suite: *suite, Dataset: ds.Name, Holdout: *holdout, SessionDoc: *sessionDoc,
 		IngestMode: string(ingestMode), Distill: *distill, Ks: ks, Limit: *limit, Concurrency: *concurrency,
 		FusionAlpha: *fusionAlpha, PoolFactor: *poolFactor, PoolFloor: *poolFloor,
-		EmbedBaseURL: os.Getenv("MEMINI_EMBED_BASE_URL"), EmbedModel: embedModel(), EmbedDims: dim,
+		EmbedBaseURL: os.Getenv("MEMINI_EMBED_BASE_URL"), EmbedModel: embedModel(fake), EmbedDims: dim,
 		QueryPrefix: queryPrefix, DocPrefix: os.Getenv("MEMINI_EMBED_DOC_PREFIX"),
 		GitCommit: gitCommit(), Backend: *backend, Arm: *arm,
 		RankingMode: strings.TrimPrefix(*rankingMode, config.RankingLegacy), SemanticFloor: *semanticFloor,
@@ -427,8 +421,8 @@ const suiteLongMemEval = "longmemeval"
 const localEmbedModel = "embedtest"
 
 // embedModel mirrors buildEmbedder's model resolution for the config snapshot.
-func embedModel() string {
-	if os.Getenv("MEMINI_EMBED_BASE_URL") == "" {
+func embedModel(fake bool) string {
+	if fake {
 		return localEmbedModel
 	}
 	if m := os.Getenv("MEMINI_EMBED_MODEL"); m != "" {
@@ -652,9 +646,9 @@ func requirePath(p string) string {
 
 // buildEmbedder uses a real endpoint when configured, else a deterministic
 // local embedder. The returned hook persists the on-disk embedding cache.
-func buildEmbedder(localDims int) (embed.Embedder, int, func() error, error) {
+func buildEmbedder(localDims int, fake bool) (embed.Embedder, int, func() error, error) {
 	noop := func() error { return nil }
-	if base := os.Getenv("MEMINI_EMBED_BASE_URL"); base != "" {
+	if base := os.Getenv("MEMINI_EMBED_BASE_URL"); base != "" && !fake {
 		dims := localDims
 		if v := os.Getenv("MEMINI_EMBED_DIMS"); v != "" {
 			if n, err := strconv.Atoi(v); err == nil {
@@ -683,7 +677,7 @@ func buildEmbedder(localDims int) (embed.Embedder, int, func() error, error) {
 		return dc, dims, dc.Save, nil
 	}
 	fmt.Fprintf(os.Stderr, "using deterministic local embedder (dims=%d) — set MEMINI_EMBED_BASE_URL for a real model\n", localDims)
-	return embedtest.New(localDims), localDims, noop, nil
+	return bench.OfflineEmbedder(localDims), localDims, noop, nil
 }
 
 // buildReranker constructs the rerank tier's backend: a cross-encoder at ceURL
@@ -705,4 +699,256 @@ func buildReranker(ceURL, ceModel string, maxDocChars, maxBatchChars int) (reran
 		return nil, err
 	}
 	return rerankpkg.NewLLM(client, rerankpkg.DefaultLLMMaxChars), nil
+}
+
+// harnessFlags are the flags only the harness suites use.
+type harnessFlags struct {
+	embedder, family *string
+	budget           *int
+	gate             *string
+	update           *bool
+	baselineDir      *string
+}
+
+// harnessRun is the resolved, non-harness-specific state of one harness run.
+type harnessRun struct {
+	suite, outDir, queryPrefix string
+	mode                       bench.IngestMode
+	fake                       bool
+	ks                         []int // nil = bench.HarnessKs
+}
+
+// harnessAllowedFlags are the flags that may be set on a harness suite. Any
+// other knob would produce a report the gate cannot compare.
+var harnessAllowedFlags = map[string]bool{
+	"suite": true, "data": true, "k": true, "dims": true, "out": true, "ingest": true,
+	"embedder": true, "embed-family": true, "budget": true, "gate": true,
+	"update-baseline": true, "baseline-dir": true,
+}
+
+// harnessOnlyFlags mean nothing on any other suite.
+var harnessOnlyFlags = []string{"embed-family", "budget", "gate", "update-baseline", "baseline-dir"}
+
+// setFlags is the set of flags given on the command line.
+func setFlags() map[string]bool {
+	set := map[string]bool{}
+	flag.Visit(func(f *flag.Flag) { set[f.Name] = true })
+	return set
+}
+
+// checkSuiteFlags rejects flags the chosen suite cannot honour.
+func checkSuiteFlags(harness bool) error {
+	set := setFlags()
+	if harness {
+		for _, name := range slices.Sorted(maps.Keys(set)) {
+			if !harnessAllowedFlags[name] {
+				return fmt.Errorf("-%s cannot be used with a harness suite: the report would not be comparable", name)
+			}
+		}
+		return nil
+	}
+	for _, name := range harnessOnlyFlags {
+		if set[name] {
+			return fmt.Errorf("-%s applies only to the codingagent and longcontent suites", name)
+		}
+	}
+	return nil
+}
+
+// explicitKs returns ks only when -k was given, else nil (the harness default).
+func explicitKs(ks []int) []int {
+	if setFlags()["k"] {
+		return ks
+	}
+	return nil
+}
+
+// runCompare prints the differences between two reports given as "a,b".
+func runCompare(arg string) error {
+	paths := strings.Split(arg, ",")
+	if len(paths) != 2 {
+		return fmt.Errorf("-compare wants two comma-separated report paths, got %q", arg)
+	}
+	a, err := bench.ReadReport(strings.TrimSpace(paths[0]))
+	if err != nil {
+		return err
+	}
+	b, err := bench.ReadReport(strings.TrimSpace(paths[1]))
+	if err != nil {
+		return err
+	}
+	fmt.Println(bench.Compare(a, b, bench.ToleranceFor(a)).String())
+	return nil
+}
+
+// runHarnessSuite measures a harness suite, prints the tables, writes the
+// reports and applies -gate / -update-baseline.
+func runHarnessSuite(
+	ctx context.Context, st store.Store, e embed.Embedder, ds *bench.Dataset, meta *bench.CodingAgentMeta,
+	hf harnessFlags, hr harnessRun,
+) error {
+	if *hf.gate != "" && *hf.update {
+		return fmt.Errorf("-gate and -update-baseline cannot be combined")
+	}
+	embedderName, family := "openai-compatible", *hf.family
+	if hr.fake {
+		embedderName, family = bench.EmbedderFake, "bag-of-words"
+	} else if *hf.update && family == "" {
+		return fmt.Errorf("-update-baseline on a real embedder needs -embed-family")
+	}
+	req := bench.DefaultPluginRequest()
+	req.MaxTokens = *hf.budget
+	rep, err := bench.RunHarness(ctx, st, e, ds, meta, bench.HarnessOpts{
+		Suite: hr.suite, Mode: hr.mode, Ks: hr.ks, Plugin: req,
+		Embedder: embedderName, EmbedFamily: family, QueryPrefix: hr.queryPrefix,
+	})
+	if err != nil {
+		return err
+	}
+	printHarness(rep)
+
+	name := bench.BaselineName(hr.suite, embedderName, family, rep.Config.EmbedDims, hr.mode)
+	full := *rep
+	full.Config.GitCommit = gitCommit()
+	full.Config.EmbedBaseURL = os.Getenv("MEMINI_EMBED_BASE_URL")
+	full.Config.EmbedModel = embedModel(hr.fake)
+	outPath := filepath.Join(hr.outDir, name)
+	if err := bench.WriteReport(outPath, &full); err != nil {
+		return err
+	}
+	fmt.Fprintf(os.Stderr, "wrote %s\n", outPath)
+
+	if *hf.update {
+		path := filepath.Join(*hf.baselineDir, name)
+		if err := bench.WriteReport(path, rep.Redacted()); err != nil {
+			return err
+		}
+		fmt.Fprintf(os.Stderr, "wrote baseline %s\n", path)
+	}
+	if *hf.gate != "" {
+		return gateAgainst(*hf.gate, name, rep)
+	}
+	return nil
+}
+
+// gateAgainst compares rep with the baseline at path, or at dir/name when path
+// is a directory.
+func gateAgainst(path, name string, rep *bench.Report) error {
+	if fi, err := os.Stat(path); err == nil && fi.IsDir() {
+		path = filepath.Join(path, name)
+	}
+	base, err := bench.ReadReport(path)
+	if err != nil {
+		return fmt.Errorf("gate baseline %s: %w", path, err)
+	}
+	d := bench.Compare(base, rep, bench.ToleranceFor(base))
+	fmt.Println(d.String())
+	if d.Failed() {
+		return fmt.Errorf("gate failed against %s", path)
+	}
+	return nil
+}
+
+// printPerK prints one table per K, best system first, then the hybrid
+// systems' per-category recall at the largest K.
+func printPerK(results []bench.Result, ks []int) {
+	for _, kk := range ks {
+		var forK []bench.Result
+		for _, r := range results {
+			if r.K == kk {
+				forK = append(forK, r)
+			}
+		}
+		fmt.Println(bench.Markdown(forK))
+	}
+	printPerCategory(results, ks[len(ks)-1])
+}
+
+// printHarness prints the per-K tables, then the plugin block and stored tiers.
+func printHarness(rep *bench.Report) {
+	printPerK(rep.Results, rep.Config.Ks)
+	if p := rep.Plugin; p != nil {
+		fmt.Printf("\n### plugin request (limit %d, budget %d tokens, min score %.2f)\n\n"+
+			"| Recall | Tokens mean | Hits | Empty answerable | Stale | Abstention returned |\n|--:|--:|--:|--:|--:|--:|\n"+
+			"| %.1f%% | %.0f | %d | %d | %d | %d |\n",
+			p.Request.Limit, p.Request.MaxTokens, p.Request.MinRankScore,
+			p.RecallAtLimit*100, p.TokensInjectedMean, p.HitsReturned, p.EmptyAnswerable, p.StaleQuestions, p.AbstentionReturned)
+	}
+	if len(rep.Stored) > 0 {
+		fmt.Printf("\n### stored tiers\n\n| Tier | Rows |\n|---|--:|\n")
+		for _, tier := range slices.Sorted(maps.Keys(rep.Stored)) {
+			fmt.Printf("| %s | %d |\n", tier, rep.Stored[tier])
+		}
+	}
+}
+
+// newHarnessFlags registers the flags only the harness suites use.
+func newHarnessFlags() harnessFlags {
+	return harnessFlags{
+		embedder: flag.String("embedder", "",
+			"fake = offline bag-of-words embedder even when MEMINI_EMBED_BASE_URL is set (empty = use the endpoint when configured)"),
+		family: flag.String("embed-family", "",
+			"public embedder model family recorded in the report (required with -update-baseline on a real embedder)"),
+		budget: flag.Int("budget", bench.DefaultPluginRequest().MaxTokens,
+			"codingagent/longcontent: plugin recall token budget"),
+		gate: flag.String("gate", "",
+			"codingagent/longcontent: compare against this baseline file, or a directory holding it; exit 1 on regression"),
+		update:      flag.Bool("update-baseline", false, "codingagent/longcontent: write the redacted report to the baseline directory"),
+		baselineDir: flag.String("baseline-dir", "bench/baselines", "directory holding committed baselines"),
+	}
+}
+
+// loadRunDataset loads a harness suite or prepares a classic one. A harness
+// -data defaults to the committed coding-agent dataset.
+func loadRunDataset(harness bool, suite, data, sessionDoc, holdout, backend string, limit int, distill bool,
+) (*bench.Dataset, *bench.CodingAgentMeta, error) {
+	if !harness {
+		ds, err := prepareDataset(suite, data, sessionDoc, holdout, backend, limit, distill)
+		return ds, nil, err
+	}
+	if data == "" {
+		data = "bench/data/codingagent_v1.json"
+	}
+	return bench.LoadHarnessSuite(suite, data)
+}
+
+// useFakeEmbedder resolves -embedder: fake forces the offline embedder; empty
+// uses it only when no endpoint is configured.
+func useFakeEmbedder(flagValue string) (bool, error) {
+	switch flagValue {
+	case bench.EmbedderFake:
+		return true, nil
+	case "":
+		return os.Getenv("MEMINI_EMBED_BASE_URL") == "", nil
+	default:
+		return false, fmt.Errorf("unknown -embedder %q (want %s)", flagValue, bench.EmbedderFake)
+	}
+}
+
+// enableQueryRewrite turns on LLM query expansion for the hybrid system.
+func enableQueryRewrite(opts *bench.SystemOpts) error {
+	client, err := llm.New(llm.API(os.Getenv("MEMINI_LLM_API")), llm.Config{
+		BaseURL: os.Getenv("MEMINI_LLM_BASE_URL"),
+		APIKey:  os.Getenv("MEMINI_LLM_API_KEY"),
+		Model:   os.Getenv("MEMINI_LLM_MODEL"),
+	})
+	if err != nil {
+		return err
+	}
+	opts.QueryRewrite = true
+	opts.Answerer = client
+	fmt.Fprintf(os.Stderr, "query-rewrite: model %s via %s\n",
+		os.Getenv("MEMINI_LLM_MODEL"), os.Getenv("MEMINI_LLM_BASE_URL"))
+	return nil
+}
+
+// splitList splits a comma-separated list, dropping blank entries.
+func splitList(csv string) []string {
+	var out []string
+	for c := range strings.SplitSeq(csv, ",") {
+		if c = strings.TrimSpace(c); c != "" {
+			out = append(out, c)
+		}
+	}
+	return out
 }

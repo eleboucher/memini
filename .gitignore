@@ -22,9 +22,11 @@ coverage.out
 .env
 # Benchmark result JSON under bench/results/ is committed (bench/README.md
 # tables are generated from it); resume checkpoints and offline fake-embedder
-# sample output are not.
+# sample and harness output are not.
 /bench/results/*.jsonl
 /bench/results/memini-sample*.json
+/bench/results/codingagent-fake-*.json
+/bench/results/longcontent-fake-*.json
 # Local agent session notes.
 /.remember/
 

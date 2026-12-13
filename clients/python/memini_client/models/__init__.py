@@ -16,10 +16,12 @@ from .api_key import ApiKey
 from .api_key_source import ApiKeySource
 from .api_key_with_secret import ApiKeyWithSecret
 from .api_keys_response import ApiKeysResponse
+from .authorship import Authorship
 from .briefing import Briefing
 from .briefing_child import BriefingChild
 from .briefing_item import BriefingItem
 from .caller_identity import CallerIdentity
+from .citation import Citation
 from .client_settings import ClientSettings
 from .client_settings_inject_labels_item import ClientSettingsInjectLabelsItem
 from .client_settings_namespace_scope import ClientSettingsNamespaceScope
@@ -77,6 +79,7 @@ from .handshake_response_pin import HandshakeResponsePin
 from .handshake_response_server import HandshakeResponseServer
 from .handshake_response_settings_sources import HandshakeResponseSettingsSources
 from .handshake_response_settings_sources_additional_property import HandshakeResponseSettingsSourcesAdditionalProperty
+from .history_response import HistoryResponse
 from .injected_report import InjectedReport
 from .injected_report_surface import InjectedReportSurface
 from .injected_suppressed import InjectedSuppressed
@@ -96,6 +99,11 @@ from .list_response import ListResponse
 from .memory import Memory
 from .memory_embed_state import MemoryEmbedState
 from .memory_metadata import MemoryMetadata
+from .memory_revision import MemoryRevision
+from .memory_revision_authorship import MemoryRevisionAuthorship
+from .memory_revision_cause import MemoryRevisionCause
+from .memory_revision_validation import MemoryRevisionValidation
+from .memory_validation import MemoryValidation
 from .merge_hint import MergeHint
 from .metrics_response_401 import MetricsResponse401
 from .move_namespace_body import MoveNamespaceBody
@@ -137,6 +145,10 @@ from .renamespace_report import RenamespaceReport
 from .renamespace_report_targets import RenamespaceReportTargets
 from .report_injected_response_400 import ReportInjectedResponse400
 from .report_injected_response_401 import ReportInjectedResponse401
+from .revert_memory_response_400 import RevertMemoryResponse400
+from .revert_memory_response_404 import RevertMemoryResponse404
+from .revert_memory_response_409 import RevertMemoryResponse409
+from .revert_request import RevertRequest
 from .rotate_api_key_response_403 import RotateApiKeyResponse403
 from .rotate_api_key_response_404 import RotateApiKeyResponse404
 from .rotate_api_key_response_409 import RotateApiKeyResponse409
@@ -177,6 +189,14 @@ from .update_memory_request_metadata import UpdateMemoryRequestMetadata
 from .update_memory_response_400 import UpdateMemoryResponse400
 from .update_memory_response_404 import UpdateMemoryResponse404
 from .update_memory_response_500 import UpdateMemoryResponse500
+from .validate_memory_response_400 import ValidateMemoryResponse400
+from .validate_memory_response_404 import ValidateMemoryResponse404
+from .validate_memory_response_409 import ValidateMemoryResponse409
+from .validate_request import ValidateRequest
+from .validate_request_reason import ValidateRequestReason
+from .validate_request_verdict import ValidateRequestVerdict
+from .write_notice import WriteNotice
+from .write_notice_code import WriteNoticeCode
 
 __all__ = (
     "ActivityEvent",
@@ -195,10 +215,12 @@ __all__ = (
     "ApiKeySource",
     "ApiKeysResponse",
     "ApiKeyWithSecret",
+    "Authorship",
     "Briefing",
     "BriefingChild",
     "BriefingItem",
     "CallerIdentity",
+    "Citation",
     "ClientSettings",
     "ClientSettingsInjectLabelsItem",
     "ClientSettingsNamespaceScope",
@@ -256,6 +278,7 @@ __all__ = (
     "HandshakeResponseServer",
     "HandshakeResponseSettingsSources",
     "HandshakeResponseSettingsSourcesAdditionalProperty",
+    "HistoryResponse",
     "InjectedReport",
     "InjectedReportSurface",
     "InjectedSuppressed",
@@ -275,6 +298,11 @@ __all__ = (
     "Memory",
     "MemoryEmbedState",
     "MemoryMetadata",
+    "MemoryRevision",
+    "MemoryRevisionAuthorship",
+    "MemoryRevisionCause",
+    "MemoryRevisionValidation",
+    "MemoryValidation",
     "MergeHint",
     "MetricsResponse401",
     "MoveNamespaceBody",
@@ -316,6 +344,10 @@ __all__ = (
     "RenamespaceReportTargets",
     "ReportInjectedResponse400",
     "ReportInjectedResponse401",
+    "RevertMemoryResponse400",
+    "RevertMemoryResponse404",
+    "RevertMemoryResponse409",
+    "RevertRequest",
     "RotateApiKeyResponse403",
     "RotateApiKeyResponse404",
     "RotateApiKeyResponse409",
@@ -356,4 +388,12 @@ __all__ = (
     "UpdateMemoryResponse400",
     "UpdateMemoryResponse404",
     "UpdateMemoryResponse500",
+    "ValidateMemoryResponse400",
+    "ValidateMemoryResponse404",
+    "ValidateMemoryResponse409",
+    "ValidateRequest",
+    "ValidateRequestReason",
+    "ValidateRequestVerdict",
+    "WriteNotice",
+    "WriteNoticeCode",
 )

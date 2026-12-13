@@ -166,6 +166,15 @@ func TestMCPAllowlistOnNamespaceArguments(t *testing.T) {
 			if tool.Name == "memory_update" || tool.Name == "memory_forget" {
 				continue // exercised below, after the reads
 			}
+			if tool.Name == "memory_revert" {
+				// The seeded memory has no revision 1, so getting past the
+				// allowlist ends at the not-found refusal.
+				res := call(t, cs, tool.Name, nsArgs(tool.Name, "acme/team", ids["acme/team"]))
+				if txt := resultText(res); !strings.Contains(txt, "with revision 1") {
+					t.Errorf("%s with a namespace inside the allowlist: want the revision not-found error, got %q", tool.Name, txt)
+				}
+				continue
+			}
 			if res := call(t, cs, tool.Name, nsArgs(tool.Name, "acme/team", ids["acme/team"])); res.IsError {
 				t.Errorf("%s with a namespace inside the allowlist: %q", tool.Name, resultText(res))
 			}
@@ -199,6 +208,10 @@ func nsArgs(tool, ns, id string) map[string]any {
 		return map[string]any{"namespace": ns}
 	case "memory_update":
 		return map[string]any{"namespace": ns, "id": id, "content": "overwritten"}
+	case "memory_validate":
+		return map[string]any{"namespace": ns, "id": id, "verdict": "confirmed"}
+	case "memory_revert":
+		return map[string]any{"namespace": ns, "id": id, "revision": 1}
 	default:
 		return map[string]any{"namespace": ns, "id": id}
 	}

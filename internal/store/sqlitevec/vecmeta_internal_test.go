@@ -219,6 +219,27 @@ func TestVecMetadataFollowsEveryWrite(t *testing.T) {
 	if got := vecSearchIDs(t, s, "ns", q, store.Filter{AsOf: time.Now().Add(-2 * time.Minute)}, 5); !slices.Equal(got, []string{"a"}) {
 		t.Fatalf("time-travel search lost the contradicted row: %v", got)
 	}
+	if err := s.ApplyVerdict(ctx, "ns", "a", store.Verdict{State: memory.ValidationConfirmed, At: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	assertVecMetaInSync(t, s, "ApplyVerdict confirm")
+	if got := live(); !slices.Equal(got, []string{"a"}) {
+		t.Fatalf("confirmed row missing: %v", got)
+	}
+	if err := s.ApplyVerdict(ctx, "ns", "a", store.Verdict{State: memory.ValidationInvalid, Reason: "wrong", At: time.Now().Add(-time.Minute)}); err != nil {
+		t.Fatal(err)
+	}
+	assertVecMetaInSync(t, s, "ApplyVerdict invalid")
+	if got := live(); len(got) != 0 {
+		t.Fatalf("invalidated row returned: %v", got)
+	}
+	if err := s.ApplyVerdict(ctx, "ns", "a", store.Verdict{State: memory.ValidationConfirmed, At: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	assertVecMetaInSync(t, s, "ApplyVerdict reopen")
+	if got := live(); !slices.Equal(got, []string{"a"}) {
+		t.Fatalf("reopened row missing: %v", got)
+	}
 	if _, err := s.Reassign(ctx, "ns", []string{"a"}, "other"); err != nil {
 		t.Fatal(err)
 	}

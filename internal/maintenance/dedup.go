@@ -258,6 +258,13 @@ func dedupNamespace(ctx context.Context, st store.Store, emb embed.Embedder, ns 
 				// DSU with an unknown id.
 				continue
 			}
+			if anchor.EffectiveAuthorship().Rank() != c.Memory.EffectiveAuthorship().Rank() {
+				// A merge keeps one row's text and tombstones the rest, so a
+				// cluster never spans two authorship ranks: a captured or
+				// imported row neither replaces nor is folded into a more
+				// trusted one.
+				continue
+			}
 			u.union(anchor.ID, c.Memory.ID)
 		}
 	}
@@ -272,22 +279,32 @@ func dedupNamespace(ctx context.Context, st store.Store, emb embed.Embedder, ns 
 		if len(comp) < opts.MinClusterSize {
 			continue
 		}
+		comp, err = rereadLive(ctx, st, ns, comp, opts.Now)
+		if err != nil {
+			return res, err
+		}
+		if len(comp) < opts.MinClusterSize {
+			continue
+		}
 		// Highest-retention memory is the cluster representative.
 		sort.SliceStable(comp, func(i, j int) bool {
 			return betterRepresentative(comp[i], comp[j], opts.Now)
 		})
 		keep := comp[0]
 		rest := comp[1:]
+
+		// LLM merge: if a merger is available, merge the cluster's content
+		// into a single comprehensive memory and update the representative.
+		// A representative closed during the merge call ends the cluster.
+		if !mergeCluster(ctx, log, st, emb, ns, keep, comp, opts) {
+			continue
+		}
 		res.actions = append(res.actions, ClusterAction{
 			RepresentativeID: keep.ID,
 			TombstonedIDs:    idsOf(rest),
 			Size:             len(comp),
 		})
 		res.clustersFound++
-
-		// LLM merge: if a merger is available, merge the cluster's content
-		// into a single comprehensive memory and update the representative.
-		mergeCluster(ctx, log, st, emb, ns, keep, comp, opts)
 
 		if opts.DryRun {
 			res.tombstoned += len(rest)
@@ -348,17 +365,50 @@ func anchorVectors(ctx context.Context, st store.Store, emb embed.Embedder, ns s
 	return vecs, len(missing), nil
 }
 
+// rereadLive re-reads each cluster member and keeps the ones still live: a row
+// deleted, superseded, invalidated or past its valid_to since the pass listed
+// the namespace is dropped, so a closed row neither absorbs live members as
+// the representative nor has merged text written onto it. The fresh copies
+// also keep a merge from writing back a stale snapshot.
+func rereadLive(ctx context.Context, st store.Store, ns string, comp []*memory.Memory, now time.Time) ([]*memory.Memory, error) {
+	live := make([]*memory.Memory, 0, len(comp))
+	for _, m := range comp {
+		cur, err := st.Get(ctx, ns, m.ID)
+		if errors.Is(err, store.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if cur.SupersededBy != nil || cur.Expired(now) || closedOrInvalid(cur, now) {
+			continue
+		}
+		live = append(live, cur)
+	}
+	return live, nil
+}
+
+// closedOrInvalid reports whether m carries an invalid verdict or a validity
+// window that has ended by now. The verdict is checked on its own because a
+// verdict given after the pass took now stamps a valid_to later than it.
+func closedOrInvalid(m *memory.Memory, now time.Time) bool {
+	return m.Validation == memory.ValidationInvalid || (m.ValidTo != nil && !m.ValidTo.After(now))
+}
+
 // mergeCluster merges a cluster's content into the representative via LLM when
 // a merger is configured. A dry run skips it: the merge result is never
 // reported, so calling the LLM would only spend tokens. Best-effort: LLM or
 // embed errors fall through to the existing behavior (representative keeps its
-// original content).
+// original content). It returns false when the representative was deleted,
+// superseded, invalidated or closed while the merge ran: the caller then leaves
+// the whole cluster alone, so a forgotten row is not written back and live rows
+// are not folded into a closed one.
 func mergeCluster(
 	ctx context.Context, log *slog.Logger, st store.Store, emb embed.Embedder,
 	ns string, keep *memory.Memory, comp []*memory.Memory, opts DedupOptions,
-) {
+) bool {
 	if opts.Merger == nil || len(comp) < 2 || opts.DryRun {
-		return
+		return true
 	}
 	maxCluster := opts.MaxMergeClusterSize
 	if maxCluster <= 0 {
@@ -375,22 +425,52 @@ func mergeCluster(
 	if err != nil {
 		log.WarnContext(ctx, "dedup: LLM merge failed, keeping representative as-is",
 			"namespace", ns, "cluster_size", len(comp), "err", err)
-		return
+		return liveKeep(ctx, log, st, ns, keep.ID, opts.Now) != nil
 	}
 	if merged == "" || merged == keep.Content {
-		return
+		return liveKeep(ctx, log, st, ns, keep.ID, opts.Now) != nil
 	}
 	vec, err := embed.EmbedOne(embed.WithBackground(ctx), emb, merged)
 	if err != nil {
 		log.WarnContext(ctx, "dedup: re-embed merged content failed", "err", err)
-		return
+		return liveKeep(ctx, log, st, ns, keep.ID, opts.Now) != nil
 	}
+	// Write the merge onto the fresh row, so a change made during the call
+	// (tags, metadata) is kept rather than overwritten by the pass's copy.
+	cur := liveKeep(ctx, log, st, ns, keep.ID, opts.Now)
+	if cur == nil {
+		return false
+	}
+	keep = cur
 	keep.Content = merged
 	keep.Embedding = vec
 	keep.UpdatedAt = opts.Now
-	if err := st.Upsert(ctx, keep); err != nil {
+	wctx := store.WithRevisionCause(ctx, store.RevisionCause{
+		Cause: store.RevisionDedupMerge, ActorKind: "system", At: opts.Now,
+	})
+	if err := st.Upsert(wctx, keep); err != nil {
 		log.WarnContext(ctx, "dedup: update representative with merged content failed", "err", err)
 	}
+	return true
+}
+
+// liveKeep re-reads a cluster representative after the merge call and returns
+// it when it is still present, not superseded and not invalidated or closed,
+// else nil. A read error counts as not live: the cluster is left for a later
+// pass.
+func liveKeep(ctx context.Context, log *slog.Logger, st store.Store, ns, id string, now time.Time) *memory.Memory {
+	cur, err := st.Get(ctx, ns, id)
+	if err != nil {
+		if !errors.Is(err, store.ErrNotFound) {
+			log.WarnContext(ctx, "dedup: re-read representative after merge failed", "namespace", ns, "id", id, "err", err)
+		}
+		return nil
+	}
+	if cur.SupersededBy != nil || cur.Expired(now) || closedOrInvalid(cur, now) {
+		log.InfoContext(ctx, "dedup: representative closed during the merge; leaving the cluster", "namespace", ns, "id", id)
+		return nil
+	}
+	return cur
 }
 
 // betterRepresentative reports whether a is a better cluster representative

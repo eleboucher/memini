@@ -340,6 +340,7 @@ func TestBuildRerankerEmptyURLErrors(t *testing.T) {
 func TestTruncationDefaultsMatchPackageConstants(t *testing.T) {
 	for _, k := range []string{
 		"MEMINI_EMBED_MAX_ITEM_CHARS", "MEMINI_RERANK_MAX_DOC_CHARS",
+		"MEMINI_EMBED_CONTEXT_TOKENS", "MEMINI_RERANK_CONTEXT_TOKENS",
 		"MEMINI_RERANK_LLM_MAX_DOC_CHARS", "MEMINI_CLASSIFY_MAX_CHARS",
 		"MEMINI_PROMOTE_WHOLE_MAX_CHARS", "MEMINI_EMBED_MAX_BATCH",
 		"MEMINI_EMBED_MAX_BATCH_CHARS", "MEMINI_RERANK_MAX_BATCH_CHARS",
@@ -410,5 +411,99 @@ func TestConsolidateGateOpen(t *testing.T) {
 	}
 	if def.ConsolidateMinScore != 0.3 {
 		t.Errorf("MEMINI_CONSOLIDATE_MIN_SCORE default = %v, want 0.3", def.ConsolidateMinScore)
+	}
+}
+
+func TestNoticeEmbedCapDeductsDocumentPrefix(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		baseURL string
+		cap     int
+		prefix  string
+		want    int
+	}{
+		{"no cap", "http://embed.test", 0, "search_document: ", 0},
+		{"no prefix", "http://embed.test", 8000, "", 8000},
+		{"prefix deducted in runes", "http://embed.test", 100, "é€é", 97},
+		{"prefix longer than the cap floors at one", "http://embed.test", 5, "a very long prefix", 1},
+		{"no embedder, no cap", "", 8000, "", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := &config.Config{EmbedBaseURL: tc.baseURL, EmbedMaxItemChars: tc.cap, EmbedDocPrefix: tc.prefix}
+			if got := noticeEmbedCap(cfg); got != tc.want {
+				t.Fatalf("noticeEmbedCap = %d, want %d", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestRerankTruncates(t *testing.T) {
+	ce := rerankTruncates(&config.Config{Rerank: "http://r/v1", RerankMaxDocChars: 2048})
+	if ce(strings.Repeat("é", 2048)) || !ce(strings.Repeat("é", 2049)) {
+		t.Error("cross-encoder limit counts runes")
+	}
+	batch := rerankTruncates(&config.Config{Rerank: "http://r/v1", RerankMaxDocChars: 2048, RerankMaxBatchChars: 1000})
+	if !batch(strings.Repeat("a", 1001)) || batch(strings.Repeat("a", 1000)) {
+		t.Error("batch budget tightens the doc limit")
+	}
+	llmCut := rerankTruncates(&config.Config{Rerank: "llm", RerankLLMMaxDocChars: 300})
+	if llmCut(strings.Repeat("a", 300)) || !llmCut(strings.Repeat("a", 301)) || !llmCut(strings.Repeat("é", 151)) {
+		t.Error("llm limit counts bytes")
+	}
+	off := rerankTruncates(&config.Config{Rerank: "http://r/v1"})
+	if off(strings.Repeat("a", 100000)) {
+		t.Error("a zero limit never truncates")
+	}
+}
+
+func TestWarnRerankPoolZero(t *testing.T) {
+	log, buf := bufLog()
+	warnRerankPoolZero(&config.Config{Rerank: "http://127.0.0.1:1/v1", RerankPool: 0}, log)
+	if !strings.Contains(buf.String(), "MEMINI_RERANK_POOL") || !strings.Contains(buf.String(), "level=WARN") {
+		t.Errorf("missing pool-0 warning; log:\n%s", buf.String())
+	}
+	for _, cfg := range []*config.Config{
+		{Rerank: "http://127.0.0.1:1/v1", RerankPool: 25},
+		{Rerank: "", RerankPool: 0},
+		{Rerank: "off", RerankPool: 0},
+	} {
+		log, buf := bufLog()
+		warnRerankPoolZero(cfg, log)
+		if buf.Len() != 0 {
+			t.Errorf("unexpected log for %+v:\n%s", cfg, buf.String())
+		}
+	}
+}
+
+func TestWarnRerankContextUnused(t *testing.T) {
+	warn := []struct {
+		cfg  *config.Config
+		want string
+	}{
+		{&config.Config{Rerank: "", RerankContextTokens: 512}, "no reranker is configured"},
+		{&config.Config{Rerank: "off", RerankContextTokens: 512}, "no reranker is configured"},
+		{&config.Config{Rerank: "llm", RerankContextTokens: 512}, "MEMINI_RERANK=llm"},
+	}
+	for _, c := range warn {
+		log, buf := bufLog()
+		warnRerankContextUnused(c.cfg, log)
+		out := buf.String()
+		if !strings.Contains(out, "level=WARN") || !strings.Contains(out, "MEMINI_RERANK_CONTEXT_TOKENS") || !strings.Contains(out, c.want) {
+			t.Errorf("cfg %+v: missing warning containing %q; log:\n%s", c.cfg, c.want, out)
+		}
+		if n := strings.Count(out, "\n"); n != 1 {
+			t.Errorf("cfg %+v: want exactly one line, got %d:\n%s", c.cfg, n, out)
+		}
+	}
+	for _, cfg := range []*config.Config{
+		{Rerank: "http://127.0.0.1:1/v1", RerankContextTokens: 512},
+		{Rerank: ""},
+		{Rerank: "llm"},
+	} {
+		log, buf := bufLog()
+		warnRerankContextUnused(cfg, log)
+		if buf.Len() != 0 {
+			t.Errorf("unexpected log for %+v:\n%s", cfg, buf.String())
+		}
 	}
 }

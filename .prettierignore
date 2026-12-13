@@ -18,3 +18,6 @@ bench/data/
 
 # Generated Python client (mise run gen-py-client).
 clients/python/
+
+# Committed benchmark baselines.
+bench/baselines/

@@ -177,7 +177,7 @@ func TestCodingAgentHeadroom(t *testing.T) {
 	e := codingAgentEmbedder(ctx, t)
 	dims := envIntOr("MEMINI_EMBED_DIMS", 1024)
 	queryPrefix := os.Getenv("MEMINI_EMBED_QUERY_PREFIX")
-	recallNow := latestNow(ds)
+	recallNow := bench.LatestNow(ds)
 	ks := []int{1, 5, 10}
 
 	for _, mode := range []bench.IngestMode{bench.IngestUpsert, bench.IngestWrite} {
@@ -587,16 +587,6 @@ func codingAgentChat(t *testing.T, prefix string) llm.Client {
 		t.Fatalf("%s client: %v", prefix, err)
 	}
 	return c
-}
-
-func latestNow(ds *bench.Dataset) time.Time {
-	var latest time.Time
-	for _, q := range ds.Questions {
-		if q.Now.After(latest) {
-			latest = q.Now
-		}
-	}
-	return latest
 }
 
 func recallAtK(results []bench.Result, k int) float64 {

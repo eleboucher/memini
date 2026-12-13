@@ -440,3 +440,67 @@ func TestRecallRerankEmptyVerdictTimeoutReturnsEmpty(t *testing.T) {
 		t.Fatalf("a gated rerank timeout must fail closed: got=%v", got)
 	}
 }
+
+func TestRecallFlagsRerankTruncatedHits(t *testing.T) {
+	st := openTestStore(t)
+	trunc := func(s string) bool { return len(s) > 17 }
+	svc := service.New(st, embedtest.New(dims), service.WithSyncReinforce(),
+		service.WithReranker(&reverseReranker{}, "test"), service.WithRerankTruncation(trunc))
+	ingestTwo(t, svc) // "alpha apple fruit", "beta banana fruit": 17 bytes each
+	if _, err := svc.Remember(context.Background(), service.RememberInput{
+		Namespace: "alice", Content: "gamma grapefruit fruit salad", Tier: memory.TierSemantic,
+	}); err != nil {
+		t.Fatalf("remember: %v", err)
+	}
+	res, err := svc.Recall(context.Background(), service.RecallInput{Namespace: "alice", Query: "fruit", Limit: 3})
+	if err != nil {
+		t.Fatalf("recall: %v", err)
+	}
+	if len(res) != 3 {
+		t.Fatalf("want 3 hits, got %d", len(res))
+	}
+	for _, r := range res {
+		want := r.Memory.Content == "gamma grapefruit fruit salad"
+		if r.RerankTruncated != want {
+			t.Errorf("%q: RerankTruncated = %v, want %v", r.Memory.Content, r.RerankTruncated, want)
+		}
+	}
+}
+
+func TestRecallDoesNotFlagWhenRerankDidNotRun(t *testing.T) {
+	always := func(string) bool { return true }
+	cases := []struct {
+		name   string
+		opts   []service.Option
+		source string
+	}{
+		{name: "no reranker", opts: []service.Option{service.WithRerankTruncation(always)}},
+		{name: "rerank error falls back", opts: []service.Option{
+			service.WithReranker(&errReranker{}, "test"), service.WithRerankTruncation(always)}},
+		{name: "truncation never wired", opts: []service.Option{service.WithReranker(&reverseReranker{}, "test")}},
+		{name: "prompt recall skips rerank", source: "prompt", opts: []service.Option{
+			service.WithReranker(&reverseReranker{}, "test"), service.WithPromptRerank(false),
+			service.WithRerankTruncation(always)}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			st := openTestStore(t)
+			svc := service.New(st, embedtest.New(dims), append([]service.Option{service.WithSyncReinforce()}, tc.opts...)...)
+			ingestTwo(t, svc)
+			res, err := svc.Recall(context.Background(), service.RecallInput{
+				Namespace: "alice", Query: "fruit", Limit: 2, Source: tc.source,
+			})
+			if err != nil {
+				t.Fatalf("recall: %v", err)
+			}
+			if len(res) == 0 {
+				t.Fatal("no hits")
+			}
+			for _, r := range res {
+				if r.RerankTruncated {
+					t.Errorf("%q flagged though the reranker did not judge it", r.Memory.Content)
+				}
+			}
+		})
+	}
+}

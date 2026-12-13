@@ -29,7 +29,9 @@ import {
   fitByTokens,
   escapeMeminiTags,
   filterFreshTurnEchoes,
-  formatRecallHit,
+  renderRecallLines,
+  newCitationBudget,
+  CITE_MISSING_NOTICE,
   recallHitTruncated,
   RECALL_DETAIL_HEADER,
   recallDropFooter,
@@ -55,11 +57,6 @@ import {
 // paid on EVERY prompt. Mirrors TURN_ECHO_WINDOW_MS style: a baked constant,
 // not a knob, until real usage says otherwise.
 const MIN_PROMPT_QUERY_CHARS = 12;
-
-// Cap the query we send: a pasted stack trace or log file is a terrible
-// semantic query past the first couple thousand chars, and the server
-// truncates embed input anyway. The head carries the user's intent.
-const MAX_PROMPT_QUERY_CHARS = 2000;
 
 // Upper bound on a prompt set aside for Codex turn capture; the capture itself
 // is cut to capture_user_max_chars at Stop.
@@ -182,12 +179,18 @@ async function main() {
   const cooldownPrompts = ctx.setting("inject_cooldown_prompts").value;
   const now = Date.now();
   const exclude = sessionId ? { session_id: sessionId } : undefined;
+  // Cap the query we send: a pasted stack trace or log file is a terrible
+  // semantic query past the first couple thousand chars, and the server
+  // truncates embed input anyway. The head carries the user's intent; 0 sends
+  // the prompt whole.
+  const maxQueryChars = ctx.setting("prompt_query_max_chars").value;
+  const query = maxQueryChars > 0 ? trimmed.slice(0, maxQueryChars) : trimmed;
   // maxTokens rides the wire too (PR-F): the SAME knob feeds the server's
   // authoritative budget (max_tokens — the server drops the tail and reports
   // `omitted`) and the client-side fitByTokens fallback below, which guards
   // old servers and the render skeleton the server can't see.
   const { hits: rawHits, degraded, note, omitted: serverOmitted } = await postSearch(
-    trimmed.slice(0, MAX_PROMPT_QUERY_CHARS),
+    query,
     project,
     {
       limit,
@@ -236,7 +239,10 @@ async function main() {
     return;
   }
 
-  const lines = hits.map((h) => formatRecallHit(h, labels)).filter(Boolean);
+  // Render with the mark-only citation check (renderRecallLines): the marker
+  // is part of the line, so the token budget measures it.
+  const citeBudget = newCitationBudget();
+  const { lines, marked } = renderRecallLines(hits, labels, ctx.facts.toplevel_path, citeBudget);
   const fit = fitByTokens(lines, maxTokens);
   if (fit.items.length === 0) {
     await beacon([], 0, 0);
@@ -260,6 +266,12 @@ async function main() {
   // path as memory content — escape it so a forged tag can't break the wrapper.
   if (degraded) {
     out.push(`[memini: ${escapeMeminiTags(note || "semantic search unavailable — results are keyword-only and may be incomplete")}]`);
+  }
+  // The notice rides only when a marked line survived the token budget whole
+  // (a cut line has lost its marker). A read-only credential sees the markers
+  // but not a notice asking for a write it cannot make.
+  if (!ctx.handshake?.identity?.read_only && fit.items.some((item) => marked.has(item))) {
+    out.push(CITE_MISSING_NOTICE);
   }
   out.push("</memini-recall>");
 

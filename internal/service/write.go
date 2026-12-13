@@ -105,17 +105,44 @@ type RememberInput struct {
 	// The caller passes the address of a local memory.Tier; nil disables
 	// reporting.
 	EffectiveTier *memory.Tier
+	// Notices (output-only) receives a notice for each character cap that acted
+	// on this write (see writeNotices). It is set to nil when the write returns
+	// a memory other than the one it created, or nothing at all. The caller
+	// passes the address of a local slice; nil disables reporting.
+	Notices *[]Notice
 	// Author names the NAMED API key that authenticated this write (set by
 	// the REST/MCP handlers from the request principal — see
 	// internal/api/rest's principalFromContext / internal/apiauth.Principal).
 	// "" for the admin key or an unauthenticated/auth-disabled request, which
 	// stamp no author at all. stampAuthor writes this into
-	// metadata["author"], but only when the caller hasn't already set one —
-	// see its doc.
+	// metadata["author"]; whether a client-supplied value survives depends on
+	// AuthorAdmin — see its doc.
 	Author string
+	// AuthorAdmin reports that the named key behind Author is an admin key
+	// (apiauth.Principal.Admin). A non-admin key's Author is authoritative:
+	// stampAuthor overwrites any client-supplied metadata.author with it. An
+	// admin key may supply its own (an importer replaying original authors), and
+	// is stamped only when it supplies none. Ignored when Author is "".
+	AuthorAdmin bool
 	// handoffAuthor, set by Update when it leaves a handoff's content alone,
 	// is the author to keep instead of the request's actor. See stampHandoff.
 	handoffAuthor *actor
+	// Authorship is who the caller says wrote the content; "" means the route
+	// default. It can only lower trust: the stored value is the less trusted of
+	// this and what the server infers (see resolveAuthorship). A captured or
+	// imported declaration also brings the automatic-write limits.
+	Authorship memory.Authorship
+	// Citations are the sources the claim rests on, stored as given (see
+	// memory.ValidateCitations). An update by ID replaces the stored set, like
+	// Tags. A write that resolves to an existing memory (fingerprint or dedup)
+	// returns that memory unchanged; its citations are not merged.
+	Citations []memory.Citation
+	// automatic marks a derived fact written by this package (distillation,
+	// heuristic promotion): the automatic-write limits apply to it.
+	automatic bool
+	// viaUpdate marks a write made by Service.Update: a deliberate edit, so the
+	// automatic-write limits do not apply and authorship is left as stored.
+	viaUpdate bool
 }
 
 // scrubInput redacts live credentials from a write before it is persisted, so a
@@ -218,8 +245,14 @@ func validateRememberInput(in RememberInput, classifyMaxChars int) (RememberInpu
 	if in.Level != "" && !in.Level.Valid() {
 		return in, tier, invalidInputf("remember: invalid level %q", in.Level)
 	}
+	if !in.Authorship.Valid() {
+		return in, tier, invalidInputf("remember: invalid authorship %q: want agent|imported|captured", in.Authorship)
+	}
 	if err := validateHandoffSlot(in); err != nil {
 		return in, tier, err
+	}
+	if err := memory.ValidateCitations(in.Citations); err != nil {
+		return in, tier, invalidInputf("remember: %v", err)
 	}
 	ns, err := resolveVisibility(in, tier)
 	if err != nil {
@@ -359,12 +392,16 @@ func (s *Service) Remember(ctx context.Context, in RememberInput) (*memory.Memor
 	defer func() {
 		s.metrics.OpDuration("remember", time.Since(start))
 	}()
+	in = limitAutomatic(in)
 	in, tier, err := validateRememberInput(in, s.classifyMaxChars)
 	if err != nil {
 		s.metrics.RememberResult("error", string(tier))
 		return nil, err
 	}
 	reportEffectiveTier(in.EffectiveTier, tier)
+	reportNotices(in.Notices, writeNotices(in, tier, noticeCaps{
+		embedMaxItemChars: s.embedMaxItemChars, chunkEmbed: s.chunkEmbed, classifyMaxChars: s.classifyMaxChars,
+	}))
 	in = s.stampClassifiedTier(in, tier)
 	in = stampAuthor(in)
 	in = stampHandoff(ctx, in)
@@ -392,6 +429,7 @@ func (s *Service) Remember(ctx context.Context, in RememberInput) (*memory.Memor
 	// stored.
 	if s.dropsAsCaptureOrLowSignal(tier, &in) {
 		s.metrics.RememberResult("dropped", string(tier))
+		clearNotices(in.Notices)
 		return nil, nil
 	}
 
@@ -412,18 +450,12 @@ func (s *Service) Remember(ctx context.Context, in RememberInput) (*memory.Memor
 	// because embedForRemember reuses the loaded row's stored vector when the
 	// update leaves content unchanged (see reusableVector). A create skips it
 	// entirely — in.ID is empty — so the fresh-write path pays nothing.
-	var existing *memory.Memory
-	if in.ID != "" {
-		ex, gerr := s.store.Get(ctx, in.Namespace, in.ID)
-		switch {
-		case gerr == nil:
-			existing = ex
-		case errors.Is(gerr, store.ErrNotFound):
-		default:
-			s.metrics.RememberResult("error", string(tier))
-			return nil, fmt.Errorf("remember: load existing: %w", gerr)
-		}
+	existing, err := s.loadExisting(ctx, in)
+	if err != nil {
+		s.metrics.RememberResult("error", string(tier))
+		return nil, err
 	}
+	in = keepElevation(in, existing)
 
 	vec, err := s.embedForRemember(ctx, &in, existing)
 	if err != nil {
@@ -452,12 +484,17 @@ func (s *Service) Remember(ctx context.Context, in RememberInput) (*memory.Memor
 		LastAccessedAt:     now,
 		Embedding:          vec,
 		EmbedState:         degradedRepairState(vec),
+		Authorship:         resolveAuthorship(in, existing),
+		Citations:          in.Citations,
 	}
 	// An update by ID preserves the original creation time, so a tag- or
 	// metadata-only edit doesn't make an old memory appear freshly created and
 	// win every "prefer the most recent" recency conflict in recall/answer.
+	// Upsert never writes the verdict on update, so carry the stored one into
+	// the returned struct: it must report what the row holds.
 	if existing != nil {
 		m.CreatedAt = existing.CreatedAt
+		m.Validation, m.ValidatedAt, m.ValidatedHash = existing.Validation, existing.ValidatedAt, existing.ValidatedHash
 	}
 	if exp := resolveExpiry(now, tier, in.TTL); exp != nil {
 		m.ExpiresAt = exp
@@ -493,6 +530,7 @@ func (s *Service) Remember(ctx context.Context, in RememberInput) (*memory.Memor
 	if shouldSplitDedup(in, m, consolidate) {
 		handled, result, sid := s.runSplitDedup(ctx, m, in)
 		if handled {
+			keepOwnNotices(in.Notices, result, m.ID)
 			return result, nil
 		}
 		supersedeIDs = asIDList(sid)
@@ -507,10 +545,15 @@ func (s *Service) Remember(ctx context.Context, in RememberInput) (*memory.Memor
 			s.metrics.RememberResult("error", string(tier))
 			return nil, err
 		} else if handled {
+			keepOwnNotices(in.Notices, result, m.ID)
 			s.metrics.RememberResult("ok", string(tier))
 			return result, nil
 		}
 	}
+
+	// Async consolidation on a store with a job table: the job commits with
+	// the row, so it survives a restart.
+	s.attachConsolidateJob(ctx, m, consolidate)
 
 	// The write is decided; a client hanging up now must not undo it. Every
 	// driver's Upsert is a transaction, and both database/sql and pgx roll an
@@ -518,7 +561,7 @@ func (s *Service) Remember(ctx context.Context, in RememberInput) (*memory.Memor
 	// disconnect landing between here and the commit loses an accepted memory
 	// and reports a 500 for it. Everything after this point is already
 	// detached or best-effort, so this is the last place that could happen.
-	wctx, wcancel := store.DurableCtx(ctx)
+	wctx, wcancel := store.DurableCtx(s.withRevisionCause(ctx, store.RevisionWrite, ""))
 	err = s.store.Upsert(wctx, m)
 	wcancel()
 	if err != nil {
@@ -674,6 +717,11 @@ func (s *Service) dedupCheck(ctx context.Context, m *memory.Memory) (hit *memory
 		return nil, nil, ""
 	}
 	existing := above[0].Memory
+	if dedupOutranked(m, existing, s.writeDedupAction) {
+		// A less trusted write never tombstones, overwrites or reinforces a more
+		// trusted row: it is stored as its own row, as when nothing matched.
+		return nil, nil, ""
+	}
 
 	// C2: opt-in LLM merge when ≥2 close candidates indicate genuine ambiguity.
 	if s.splitDedupLLMMerge && s.consolidator != nil && len(above) >= 2 &&
@@ -755,9 +803,17 @@ func (s *Service) dedupLLMMerge(
 	case llm.ActionNew:
 		return nil, ""
 	case llm.ActionSupersede:
-		if dec.Target != "" {
-			return nil, dec.Target
+		if dec.Target == "" {
+			return nil, ""
 		}
+		// The model may name any close candidate, not just the nearest one the
+		// caller already checked against the write's rank.
+		for _, c := range above {
+			if c.Memory.ID == dec.Target && dedupOutranked(m, c.Memory, s.writeDedupAction) {
+				return nil, ""
+			}
+		}
+		return nil, dec.Target
 	case llm.ActionUpdate:
 		// Merge content into target: rewrite the target's content with the
 		// merged text and re-embed. Falls through to store on error.
@@ -769,7 +825,7 @@ func (s *Service) dedupLLMMerge(
 			content = m.Content
 		}
 		target, err := s.store.Get(ctx, m.Namespace, dec.Target)
-		if err != nil {
+		if err != nil || ranksBelow(m, target) {
 			return nil, ""
 		}
 		vec, err := s.embedBounded(ctx, s.indexText(content))
@@ -782,7 +838,7 @@ func (s *Service) dedupLLMMerge(
 		if dec.Summary != "" {
 			target.Summary = dec.Summary
 		}
-		if err := s.store.Upsert(ctx, target); err != nil {
+		if err := s.store.Upsert(s.withRevisionCause(ctx, store.RevisionConsolidate, "merged "+m.ID), target); err != nil {
 			return nil, ""
 		}
 		s.logConsolidatedUpdate(ctx, target, prior)
@@ -905,6 +961,26 @@ func (s *Service) fingerprintHit(ctx context.Context, in RememberInput, tier mem
 	return existing, true
 }
 
+// loadExisting reads the row a write by id will update: nil for a create (no
+// id) or an id not stored yet. It also rejects a write that would move valid_to
+// on a row marked invalid (see rejectValidToOnInvalid).
+func (s *Service) loadExisting(ctx context.Context, in RememberInput) (*memory.Memory, error) {
+	if in.ID == "" {
+		return nil, nil
+	}
+	ex, err := s.store.Get(ctx, in.Namespace, in.ID)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		return nil, nil
+	case err != nil:
+		return nil, fmt.Errorf("remember: load existing: %w", err)
+	}
+	if err := rejectValidToOnInvalid(in, ex); err != nil {
+		return nil, err
+	}
+	return ex, nil
+}
+
 // resolveValidity sets m's validity window: an explicit ValidFrom/ValidTo wins
 // (for backdating a historical fact), else an update keeps the existing row's
 // bounds, else ValidFrom starts now and ValidTo is open ("still true").
@@ -945,19 +1021,28 @@ func (s *Service) stampClassifiedTier(in RememberInput, tier memory.Tier) Rememb
 	return in
 }
 
+// mayChooseAuthor reports whether a named key may supply its own
+// metadata.author rather than have it taken from the key. It is the single
+// place that decides this.
+func mayChooseAuthor(admin bool) bool { return admin }
+
 // stampAuthor records who wrote a memory when a NAMED API key authenticated
 // the request, mirroring stampClassifiedTier's "mutate in.Metadata in place"
-// convention. A no-op when in.Author is "" (the admin key or an
-// unauthenticated/auth-disabled request — see RememberInput.Author's doc) OR
-// when the caller already set metadata["author"] explicitly: an
-// importer/migration replaying an original author knows better than the auth
-// layer's guess, so its value always wins over the request principal's.
+// convention. A no-op when in.Author is "" (the env admin key, stdio or an
+// unauthenticated/auth-disabled request — see RememberInput.Author's doc).
+// A named admin key keeps a metadata["author"] it supplied itself, so an
+// importer replaying original authors still works; a named non-admin key's name
+// always replaces any client value, so an author can be trusted as the key's.
 func stampAuthor(in RememberInput) RememberInput {
 	if in.Author == "" {
 		return in
 	}
-	if _, ok := in.Metadata["author"]; ok {
-		return in
+	// An edit already had its patch filtered by Service.Update, so whatever
+	// author is present is the stored one (or an admin's): keep it.
+	if in.viaUpdate || mayChooseAuthor(in.AuthorAdmin) {
+		if _, ok := in.Metadata["author"]; ok {
+			return in
+		}
 	}
 	if in.Metadata == nil {
 		in.Metadata = map[string]any{}
@@ -1126,8 +1211,7 @@ func (s *Service) invalidate(ctx context.Context, m *memory.Memory, newID string
 		return
 	}
 	now := s.now()
-	usage := 1 + math.Log1p(float64(m.AccessCount))
-	target := math.Min(m.EffectiveConfidence(now), 0.9*memory.ConfidenceSeedFresh/usage)
+	target := invalidatedConfidence(m, now)
 	if err := s.store.MarkContradicted(ctx, m.Namespace, m.ID, newID, target, now); err != nil &&
 		!errors.Is(err, store.ErrNotFound) {
 		slog.WarnContext(ctx, "contradict: mark failed",
@@ -1136,6 +1220,14 @@ func (s *Service) invalidate(ctx context.Context, m *memory.Memory, newID string
 	}
 	slog.InfoContext(ctx, "contradict: invalidated stale fact",
 		"namespace", m.Namespace, "id", m.ID, "contradicted_by", newID)
+}
+
+// invalidatedConfidence is the confidence a fact keeps once it is closed as no
+// longer true, by contradiction or by an invalid verdict: no higher than it
+// already was, and usage-aware low enough that a fresh write outranks it.
+func invalidatedConfidence(m *memory.Memory, now time.Time) float64 {
+	usage := 1 + math.Log1p(float64(m.AccessCount))
+	return math.Min(m.EffectiveConfidence(now), 0.9*memory.ConfidenceSeedFresh/usage)
 }
 
 // buildFactsOnWrite routes a fresh short-term capture to write-time fact
@@ -1226,12 +1318,14 @@ func (s *Service) extractShortTermAsync(ctx context.Context, m *memory.Memory) {
 				meta["session_id"] = sid
 			}
 			in := RememberInput{
-				Namespace: m.Namespace,
-				Content:   r.Content,
-				Tier:      r.Kind.Tier(),
-				Level:     memory.LevelExplicit,
-				Tags:      []string{string(r.Kind)},
-				Metadata:  meta,
+				Namespace:  m.Namespace,
+				Content:    r.Content,
+				Tier:       r.Kind.Tier(),
+				Level:      memory.LevelExplicit,
+				Tags:       []string{string(r.Kind)},
+				Metadata:   meta,
+				Authorship: m.EffectiveAuthorship(),
+				automatic:  true,
 			}
 			if _, err := s.Remember(dctx, in); err != nil {
 				slog.WarnContext(dctx, "extract-on-write: store fact",

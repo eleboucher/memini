@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 	"unicode/utf8"
 
+	"github.com/eleboucher/memini/internal/embed"
 	"github.com/eleboucher/memini/internal/embed/embedtest"
 	"github.com/eleboucher/memini/internal/llm"
 	"github.com/eleboucher/memini/internal/memory"
@@ -98,9 +100,14 @@ func TestFailedWriteTimeDistillIsRetriedByPromoter(t *testing.T) {
 	}
 }
 
+// The inline path (a store without a JobStore) bounds the retries with the
+// source's distill_attempts. A durable promote job is retried and retired by
+// the job table instead (see TestPromoteDistillFailureKeepsTheBatchForRetry).
 func TestDistillRetryIsBounded(t *testing.T) {
 	fd := &flakyDistiller{failures: 1 << 30}
-	svc, st := newPromoterSvc(t, fd)
+	durable, st := newPromoterSvc(t, fd)
+	svc := New(plainStore{st}, durable.embedder, WithDistiller(fd), WithPromoteMinAccess(3),
+		WithConsolidateMode(ConsolidateOff), WithSyncReinforce(), WithClock(durable.now))
 	putEpisodic(t, st, embedtest.New(testDims), "poison", "a capture the model always chokes on", 5)
 
 	for range maxDistillAttempts + 3 {
@@ -151,5 +158,67 @@ func TestPromoteCapsEpisodeSize(t *testing.T) {
 	}
 	if n := utf8.RuneCountInString(fd.last.Episodes[0].Content); n > distillEpisodeRunes {
 		t.Errorf("episode sent with %d runes, over the %d cap", n, distillEpisodeRunes)
+	}
+}
+
+// duringDistiller runs during, then fails, standing in for a change made to a
+// source while a Distill call that then fails is in flight.
+type duringDistiller struct{ during func() }
+
+func (d duringDistiller) Distill(_ context.Context, _ llm.DistillInput) ([]llm.Fact, error) {
+	d.during()
+	return nil, errors.New("distiller unavailable")
+}
+
+// Releasing sources after a failed Distill writes onto each row as it stands
+// then: a source deleted during the call stays deleted, and one edited during
+// it keeps its edit.
+func TestReleaseForRetryRereadsEachSource(t *testing.T) {
+	ctx := context.Background()
+	e := embedtest.New(testDims)
+	st, err := sqlitevec.Open(ctx, filepath.Join(t.TempDir(), "p.db"), testDims)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	putEpisodic(t, st, e, "gone", "a capture deleted while it is distilled", 5)
+	putEpisodic(t, st, e, "edited", "a capture edited while it is distilled", 5)
+	d := duringDistiller{during: func() {
+		if err := st.Delete(ctx, "ns", "gone"); err != nil {
+			t.Fatal(err)
+		}
+		m, err := st.Get(ctx, "ns", "edited")
+		if err != nil {
+			t.Fatal(err)
+		}
+		m.Content = "a capture, rewritten meanwhile"
+		m.Tags = append(m.Tags, "kept")
+		if m.Embedding, err = embed.EmbedOne(ctx, e, m.Content); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.Upsert(ctx, m); err != nil {
+			t.Fatal(err)
+		}
+	}}
+	svc := New(st, e, WithDistiller(d), WithConsolidateMode(ConsolidateOff), WithSyncReinforce())
+	listed, err := st.List(ctx, "ns", store.Filter{}, 0)
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if _, err := svc.promote(ctx, "ns", listed, time.Now()); err == nil {
+		t.Fatal("promote: want the distill error")
+	}
+	if _, err := st.Get(ctx, "ns", "gone"); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("a source deleted during the call: err = %v, want ErrNotFound", err)
+	}
+	m, err := st.Get(ctx, "ns", "edited")
+	if err != nil {
+		t.Fatalf("get edited: %v", err)
+	}
+	if m.Content != "a capture, rewritten meanwhile" || !slices.Contains(m.Tags, "kept") {
+		t.Errorf("edit made during the call lost: content=%q tags=%v", m.Content, m.Tags)
+	}
+	if alreadyPromoted(m) || distillAttempts(m) != 1 {
+		t.Errorf("edited source not released: metadata=%v", m.Metadata)
 	}
 }

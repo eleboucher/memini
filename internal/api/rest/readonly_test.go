@@ -186,6 +186,8 @@ var readOnlyWriteEndpoints = []struct {
 	{http.MethodDelete, "/v1/memories/some-id", nil},
 	{http.MethodDelete, "/v1/memories?tag=x", nil},
 	{http.MethodPost, "/v1/memories/some-id/supersede", map[string]any{"content": "x"}},
+	{http.MethodPost, "/v1/memories/some-id/validate", map[string]any{"verdict": "confirmed"}},
+	{http.MethodPost, "/v1/memories/some-id/revert", map[string]any{"revision": 1}},
 	{http.MethodPost, "/v1/memories/some-id/reassign", map[string]any{"namespace": "other"}},
 	{http.MethodDelete, "/v1/namespaces", nil},
 	{http.MethodPost, "/v1/namespaces/move", map[string]any{"from": "a", "to": "b"}},

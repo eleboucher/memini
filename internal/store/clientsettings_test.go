@@ -62,6 +62,7 @@ func TestDefaultClientSettings(t *testing.T) {
 		"min_capture_chars":           {d.MinCaptureChars, 0},
 		"capture_user_max_chars":      {d.CaptureUserMaxChars, 1000},
 		"capture_assistant_max_chars": {d.CaptureAssistantMaxChars, 3000},
+		"prompt_query_max_chars":      {d.PromptQueryMaxChars, 2000},
 		"request_timeout_ms":          {d.RequestTimeoutMs, 30000},
 	}
 	for name, f := range intFields {
@@ -175,6 +176,9 @@ func TestClientSettingsValidate(t *testing.T) {
 		{"recall_limit negative is invalid", store.ClientSettings{RecallLimit: new(-1)}, true},
 		{"inject_recall_max_tok negative is invalid", store.ClientSettings{InjectRecallMaxTok: new(-1)}, true},
 		{"min_capture_chars negative is invalid", store.ClientSettings{MinCaptureChars: new(-1)}, true},
+		{"prompt_query_max_chars = 0 is valid (sends the whole prompt)", store.ClientSettings{PromptQueryMaxChars: new(0)}, false},
+		{"prompt_query_max_chars = 500 is valid", store.ClientSettings{PromptQueryMaxChars: new(500)}, false},
+		{"prompt_query_max_chars negative is invalid", store.ClientSettings{PromptQueryMaxChars: new(-1)}, true},
 		{"request_timeout_ms = 100 is valid (boundary)", store.ClientSettings{RequestTimeoutMs: new(100)}, false},
 		{"request_timeout_ms = 99 is invalid", store.ClientSettings{RequestTimeoutMs: new(99)}, true},
 		// 0 is the tempting "no timeout" spelling, but a client with no timeout
@@ -212,6 +216,13 @@ func TestClientSettingsValidate(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("prompt_query_max_chars negative names the field and its floor", func(t *testing.T) {
+		err := store.ClientSettings{PromptQueryMaxChars: new(-1)}.Validate()
+		if err == nil || !strings.Contains(err.Error(), "prompt_query_max_chars must be >= 0") {
+			t.Fatalf("Validate() = %v, want an error containing %q", err, "prompt_query_max_chars must be >= 0")
+		}
+	})
 }
 
 // TestMergeClientSettings covers MergeClientSettings' per-field precedence
@@ -343,6 +354,17 @@ func TestMergeClientSettings(t *testing.T) {
 		}
 		if sources["inject_pretool_gate_ms"] != "global" {
 			t.Fatalf("sources[inject_pretool_gate_ms] = %q, want %q", sources["inject_pretool_gate_ms"], "global")
+		}
+	})
+
+	t.Run("prompt_query_max_chars layers over the default", func(t *testing.T) {
+		global := store.SettingsLayer{Source: "global", S: store.ClientSettings{PromptQueryMaxChars: new(500)}}
+		got, sources := store.MergeClientSettings(defaults, global)
+		if got.PromptQueryMaxChars == nil || *got.PromptQueryMaxChars != 500 {
+			t.Fatalf("prompt_query_max_chars = %v, want 500 (the global layer's value)", got.PromptQueryMaxChars)
+		}
+		if sources["prompt_query_max_chars"] != "global" {
+			t.Fatalf("sources[prompt_query_max_chars] = %q, want %q", sources["prompt_query_max_chars"], "global")
 		}
 	})
 

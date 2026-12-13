@@ -154,7 +154,7 @@ func TestBehaviorKnobDefaultsMatchSchema(t *testing.T) {
 		t.Fatal("compared no knob defaults — the regex or the schema parse is broken")
 	}
 	// The bounds this whole change exists for must be among them.
-	for _, must := range []string{"capture_user_max_chars", "capture_assistant_max_chars"} {
+	for _, must := range []string{"capture_user_max_chars", "capture_assistant_max_chars", "prompt_query_max_chars"} {
 		found := false
 		for _, m := range matches {
 			if m[1] == must {

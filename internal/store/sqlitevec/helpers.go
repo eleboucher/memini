@@ -40,11 +40,15 @@ func scanRow(s scanner, metric *float64, extra ...any) (*memory.Memory, error) {
 		validFrom, validTo         sql.NullInt64
 		confidence, assessed       sql.NullFloat64
 		linkedJSON                 string
+		authorship, citationsJSON  string
+		validatedAt                sql.NullInt64
+		validationState            string
 	)
 	dest := []any{
 		&m.ID, &m.Namespace, &tier, &m.Content, &m.Summary, &metaJSON, &tagsJSON,
 		&m.Importance, &created, &updated, &accessed, &m.AccessCount, &expires, &superseded,
 		&validFrom, &validTo, &confidence, &assessed, &level, &linkedJSON, &m.EmbedState,
+		&authorship, &citationsJSON, &validatedAt, &m.ValidatedHash, &validationState,
 	}
 	if metric != nil {
 		dest = append(dest, metric)
@@ -91,7 +95,40 @@ func scanRow(s scanner, metric *float64, extra ...any) (*memory.Memory, error) {
 	if err := json.Unmarshal([]byte(linkedJSON), &m.LinkedMemoryIDs); err != nil {
 		return nil, err
 	}
+	m.Authorship = memory.Authorship(authorship)
+	m.Validation = memory.ValidationState(validationState)
+	if validatedAt.Valid {
+		t := fromMs(validatedAt.Int64)
+		m.ValidatedAt = &t
+	}
+	var err error
+	if m.Citations, err = decodeCitations(citationsJSON); err != nil {
+		return nil, err
+	}
 	return &m, nil
+}
+
+// encodeCitations renders citations as a JSON array, never null.
+func encodeCitations(c []memory.Citation) (string, error) {
+	if c == nil {
+		c = []memory.Citation{}
+	}
+	b, err := json.Marshal(c)
+	if err != nil {
+		return "", fmt.Errorf("marshal citations: %w", err)
+	}
+	return string(b), nil
+}
+
+func decodeCitations(raw string) ([]memory.Citation, error) {
+	if raw == "" {
+		return nil, nil
+	}
+	var c []memory.Citation
+	if err := json.Unmarshal([]byte(raw), &c); err != nil {
+		return nil, fmt.Errorf("decode citations: %w", err)
+	}
+	return c, nil
 }
 
 // filterClause builds the SQL suffix and args that restrict a search to the

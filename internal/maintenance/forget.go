@@ -28,6 +28,15 @@ func ForgetByTagWhere(ctx context.Context, st store.Store, namespace, tag string
 			if !slices.Contains(m.Tags, tag) || (allow != nil && !allow(m)) {
 				continue
 			}
+			// A row retagged or moved since the page was read is kept: decide
+			// on the current row.
+			cur, err := recheck(ctx, st, namespace, m.ID)
+			if err != nil {
+				return err
+			}
+			if cur == nil || !slices.Contains(cur.Tags, tag) || (allow != nil && !allow(cur)) {
+				continue
+			}
 			if err := st.Delete(ctx, namespace, m.ID); err != nil {
 				if errors.Is(err, store.ErrNotFound) {
 					continue // raced with another delete

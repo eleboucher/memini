@@ -148,6 +148,20 @@ type Memory struct {
 	// superseded) are resolved at recall time.
 	LinkedMemoryIDs []string `json:"linked_memory_ids,omitempty"`
 
+	// Authorship records who wrote the memory; empty reads as agent via
+	// EffectiveAuthorship.
+	Authorship Authorship `json:"authorship,omitempty"`
+	// Citations are the sources the memory's claim rests on.
+	Citations []Citation `json:"citations,omitempty"`
+	// ValidatedAt, ValidatedHash and Validation hold the latest verdict. The
+	// hash is ValidationHash of the text the verdict was given on, so a later
+	// edit is detectable by comparing it with the current text. The hash is
+	// internal bookkeeping and never serialized; the export format carries it
+	// in its own record type.
+	ValidatedAt   *time.Time      `json:"validated_at,omitempty"`
+	ValidatedHash string          `json:"-"`
+	Validation    ValidationState `json:"validation,omitempty"`
+
 	// Embedding is the dense vector for similarity search. It is required when
 	// writing to the store and is omitted from API responses.
 	Embedding []float32 `json:"-"`
@@ -183,6 +197,21 @@ type Memory struct {
 	// went stale without a content change (reembed: the model changed under
 	// them).
 	Chunks []Chunk `json:"-"`
+
+	// Jobs are durable jobs to enqueue in the same transaction as this write,
+	// for a store that implements store.JobStore (others ignore them). A job is
+	// inserted only if the write commits, and Upsert sets the field to nil once
+	// it has, so a Memory value written twice enqueues once.
+	Jobs []JobSpec `json:"-"`
+}
+
+// JobSpec is a durable job to enqueue in the same transaction as the memory
+// that carries it. See Memory.Jobs.
+type JobSpec struct {
+	Kind    string // store.JobKind value
+	Key     string // idempotency key, unique per kind
+	Payload []byte // JSON object
+	Batch   bool   // true: the job covers several memories and is not tied to this row
 }
 
 // Chunk is one embedded segment of a memory's content. Idx is its position in

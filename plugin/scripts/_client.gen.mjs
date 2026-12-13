@@ -351,6 +351,7 @@ var BEHAVIOR_KNOBS = [
     kind: "int",
     default: 3e3
   },
+  { envName: "MEMINI_PROMPT_QUERY_MAX_CHARS", wireKey: "prompt_query_max_chars", kind: "int", default: 2e3 },
   // Also read at the transport layer (bootstrap.ts's timeoutMs), because a
   // request timeout has to exist before the handshake that fetches settings.
   // Both spellings share DEFAULT_TIMEOUT_MS/MIN_TIMEOUT_MS, so there is exactly
@@ -530,13 +531,13 @@ function repoSlugFromRemote(url) {
 function repoPathFromRemote(url) {
   return joinOwnerRepo(url, "/");
 }
-function joinOwnerRepo(url, sep) {
+function joinOwnerRepo(url, sep2) {
   const segs = remotePathSegments(url);
   if (!segs.length) return void 0;
   if (segs.length === 1) return segs[0];
   const owner = segs[segs.length - 2].replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "");
   const repo = segs[segs.length - 1];
-  return owner ? `${owner}${sep}${repo}` : repo;
+  return owner ? `${owner}${sep2}${repo}` : repo;
 }
 function withAgent(ns, agent) {
   const trimmed = (agent || "").trim();
@@ -873,7 +874,9 @@ function formatRecallHit(h, labels) {
   const text = escapeMeminiTags(h?.content || h?.summary || "");
   if (!text) return null;
   const h8 = memoryHandle(h?.memory?.id);
-  const handle = h8 ? ` ${h8}` : "";
+  const authorship = h?.memory?.authorship;
+  const marker = authorship === "captured" || authorship === "imported" ? ` [${authorship}]` : "";
+  const handle = `${marker}${h8 ? ` ${h8}` : ""}`;
   if (labels.size === 0) {
     return `- (${h.score.toFixed(2)}) ${truncate(text, 240)}${handle}`;
   }
@@ -924,8 +927,121 @@ function injectedReport({
   if (Object.keys(sup).length > 0) body.suppressed = sup;
   return body;
 }
+
+// src/citations.ts
+import { closeSync, constants, fstatSync, openSync, readSync, realpathSync } from "node:fs";
+import { performance } from "node:perf_hooks";
+import { resolve, sep } from "node:path";
+var CITE_MAX_PER_INVOCATION = 8;
+var CITE_MAX_FILE_BYTES = 256 * 1024;
+var CITE_READ_BUDGET_MS = 50;
+var CITE_MISSING_NOTICE = "<!-- an item marked [cited text not found \u2026] cites text that is not in this repository's copy of that file; it may be stale or about another repository. If you confirm or disprove it, call memory_validate with the id from its [m:\u2026] -->";
+function citeMissingMarker(path6) {
+  return `[cited text not found in ${escapeMeminiTags(path6)}; verify before relying on this]`;
+}
+function newCitationBudget() {
+  return { remaining: CITE_MAX_PER_INVOCATION, msLeft: CITE_READ_BUDGET_MS };
+}
+var collapse = (s) => s.replace(/\s+/g, " ").trim();
+var escapeRegExp = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+function citationTextFound(text, c) {
+  if (typeof c.quote === "string" && c.quote.trim() !== "") {
+    return collapse(text).includes(collapse(c.quote));
+  }
+  if (typeof c.symbol === "string" && c.symbol !== "") {
+    return new RegExp(`(?<![A-Za-z0-9_$])${escapeRegExp(c.symbol)}(?![A-Za-z0-9_$])`).test(text);
+  }
+  return false;
+}
+function safeRelativePath(p) {
+  if (typeof p !== "string" || p.trim() === "") return false;
+  if (p.startsWith("/") || p.startsWith("\\")) return false;
+  if (/^[A-Za-z]:/.test(p)) return false;
+  if (/[\u0000-\u001f\u007f]/.test(p)) return false;
+  return !p.split(/[\\/]/).includes("..");
+}
+var hasText = (v) => typeof v === "string" && v.trim() !== "";
+var isGone = (err) => err?.code === "ENOENT" || err?.code === "ENOTDIR";
+function readCited(abs, realBase) {
+  let real;
+  try {
+    real = realpathSync(abs);
+  } catch (err) {
+    return isGone(err) ? { kind: "missing" } : { kind: "skip" };
+  }
+  if (!real.startsWith(realBase + sep)) return { kind: "skip" };
+  let fd;
+  try {
+    fd = openSync(real, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
+    const st = fstatSync(fd);
+    if (st.isDirectory()) return { kind: "missing" };
+    if (!st.isFile() || st.size >= CITE_MAX_FILE_BYTES) return { kind: "skip" };
+    const buf = Buffer.alloc(CITE_MAX_FILE_BYTES);
+    let n = 0;
+    for (; ; ) {
+      const got = readSync(fd, buf, n, buf.length - n, null);
+      if (got === 0) break;
+      n += got;
+      if (n >= buf.length) return { kind: "skip" };
+    }
+    return { kind: "text", text: buf.toString("utf8", 0, n) };
+  } catch (err) {
+    if (err?.code === "EISDIR" || isGone(err)) return { kind: "missing" };
+    return { kind: "skip" };
+  } finally {
+    if (fd !== void 0) {
+      try {
+        closeSync(fd);
+      } catch {
+      }
+    }
+  }
+}
+function checkHitCitations(h, root, budget) {
+  try {
+    if (!root || !h || typeof h !== "object") return null;
+    if (typeof h.from === "string" && h.from !== "") return null;
+    const citations = h.memory?.citations;
+    if (!Array.isArray(citations)) return null;
+    const base = resolve(root);
+    let realBase;
+    for (const c of citations) {
+      if (!c || typeof c !== "object") continue;
+      if (!safeRelativePath(c.path)) continue;
+      if (!hasText(c.quote) && !hasText(c.symbol)) continue;
+      const abs = resolve(base, c.path);
+      if (!abs.startsWith(base + sep)) continue;
+      if (budget.remaining <= 0 || budget.msLeft <= 0) return null;
+      if (realBase === void 0) {
+        try {
+          realBase = realpathSync(base);
+        } catch {
+          return null;
+        }
+      }
+      budget.remaining--;
+      const started = performance.now();
+      let r;
+      try {
+        r = readCited(abs, realBase);
+      } finally {
+        budget.msLeft -= performance.now() - started;
+      }
+      if (r.kind === "missing") return c.path;
+      if (r.kind === "skip") continue;
+      if (!citationTextFound(r.text, c)) return c.path;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
 export {
   BEHAVIOR_KNOBS,
+  CITE_MAX_FILE_BYTES,
+  CITE_MAX_PER_INVOCATION,
+  CITE_MISSING_NOTICE,
+  CITE_READ_BUDGET_MS,
   CREDENTIALS_VERSION,
   DEFAULT_RECALL_BUDGET_MS,
   DEFAULT_TIMEOUT_MS,
@@ -946,6 +1062,9 @@ export {
   briefingDropFooter,
   buildTurnCapture,
   cacheDir,
+  checkHitCitations,
+  citationTextFound,
+  citeMissingMarker,
   cooldownIds,
   createPlaintextBearerAuthGuard,
   credentialKey,
@@ -976,6 +1095,7 @@ export {
   lookupCachedHandshake,
   memoryHandle,
   mergeInjectedStates,
+  newCitationBudget,
   normInjectedEntry,
   normalizeInjectedState,
   normalizeNamespace,

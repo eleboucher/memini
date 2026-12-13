@@ -94,6 +94,27 @@ func (e ApiKeySource) Valid() bool {
 	}
 }
 
+// Defines values for Authorship.
+const (
+	AuthorshipAgent    Authorship = "agent"
+	AuthorshipCaptured Authorship = "captured"
+	AuthorshipImported Authorship = "imported"
+)
+
+// Valid indicates whether the value is a known member of the Authorship enum.
+func (e Authorship) Valid() bool {
+	switch e {
+	case AuthorshipAgent:
+		return true
+	case AuthorshipCaptured:
+		return true
+	case AuthorshipImported:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ClientSettingsInjectLabels.
 const (
 	ClientSettingsInjectLabelsInjectLabelAge        ClientSettingsInjectLabels = "age"
@@ -152,6 +173,7 @@ const (
 	EventKindSupersede EventKind = "supersede"
 	EventKindUnpin     EventKind = "unpin"
 	EventKindUpdate    EventKind = "update"
+	EventKindValidate  EventKind = "validate"
 )
 
 // Valid indicates whether the value is a known member of the EventKind enum.
@@ -178,6 +200,8 @@ func (e EventKind) Valid() bool {
 	case EventKindUnpin:
 		return true
 	case EventKindUpdate:
+		return true
+	case EventKindValidate:
 		return true
 	default:
 		return false
@@ -282,22 +306,112 @@ func (e Level) Valid() bool {
 
 // Defines values for MemoryEmbedState.
 const (
-	Empty   MemoryEmbedState = ""
-	Enrich  MemoryEmbedState = "enrich"
-	Failed  MemoryEmbedState = "failed"
-	Pending MemoryEmbedState = "pending"
+	MemoryEmbedStateEmpty   MemoryEmbedState = ""
+	MemoryEmbedStateEnrich  MemoryEmbedState = "enrich"
+	MemoryEmbedStateFailed  MemoryEmbedState = "failed"
+	MemoryEmbedStatePending MemoryEmbedState = "pending"
 )
 
 // Valid indicates whether the value is a known member of the MemoryEmbedState enum.
 func (e MemoryEmbedState) Valid() bool {
 	switch e {
-	case Empty:
+	case MemoryEmbedStateEmpty:
 		return true
-	case Enrich:
+	case MemoryEmbedStateEnrich:
 		return true
-	case Failed:
+	case MemoryEmbedStateFailed:
 		return true
-	case Pending:
+	case MemoryEmbedStatePending:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for MemoryValidation.
+const (
+	MemoryValidationConfirmed MemoryValidation = "confirmed"
+	MemoryValidationInvalid   MemoryValidation = "invalid"
+)
+
+// Valid indicates whether the value is a known member of the MemoryValidation enum.
+func (e MemoryValidation) Valid() bool {
+	switch e {
+	case MemoryValidationConfirmed:
+		return true
+	case MemoryValidationInvalid:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for MemoryRevisionAuthorship.
+const (
+	MemoryRevisionAuthorshipAgent    MemoryRevisionAuthorship = "agent"
+	MemoryRevisionAuthorshipCaptured MemoryRevisionAuthorship = "captured"
+	MemoryRevisionAuthorshipEmpty    MemoryRevisionAuthorship = ""
+	MemoryRevisionAuthorshipImported MemoryRevisionAuthorship = "imported"
+)
+
+// Valid indicates whether the value is a known member of the MemoryRevisionAuthorship enum.
+func (e MemoryRevisionAuthorship) Valid() bool {
+	switch e {
+	case MemoryRevisionAuthorshipAgent:
+		return true
+	case MemoryRevisionAuthorshipCaptured:
+		return true
+	case MemoryRevisionAuthorshipEmpty:
+		return true
+	case MemoryRevisionAuthorshipImported:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for MemoryRevisionCause.
+const (
+	MemoryRevisionCauseConsolidate MemoryRevisionCause = "consolidate"
+	MemoryRevisionCauseDedupMerge  MemoryRevisionCause = "dedup_merge"
+	MemoryRevisionCauseRevert      MemoryRevisionCause = "revert"
+	MemoryRevisionCauseUpdate      MemoryRevisionCause = "update"
+	MemoryRevisionCauseWrite       MemoryRevisionCause = "write"
+)
+
+// Valid indicates whether the value is a known member of the MemoryRevisionCause enum.
+func (e MemoryRevisionCause) Valid() bool {
+	switch e {
+	case MemoryRevisionCauseConsolidate:
+		return true
+	case MemoryRevisionCauseDedupMerge:
+		return true
+	case MemoryRevisionCauseRevert:
+		return true
+	case MemoryRevisionCauseUpdate:
+		return true
+	case MemoryRevisionCauseWrite:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for MemoryRevisionValidation.
+const (
+	MemoryRevisionValidationConfirmed MemoryRevisionValidation = "confirmed"
+	MemoryRevisionValidationEmpty     MemoryRevisionValidation = ""
+	MemoryRevisionValidationInvalid   MemoryRevisionValidation = "invalid"
+)
+
+// Valid indicates whether the value is a known member of the MemoryRevisionValidation enum.
+func (e MemoryRevisionValidation) Valid() bool {
+	switch e {
+	case MemoryRevisionValidationConfirmed:
+		return true
+	case MemoryRevisionValidationEmpty:
+		return true
+	case MemoryRevisionValidationInvalid:
 		return true
 	default:
 		return false
@@ -484,6 +598,60 @@ func (e Tier) Valid() bool {
 	}
 }
 
+// Defines values for ValidateRequestReason.
+const (
+	Outdated ValidateRequestReason = "outdated"
+	Refuted  ValidateRequestReason = "refuted"
+)
+
+// Valid indicates whether the value is a known member of the ValidateRequestReason enum.
+func (e ValidateRequestReason) Valid() bool {
+	switch e {
+	case Outdated:
+		return true
+	case Refuted:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for ValidateRequestVerdict.
+const (
+	ValidateRequestVerdictConfirmed ValidateRequestVerdict = "confirmed"
+	ValidateRequestVerdictInvalid   ValidateRequestVerdict = "invalid"
+)
+
+// Valid indicates whether the value is a known member of the ValidateRequestVerdict enum.
+func (e ValidateRequestVerdict) Valid() bool {
+	switch e {
+	case ValidateRequestVerdictConfirmed:
+		return true
+	case ValidateRequestVerdictInvalid:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for WriteNoticeCode.
+const (
+	EmbedTruncated      WriteNoticeCode = "embed_truncated"
+	UnclassifiedWorking WriteNoticeCode = "unclassified_working"
+)
+
+// Valid indicates whether the value is a known member of the WriteNoticeCode enum.
+func (e WriteNoticeCode) Valid() bool {
+	switch e {
+	case EmbedTruncated:
+		return true
+	case UnclassifiedWorking:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for ListMemoriesParamsSort.
 const (
 	AccessCount    ListMemoriesParamsSort = "access_count"
@@ -606,7 +774,7 @@ type ActivityEvent struct {
 	// Detail Kind-specific context — a recall's degraded mode, a supersession's replacement id.
 	Detail *map[string]interface{} `json:"detail,omitempty"`
 
-	// Kind The operation an activity event records. Reads: recall, get, briefing. Writes: remember, update, forget, supersede, pin, unpin, settings. Client telemetry: inject (a POST /v1/activity/injected report).
+	// Kind The operation an activity event records. Reads: recall, get, briefing. Writes: remember, update, forget, supersede, validate, pin, unpin, settings. Client telemetry: inject (a POST /v1/activity/injected report).
 	Kind EventKind `json:"kind"`
 
 	// Memories Empty for a recall that matched nothing.
@@ -757,6 +925,9 @@ type ApiKeysResponse struct {
 	Keys []ApiKey `json:"keys"`
 }
 
+// Authorship defines model for Authorship.
+type Authorship string
+
 // Briefing defines model for Briefing.
 type Briefing struct {
 	// Children Direct-child namespace rollups (one segment deeper than the briefed namespace), each aggregating its whole subtree: all-tier live total plus up to 3 pinned and 3 recent-durable highlight memories. Ordered by most-recent write, capped at 10 children; omitted at a leaf namespace.
@@ -835,6 +1006,17 @@ type CallerIdentity struct {
 
 	// ReadOnly Effective read-only capability: true only for a named key with read_only=true. False for the admin env key and dev mode, which authenticate with no named principal and so carry no capability bits. When true, every mutating request is refused with 403 — clients should skip writes rather than attempt and log them.
 	ReadOnly bool `json:"read_only"`
+}
+
+// Citation defines model for Citation.
+type Citation struct {
+	LineEnd   *int `json:"line_end,omitempty"`
+	LineStart *int `json:"line_start,omitempty"`
+
+	// Path Repository-relative path. No leading slash, no '..' segment.
+	Path   string  `json:"path"`
+	Quote  *string `json:"quote,omitempty"`
+	Symbol *string `json:"symbol,omitempty"`
 }
 
 // ClientSettings Behavioral/injection settings, resolved by merging built-in defaults with any server global defaults and any per-key override. Every field is optional in the schema — absent means "inherit from the next layer down" — but a fully resolved ClientSettings (as returned by /v1/handshake, /v1/self, and GET /v1/settings/defaults) always carries every field.
@@ -922,6 +1104,9 @@ type ClientSettings struct {
 
 	// NamespaceScope "repo" derives the namespace from the bare repo name; "owner_repo" disambiguates same-named repos across owners with an owner-repo slug (owner + "-" + repo); "owner_tree" nests the repo under its owner (owner + "/" + repo), so the owner is an ancestor namespace shared by all of its repos.
 	NamespaceScope *ClientSettingsNamespaceScope `json:"namespace_scope,omitempty"`
+
+	// PromptQueryMaxChars Cap on the prompt text a client sends as the recall query; the head is kept, since it carries the user's intent. A pasted stack trace or log file is a poor semantic query past its first part, and the server truncates embed input anyway. 0 sends the prompt whole.
+	PromptQueryMaxChars *int `json:"prompt_query_max_chars,omitempty"`
 
 	// Recall Enable recall-driven injection at all.
 	Recall *bool `json:"recall,omitempty"`
@@ -1019,7 +1204,7 @@ type DeleteNamespaceResponse struct {
 	Deleted int `json:"deleted"`
 }
 
-// EventKind The operation an activity event records. Reads: recall, get, briefing. Writes: remember, update, forget, supersede, pin, unpin, settings. Client telemetry: inject (a POST /v1/activity/injected report).
+// EventKind The operation an activity event records. Reads: recall, get, briefing. Writes: remember, update, forget, supersede, validate, pin, unpin, settings. Client telemetry: inject (a POST /v1/activity/injected report).
 type EventKind string
 
 // FsckReport defines model for FsckReport.
@@ -1140,6 +1325,15 @@ type HandshakeResponseNamespaceSource string
 // HandshakeResponseSettingsSources defines model for HandshakeResponse.SettingsSources.
 type HandshakeResponseSettingsSources string
 
+// HistoryResponse defines model for HistoryResponse.
+type HistoryResponse struct {
+	// Memories The supersession lineage, oldest first.
+	Memories []Memory `json:"memories"`
+
+	// Revisions The requested memory's stored prior versions, newest first.
+	Revisions []MemoryRevision `json:"revisions"`
+}
+
 // InjectedReport One injection-telemetry beacon (POST /v1/activity/injected): what a hook actually injected into model context and what its local gates suppressed, reported after the serve. Memory ids are taken on faith — an unknown id is recorded as-is, never rejected.
 type InjectedReport struct {
 	// InjectedChars Characters actually injected.
@@ -1200,8 +1394,14 @@ type Memory struct {
 	// AssessedImportance System-generated: how intrinsically important the LLM judged this content to be, in [0.1,0.9]. Null when never assessed. It refines a tier-seeded importance and is cleared whenever a caller supplies an explicit importance, so it never overrides what you asked for.
 	AssessedImportance *float64 `json:"assessed_importance,omitempty"`
 
+	// Authorship Who wrote the content: agent (a deliberate save), imported (brought in from another system) or captured (recorded automatically from a conversation). Rows written before this field existed report the value the server infers.
+	Authorship *Authorship `json:"authorship,omitempty"`
+
 	// AutoSuperseded Optional. Present only on POST /v1/memories responses when the write's nearest same-tier candidate scored at/above MEMINI_WRITE_DEDUP_SCORE with MEMINI_WRITE_DEDUP_ACTION="supersede" and the old memory was tombstoned in the background. The caller still receives the new memory.
 	AutoSuperseded *bool `json:"auto_superseded,omitempty"`
+
+	// Citations Code citations backing the fact. Omitted when there are none.
+	Citations *[]Citation `json:"citations,omitempty"`
 
 	// Confidence Corroboration of a durable fact in [0,1]; null when not tracked.
 	Confidence *float64 `json:"confidence,omitempty"`
@@ -1229,6 +1429,9 @@ type Memory struct {
 	Metadata  *map[string]interface{} `json:"metadata,omitempty"`
 	Namespace string                  `json:"namespace"`
 
+	// Notices Optional. Present only on POST /v1/memories responses when a character cap acted on the write: the content is longer than the embedder's per-item limit and is embedded truncated, or no tier was given and the content was too long to auto-classify so it was filed as working. Omitted when no cap acted.
+	Notices *[]WriteNotice `json:"notices,omitempty"`
+
 	// Reinforced Optional. Present only on POST /v1/memories responses when the fact was already known and NO new memory was created: the existing memory was strengthened (reinforced and corroborated) and is what this response returns. Two paths reach it — the exact-restatement fingerprint fast path, and MEMINI_WRITE_DEDUP_ACTION="coalesce" when the incoming phrasing is not richer than the stored one. Without this flag a 201 would read as "created", which is exactly what did not happen, and the id would appear to belong to a memory the caller wrote when it does not.
 	Reinforced   *bool     `json:"reinforced,omitempty"`
 	Summary      *string   `json:"summary,omitempty"`
@@ -1242,10 +1445,63 @@ type Memory struct {
 
 	// ValidTo End of the interval the fact was true; null means open ("still true"). Stamped automatically when a fact is superseded.
 	ValidTo *time.Time `json:"valid_to,omitempty"`
+
+	// ValidatedAt When the memory was last confirmed. Present only while the confirmed text is still the stored content and summary; `validation: confirmed` without it means the text changed afterwards. It appears again if the text is restored to what was confirmed.
+	ValidatedAt *time.Time `json:"validated_at,omitempty"`
+
+	// Validation The latest verdict recorded with POST /v1/memories/{id}/validate. Omitted when the memory has never been validated.
+	Validation *MemoryValidation `json:"validation,omitempty"`
 }
 
 // MemoryEmbedState Deferred-repair state. Empty (or absent) means healthy. "pending" and "enrich" are transient: the repair worker clears them within seconds of the embedder recovering. "failed" means the repair exhausted its attempt ceiling, so the memory stays keyword-only until the sweeper re-arms it or an operator intervenes — the one value worth surfacing to a user.
 type MemoryEmbedState string
+
+// MemoryValidation The latest verdict recorded with POST /v1/memories/{id}/validate. Omitted when the memory has never been validated.
+type MemoryValidation string
+
+// MemoryRevision A memory's text and provenance as they stood before one change, with who made the change and why.
+type MemoryRevision struct {
+	// Actor API key name that made the change; empty for the env key and background work.
+	Actor string `json:"actor"`
+
+	// ActorKind key, env, none, or system for background work.
+	ActorKind string `json:"actor_kind"`
+
+	// Authorship The stored value; empty for a row written before authorship was recorded.
+	Authorship MemoryRevisionAuthorship `json:"authorship"`
+	Cause      MemoryRevisionCause      `json:"cause"`
+
+	// ChangedAt When the change that replaced this version happened.
+	ChangedAt  time.Time  `json:"changed_at"`
+	Citations  []Citation `json:"citations"`
+	Confidence *float64   `json:"confidence,omitempty"`
+	Content    string     `json:"content"`
+	Importance float64    `json:"importance"`
+	MemoryId   string     `json:"memory_id"`
+
+	// Reason Free text; may be empty.
+	Reason string `json:"reason"`
+
+	// Seq 1-based per memory; the number POST /v1/memories/{id}/revert takes.
+	Seq     int64    `json:"seq"`
+	Summary string   `json:"summary"`
+	Tags    []string `json:"tags"`
+
+	// ValidatedAt The stored confirmation time when the revision was taken.
+	ValidatedAt *time.Time `json:"validated_at,omitempty"`
+
+	// Validation The stored verdict; empty when none was recorded.
+	Validation MemoryRevisionValidation `json:"validation"`
+}
+
+// MemoryRevisionAuthorship The stored value; empty for a row written before authorship was recorded.
+type MemoryRevisionAuthorship string
+
+// MemoryRevisionCause defines model for MemoryRevision.Cause.
+type MemoryRevisionCause string
+
+// MemoryRevisionValidation The stored verdict; empty when none was recorded.
+type MemoryRevisionValidation string
 
 // MergeHint Optional. Returned on POST /v1/memories when the write's nearest same-tier candidate scored at/above MEMINI_WRITE_DEDUP_SCORE and MEMINI_WRITE_DEDUP_ACTION is "hint". The caller can decide whether to merge into the near-duplicate via memory_update.
 type MergeHint struct {
@@ -1339,6 +1595,12 @@ type ReadSetResponse struct {
 
 // RememberRequest defines model for RememberRequest.
 type RememberRequest struct {
+	// Authorship Who wrote this content. Omit it for an ordinary save. It can only lower trust: imported or captured is honoured, and a value above what the server infers is ignored.
+	Authorship *Authorship `json:"authorship,omitempty"`
+
+	// Citations Code citations backing the fact. On an upsert by id they replace the stored citations.
+	Citations *[]Citation `json:"citations,omitempty"`
+
 	// Confidence Seed corroboration for a durable fact (e.g. a trusted import). Omit to use the default seed; ignored for short-term tiers.
 	Confidence *float64 `json:"confidence,omitempty"`
 	Content    string   `json:"content"`
@@ -1391,6 +1653,12 @@ type RenamespaceReport struct {
 	Targets *map[string]int `json:"targets,omitempty"`
 }
 
+// RevertRequest defines model for RevertRequest.
+type RevertRequest struct {
+	// Revision The `seq` of the revision to restore.
+	Revision int64 `json:"revision"`
+}
+
 // ScoredMemory defines model for ScoredMemory.
 type ScoredMemory struct {
 	// From Read-set provenance beyond memory.namespace: omitted for a hit from the request (primary) namespace — the common case, no annotation needed — the ancestor/home namespace name itself for those two origins ("acme", "personal/kit"), and a prefixed form for a stored link or an explicit per-call namespace ("link:shared/golang", "call:acme/other"). Only populated when the read drew from a resolved read set (recall/answer); omitted otherwise.
@@ -1399,7 +1667,10 @@ type ScoredMemory struct {
 
 	// RawScore The memory's vector similarity to the query as the store reported it, before normalisation, fusion and re-ranking. Unlike `score` it does not depend on the other candidates. Omitted when the hit has no vector score: a keyword-only match, or a result added by include_linked.
 	RawScore *float64 `json:"raw_score,omitempty"`
-	Score    float64  `json:"score"`
+
+	// RerankTruncated Present (true) only when a reranker judged this hit on a truncated prefix of its text, so its position may not reflect the whole memory. Omitted otherwise.
+	RerankTruncated *bool   `json:"rerank_truncated,omitempty"`
+	Score           float64 `json:"score"`
 }
 
 // SearchRequest defines model for SearchRequest.
@@ -1582,6 +1853,9 @@ type SettingsDefaultsResponse struct {
 	// NamespaceScope "repo" derives the namespace from the bare repo name; "owner_repo" disambiguates same-named repos across owners with an owner-repo slug (owner + "-" + repo); "owner_tree" nests the repo under its owner (owner + "/" + repo), so the owner is an ancestor namespace shared by all of its repos.
 	NamespaceScope *SettingsDefaultsResponseNamespaceScope `json:"namespace_scope,omitempty"`
 
+	// PromptQueryMaxChars Cap on the prompt text a client sends as the recall query; the head is kept, since it carries the user's intent. A pasted stack trace or log file is a poor semantic query past its first part, and the server truncates embed input anyway. 0 sends the prompt whole.
+	PromptQueryMaxChars *int `json:"prompt_query_max_chars,omitempty"`
+
 	// Recall Enable recall-driven injection at all.
 	Recall *bool `json:"recall,omitempty"`
 
@@ -1665,6 +1939,9 @@ type UpdateApiKeyRequest struct {
 
 // UpdateMemoryRequest A partial edit: every property is optional and anything omitted keeps its stored value. Sending an explicit value writes it, so summary: "" clears the summary rather than being ignored.
 type UpdateMemoryRequest struct {
+	// Citations Replaces the stored citations wholesale. Omit to keep them; send an empty array to clear them.
+	Citations *[]Citation `json:"citations,omitempty"`
+
 	// Confidence Omit to keep the stored confidence; ignored for short-term tiers.
 	Confidence *float64 `json:"confidence,omitempty"`
 	Content    *string  `json:"content,omitempty"`
@@ -1685,6 +1962,33 @@ type UpdateMemoryRequest struct {
 	// Tier Move the memory to this tier. Omit to keep the stored tier.
 	Tier *Tier `json:"tier,omitempty"`
 }
+
+// ValidateRequest defines model for ValidateRequest.
+type ValidateRequest struct {
+	Evidence *string `json:"evidence,omitempty"`
+
+	// Reason Required when verdict is invalid; not allowed otherwise.
+	Reason  *ValidateRequestReason `json:"reason,omitempty"`
+	Verdict ValidateRequestVerdict `json:"verdict"`
+}
+
+// ValidateRequestReason Required when verdict is invalid; not allowed otherwise.
+type ValidateRequestReason string
+
+// ValidateRequestVerdict defines model for ValidateRequest.Verdict.
+type ValidateRequestVerdict string
+
+// WriteNotice Optional. Returned in the notices list of a POST /v1/memories response when a character cap acted on the write.
+type WriteNotice struct {
+	// Code embed_truncated: the content exceeds the embedder's per-item limit and only its leading part is embedded. unclassified_working: no tier was given and the content was over the auto-classify limit.
+	Code WriteNoticeCode `json:"code"`
+
+	// Message Human-readable explanation naming the limit that applied.
+	Message string `json:"message"`
+}
+
+// WriteNoticeCode embed_truncated: the content exceeds the embedder's per-item limit and only its leading part is embedded. unclassified_working: no tier was given and the content was over the auto-classify limit.
+type WriteNoticeCode string
 
 // Namespace defines model for Namespace.
 type Namespace = string
@@ -1891,8 +2195,20 @@ type ReassignMemoryParams struct {
 	XMeminiNamespace *Namespace `json:"X-Memini-Namespace,omitempty"`
 }
 
+// RevertMemoryParams defines parameters for RevertMemory.
+type RevertMemoryParams struct {
+	// XMeminiNamespace Namespace for this request; falls back to the server default.
+	XMeminiNamespace *Namespace `json:"X-Memini-Namespace,omitempty"`
+}
+
 // SupersedeMemoryParams defines parameters for SupersedeMemory.
 type SupersedeMemoryParams struct {
+	// XMeminiNamespace Namespace for this request; falls back to the server default.
+	XMeminiNamespace *Namespace `json:"X-Memini-Namespace,omitempty"`
+}
+
+// ValidateMemoryParams defines parameters for ValidateMemory.
+type ValidateMemoryParams struct {
 	// XMeminiNamespace Namespace for this request; falls back to the server default.
 	XMeminiNamespace *Namespace `json:"X-Memini-Namespace,omitempty"`
 }
@@ -2029,8 +2345,14 @@ type UpdateMemoryJSONRequestBody = UpdateMemoryRequest
 // ReassignMemoryJSONRequestBody defines body for ReassignMemory for application/json ContentType.
 type ReassignMemoryJSONRequestBody ReassignMemoryJSONBody
 
+// RevertMemoryJSONRequestBody defines body for RevertMemory for application/json ContentType.
+type RevertMemoryJSONRequestBody = RevertRequest
+
 // SupersedeMemoryJSONRequestBody defines body for SupersedeMemory for application/json ContentType.
 type SupersedeMemoryJSONRequestBody = SupersedeRequest
+
+// ValidateMemoryJSONRequestBody defines body for ValidateMemory for application/json ContentType.
+type ValidateMemoryJSONRequestBody = ValidateRequest
 
 // MoveNamespaceJSONRequestBody defines body for MoveNamespace for application/json ContentType.
 type MoveNamespaceJSONRequestBody MoveNamespaceJSONBody
@@ -2121,9 +2443,15 @@ type ServerInterface interface {
 	// ReassignMemory Move a single memory to a different namespace
 	// (POST /v1/memories/{id}/reassign)
 	ReassignMemory(w http.ResponseWriter, r *http.Request, id string, params ReassignMemoryParams)
+	// RevertMemory Restore a memory from one of its revisions
+	// (POST /v1/memories/{id}/revert)
+	RevertMemory(w http.ResponseWriter, r *http.Request, id string, params RevertMemoryParams)
 	// SupersedeMemory Tombstone a memory, recording it was replaced by `by`.
 	// (POST /v1/memories/{id}/supersede)
 	SupersedeMemory(w http.ResponseWriter, r *http.Request, id string, params SupersedeMemoryParams)
+	// ValidateMemory Confirm or invalidate a memory
+	// (POST /v1/memories/{id}/validate)
+	ValidateMemory(w http.ResponseWriter, r *http.Request, id string, params ValidateMemoryParams)
 	// DeleteNamespace Delete every memory in the request namespace
 	// (DELETE /v1/namespaces)
 	DeleteNamespace(w http.ResponseWriter, r *http.Request, params DeleteNamespaceParams)
@@ -2307,9 +2635,21 @@ func (_ Unimplemented) ReassignMemory(w http.ResponseWriter, r *http.Request, id
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
+// RevertMemory Restore a memory from one of its revisions
+// (POST /v1/memories/{id}/revert)
+func (_ Unimplemented) RevertMemory(w http.ResponseWriter, r *http.Request, id string, params RevertMemoryParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
 // SupersedeMemory Tombstone a memory, recording it was replaced by `by`.
 // (POST /v1/memories/{id}/supersede)
 func (_ Unimplemented) SupersedeMemory(w http.ResponseWriter, r *http.Request, id string, params SupersedeMemoryParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// ValidateMemory Confirm or invalidate a memory
+// (POST /v1/memories/{id}/validate)
+func (_ Unimplemented) ValidateMemory(w http.ResponseWriter, r *http.Request, id string, params ValidateMemoryParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -3558,6 +3898,56 @@ func (siw *ServerInterfaceWrapper) ReassignMemory(w http.ResponseWriter, r *http
 	handler.ServeHTTP(w, r)
 }
 
+// RevertMemory operation middleware
+func (siw *ServerInterfaceWrapper) RevertMemory(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params RevertMemoryParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "X-Memini-Namespace" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Memini-Namespace")]; found {
+		var XMeminiNamespace Namespace
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Memini-Namespace", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Memini-Namespace", valueList[0], &XMeminiNamespace, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Memini-Namespace", Err: err})
+			return
+		}
+
+		params.XMeminiNamespace = &XMeminiNamespace
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.RevertMemory(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 // SupersedeMemory operation middleware
 func (siw *ServerInterfaceWrapper) SupersedeMemory(w http.ResponseWriter, r *http.Request) {
 
@@ -3599,6 +3989,56 @@ func (siw *ServerInterfaceWrapper) SupersedeMemory(w http.ResponseWriter, r *htt
 
 	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		siw.Handler.SupersedeMemory(w, r, id, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
+// ValidateMemory operation middleware
+func (siw *ServerInterfaceWrapper) ValidateMemory(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "id" -------------
+	var id string
+
+	err = runtime.BindStyledParameterWithOptions("simple", "id", chi.URLParam(r, "id"), &id, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params ValidateMemoryParams
+
+	headers := r.Header
+
+	// ------------- Optional header parameter "X-Memini-Namespace" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("X-Memini-Namespace")]; found {
+		var XMeminiNamespace Namespace
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "X-Memini-Namespace", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "X-Memini-Namespace", valueList[0], &XMeminiNamespace, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: false, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "X-Memini-Namespace", Err: err})
+			return
+		}
+
+		params.XMeminiNamespace = &XMeminiNamespace
+
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.ValidateMemory(w, r, id, params)
 	}))
 
 	for _, middleware := range siw.HandlerMiddlewares {
@@ -4324,7 +4764,13 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 		r.Get(options.BaseURL+"/v1/memories/{id}/history", wrapper.GetMemoryHistory)
 	})
 	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/v1/memories/{id}/revert", wrapper.RevertMemory)
+	})
+	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/v1/memories/{id}/supersede", wrapper.SupersedeMemory)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/v1/memories/{id}/validate", wrapper.ValidateMemory)
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/v1/search", wrapper.SearchMemories)

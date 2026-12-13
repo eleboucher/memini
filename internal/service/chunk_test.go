@@ -528,3 +528,36 @@ func TestRerankSeesTheMatchedChunk(t *testing.T) {
 			"then rerank discarded it because it was shown the wrong text")
 	}
 }
+
+// TestRerankTruncatedFollowsTheJudgedText: the reranker judges the matched
+// chunk, so a hit is flagged on the chunk's length, not the whole memory's.
+func TestRerankTruncatedFollowsTheJudgedText(t *testing.T) {
+	ctx := context.Background()
+	const phrase = "zarquon calibration uses the tertiary flange"
+	content := longMemoryWithBuriedPhrase(phrase)
+
+	st := chunkTestStore(t)
+	limit := len(content) - 1 // the whole memory exceeds it; any chunk fits
+	svc := chunkService(t, st,
+		service.WithChunkEmbed(testChunkCfg()),
+		service.WithReranker(&phraseReranker{phrase: phrase, maxChars: 300}, "phrase-test"),
+		service.WithRerankTruncation(func(s string) bool { return len(s) > limit }),
+	)
+	mustRememberLong(t, svc, content)
+	if _, err := svc.BackfillChunks(ctx); err != nil {
+		t.Fatalf("backfill: %v", err)
+	}
+	got, err := svc.Recall(ctx, service.RecallInput{Namespace: "alice", Query: phrase, Limit: 5})
+	if err != nil {
+		t.Fatalf("recall: %v", err)
+	}
+	if len(got) == 0 {
+		t.Fatal("no hits")
+	}
+	if got[0].MatchedChunk == "" {
+		t.Fatal("expected a chunk match")
+	}
+	if got[0].RerankTruncated {
+		t.Error("hit flagged although the reranker judged a chunk that fits")
+	}
+}

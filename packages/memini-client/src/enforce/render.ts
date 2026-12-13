@@ -74,13 +74,17 @@ export function memoryHandle(id: unknown): string {
  * enclosing injection block (memory-poisoning defense — same rationale as
  * the briefing's formatMemory). The trailing [m:id8] handle (only when the
  * hit carries an id) is what the block header's memory_get teaching points
- * at. Returns null when the hit has no renderable text.
+ * at. Captured and imported hits get a short [captured] / [imported] marker
+ * between the text and the handle; agent-authored hits and hits from older
+ * servers (no authorship) render unmarked. Returns null when the hit has no renderable text.
  */
 export function formatRecallHit(h: any, labels: Set<string>): string | null {
   const text = escapeMeminiTags(h?.content || h?.summary || "");
   if (!text) return null;
   const h8 = memoryHandle(h?.memory?.id);
-  const handle = h8 ? ` ${h8}` : "";
+  const authorship = h?.memory?.authorship;
+  const marker = authorship === "captured" || authorship === "imported" ? ` [${authorship}]` : "";
+  const handle = `${marker}${h8 ? ` ${h8}` : ""}`;
   if (labels.size === 0) {
     return `- (${h.score.toFixed(2)}) ${truncate(text, 240)}${handle}`;
   }

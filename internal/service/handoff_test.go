@@ -664,6 +664,10 @@ func handoffReads(t *testing.T, svc *Service, ctx context.Context, id string) ma
 		t.Fatalf("recall: %v", err)
 	}
 	got["recall"] = containsID(res, id)
+	_, err = svc.Revisions(ctx, "proj", id)
+	got["revisions"] = err == nil
+	_, err = svc.Validate(ctx, ValidateInput{Namespace: "proj", ID: id, Verdict: memory.ValidationConfirmed})
+	got["validate"] = err == nil
 	return got
 }
 
@@ -717,6 +721,27 @@ func TestHandoffSameKeyOnly(t *testing.T) {
 				if _, err := svc.Update(ctx, UpdateInput{Namespace: "proj", ID: m.ID,
 					Metadata: map[string]any{"consumed_by": "x"}}); !errors.Is(err, store.ErrNotFound) {
 					t.Errorf("update of a hidden handoff: err = %v, want ErrNotFound", err)
+				}
+				if _, err := svc.Validate(ctx, ValidateInput{Namespace: "proj", ID: m.ID,
+					Verdict: memory.ValidationInvalid, Reason: invalidReasonRefuted}); !errors.Is(err, store.ErrNotFound) {
+					t.Errorf("invalid verdict on a hidden handoff: err = %v, want ErrNotFound", err)
+				}
+				if _, err := svc.Validate(ctx, ValidateInput{Namespace: "proj", ID: m.ID[:8],
+					Verdict: memory.ValidationConfirmed}); !errors.Is(err, store.ErrNotFound) {
+					t.Errorf("validate of a hidden handoff by prefix: err = %v, want ErrNotFound", err)
+				}
+				revised := longPrompt("resume, revised")
+				if _, err := svc.Update(WithActor(context.Background(), tc.writer, tc.writerKind), UpdateInput{
+					Namespace: "proj", ID: m.ID, Content: &revised}); err != nil {
+					t.Fatalf("update by the writer: %v", err)
+				}
+				if _, err := svc.RevertTo(ctx, RevertInput{Namespace: "proj", ID: m.ID[:8], Revision: 1}); !errors.Is(err, store.ErrNotFound) {
+					t.Errorf("revert of a hidden handoff: err = %v, want ErrNotFound", err)
+				}
+				if got, err := svc.Get(context.Background(), "proj", m.ID); err != nil {
+					t.Errorf("get as background work: %v", err)
+				} else if got.Validation == memory.ValidationInvalid {
+					t.Errorf("another key marked a hidden handoff invalid")
 				}
 			}
 		})

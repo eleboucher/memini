@@ -304,12 +304,15 @@ export interface paths {
         };
         /**
          * Fetch a memory by ID (or unique id prefix)
-         * @description The id may be a prefix of at least 8 hex chars instead of the full id: an exact match always wins; otherwise a prefix matching exactly one memory in the request namespace resolves to it, no match is a 404, and more than one match is a 409 whose error lists the colliding full ids (retry with a longer prefix). Prefixes shorter than 8 hex chars are never resolved (404, same as any unknown id). GET only — mutations (PATCH/DELETE/supersede) require the verbatim full id.
+         * @description The id may be a prefix of at least 8 hex chars instead of the full id: an exact match always wins; otherwise a prefix matching exactly one memory in the request namespace resolves to it, no match is a 404, and more than one match is a 409 whose error lists the colliding full ids (retry with a longer prefix). Prefixes shorter than 8 hex chars are never resolved (404, same as any unknown id). GET and POST .../validate only — other mutations (PATCH/DELETE/supersede) require the verbatim full id.
          */
         get: operations["getMemory"];
         put?: never;
         post?: never;
-        /** Forget (delete) a memory */
+        /**
+         * Forget (delete) a memory
+         * @description Permanently deletes the memory together with its stored revisions. Removing a secret means forgetting the memory, not editing it: a PATCH or a revert keeps the earlier text as a revision.
+         */
         delete: operations["forgetMemory"];
         options?: never;
         head?: never;
@@ -318,6 +321,8 @@ export interface paths {
          * @description Changes only the fields present in the body; anything omitted carries over from the stored record. metadata merges into the existing metadata key-by-key and an explicit null deletes that key — POST /v1/memories with an id replaces metadata wholesale instead.
          *
          *     The write-time lifecycle still runs (validation, secret redaction, content sanitization), so this is not a bare field write. Content is re-embedded only when it actually changes, so a tags- or metadata-only update costs no embedder call.
+         *
+         *     The previous text is kept as a revision (GET /v1/memories/{id}/history), so an update does not remove a secret: removing a secret means forgetting the memory, not editing it (DELETE /v1/memories/{id}).
          */
         patch: operations["updateMemory"];
         trace?: never;
@@ -336,11 +341,36 @@ export interface paths {
         };
         /**
          * The full version chain (supersession lineage) of a memory
-         * @description Returns every version linked to this memory by supersession, oldest first: the memories it superseded and the ones that superseded it, including tombstoned rows. Useful for auditing how a fact evolved.
+         * @description Returns every version linked to this memory by supersession, oldest first: the memories it superseded and the ones that superseded it, including tombstoned rows. Useful for auditing how a fact evolved. `revisions` lists the stored prior versions of the requested memory's own text, newest first; pass a revision's `seq` to POST /v1/memories/{id}/revert to restore it. Earlier text stays in the revisions after an edit, so removing a secret means forgetting the memory, not editing it (DELETE /v1/memories/{id} deletes the revisions too).
          */
         get: operations["getMemoryHistory"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/memories/{id}/revert": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Namespace for this request; falls back to the server default. */
+                "X-Memini-Namespace"?: components["parameters"]["Namespace"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Restore a memory from one of its revisions
+         * @description Restores the content, summary, tags, importance and citations stored in revision `revision` (a `seq` from GET /v1/memories/{id}/history). The current version is kept as a new revision, so a revert can itself be reverted. Authorship and the verdict are left as they are. The id may be a unique prefix of at least 8 hex chars, resolved as on GET /v1/memories/{id}: no match is a 404 and more than one match is a 409 listing the colliding full ids.
+         */
+        post: operations["revertMemory"];
         delete?: never;
         options?: never;
         head?: never;
@@ -366,6 +396,31 @@ export interface paths {
          * @description Stamps `superseded_by` and `valid_to` on the target. The row stays in the store for audit/time-travel and is hard-deleted by the maintenance sweeper after `TombstoneTTL`.
          */
         post: operations["supersedeMemory"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/memories/{id}/validate": {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Namespace for this request; falls back to the server default. */
+                "X-Memini-Namespace"?: components["parameters"]["Namespace"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Confirm or invalidate a memory
+         * @description Records a verdict on a memory. `confirmed` stamps it as verified now and reopens it if a verdict or a contradiction had closed it; `invalid` closes its validity so recall stops returning it, without deleting it. The id may be a unique prefix of at least 8 hex chars, resolved as on GET /v1/memories/{id}: no match is a 404 and more than one match is a 409 listing the colliding full ids.
+         */
+        post: operations["validateMemory"];
         delete?: never;
         options?: never;
         head?: never;
@@ -634,6 +689,8 @@ export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
         /** @enum {string} */
+        Authorship: "agent" | "imported" | "captured";
+        /** @enum {string} */
         Tier: "working" | "episodic" | "semantic" | "procedural";
         /** @enum {string} */
         Level: "explicit" | "deduced";
@@ -677,6 +734,10 @@ export interface components {
             visibility?: string;
             /** @description Store this memory without building facts from it at write time: neither LLM distillation nor the marker extractor runs on it, as if MEMINI_DISTILL_ON_WRITE were off for this one write. Meant for bulk imports (`memini import --remote --no-distill`). Only a new working or episodic memory is ever distilled, so it changes nothing for other writes. Usage-driven promotion still applies later. Omit or false for the server's configured behaviour. */
             skip_distill?: boolean;
+            /** @description Who wrote this content. Omit it for an ordinary save. It can only lower trust: imported or captured is honoured, and a value above what the server infers is ignored. */
+            authorship?: components["schemas"]["Authorship"];
+            /** @description Code citations backing the fact. On an upsert by id they replace the stored citations. */
+            citations?: components["schemas"]["Citation"][];
         };
         /** @description A partial edit: every property is optional and anything omitted keeps its stored value. Sending an explicit value writes it, so summary: "" clears the summary rather than being ignored. */
         UpdateMemoryRequest: {
@@ -702,10 +763,22 @@ export interface components {
              * @description Omit to keep the stored confidence; ignored for short-term tiers.
              */
             confidence?: number;
+            /** @description Replaces the stored citations wholesale. Omit to keep them; send an empty array to clear them. */
+            citations?: components["schemas"]["Citation"][];
         };
         SupersedeRequest: {
             /** @description ID of the memory that replaces the target. */
             by: string;
+        };
+        ValidateRequest: {
+            /** @enum {string} */
+            verdict: "confirmed" | "invalid";
+            /**
+             * @description Required when verdict is invalid; not allowed otherwise.
+             * @enum {string}
+             */
+            reason?: "refuted" | "outdated";
+            evidence?: string;
         };
         /** @description Optional. Returned on POST /v1/memories when the write's nearest same-tier candidate scored at/above MEMINI_WRITE_DEDUP_SCORE and MEMINI_WRITE_DEDUP_ACTION is "hint". The caller can decide whether to merge into the near-duplicate via memory_update. */
         MergeHint: {
@@ -719,6 +792,16 @@ export interface components {
              */
             score?: number;
             tier?: components["schemas"]["Tier"];
+        };
+        /** @description Optional. Returned in the notices list of a POST /v1/memories response when a character cap acted on the write. */
+        WriteNotice: {
+            /**
+             * @description embed_truncated: the content exceeds the embedder's per-item limit and only its leading part is embedded. unclassified_working: no tier was given and the content was over the auto-classify limit.
+             * @enum {string}
+             */
+            code: "embed_truncated" | "unclassified_working";
+            /** @description Human-readable explanation naming the limit that applied. */
+            message: string;
         };
         SearchRequest: {
             query: string;
@@ -810,6 +893,8 @@ export interface components {
             raw_score?: number;
             /** @description Read-set provenance beyond memory.namespace: omitted for a hit from the request (primary) namespace — the common case, no annotation needed — the ancestor/home namespace name itself for those two origins ("acme", "personal/kit"), and a prefixed form for a stored link or an explicit per-call namespace ("link:shared/golang", "call:acme/other"). Only populated when the read drew from a resolved read set (recall/answer); omitted otherwise. */
             from?: string;
+            /** @description Present (true) only when a reranker judged this hit on a truncated prefix of its text, so its position may not reflect the whole memory. Omitted otherwise. */
+            rerank_truncated?: boolean;
         };
         SearchResponse: {
             results: components["schemas"]["ScoredMemory"][];
@@ -849,11 +934,69 @@ export interface components {
         ListResponse: {
             memories: components["schemas"]["Memory"][];
         };
+        HistoryResponse: {
+            /** @description The supersession lineage, oldest first. */
+            memories: components["schemas"]["Memory"][];
+            /** @description The requested memory's stored prior versions, newest first. */
+            revisions: components["schemas"]["MemoryRevision"][];
+        };
+        /** @description A memory's text and provenance as they stood before one change, with who made the change and why. */
+        MemoryRevision: {
+            memory_id: string;
+            /**
+             * Format: int64
+             * @description 1-based per memory; the number POST /v1/memories/{id}/revert takes.
+             */
+            seq: number;
+            content: string;
+            summary: string;
+            tags: string[];
+            /** Format: double */
+            importance: number;
+            /** Format: double */
+            confidence?: number;
+            /**
+             * @description The stored value; empty for a row written before authorship was recorded.
+             * @enum {string}
+             */
+            authorship: "" | "agent" | "imported" | "captured";
+            citations: components["schemas"]["Citation"][];
+            /**
+             * @description The stored verdict; empty when none was recorded.
+             * @enum {string}
+             */
+            validation: "" | "confirmed" | "invalid";
+            /**
+             * Format: date-time
+             * @description The stored confirmation time when the revision was taken.
+             */
+            validated_at?: string;
+            /**
+             * Format: date-time
+             * @description When the change that replaced this version happened.
+             */
+            changed_at: string;
+            /** @description API key name that made the change; empty for the env key and background work. */
+            actor: string;
+            /** @description key, env, none, or system for background work. */
+            actor_kind: string;
+            /** @enum {string} */
+            cause: "write" | "update" | "consolidate" | "dedup_merge" | "revert";
+            /** @description Free text; may be empty. */
+            reason: string;
+        };
+        RevertRequest: {
+            /**
+             * Format: int64
+             * @description The `seq` of the revision to restore.
+             */
+            revision: number;
+        };
         /**
-         * @description The operation an activity event records. Reads: recall, get, briefing. Writes: remember, update, forget, supersede, pin, unpin, settings. Client telemetry: inject (a POST /v1/activity/injected report).
+         * @description The operation an activity event records. Reads: recall, get, briefing. Writes: remember, update, forget, supersede, validate, pin, unpin, settings. Client telemetry: inject (a POST /v1/activity/injected report).
          * @enum {string}
          */
-        EventKind: "recall" | "get" | "briefing" | "remember" | "update" | "forget" | "supersede" | "pin" | "unpin" | "settings" | "inject";
+        EventKind: "recall" | "get" | "briefing" | "remember" | "update" | "forget" | "supersede" | "validate" | "pin" | "unpin" | "settings" | "inject";
         /** @description One memory as it appeared in an event — a snapshot taken at serve time, so a forgotten memory still renders — plus why it was there. */
         ActivityMemory: {
             id: string;
@@ -1123,6 +1266,14 @@ export interface components {
             tombstoned_ids: string[];
             size: number;
         };
+        Citation: {
+            /** @description Repository-relative path. No leading slash, no '..' segment. */
+            path: string;
+            line_start?: number;
+            line_end?: number;
+            symbol?: string;
+            quote?: string;
+        };
         Memory: {
             id: string;
             /**
@@ -1176,12 +1327,28 @@ export interface components {
              * @description System-generated: how intrinsically important the LLM judged this content to be, in [0.1,0.9]. Null when never assessed. It refines a tier-seeded importance and is cleared whenever a caller supplies an explicit importance, so it never overrides what you asked for.
              */
             readonly assessed_importance?: number | null;
+            /** @description Who wrote the content: agent (a deliberate save), imported (brought in from another system) or captured (recorded automatically from a conversation). Rows written before this field existed report the value the server infers. */
+            readonly authorship: components["schemas"]["Authorship"];
+            /** @description Code citations backing the fact. Omitted when there are none. */
+            citations?: components["schemas"]["Citation"][];
+            /**
+             * @description The latest verdict recorded with POST /v1/memories/{id}/validate. Omitted when the memory has never been validated.
+             * @enum {string}
+             */
+            readonly validation?: "confirmed" | "invalid";
+            /**
+             * Format: date-time
+             * @description When the memory was last confirmed. Present only while the confirmed text is still the stored content and summary; `validation: confirmed` without it means the text changed afterwards. It appears again if the text is restored to what was confirmed.
+             */
+            readonly validated_at?: string;
             /** @description Optional. Present only on POST /v1/memories responses when the write's nearest same-tier candidate scored at/above MEMINI_WRITE_DEDUP_SCORE and MEMINI_WRITE_DEDUP_ACTION is "hint". */
             merge_hint?: components["schemas"]["MergeHint"];
             /** @description Optional. Present only on POST /v1/memories responses when the write's nearest same-tier candidate scored at/above MEMINI_WRITE_DEDUP_SCORE with MEMINI_WRITE_DEDUP_ACTION="supersede" and the old memory was tombstoned in the background. The caller still receives the new memory. */
             auto_superseded?: boolean;
             /** @description Optional. Present only on POST /v1/memories responses when the fact was already known and NO new memory was created: the existing memory was strengthened (reinforced and corroborated) and is what this response returns. Two paths reach it — the exact-restatement fingerprint fast path, and MEMINI_WRITE_DEDUP_ACTION="coalesce" when the incoming phrasing is not richer than the stored one. Without this flag a 201 would read as "created", which is exactly what did not happen, and the id would appear to belong to a memory the caller wrote when it does not. */
             reinforced?: boolean;
+            /** @description Optional. Present only on POST /v1/memories responses when a character cap acted on the write: the content is longer than the embedder's per-item limit and is embedded truncated, or no tier was given and the content was too long to auto-classify so it was filed as working. Omitted when no cap acted. */
+            notices?: components["schemas"]["WriteNotice"][];
         };
         /**
          * @description Where the key is stored: "db" is a row in the api_keys table (mutable via this API); "file" comes from MEMINI_API_KEYS_FILE, loaded once at boot and immutable through this API — update/rotate/ delete all reject a "file" key with 409.
@@ -1425,6 +1592,11 @@ export interface components {
              * @default 3000
              */
             capture_assistant_max_chars: number;
+            /**
+             * @description Cap on the prompt text a client sends as the recall query; the head is kept, since it carries the user's intent. A pasted stack trace or log file is a poor semantic query past its first part, and the server truncates embed input anyway. 0 sends the prompt whole.
+             * @default 2000
+             */
+            prompt_query_max_chars: number;
             /**
              * @description How long a client waits on one memini HTTP call before giving up (MEMINI_TIMEOUT_MS locally). It must stay above the server's own MEMINI_RERANK_TIMEOUT (default 10s): the server bounds a slow reranker and degrades to composite order, but a client that hangs up first gets nothing at all instead of an unranked result. Raise it when a cross-encoder reranker, a deep MEMINI_RERANK_POOL, or a cold model pushes recall past the default. The handshake keeps its own short timeout and is not covered by this setting.
              * @default 30000
@@ -2251,10 +2423,42 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ListResponse"];
+                    "application/json": components["schemas"]["HistoryResponse"];
                 };
             };
             404: components["responses"]["Error"];
+        };
+    };
+    revertMemory: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Namespace for this request; falls back to the server default. */
+                "X-Memini-Namespace"?: components["parameters"]["Namespace"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RevertRequest"];
+            };
+        };
+        responses: {
+            /** @description The memory after the revert, under its full id. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Memory"];
+                };
+            };
+            400: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
         };
     };
     supersedeMemory: {
@@ -2284,6 +2488,38 @@ export interface operations {
             };
             400: components["responses"]["Error"];
             404: components["responses"]["Error"];
+        };
+    };
+    validateMemory: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Namespace for this request; falls back to the server default. */
+                "X-Memini-Namespace"?: components["parameters"]["Namespace"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ValidateRequest"];
+            };
+        };
+        responses: {
+            /** @description The memory after the verdict, under its full id. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Memory"];
+                };
+            };
+            400: components["responses"]["Error"];
+            404: components["responses"]["Error"];
+            409: components["responses"]["Error"];
         };
     };
     searchMemories: {

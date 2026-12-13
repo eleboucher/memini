@@ -2,7 +2,12 @@ package importer_test
 
 import (
 	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
+	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -303,8 +308,8 @@ func TestImportDefaultImportanceFloor(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Get scored: %v", err)
 	}
-	if scored.Importance != 0.8 {
-		t.Errorf("scored importance = %v, want 0.8 preserved", scored.Importance)
+	if scored.Importance != 0.74 {
+		t.Errorf("scored importance = %v, want 0.74 (capped for an import from another system)", scored.Importance)
 	}
 }
 
@@ -403,5 +408,187 @@ func TestImportScrubsBeforeEmbedding(t *testing.T) {
 	}
 	if got.Content != want {
 		t.Errorf("stored content = %q, want %q", got.Content, want)
+	}
+}
+
+func TestImportFromAnotherSystemIsImportedAndLimited(t *testing.T) {
+	ctx := context.Background()
+	st, err := sqlitevec.Open(ctx, filepath.Join(t.TempDir(), "import.db"), 32)
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer func() { _ = st.Close() }()
+	recs := []importer.Record{{ID: "x1", Namespace: "p", Tier: memory.TierSemantic,
+		Content: "a pinned note exported by another tool", Tags: []string{"pinned", "handoff", "keep"},
+		Importance: 1, Authorship: memory.AuthorshipAgent, Validation: memory.ValidationConfirmed}}
+	for _, src := range []importer.Source{importer.SourceMem0, importer.SourceClaudeCode, ""} {
+		recs[0].ID = "x-" + string(src)
+		if _, err := importer.NewLocal(st, embedtest.New(32)).Import(ctx, recs, importer.Options{Source: src}); err != nil {
+			t.Fatalf("%q: import: %v", src, err)
+		}
+		got, err := st.Get(ctx, "p", recs[0].ID)
+		if err != nil {
+			t.Fatalf("%q: get: %v", src, err)
+		}
+		if got.Authorship != memory.AuthorshipImported || got.Importance != 0.74 || got.Validation != memory.ValidationNone {
+			t.Errorf("%q: authorship=%q importance=%v validation=%q", src, got.Authorship, got.Importance, got.Validation)
+		}
+		if slices.Contains(got.Tags, "pinned") || slices.Contains(got.Tags, "handoff") || !slices.Contains(got.Tags, "keep") {
+			t.Errorf("%q: tags = %v", src, got.Tags)
+		}
+	}
+}
+
+// A re-import over an id a person has pinned keeps the pin (SkipExisting is off here;
+// the CLI turns it on and never reaches this path).
+func TestReimportKeepsDeliberatePin(t *testing.T) {
+	ctx := context.Background()
+	st, err := sqlitevec.Open(ctx, filepath.Join(t.TempDir(), "reimport.db"), 32)
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer func() { _ = st.Close() }()
+	im := importer.NewLocal(st, embedtest.New(32))
+	rec := func(content string) []importer.Record {
+		return []importer.Record{{ID: "x1", Namespace: "p", Tier: memory.TierSemantic, Content: content, Tags: []string{"keep"}, Importance: 0.4}}
+	}
+	if _, err := im.Import(ctx, rec("a note from another tool"), importer.Options{Source: importer.SourceMem0}); err != nil {
+		t.Fatalf("import: %v", err)
+	}
+	row, err := st.Get(ctx, "p", "x1")
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	row.Tags, row.Importance = append(row.Tags, "pinned"), 0.9 // what memory_update stores
+	if err := st.Upsert(ctx, row); err != nil {
+		t.Fatalf("pin: %v", err)
+	}
+	if _, err := im.Import(ctx, rec("a note from another tool, revised"), importer.Options{Source: importer.SourceMem0}); err != nil {
+		t.Fatalf("re-import: %v", err)
+	}
+	got, _ := st.Get(ctx, "p", "x1")
+	if got.Content != "a note from another tool, revised" || !slices.Contains(got.Tags, "pinned") ||
+		!slices.Contains(got.Tags, "keep") || got.Importance != 0.9 || got.Authorship != memory.AuthorshipImported {
+		t.Fatalf("re-import: content=%q tags=%v importance=%v authorship=%q", got.Content, got.Tags, got.Importance, got.Authorship)
+	}
+}
+
+// A restore of an export taken before this change has no authorship field.
+func TestRestoreOfOldExportKeepsAuthorshipEmpty(t *testing.T) {
+	recs, err := importer.Parse(importer.SourceMemini,
+		[]byte(`{"memories":[{"id":"old","namespace":"p","tier":"semantic","content":"an old exported fact","tags":["pinned"],"importance":0.8}]}`))
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	ctx := context.Background()
+	st, err := sqlitevec.Open(ctx, filepath.Join(t.TempDir(), "old.db"), 32)
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	defer func() { _ = st.Close() }()
+	if _, err := importer.NewLocal(st, embedtest.New(32)).Import(ctx, recs, importer.Options{Source: importer.SourceMemini}); err != nil {
+		t.Fatalf("import: %v", err)
+	}
+	got, _ := st.Get(ctx, "p", "old")
+	if got.Authorship != "" || got.EffectiveAuthorship() != memory.AuthorshipAgent || got.Importance != 0.8 || !slices.Contains(got.Tags, "pinned") {
+		t.Fatalf("old export restore: %+v", got)
+	}
+}
+
+// recordingServer answers every POST with status and records each body.
+func recordingServer(t *testing.T, status int) (*httptest.Server, func() []map[string]any) {
+	t.Helper()
+	var mu sync.Mutex
+	var bodies []map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Errorf("decode body: %v", err)
+		}
+		mu.Lock()
+		bodies = append(bodies, body)
+		mu.Unlock()
+		w.WriteHeader(status)
+	}))
+	t.Cleanup(srv.Close)
+	return srv, func() []map[string]any {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Clone(bodies)
+	}
+}
+
+func TestRemotePutSendsAuthorship(t *testing.T) {
+	ctx := context.Background()
+	cases := []struct {
+		name       string
+		source     importer.Source
+		authorship memory.Authorship
+		want       any // nil: key absent
+	}{
+		{"foreign source", importer.SourceMem0, memory.AuthorshipAgent, "imported"},
+		{"restore keeps the recorded value", importer.SourceMemini, memory.AuthorshipCaptured, "captured"},
+		{"restore of an empty value omits it", importer.SourceMemini, "", nil},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv, bodies := recordingServer(t, http.StatusCreated)
+			recs := []importer.Record{{ID: "r1", Namespace: "p", Tier: memory.TierSemantic,
+				Content: "a remote record", Authorship: tc.authorship}}
+			if _, err := importer.NewRemote(importer.NewRemoteClient(srv.URL, "", "")).Import(ctx, recs,
+				importer.Options{Source: tc.source}); err != nil {
+				t.Fatalf("import: %v", err)
+			}
+			got := bodies()
+			if len(got) != 1 {
+				t.Fatalf("posts = %d, want 1", len(got))
+			}
+			v, ok := got[0]["authorship"]
+			if tc.want == nil {
+				if ok {
+					t.Fatalf("authorship = %v, want the key absent", v)
+				}
+				return
+			}
+			if v != tc.want {
+				t.Fatalf("authorship = %v, want %v", v, tc.want)
+			}
+		})
+	}
+}
+
+func TestRemoteRestoreReportsWhatItCouldNotCarry(t *testing.T) {
+	ctx := context.Background()
+	recs := func() []importer.Record {
+		return []importer.Record{
+			{ID: "a", Content: "agent pinned fact", Authorship: memory.AuthorshipAgent, Tags: []string{"pinned"}, Importance: 0.9},
+			{ID: "b", Content: "captured pinned turn", Authorship: memory.AuthorshipCaptured, Tags: []string{"pinned"}},
+			{ID: "c", Content: "imported important fact", Authorship: memory.AuthorshipImported, Importance: 0.9},
+			{ID: "stop:s1", Content: "a stop checkpoint", Tags: []string{"handoff"}, Validation: memory.ValidationConfirmed},
+			{ID: "e", Content: "agent fact with a citation", Authorship: memory.AuthorshipAgent,
+				Citations: []memory.Citation{{Path: "a.go"}}},
+		}
+	}
+	run := func(status int, src importer.Source) importer.Report {
+		t.Helper()
+		srv, _ := recordingServer(t, status)
+		rep, err := importer.NewRemote(importer.NewRemoteClient(srv.URL, "", "")).Import(ctx, recs(),
+			importer.Options{Source: src, DefaultNamespace: "p"})
+		if err != nil {
+			t.Fatalf("import: %v", err)
+		}
+		return rep
+	}
+
+	rep := run(http.StatusCreated, importer.SourceMemini)
+	if rep.Imported != 5 || rep.PinsNotCarried != 3 || rep.ValidationNotCarried != 2 {
+		t.Fatalf("restore: imported=%d pins=%d validation=%d, want 5, 3, 2",
+			rep.Imported, rep.PinsNotCarried, rep.ValidationNotCarried)
+	}
+	if rep := run(http.StatusCreated, importer.SourceMem0); rep.PinsNotCarried != 0 || rep.ValidationNotCarried != 0 {
+		t.Fatalf("foreign import reported loss: %+v", rep)
+	}
+	if rep := run(http.StatusInternalServerError, importer.SourceMemini); rep.PinsNotCarried != 0 || rep.ValidationNotCarried != 0 {
+		t.Fatalf("failed writes counted: %+v", rep)
 	}
 }

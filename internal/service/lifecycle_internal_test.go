@@ -138,7 +138,7 @@ func TestStartConsolidatorDrainsOnCancel(t *testing.T) {
 	ctx := context.Background()
 	mx := newCountingMetrics()
 	// minScore 0.99 gates every job, so each drained job records "gated".
-	svc, _ := newAsyncSvc(t, &recordingConsolidator{}, 0.99, mx)
+	svc, _ := newQueueSvc(t, &recordingConsolidator{}, 0.99, mx)
 
 	const jobs = 3
 	contents := []string{"alpha fact", "beta fact", "gamma fact"}

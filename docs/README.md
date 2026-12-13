@@ -58,6 +58,7 @@ End-to-end walkthroughs whose behavioral claims are pinned by Go tests — see t
 - [A memory's life story](examples/memory-life-story.md). One fact from birth through supersession and time travel.
 - [Recall in practice](examples/recall-in-practice.md). One query at three scopes, plus what a briefing does differently.
 - [Team sharing](examples/team-sharing.md). Two people, one server: personal and team memories, read-only agent keys.
+- [Correcting a memory](examples/correcting-a-memory.md). One fact through an edit, a revert, an invalid verdict and a confirmation.
 
 ## Guides
 

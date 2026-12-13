@@ -15,6 +15,7 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/spf13/cobra"
@@ -274,6 +275,17 @@ func mcpOutputOptions(cfg *config.Config) []mcpapi.ServerOption {
 	}
 }
 
+// configureStore installs the metrics sink and the per-memory revision cap
+// on a store that supports them.
+func configureStore(st store.Store, m store.Metrics, cfg *config.Config) {
+	if sm, ok := st.(interface{ SetMetrics(store.Metrics) }); ok {
+		sm.SetMetrics(m)
+	}
+	if rc, ok := st.(interface{ SetRevisionCap(int) }); ok {
+		rc.SetRevisionCap(cfg.RevisionMaxPerMemory)
+	}
+}
+
 // buildServiceStack constructs the store, embedder, service, and starts
 // background workers. Returns the service, the store, a dependency tracker
 // recording embedder/LLM call outcomes (feeds GET /healthz?verbose=1; wire
@@ -308,9 +320,7 @@ func buildServiceStack(
 		return nil, nil, nil, nil, nil, err
 	}
 
-	if sm, ok := st.(interface{ SetMetrics(store.Metrics) }); ok {
-		sm.SetMetrics(metricsImpl)
-	}
+	configureStore(st, metricsImpl, cfg)
 	if em, ok := embedder.(interface{ SetMetrics(embed.Metrics) }); ok {
 		em.SetMetrics(metricsImpl)
 	}
@@ -391,6 +401,7 @@ func buildServiceStack(
 		log.Info("episodic→semantic promotion enabled",
 			"interval", cfg.PromoteInterval, "min_access", cfg.PromoteMinAccess)
 	}
+	warnRerankContextUnused(cfg, log)
 	if cfg.RerankEnabled() {
 		reranker, name, err := buildReranker(cfg, chatClient, log, metricsImpl.RerankInFlight)
 		if err != nil {
@@ -401,11 +412,13 @@ func buildServiceStack(
 			// Outermost wrap: every recall-path Rerank call feeds the dependency
 			// tracker that verbose healthz reads under the "reranker" key.
 			reranker = recordingReranker{Reranker: reranker, deps: deps}
+			warnRerankPoolZero(cfg, log)
 			svcOpts = append(svcOpts,
 				service.WithReranker(reranker, name),
 				service.WithRerankTimeout(cfg.RerankTimeout),
 				service.WithRerankPool(cfg.RerankPool),
 				service.WithPromptRerank(cfg.RerankPrompt),
+				service.WithRerankTruncation(rerankTruncates(cfg)),
 			)
 			// With the score gate on, an empty rerank result is the gate's
 			// verdict ("nothing relevant"), not a backend pathology — recall
@@ -447,6 +460,7 @@ func buildServiceStack(
 		service.WithTurnEchoWindow(cfg.TurnEchoWindow),
 		service.WithEpisodicMinChars(cfg.EpisodicMinChars),
 		service.WithClassifyMaxChars(cfg.ClassifyMaxChars),
+		service.WithEmbedMaxItemChars(noticeEmbedCap(cfg)),
 		service.WithPromoteWholeMaxChars(cfg.PromoteWholeMaxChars),
 		service.WithEventLog(cfg.ActivityLog),
 		service.WithHandoffSameKeyOnly(cfg.HandoffSameKeyOnly),
@@ -505,6 +519,13 @@ func buildServiceStack(
 			embedGate.KeepWarm(workerCtx, cfg.EmbedKeepWarmInterval, cfg.BackgroundEmbedTimeout)
 		})
 	}
+	// Runs durable background jobs (consolidation) from the job table, so a
+	// restart loses none. Woken by the write that queues a job; the poll is a
+	// backstop and falls back to its own default when the repair poll is off.
+	workers.Go(func() { svc.RunJobWorker(workerCtx, cfg.RepairPollInterval) })
+	// Rearms parked jobs and logs dead ones. Keeps its own default cadence
+	// when MEMINI_BACKFILL_INTERVAL disables the repair sweeper.
+	workers.Go(func() { svc.RunJobSweeper(workerCtx, cfg.BackfillInterval) })
 	// The safety net behind it: re-arms repairs parked by a long outage, and
 	// adopts rows that owe a vector but carry no repair state (written by a
 	// release predating the repair columns, or by a path that bypasses
@@ -516,13 +537,15 @@ func buildServiceStack(
 	// reason for an operator to tune them apart. No-op unless MEMINI_CHUNK_EMBED.
 	workers.Go(func() { svc.RunChunkBackfill(workerCtx, cfg.BackfillInterval) })
 	sweeper := maintenance.NewSweeper(st, log, maintenance.SweeperConfig{
-		Interval:          cfg.SweepInterval,
-		ShortTermCap:      cfg.ShortTermCap,
-		TombstoneTTL:      cfg.TombstoneTTL,
-		DemoteAfter:       cfg.DemoteAfter,
-		ActivityRetention: cfg.ActivityRetention,
-		ActivityMaxRows:   cfg.ActivityMaxRows,
-		OnDemoted:         metricsImpl.Demoted,
+		Interval:             cfg.SweepInterval,
+		ShortTermCap:         cfg.ShortTermCap,
+		TombstoneTTL:         cfg.TombstoneTTL,
+		DemoteAfter:          cfg.DemoteAfter,
+		ActivityRetention:    cfg.ActivityRetention,
+		ActivityMaxRows:      cfg.ActivityMaxRows,
+		RevisionMaxPerMemory: cfg.RevisionMaxPerMemory,
+		RevisionMaxAge:       cfg.RevisionMaxAge,
+		OnDemoted:            metricsImpl.Demoted,
 	})
 	workers.Go(func() { sweeper.Run(workerCtx) })
 	if cfg.DedupInterval > 0 {
@@ -573,6 +596,48 @@ func loopbackAddr(addr string) bool {
 	}
 	ip := net.ParseIP(host)
 	return ip != nil && ip.IsLoopback()
+}
+
+// rerankTruncates mirrors what the configured reranker actually cuts: bytes
+// for the LLM backend, runes for the cross-encoder (whose per-document limit is
+// tightened by the batch budget). A limit of 0 means nothing is ever cut.
+func rerankTruncates(cfg *config.Config) func(string) bool {
+	if cfg.RerankIsLLM() {
+		limit := cfg.RerankLLMMaxDocChars
+		return func(s string) bool { return limit > 0 && len(s) > limit }
+	}
+	limit := cfg.RerankMaxDocChars
+	if b := cfg.RerankMaxBatchChars; b > 0 && (limit <= 0 || limit > b) {
+		limit = b
+	}
+	return func(s string) bool { return limit > 0 && utf8.RuneCountInString(s) > limit }
+}
+
+// warnRerankPoolZero warns when a reranker is configured with a zero pool:
+// it then only reorders the results recall already chose.
+func warnRerankPoolZero(cfg *config.Config, log *slog.Logger) {
+	if cfg.RerankEnabled() && cfg.RerankPool <= 0 {
+		log.Warn("a reranker is configured but MEMINI_RERANK_POOL is 0: " +
+			"it only reorders the results recall already chose and cannot surface a memory ranked below them. " +
+			"Set MEMINI_RERANK_POOL (for example 25) to let it")
+	}
+}
+
+// warnRerankContextUnused warns when MEMINI_RERANK_CONTEXT_TOKENS is set but no
+// cross-encoder reranker is configured to apply it.
+func warnRerankContextUnused(cfg *config.Config, log *slog.Logger) {
+	if cfg.RerankContextTokens <= 0 {
+		return
+	}
+	switch {
+	case !cfg.RerankEnabled():
+		log.Warn("MEMINI_RERANK_CONTEXT_TOKENS is set but no reranker is configured: it is ignored. " +
+			"Set MEMINI_RERANK to a cross-encoder URL, or unset it")
+	case cfg.RerankIsLLM():
+		log.Warn("MEMINI_RERANK_CONTEXT_TOKENS has no effect with MEMINI_RERANK=llm: " +
+			"it derives the cross-encoder's document cap only. " +
+			"The LLM reranker is bounded by MEMINI_RERANK_LLM_MAX_DOC_CHARS")
+	}
 }
 
 func buildReranker(cfg *config.Config, chat llm.Client, log *slog.Logger, onInFlight func(n int64)) (rerank.Reranker, string, error) {
@@ -1079,6 +1144,18 @@ func reconcileEmbedModel(
 	log.Info("re-embedding complete",
 		"memories", rep.Reembedded, "namespaces", rep.Namespaces, "model", cfg.EmbedModel)
 	return nil
+}
+
+// noticeEmbedCap is the per-item rune cap the service reports against: the
+// batcher's cap minus the document prefix, which WithDocumentPrefix prepends
+// before the cap acts. 0 (no cap) stays 0; a cap the prefix swallows floors at 1.
+// Without an embeddings endpoint nothing is embedded, so nothing is truncated
+// and the cap is 0.
+func noticeEmbedCap(cfg *config.Config) int {
+	if cfg.EmbedBaseURL == "" || cfg.EmbedMaxItemChars <= 0 {
+		return 0
+	}
+	return max(1, cfg.EmbedMaxItemChars-utf8.RuneCountInString(cfg.EmbedDocPrefix))
 }
 
 // reconcileKeptVectors is reconcileEmbedModel with MEMINI_EMBED_KEEP_RETIRED

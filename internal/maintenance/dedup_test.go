@@ -905,3 +905,269 @@ func BenchmarkDedup(b *testing.B) {
 		}
 	}
 }
+
+func putAuthored(t *testing.T, st *sqlitevec.Store, emb *embedtest.Fake, id, content string, importance float64, a memory.Authorship) {
+	t.Helper()
+	putContent(t, st, emb, id, content, importance)
+	m, err := st.Get(context.Background(), dedupTestNS, id)
+	if err != nil {
+		t.Fatalf("get %s: %v", id, err)
+	}
+	vec, _ := emb.Embed(context.Background(), []string{content})
+	m.Authorship, m.Embedding = a, vec[0]
+	if err := st.Upsert(context.Background(), m); err != nil {
+		t.Fatalf("upsert %s: %v", id, err)
+	}
+}
+
+func TestDedupLeavesCrossRankPairAlone(t *testing.T) {
+	ctx := context.Background()
+	st, emb := openStoreAndFake(t)
+	putAuthored(t, st, emb, "agent-1", "the sky is blue", 0.9, memory.AuthorshipAgent)
+	putAuthored(t, st, emb, "captured-1", "the sky is blue", 0.1, memory.AuthorshipCaptured)
+	putAuthored(t, st, emb, "imported-1", "the sky is blue", 0.5, memory.AuthorshipImported)
+	putAuthored(t, st, emb, "unrelated", "ferns reproduce via spores", 0.5, memory.AuthorshipAgent)
+	rep, err := maintenance.Dedup(ctx, st, emb, maintenance.DedupOptions{Similarity: 0.5, Now: nowFixed(t)})
+	if err != nil {
+		t.Fatalf("dedup: %v", err)
+	}
+	if rep.ClustersFound != 0 || rep.Tombstoned != 0 {
+		t.Fatalf("cross-rank rows were clustered: %+v", rep)
+	}
+	for _, id := range []string{"agent-1", "captured-1", "imported-1", "unrelated"} {
+		if m, _ := st.Get(ctx, dedupTestNS, id); m.SupersededBy != nil {
+			t.Errorf("%s was tombstoned", id)
+		}
+	}
+}
+
+func TestDedupMergesWithinOneRank(t *testing.T) {
+	ctx := context.Background()
+	st, emb := openStoreAndFake(t)
+	putAuthored(t, st, emb, "agent-1", "the sky is blue", 0.9, memory.AuthorshipAgent)
+	putContent(t, st, emb, "legacy-1", "the sky is blue", 0.2) // empty authorship reads as agent
+	putAuthored(t, st, emb, "cap-hi", "the sky is blue", 0.6, memory.AuthorshipCaptured)
+	putAuthored(t, st, emb, "cap-lo", "the sky is blue", 0.1, memory.AuthorshipCaptured)
+	rep, err := maintenance.Dedup(ctx, st, emb, maintenance.DedupOptions{Similarity: 0.5, Now: nowFixed(t)})
+	if err != nil {
+		t.Fatalf("dedup: %v", err)
+	}
+	if rep.ClustersFound != 2 || rep.Tombstoned != 2 {
+		t.Fatalf("want 2 clusters and 2 tombstones, got %+v", rep)
+	}
+	for id, by := range map[string]string{"legacy-1": "agent-1", "cap-lo": "cap-hi"} {
+		m, _ := st.Get(ctx, dedupTestNS, id)
+		if m.SupersededBy == nil || *m.SupersededBy != by {
+			t.Errorf("%s superseded by %v, want %s", id, m.SupersededBy, by)
+		}
+	}
+}
+
+// The LLM merger must never see text from two ranks.
+func TestDedupLLMMergeStaysWithinRank(t *testing.T) {
+	ctx := context.Background()
+	st, emb := openStoreAndFake(t)
+	putAuthored(t, st, emb, "agent-1", "the sky is blue", 0.9, memory.AuthorshipAgent)
+	putAuthored(t, st, emb, "captured-1", "the sky is blue", 0.1, memory.AuthorshipCaptured)
+	merger := &mockMerger{merged: "the sky is blue and wide"}
+	if _, err := maintenance.Dedup(ctx, st, emb, maintenance.DedupOptions{Similarity: 0.5, Now: nowFixed(t), Merger: merger}); err != nil {
+		t.Fatalf("dedup: %v", err)
+	}
+	if merger.called != 0 {
+		t.Fatalf("merger called %d times across ranks, want 0", merger.called)
+	}
+	if m, _ := st.Get(ctx, dedupTestNS, "agent-1"); m.Content != "the sky is blue" {
+		t.Fatalf("agent row rewritten: %q", m.Content)
+	}
+}
+
+// verdictOnSearchStore invalidates one row on the first VectorSearch, after
+// Dedup has listed the namespace: the row was live when selected and closed
+// before the pass acts on its cluster.
+type verdictOnSearchStore struct {
+	store.Store
+	id   string
+	at   time.Time
+	done bool
+}
+
+func (s *verdictOnSearchStore) VectorSearch(ctx context.Context, ns string, vec []float32, f store.Filter, k int) ([]store.Scored, error) {
+	if !s.done {
+		s.done = true
+		if err := s.ApplyVerdict(ctx, ns, s.id, store.Verdict{
+			State: memory.ValidationInvalid, Reason: "refuted", At: s.at,
+		}); err != nil {
+			return nil, err
+		}
+	}
+	return s.Store.VectorSearch(ctx, ns, vec, f, k)
+}
+
+func TestDedupDropsMemberInvalidatedMidPass(t *testing.T) {
+	ctx := context.Background()
+	st, emb := openStoreAndFake(t)
+	putContent(t, st, emb, "x", "the sky is blue", 0.9) // the representative until it is invalidated
+	putContent(t, st, emb, "y", "the sky is blue", 0.5)
+	wrapped := &verdictOnSearchStore{Store: st, id: "x", at: nowFixed(t)}
+
+	rep, err := maintenance.Dedup(ctx, wrapped, emb, maintenance.DedupOptions{
+		Namespaces: []string{dedupTestNS}, Similarity: 0.9, Now: nowFixed(t),
+	})
+	if err != nil {
+		t.Fatalf("dedup: %v", err)
+	}
+	if rep.Tombstoned != 0 {
+		t.Fatalf("tombstoned %d rows into a cluster whose keep was invalidated: %+v", rep.Tombstoned, rep)
+	}
+	for _, id := range []string{"x", "y"} {
+		m, err := st.Get(ctx, dedupTestNS, id)
+		if err != nil {
+			t.Fatalf("get %s: %v", id, err)
+		}
+		if m.SupersededBy != nil {
+			t.Fatalf("%s superseded by %s", id, *m.SupersededBy)
+		}
+	}
+}
+
+func TestDedupMergeSkipsKeepInvalidatedMidPass(t *testing.T) {
+	ctx := context.Background()
+	st, emb := openStoreAndFake(t)
+	putContent(t, st, emb, "x", "the sky is blue", 0.9)
+	putContent(t, st, emb, "y", "the sky is blue", 0.5)
+	putContent(t, st, emb, "z", "the sky is blue", 0.3)
+	wrapped := &verdictOnSearchStore{Store: st, id: "x", at: nowFixed(t)}
+	merger := &mockMerger{merged: "the sky is blue on a clear day"}
+
+	rep, err := maintenance.Dedup(ctx, wrapped, emb, maintenance.DedupOptions{
+		Namespaces: []string{dedupTestNS}, Similarity: 0.9, Now: nowFixed(t), Merger: merger,
+	})
+	if err != nil {
+		t.Fatalf("dedup: %v", err)
+	}
+	if rep.Tombstoned != 1 || len(rep.Actions) != 1 || rep.Actions[0].RepresentativeID != "y" {
+		t.Fatalf("report = %+v, want y kept and z tombstoned", rep)
+	}
+	x, err := st.Get(ctx, dedupTestNS, "x")
+	if err != nil {
+		t.Fatalf("get x: %v", err)
+	}
+	if x.Content != "the sky is blue" || x.SupersededBy != nil {
+		t.Fatalf("invalidated row touched: content %q, superseded_by %v", x.Content, x.SupersededBy)
+	}
+	if x.Validation != memory.ValidationInvalid || x.ValidTo == nil {
+		t.Fatalf("invalidated row reopened: validation %q, valid_to %v", x.Validation, x.ValidTo)
+	}
+	y, err := st.Get(ctx, dedupTestNS, "y")
+	if err != nil {
+		t.Fatalf("get y: %v", err)
+	}
+	if y.Content != merger.merged {
+		t.Fatalf("live keep content = %q, want the merge %q", y.Content, merger.merged)
+	}
+	z, err := st.Get(ctx, dedupTestNS, "z")
+	if err != nil {
+		t.Fatalf("get z: %v", err)
+	}
+	if z.SupersededBy == nil || *z.SupersededBy != "y" {
+		t.Fatalf("z superseded_by = %v, want y", z.SupersededBy)
+	}
+}
+
+// A merge that rewrites the representative records its prior text as a
+// dedup_merge revision by the system; a dry run records nothing.
+func TestDedupMergeRecordsRevision(t *testing.T) {
+	ctx := context.Background()
+	for _, dry := range []bool{false, true} {
+		st, emb := openStoreAndFake(t)
+		putContent(t, st, emb, "a", "bob lives in paris near the eiffel tower", 0.8)
+		putContent(t, st, emb, "b", "bob lives in paris", 0.5)
+		putContent(t, st, emb, "c", "robert lives in paris", 0.3)
+		merger := &mockMerger{merged: "bob also known as robert lives in paris near the eiffel tower"}
+		if _, err := maintenance.Dedup(ctx, st, emb, maintenance.DedupOptions{
+			Similarity: 0.5, DryRun: dry, Now: nowFixed(t), Merger: merger,
+		}); err != nil {
+			t.Fatalf("dedup (dry=%v): %v", dry, err)
+		}
+		revs, err := st.ListRevisions(ctx, dedupTestNS, "a", 0)
+		if err != nil {
+			t.Fatalf("list revisions (dry=%v): %v", dry, err)
+		}
+		if dry {
+			if len(revs) != 0 {
+				t.Fatalf("dry run recorded %d revisions", len(revs))
+			}
+			continue
+		}
+		if len(revs) != 1 {
+			t.Fatalf("revisions = %d, want 1", len(revs))
+		}
+		r := revs[0]
+		if r.Content != "bob lives in paris near the eiffel tower" ||
+			r.Cause != store.RevisionDedupMerge || r.ActorKind != "system" || r.Actor != "" ||
+			!r.ChangedAt.Equal(nowFixed(t)) {
+			t.Fatalf("revision = %+v", r)
+		}
+	}
+}
+
+// hookMerger calls during before it returns merged, standing in for a
+// representative forgotten or invalidated while the LLM call is in flight.
+type hookMerger struct {
+	merged string
+	during func()
+}
+
+func (m *hookMerger) MergeMemories(_ context.Context, _ []string) (string, error) {
+	m.during()
+	return m.merged, nil
+}
+
+// A representative forgotten or invalidated during the merge call is neither
+// written back nor given the cluster's rows as tombstones.
+func TestDedupMergeSkipsKeepClosedDuringMerge(t *testing.T) {
+	ctx := context.Background()
+	closers := map[string]func(t *testing.T, st *sqlitevec.Store){
+		"forgotten": func(t *testing.T, st *sqlitevec.Store) {
+			if err := st.Delete(ctx, dedupTestNS, "x"); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"invalidated": func(t *testing.T, st *sqlitevec.Store) {
+			if err := st.ApplyVerdict(ctx, dedupTestNS, "x", store.Verdict{
+				State: memory.ValidationInvalid, Reason: "refuted", At: nowFixed(t)}); err != nil {
+				t.Fatal(err)
+			}
+		},
+	}
+	for name, closeKeep := range closers {
+		t.Run(name, func(t *testing.T) {
+			st, emb := openStoreAndFake(t)
+			putContent(t, st, emb, "x", "the sky is blue", 0.9)
+			putContent(t, st, emb, "y", "the sky is blue", 0.5)
+			merger := &hookMerger{merged: "the sky is blue on a clear day", during: func() { closeKeep(t, st) }}
+
+			rep, err := maintenance.Dedup(ctx, st, emb, maintenance.DedupOptions{
+				Namespaces: []string{dedupTestNS}, Similarity: 0.9, Now: nowFixed(t), Merger: merger,
+			})
+			if err != nil {
+				t.Fatalf("dedup: %v", err)
+			}
+			if rep.Tombstoned != 0 {
+				t.Fatalf("tombstoned %d rows into a closed representative: %+v", rep.Tombstoned, rep)
+			}
+			x, err := st.Get(ctx, dedupTestNS, "x")
+			if name == "forgotten" {
+				if !errors.Is(err, store.ErrNotFound) {
+					t.Fatalf("forgotten representative came back: %+v, %v", x, err)
+				}
+			} else if err != nil || x.Content != "the sky is blue" {
+				t.Fatalf("invalidated representative rewritten: %+v, %v", x, err)
+			}
+			y, err := st.Get(ctx, dedupTestNS, "y")
+			if err != nil || y.SupersededBy != nil {
+				t.Fatalf("y = %+v, %v; want it live", y, err)
+			}
+		})
+	}
+}

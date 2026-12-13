@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sync/atomic"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -18,7 +19,8 @@ import (
 
 const memoryColumns = `id, namespace, tier, content, summary, metadata, tags, importance,
 	created_at, updated_at, last_accessed_at, access_count, expires_at, superseded_by,
-	valid_from, valid_to, confidence, assessed_importance, level, linked_memory_ids, embed_state`
+	valid_from, valid_to, confidence, assessed_importance, level, linked_memory_ids, embed_state,
+	authorship, citations, validated_at, validated_hash, validation_state`
 
 // Store is a Postgres/VectorChord backed store.Store.
 type Store struct {
@@ -33,6 +35,9 @@ type Store struct {
 	// vchordLists and vchordProbes are the VectorChord partitioning settings
 	// (see vchord.go); both empty leaves the index and its queries as they are.
 	vchordLists, vchordProbes []int
+	// revisionCap is the per-memory revision cap Upsert enforces (<= 0: none).
+	// Atomic because SetRevisionCap may run while writes are in flight.
+	revisionCap atomic.Int64
 }
 
 // defaultKeywordRank is the keyword ranking a store uses unless
@@ -154,13 +159,31 @@ func Open(ctx context.Context, dsn string, dims int, opts ...Option) (*Store, er
 		return nil, fmt.Errorf("postgres: pool: %w", err)
 	}
 	s.pool = pool
+	s.revisionCap.Store(store.DefaultRevisionMaxPerMemory)
 	return s, nil
 }
+
+// MigrateLockKey is the session-level advisory lock that serializes schema
+// creation across processes opening the same database (the bytes of "memini").
+// It differs from the vector-switch key, and neither holder takes the other
+// lock, so the two cannot deadlock.
+const MigrateLockKey int64 = 0x6d656d696e69
 
 // migrate creates or upgrades the schema. vecIndexWith is appended to the
 // definition of the two vector indexes when they are created; it is empty
 // unless lists are configured (see vectorIndexWith).
 func migrate(ctx context.Context, conn *pgx.Conn, dims int, vecIndexWith string) error {
+	// Concurrent first-boot migrations race on CREATE EXTENSION and CREATE
+	// TABLE IF NOT EXISTS, so take the lock before the first statement. The
+	// wait honours ctx. The unlock ignores errors: Open closes this connection
+	// straight after, which ends the session and releases the lock anyway.
+	if _, err := conn.Exec(ctx, `SELECT pg_advisory_lock($1)`, MigrateLockKey); err != nil {
+		return fmt.Errorf("postgres: migrate lock: %w", err)
+	}
+	defer func() {
+		_, _ = conn.Exec(context.WithoutCancel(ctx), `SELECT pg_advisory_unlock($1)`, MigrateLockKey)
+	}()
+
 	stmts := []string{
 		`CREATE EXTENSION IF NOT EXISTS vchord CASCADE`,
 		`CREATE OR REPLACE FUNCTION memini_tags_to_text(text[]) RETURNS text
@@ -255,6 +278,13 @@ func migrate(ctx context.Context, conn *pgx.Conn, dims int, vecIndexWith string)
 		`ALTER TABLE memories ADD COLUMN IF NOT EXISTS embed_attempts integer NOT NULL DEFAULT 0`,
 		`ALTER TABLE memories ADD COLUMN IF NOT EXISTS embed_next_run_at timestamptz`,
 		`ALTER TABLE memories ADD COLUMN IF NOT EXISTS embed_last_error text NOT NULL DEFAULT ''`,
+		// Provenance: who wrote the memory, what it cites, and the last
+		// validation verdict. Empty/NULL reads back as "not recorded".
+		`ALTER TABLE memories ADD COLUMN IF NOT EXISTS authorship text NOT NULL DEFAULT ''`,
+		`ALTER TABLE memories ADD COLUMN IF NOT EXISTS citations text NOT NULL DEFAULT '[]'`,
+		`ALTER TABLE memories ADD COLUMN IF NOT EXISTS validated_at timestamptz`,
+		`ALTER TABLE memories ADD COLUMN IF NOT EXISTS validated_hash text NOT NULL DEFAULT ''`,
+		`ALTER TABLE memories ADD COLUMN IF NOT EXISTS validation_state text NOT NULL DEFAULT ''`,
 		// The repair claim runs on every poll tick forever, so it must be an
 		// index range scan over just the outstanding repairs. Partial, so
 		// repaired rows leave the index and it stays small permanently.
@@ -389,6 +419,56 @@ func migrate(ctx context.Context, conn *pgx.Conn, dims int, vecIndexWith string)
 			updated_at timestamptz NOT NULL
 		)`,
 		`CREATE INDEX IF NOT EXISTS idx_pins_ns ON pins(namespace)`,
+		// memory_revisions holds a memory's prior versions (see
+		// store.RevisionStore). No namespace column: reads join memories, so a
+		// Reassign carries them along and the foreign key drops them with a
+		// hard delete. UNIQUE (memory_id, seq) also serves the cascade's child
+		// lookup.
+		`CREATE TABLE IF NOT EXISTS memory_revisions (
+			id               bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+			memory_id        text NOT NULL REFERENCES memories(id) ON DELETE CASCADE,
+			seq              bigint NOT NULL,
+			content          text NOT NULL,
+			summary          text NOT NULL DEFAULT '',
+			tags             text[] NOT NULL DEFAULT '{}',
+			importance       double precision NOT NULL DEFAULT 0,
+			confidence       double precision,
+			authorship       text NOT NULL DEFAULT '',
+			citations        text NOT NULL DEFAULT '[]',
+			validation_state text NOT NULL DEFAULT '',
+			validated_at     timestamptz,
+			changed_at       timestamptz NOT NULL,
+			actor            text NOT NULL DEFAULT '',
+			actor_kind       text NOT NULL DEFAULT '',
+			cause            text NOT NULL DEFAULT '',
+			reason           text NOT NULL DEFAULT '',
+			UNIQUE (memory_id, seq)
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_memory_revisions_changed ON memory_revisions(changed_at)`,
+		// memory_jobs is the durable job queue (see store.JobStore). memory_id
+		// is NULL for a batch job; a memory-tied job goes with its memory on a
+		// hard delete. claims is the claim token, never reset; identity ids
+		// are never reused, so (id, claims) never names two different claims.
+		// For a parked job next_run_at holds the park instant.
+		`CREATE TABLE IF NOT EXISTS memory_jobs (
+			id          bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+			kind        text NOT NULL,
+			dedup_key   text NOT NULL,
+			namespace   text NOT NULL,
+			memory_id   text REFERENCES memories(id) ON DELETE CASCADE,
+			payload     jsonb NOT NULL DEFAULT '{}',
+			state       text NOT NULL DEFAULT 'pending',
+			attempts    integer NOT NULL DEFAULT 0,
+			rearms      integer NOT NULL DEFAULT 0,
+			claims      bigint NOT NULL DEFAULT 0,
+			next_run_at timestamptz NOT NULL DEFAULT now(),
+			last_error  text NOT NULL DEFAULT '',
+			created_at  timestamptz NOT NULL DEFAULT now(),
+			updated_at  timestamptz NOT NULL DEFAULT now(),
+			UNIQUE (kind, dedup_key)
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_memory_jobs_claim ON memory_jobs(kind, next_run_at, id) WHERE state = 'pending'`,
+		`CREATE INDEX IF NOT EXISTS idx_memory_jobs_memory ON memory_jobs(memory_id)`,
 	}
 	for _, q := range stmts {
 		if _, err := conn.Exec(ctx, q); err != nil {
@@ -426,6 +506,10 @@ func (s *Store) Upsert(ctx context.Context, m *memory.Memory) error {
 	if err != nil {
 		return fmt.Errorf("postgres: marshal linked memory ids: %w", err)
 	}
+	citationsJSON, err := encodeCitations(m.Citations)
+	if err != nil {
+		return fmt.Errorf("postgres: %w", err)
+	}
 
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -435,10 +519,11 @@ func (s *Store) Upsert(ctx context.Context, m *memory.Memory) error {
 
 	// Lock the existing row (if any) and verify namespace ownership.
 	fp := memory.Fingerprint(m.Content)
-	var existingNS, existingFP string
+	var existingNS, existingFP, existingContent, existingSummary string
 	var op string
-	err = tx.QueryRow(ctx, `SELECT namespace, fingerprint FROM memories WHERE id=$1 FOR UPDATE`, m.ID).
-		Scan(&existingNS, &existingFP)
+	err = tx.QueryRow(ctx,
+		`SELECT namespace, fingerprint, content, summary FROM memories WHERE id=$1 FOR UPDATE`, m.ID).
+		Scan(&existingNS, &existingFP, &existingContent, &existingSummary)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		op = "insert"
@@ -448,6 +533,14 @@ func (s *Store) Upsert(ctx context.Context, m *memory.Memory) error {
 		op = "update"
 		if existingNS != m.Namespace {
 			return fmt.Errorf("postgres: id %q exists in namespace %q: %w", m.ID, existingNS, store.ErrConflict)
+		}
+		// A text change keeps the prior version, read before the upsert below
+		// rewrites it. Byte comparison, not the fingerprint: the fingerprint is
+		// over normalised content and would miss a whitespace or case edit.
+		if existingContent != m.Content || existingSummary != m.Summary {
+			if err := s.captureRevision(ctx, tx, m.ID); err != nil {
+				return err
+			}
 		}
 	}
 
@@ -461,19 +554,36 @@ func (s *Store) Upsert(ctx context.Context, m *memory.Memory) error {
 			(id, namespace, tier, content, summary, metadata, tags, importance,
 			 created_at, updated_at, last_accessed_at, access_count, expires_at, superseded_by,
 			 valid_from, valid_to, confidence, assessed_importance, fingerprint, level,
-			 linked_memory_ids, embedding, embed_state, embed_next_run_at)
+			 linked_memory_ids, embedding, embed_state, embed_next_run_at,
+			 authorship, citations, validated_at, validated_hash, validation_state)
 		VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,
-			$23, CASE WHEN $23 = '' THEN NULL ELSE now() END)
+			$23, CASE WHEN $23 = '' THEN NULL ELSE now() END,
+			$24,$25,$26,$27,$28)
 		ON CONFLICT (id) DO UPDATE SET
 			tier=EXCLUDED.tier, content=EXCLUDED.content,
-			summary=EXCLUDED.summary, metadata=EXCLUDED.metadata, tags=EXCLUDED.tags,
+			summary=EXCLUDED.summary,
+			-- While the stored row is invalid, valid_to, confidence and the two
+			-- invalidated_ metadata keys belong to ApplyVerdict: the stored
+			-- values are kept so a stale snapshot cannot reopen the row or lose
+			-- the confidence a confirmation restores.
+			metadata=CASE WHEN memories.validation_state = 'invalid'
+				THEN EXCLUDED.metadata || jsonb_build_object(
+					'invalidated_reason', memories.metadata->'invalidated_reason',
+					'invalidated_prev_confidence', memories.metadata->'invalidated_prev_confidence')
+				ELSE EXCLUDED.metadata END,
+			tags=EXCLUDED.tags,
 			importance=EXCLUDED.importance, updated_at=EXCLUDED.updated_at,
 			last_accessed_at=EXCLUDED.last_accessed_at, access_count=EXCLUDED.access_count,
 			expires_at=EXCLUDED.expires_at, superseded_by=EXCLUDED.superseded_by,
-			valid_from=EXCLUDED.valid_from, valid_to=EXCLUDED.valid_to,
-			confidence=EXCLUDED.confidence, assessed_importance=EXCLUDED.assessed_importance,
+			valid_from=EXCLUDED.valid_from,
+			valid_to=CASE WHEN memories.validation_state = 'invalid' THEN memories.valid_to ELSE EXCLUDED.valid_to END,
+			confidence=CASE WHEN memories.validation_state = 'invalid' THEN memories.confidence ELSE EXCLUDED.confidence END,
+			assessed_importance=EXCLUDED.assessed_importance,
 			fingerprint=EXCLUDED.fingerprint,
 			level=EXCLUDED.level, linked_memory_ids=EXCLUDED.linked_memory_ids,
+			-- The validation columns are deliberately absent: only a validation
+			-- verdict may change them, never a write-back of a stale snapshot.
+			authorship=EXCLUDED.authorship, citations=EXCLUDED.citations,
 			embedding=EXCLUDED.embedding,
 			-- A write carries its own repair state, so a degraded write and its
 			-- "needs a vector" marker commit together and the repair worker can
@@ -487,7 +597,8 @@ func (s *Store) Upsert(ctx context.Context, m *memory.Memory) error {
 		m.Importance, m.CreatedAt, m.UpdatedAt, m.LastAccessedAt, m.AccessCount,
 		m.ExpiresAt, m.SupersededBy, m.ValidFrom, m.ValidTo, m.Confidence,
 		m.AssessedImportance, fp, string(m.Level), linkedJSON,
-		embArg, m.EmbedState)
+		embArg, m.EmbedState,
+		string(m.Authorship), citationsJSON, m.ValidatedAt, m.ValidatedHash, string(m.Validation))
 	if err != nil {
 		return fmt.Errorf("postgres: upsert: %w", err)
 	}
@@ -506,9 +617,13 @@ func (s *Store) Upsert(ctx context.Context, m *memory.Memory) error {
 			return err
 		}
 	}
+	if err := enqueueSpecsTx(ctx, tx, m); err != nil {
+		return err
+	}
 	if err := tx.Commit(ctx); err != nil {
 		return err
 	}
+	m.Jobs = nil
 	s.metrics.Upsert(op, string(m.Tier), store.MemoryTypeLabel(m))
 	return nil
 }
@@ -717,10 +832,13 @@ func (s *Store) SetSuperseded(ctx context.Context, namespace, id, supersededBy s
 	return nil
 }
 
-// Restore clears superseded_by/valid_to so a tombstoned memory is live again.
+// Restore clears superseded_by/valid_to so a tombstoned memory is live again;
+// an invalid row keeps its valid_to (see store.Store.Restore).
 func (s *Store) Restore(ctx context.Context, namespace, id string) error {
 	tag, err := s.pool.Exec(ctx,
-		`UPDATE memories SET superseded_by=NULL, valid_to=NULL WHERE id=$1 AND namespace=$2`,
+		`UPDATE memories SET superseded_by=NULL,
+			valid_to=CASE WHEN validation_state = 'invalid' THEN valid_to ELSE NULL END
+		 WHERE id=$1 AND namespace=$2`,
 		id, namespace)
 	if err != nil {
 		return err
@@ -975,6 +1093,10 @@ func (s *Store) DeleteNamespace(ctx context.Context, namespace string) (int64, e
 		scrubEventContentSQL+` IN (SELECT id FROM memories WHERE namespace=$1)`, namespace); err != nil {
 		return 0, fmt.Errorf("postgres: delete namespace: scrub event content: %w", err)
 	}
+	// Batch jobs carry no memory to cascade from, so they go explicitly.
+	if _, err := tx.Exec(ctx, `DELETE FROM memory_jobs WHERE namespace=$1`, namespace); err != nil {
+		return 0, fmt.Errorf("postgres: delete namespace: jobs: %w", err)
+	}
 	tag, err := tx.Exec(ctx, `DELETE FROM memories WHERE namespace=$1`, namespace)
 	if err != nil {
 		return 0, err
@@ -1020,6 +1142,12 @@ func (s *Store) Reassign(ctx context.Context, fromNS string, ids []string, toNS 
 		`UPDATE memory_chunks SET namespace=$1 WHERE namespace=$2 AND memory_id = ANY($3)`,
 		toNS, fromNS, ids); err != nil {
 		return 0, fmt.Errorf("postgres: reassign chunks: %w", err)
+	}
+	// Jobs tied to a moved memory follow it; the foreign key covers deletes only.
+	if _, err := tx.Exec(ctx,
+		`UPDATE memory_jobs SET namespace=$1 WHERE namespace=$2 AND memory_id = ANY($3)`,
+		toNS, fromNS, ids); err != nil {
+		return 0, fmt.Errorf("postgres: reassign jobs: %w", err)
 	}
 	if err := tx.Commit(ctx); err != nil {
 		return 0, err
@@ -1126,6 +1254,78 @@ func (s *Store) SetMeta(ctx context.Context, key, value string) error {
 		 ON CONFLICT(key) DO UPDATE SET value=excluded.value`, key, value)
 	if err != nil {
 		return fmt.Errorf("postgres: set meta %q: %w", key, err)
+	}
+	return nil
+}
+
+// verdictClosedPG matches a row a verdict or a contradiction closed by $1 (the
+// verdict time): its validity window has ended and either an invalid verdict
+// or a contradiction stamped it.
+const verdictClosedPG = `(valid_to IS NOT NULL AND valid_to <= $1 AND
+	(validation_state = 'invalid' OR metadata ? 'contradicted_by'))`
+
+// savedConfidencePG is the confidence snapshotted before the row was closed,
+// preferring an earlier verdict's snapshot over a contradiction's.
+const savedConfidencePG = `coalesce((metadata->>'invalidated_prev_confidence')::float8,
+	(metadata->>'contradicted_prev_confidence')::float8)`
+
+// ApplyVerdict records a validation verdict in one UPDATE. As in
+// MarkContradicted, every SET expression reads the pre-update row, so the
+// verdict-closed test and the saved confidence see the row as it was. The
+// verdict time is cut to the millisecond so every backend reads back the same
+// instant. jsonb_set is strict, so a value that can be NULL is wrapped to a
+// JSON null rather than nulling the whole metadata column.
+func (s *Store) ApplyVerdict(ctx context.Context, namespace, id string, v store.Verdict) error {
+	at := v.At.Truncate(time.Millisecond)
+	var (
+		q    string
+		args []any
+	)
+	switch v.State {
+	case memory.ValidationInvalid:
+		// $1 at, $2 confidence, $3 reason, $4 id, $5 namespace.
+		q = `UPDATE memories SET
+			valid_to = CASE WHEN valid_to IS NULL OR valid_to > $1 THEN $1 ELSE valid_to END,
+			validation_state = 'invalid',
+			metadata = jsonb_set(
+				jsonb_set(metadata, '{invalidated_reason}', to_jsonb($3::text)),
+				'{invalidated_prev_confidence}',
+				coalesce(to_jsonb(coalesce(` + savedConfidencePG + `, confidence)), 'null'::jsonb)),
+			confidence = CASE WHEN $2::float8 IS NOT NULL AND confidence IS NOT NULL THEN $2 ELSE confidence END,
+			updated_at = CASE WHEN $2::float8 IS NOT NULL AND confidence IS NOT NULL THEN $1 ELSE updated_at END
+		 WHERE id = $4 AND namespace = $5`
+		args = []any{at, v.Confidence, v.Reason, id, namespace}
+	case memory.ValidationConfirmed:
+		// $1 at, $2 confidence, $3 hash, $4 id, $5 namespace.
+		q = `UPDATE memories SET
+			validated_at = $1,
+			validated_hash = $3,
+			validation_state = 'confirmed',
+			valid_to = CASE WHEN ` + verdictClosedPG + ` THEN NULL ELSE valid_to END,
+			confidence = CASE
+				WHEN confidence IS NULL THEN NULL
+				WHEN $2::float8 IS NOT NULL THEN $2
+				WHEN ` + verdictClosedPG + ` THEN coalesce(` + savedConfidencePG + `, confidence)
+				ELSE confidence END,
+			metadata = CASE WHEN ` + verdictClosedPG + `
+				THEN metadata - ARRAY['invalidated_reason', 'invalidated_prev_confidence',
+					'contradicted_by', 'contradicted_prev_confidence']
+				ELSE metadata END,
+			updated_at = CASE
+				WHEN ` + verdictClosedPG + ` THEN $1
+				WHEN $2::float8 IS NOT NULL AND confidence IS NOT NULL THEN $1
+				ELSE updated_at END
+		 WHERE id = $4 AND namespace = $5`
+		args = []any{at, v.Confidence, v.Hash, id, namespace}
+	default:
+		return fmt.Errorf("postgres: apply verdict: unknown state %q", v.State)
+	}
+	tag, err := s.pool.Exec(ctx, q, args...)
+	if err != nil {
+		return fmt.Errorf("postgres: apply verdict: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return store.ErrNotFound
 	}
 	return nil
 }

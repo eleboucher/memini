@@ -15,6 +15,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/eleboucher/memini/internal/embed"
+	"github.com/eleboucher/memini/internal/maintenance"
 	"github.com/eleboucher/memini/internal/memory"
 	"github.com/eleboucher/memini/internal/redact"
 	"github.com/eleboucher/memini/internal/sanitize"
@@ -34,6 +35,17 @@ type Record struct {
 	CreatedAt  time.Time  // zero -> import time
 	UpdatedAt  time.Time  // zero -> CreatedAt
 	ExpiresAt  *time.Time // nil -> tier default measured from CreatedAt
+
+	// The fields below are carried only by a memini restore (SourceMemini);
+	// every other source stores AuthorshipImported and ignores them.
+	Authorship    memory.Authorship
+	Confidence    *float64 // nil -> Options.Confidence or the import seed
+	Citations     []memory.Citation
+	ValidatedAt   *time.Time
+	ValidatedHash string
+	Validation    memory.ValidationState
+	ValidFrom     *time.Time // nil -> CreatedAt
+	ValidTo       *time.Time // nil -> open, except on an invalid record (see toMemory)
 }
 
 // Options tune an import run.
@@ -94,6 +106,13 @@ type Report struct {
 	Duplicates int            `json:"duplicates,omitempty"` // already present, left untouched (SkipExisting)
 	Namespaces map[string]int `json:"namespaces,omitempty"` // records resolved per destination namespace
 	Errors     []string       `json:"errors,omitempty"`
+	// PinsNotCarried counts records a remote restore wrote without a pinned or
+	// handoff tag, or with its importance capped, because the server applies
+	// its automatic-write rules to captured and imported rows.
+	PinsNotCarried int `json:"pins_not_carried,omitempty"`
+	// ValidationNotCarried counts records whose validation fields or citations
+	// a remote restore could not send.
+	ValidationNotCarried int `json:"validation_not_carried,omitempty"`
 }
 
 // importIDNamespace seeds deterministic, content-addressed IDs for imported
@@ -113,9 +132,11 @@ const defaultBatchSize = 64
 // the run (a failure that would recur for every record, e.g. embedding or auth);
 // per-record failures are collected in errs instead.
 type writeResult struct {
-	imported   int
-	duplicates int
-	errs       []string
+	imported             int
+	duplicates           int
+	pinsNotCarried       int
+	validationNotCarried int
+	errs                 []string
 }
 
 // batchWriter persists a batch of records.
@@ -196,6 +217,8 @@ func (im *Importer) Import(ctx context.Context, recs []Record, opts Options) (Re
 		res, err := im.write(ctx, clean[start:end], opts)
 		rep.Imported += res.imported
 		rep.Duplicates += res.duplicates
+		rep.PinsNotCarried += res.pinsNotCarried
+		rep.ValidationNotCarried += res.validationNotCarried
 		rep.Errors = append(rep.Errors, res.errs...)
 		if opts.OnProgress != nil {
 			opts.OnProgress(min(end, len(clean))+rep.Skipped, rep.Total)
@@ -336,6 +359,10 @@ func (lw *localWriter) write(ctx context.Context, recs []Record, opts Options) (
 	for i, r := range pending {
 		m := lw.toMemory(r, opts)
 		m.Embedding = vecs[i]
+		if err := lw.keepElevation(ctx, m, opts); err != nil {
+			res.errs = append(res.errs, fmt.Sprintf("%s: existing row check: %v", m.ID, err))
+			continue
+		}
 		if err := lw.store.Upsert(ctx, m); err != nil {
 			res.errs = append(res.errs, fmt.Sprintf("%s: %v", m.ID, err))
 			continue
@@ -359,6 +386,27 @@ func scrubRecord(r Record) Record {
 		r.Tags = tags
 	}
 	return r
+}
+
+// keepElevation carries a pin, handoff tag or elevated importance from the
+// stored row onto m when an import from another system overwrites it: the
+// upsert replaces tags wholesale, and a person's pin must survive an automatic
+// re-send. A restore (SourceMemini) writes the row as the export recorded it,
+// and with SkipExisting an existing id never reaches here, so neither reads
+// the store.
+func (lw *localWriter) keepElevation(ctx context.Context, m *memory.Memory, opts Options) error {
+	if opts.Source == SourceMemini || opts.SkipExisting {
+		return nil
+	}
+	existing, err := lw.store.Get(ctx, m.Namespace, m.ID)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		return nil
+	case err != nil:
+		return err
+	}
+	m.Tags, m.Importance = maintenance.KeepElevation(m.Tags, m.Importance, existing)
+	return nil
 }
 
 // effectiveTier is the tier a record is stored under. Untyped imports default
@@ -387,15 +435,19 @@ func (lw *localWriter) toMemory(r Record, opts Options) *memory.Memory {
 	}
 	tier := effectiveTier(r)
 	validFrom := created
+	tags, importance := r.Tags, min(max(r.Importance, 0), 1)
+	if opts.Source != SourceMemini {
+		tags, importance = maintenance.LimitAutomaticWrite(tags, importance)
+	}
 	m := &memory.Memory{
 		ID:             r.ID,
 		Namespace:      r.Namespace,
 		Tier:           tier,
 		Content:        r.Content,
 		Summary:        r.Summary,
-		Tags:           r.Tags,
+		Tags:           tags,
 		Metadata:       r.Metadata,
-		Importance:     min(max(r.Importance, 0), 1),
+		Importance:     importance,
 		CreatedAt:      created,
 		UpdatedAt:      updated,
 		LastAccessedAt: updated,
@@ -407,17 +459,53 @@ func (lw *localWriter) toMemory(r Record, opts Options) *memory.Memory {
 		exp := created.Add(ttl)
 		m.ExpiresAt = &exp
 	}
-	// Durable imports start uncorroborated: a bulk-imported "fact" must earn
-	// trust through recall/re-observation before it outranks facts the agent
-	// established itself. A caller-supplied value (a trusted import) overrides.
-	if tier.Term() == memory.LongTerm {
-		c := memory.ConfidenceSeedImported
-		if opts.Confidence != nil {
-			c = *opts.Confidence
+	m.Confidence = importConfidence(r, opts, tier)
+	if opts.Source == SourceMemini {
+		// A restore keeps what the export recorded, including an empty
+		// authorship (a row written before authorship existed).
+		m.Authorship = r.Authorship
+		m.Citations = r.Citations
+		m.ValidatedAt = r.ValidatedAt
+		m.ValidatedHash = r.ValidatedHash
+		m.Validation = r.Validation
+		if r.ValidFrom != nil {
+			m.ValidFrom = r.ValidFrom
 		}
-		m.Confidence = &c
+		m.ValidTo = r.ValidTo
+		if m.Validation == memory.ValidationInvalid && m.ValidTo == nil {
+			// An invalid row is out of recall by its closed window; an export
+			// that did not carry valid_to must not bring it back.
+			closed := updated
+			if r.ValidatedAt != nil {
+				closed = *r.ValidatedAt
+			}
+			m.ValidTo = &closed
+		}
+	} else {
+		m.Authorship = memory.AuthorshipImported
 	}
 	return m
+}
+
+// importConfidence is the confidence an imported record is stored with: a
+// caller-supplied value (a trusted import) first, then the value a restore
+// recorded, then the low import seed for durable tiers. Durable imports start
+// uncorroborated: a bulk-imported "fact" must earn trust through
+// recall/re-observation before it outranks facts the agent established itself.
+// Short-term tiers carry none unless a restore recorded one.
+func importConfidence(r Record, opts Options, tier memory.Tier) *float64 {
+	var c float64
+	switch {
+	case opts.Confidence != nil && tier.Term() == memory.LongTerm:
+		c = *opts.Confidence
+	case opts.Source == SourceMemini && r.Confidence != nil:
+		c = *r.Confidence
+	case tier.Term() == memory.LongTerm:
+		c = memory.ConfidenceSeedImported
+	default:
+		return nil
+	}
+	return &c
 }
 
 // resolveNamespace picks the record's namespace, the run default, or "default".

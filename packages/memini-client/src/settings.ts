@@ -1,7 +1,7 @@
 /**
  * Behavioral settings resolution for the config-handshake redesign.
  *
- * BEHAVIOR_KNOBS/effectiveSetting cover the 30 behavioral fields of the
+ * BEHAVIOR_KNOBS/effectiveSetting cover the 31 behavioral fields of the
  * spec's ClientSettings (api/openapi.yaml) — everything a HandshakeResponse
  * can hand back as a server-merged default, and everything a local env var
  * can still override. namespace_scope/namespace_prefix are deliberately
@@ -92,6 +92,7 @@ export const BEHAVIOR_KNOBS: BehaviorKnob[] = [
     kind: "int",
     default: 3000,
   },
+  { envName: "MEMINI_PROMPT_QUERY_MAX_CHARS", wireKey: "prompt_query_max_chars", kind: "int", default: 2000 },
   // Also read at the transport layer (bootstrap.ts's timeoutMs), because a
   // request timeout has to exist before the handshake that fetches settings.
   // Both spellings share DEFAULT_TIMEOUT_MS/MIN_TIMEOUT_MS, so there is exactly

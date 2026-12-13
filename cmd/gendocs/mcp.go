@@ -130,7 +130,7 @@ func genMCP(out string) error {
 func toolOrder(name string) int {
 	order := []string{
 		"memory_briefing", "memory_recall", "memory_remember", "memory_answer",
-		"memory_list", "memory_get", "memory_history", "memory_update", "memory_forget",
+		"memory_list", "memory_get", "memory_history", "memory_update", "memory_validate", "memory_revert", "memory_forget",
 	}
 	for i, n := range order {
 		if n == name {

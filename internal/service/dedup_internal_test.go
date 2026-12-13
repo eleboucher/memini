@@ -12,6 +12,7 @@ import (
 	"github.com/eleboucher/memini/internal/embed/embedtest"
 	"github.com/eleboucher/memini/internal/llm"
 	"github.com/eleboucher/memini/internal/memory"
+	"github.com/eleboucher/memini/internal/store"
 	"github.com/eleboucher/memini/internal/store/sqlitevec"
 )
 
@@ -932,5 +933,146 @@ func TestSplitDedupLLMMergeEmbedIsBounded(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("dedup merge embed ignored the write-embed budget and hung")
+	}
+}
+
+func TestWriteDedupLeavesHigherRankRowAlone(t *testing.T) {
+	const short, rich = "the sky is green", "the sky is actually more green than blue"
+	type rel struct {
+		name               string
+		existing, incoming memory.Authorship
+		acts               bool
+	}
+	rels := []rel{
+		{"incoming ranks lower", memory.AuthorshipAgent, memory.AuthorshipCaptured, false},
+		{"same rank", memory.AuthorshipCaptured, memory.AuthorshipCaptured, true},
+		{"incoming ranks higher", memory.AuthorshipCaptured, memory.AuthorshipAgent, true},
+		{"legacy row reads as agent", "", memory.AuthorshipImported, false},
+	}
+	for _, mode := range []struct {
+		action        WriteDedupAction
+		stored, write string
+		wantHit       bool // an acting dedup returns the existing row (true) or its id to supersede (false)
+	}{
+		{WriteDedupSupersede, short, rich, false},
+		{WriteDedupCoalesce, short, rich, false}, // richer incoming: replace
+		{WriteDedupCoalesce, rich, short, true},  // poorer incoming: fold into the stored row
+	} {
+		for _, c := range rels {
+			svc, st := newDedupSvc(t, 0.5, mode.action)
+			e := embedtest.New(dedupTestDims)
+			ex := putDedupMem(t, st, e, "a", mode.stored, memory.TierSemantic)
+			ex.Authorship = c.existing
+			if err := st.Upsert(context.Background(), ex); err != nil {
+				t.Fatalf("upsert: %v", err)
+			}
+			m := embedMem(t, e, mode.write, memory.TierSemantic)
+			m.Authorship = c.incoming
+			hit, hint, sid := svc.dedupCheck(context.Background(), m)
+			name := string(mode.action) + "/" + mode.write + "/" + c.name
+			if hint != nil {
+				t.Errorf("%s: unexpected hint", name)
+			}
+			switch {
+			case !c.acts && (hit != nil || sid != ""):
+				t.Errorf("%s: dedup acted on a higher-ranked row: hit=%v sid=%q", name, hit, sid)
+			case c.acts && mode.wantHit && (hit == nil || hit.ID != "a"):
+				t.Errorf("%s: want the write folded into a, got hit=%v", name, hit)
+			case c.acts && !mode.wantHit && sid != "a":
+				t.Errorf("%s: want a superseded, got sid=%q", name, sid)
+			}
+			if got, _ := st.Get(context.Background(), "ns", "a"); !c.acts && got.AccessCount != 0 {
+				t.Errorf("%s: the higher-ranked row was reinforced", name)
+			}
+		}
+	}
+}
+
+// The opt-in LLM merge may name any close candidate, including a higher-ranked
+// row behind a same-rank nearest one: under supersede it must neither tombstone
+// nor rewrite that row, and the deterministic path then acts on the same-rank row.
+func TestSplitDedupLLMMergeLeavesHigherRankTargetAlone(t *testing.T) {
+	const near, far = "the cache ttl is ten minutes for sure", "the cache ttl is ten minutes exactly"
+	for _, action := range []llm.Action{llm.ActionSupersede, llm.ActionUpdate} {
+		svc, st, rc := newDedupSvcWithLLM(t, 0.3, WriteDedupSupersede, llm.Decision{})
+		e := embedtest.New(dedupTestDims)
+		m := embedMem(t, e, "the cache ttl is ten minutes right now", memory.TierSemantic)
+		m.Authorship = memory.AuthorshipCaptured
+		putDedupMem(t, st, e, "a", near, memory.TierSemantic)
+		putDedupMem(t, st, e, "b", far, memory.TierSemantic)
+		res, err := st.VectorSearch(context.Background(), "ns", m.Embedding, store.Filter{Tiers: []memory.Tier{memory.TierSemantic}}, 2)
+		if err != nil || len(res) != 2 {
+			t.Fatalf("search: %v (%d results)", err, len(res))
+		}
+		// The nearest row shares the write's rank; the one behind it outranks it.
+		same, higher := res[0].Memory, res[1].Memory
+		same.Authorship = memory.AuthorshipCaptured
+		higher.Authorship = memory.AuthorshipAgent
+		for _, r := range []*memory.Memory{same, higher} {
+			r.Embedding, _ = embed.EmbedOne(context.Background(), e, r.Content)
+			if err := st.Upsert(context.Background(), r); err != nil {
+				t.Fatalf("upsert %s: %v", r.ID, err)
+			}
+		}
+		rc.dec = llm.Decision{Action: action, Target: higher.ID, Content: "merged text"}
+
+		hit, _, sid := svc.dedupCheck(context.Background(), m)
+		if rc.called == 0 {
+			t.Fatalf("%s: LLM should have been consulted", action)
+		}
+		if hit != nil || sid != same.ID {
+			t.Errorf("%s: hit=%v sid=%q, want the same-rank row %s superseded", action, hit, sid, same.ID)
+		}
+		if got, _ := st.Get(context.Background(), "ns", higher.ID); got.Content != higher.Content {
+			t.Errorf("%s: higher-ranked row rewritten: %q", action, got.Content)
+		}
+	}
+}
+
+// A merge decision naming a row the model was not offered (a hallucinated id,
+// or one quoted in the memory text) neither tombstones nor rewrites that row:
+// the deterministic path acts on the nearest candidate instead.
+func TestSplitDedupLLMMergeIgnoresTargetOutsideCandidates(t *testing.T) {
+	for _, action := range []llm.Action{llm.ActionSupersede, llm.ActionUpdate} {
+		svc, st, rc := newDedupSvcWithLLM(t, 0.3, WriteDedupSupersede, llm.Decision{})
+		e := embedtest.New(dedupTestDims)
+		putDedupMem(t, st, e, "a", "the cache ttl is ten minutes for sure", memory.TierSemantic)
+		putDedupMem(t, st, e, "b", "the cache ttl is ten minutes exactly", memory.TierSemantic)
+		// Another tier, so never among the semantic write's candidates.
+		outside := putDedupMem(t, st, e, "z", "the cache ttl is ten minutes today", memory.TierEpisodic)
+		rc.dec = llm.Decision{Action: action, Target: outside.ID, Content: "merged text"}
+
+		m := embedMem(t, e, "the cache ttl is ten minutes right now", memory.TierSemantic)
+		hit, _, sid := svc.dedupCheck(context.Background(), m)
+		if rc.called == 0 {
+			t.Fatalf("%s: LLM should have been consulted", action)
+		}
+		if hit != nil || sid == outside.ID || sid == "" {
+			t.Errorf("%s: hit=%v sid=%q, want a candidate superseded and %s left alone", action, hit, sid, outside.ID)
+		}
+		if got, _ := st.Get(context.Background(), "ns", outside.ID); got.Content != outside.Content {
+			t.Errorf("%s: row outside the candidates rewritten: %q", action, got.Content)
+		}
+	}
+}
+
+// End to end through Remember: the lower-ranked write is stored beside the row it resembles.
+func TestRememberLowerRankNearDuplicateIsStoredAlone(t *testing.T) {
+	ctx := context.Background()
+	for _, action := range []WriteDedupAction{WriteDedupSupersede, WriteDedupCoalesce} {
+		svc, st := newDedupSvc(t, 0.5, action)
+		agent, err := svc.Remember(ctx, RememberInput{Namespace: "ns", Tier: memory.TierSemantic, Content: "the sky is green"})
+		if err != nil || agent == nil {
+			t.Fatalf("%s: seed: m=%v err=%v", action, agent, err)
+		}
+		got, err := svc.Remember(ctx, RememberInput{Namespace: "ns", Tier: memory.TierSemantic,
+			Content: "the sky is actually more green than blue", Authorship: memory.AuthorshipCaptured})
+		if err != nil || got == nil || got.ID == agent.ID {
+			t.Fatalf("%s: captured write: m=%v err=%v, want a new row", action, got, err)
+		}
+		svc.WaitBackground()
+		if a, _ := st.Get(ctx, "ns", agent.ID); a.SupersededBy != nil || a.Content != "the sky is green" {
+			t.Errorf("%s: agent row changed: superseded_by=%v content=%q", action, a.SupersededBy, a.Content)
+		}
 	}
 }

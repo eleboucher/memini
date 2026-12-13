@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -29,7 +30,8 @@ const maxVecK = 4096
 // memoryColumns is the canonical column order for scanning a memory row.
 const memoryColumns = `id, namespace, tier, content, summary, metadata, tags, importance,
 	created_at, updated_at, last_accessed_at, access_count, expires_at, superseded_by,
-	valid_from, valid_to, confidence, assessed_importance, level, linked_memory_ids, embed_state`
+	valid_from, valid_to, confidence, assessed_importance, level, linked_memory_ids, embed_state,
+	authorship, citations, validated_at, validated_hash, validation_state`
 
 // Store is a sqlite-vec backed store.Store.
 type Store struct {
@@ -47,6 +49,9 @@ type Store struct {
 	// vecMetadata is whether the vector index has the tier and liveness
 	// columns (see vecmeta.go).
 	vecMetadata bool
+	// revisionCap is the per-memory revision cap Upsert enforces (<= 0: none).
+	// Atomic because SetRevisionCap may run while writes are in flight.
+	revisionCap atomic.Int64
 }
 
 // Option configures a Store at Open.
@@ -91,6 +96,7 @@ func Open(ctx context.Context, path string, dims int, opts ...Option) (*Store, e
 	for _, opt := range opts {
 		opt(s)
 	}
+	s.revisionCap.Store(store.DefaultRevisionMaxPerMemory)
 	if err := s.migrate(ctx); err != nil {
 		_ = db.Close()
 		return nil, err
@@ -126,6 +132,13 @@ var backfillColumns = []struct{ name, decl string }{
 	{"embed_attempts", "INTEGER NOT NULL DEFAULT 0"},
 	{"embed_next_run_at", colInt},
 	{"embed_last_error", colTextEmpty},
+	// Provenance: who wrote the memory, what it cites, and the last validation
+	// verdict. Empty/NULL reads back as "not recorded".
+	{"authorship", colTextEmpty},
+	{"citations", "TEXT NOT NULL DEFAULT '[]'"},
+	{"validated_at", colInt},
+	{"validated_hash", colTextEmpty},
+	{"validation_state", colTextEmpty},
 }
 
 // Column declarations shared by more than one entry above.
@@ -288,6 +301,58 @@ func (s *Store) migrate(ctx context.Context) error {
 			archived_at INTEGER NOT NULL,
 			PRIMARY KEY (model, dims, namespace, memory_id)
 		)`,
+		// memory_revisions holds a memory's prior versions (see
+		// store.RevisionStore). No namespace column: reads join memories, so a
+		// Reassign carries them along and the foreign key drops them with a
+		// hard delete (foreign_keys is on for every connection, see Open).
+		// UNIQUE(memory_id, seq) also serves the cascade's child lookup.
+		// Timestamps are unix millis, as in memories.
+		`CREATE TABLE IF NOT EXISTS memory_revisions (
+			id               INTEGER PRIMARY KEY,
+			memory_id        TEXT NOT NULL REFERENCES memories(id) ON DELETE CASCADE,
+			seq              INTEGER NOT NULL,
+			content          TEXT NOT NULL,
+			summary          TEXT NOT NULL DEFAULT '',
+			tags             TEXT NOT NULL DEFAULT '[]',
+			importance       REAL NOT NULL DEFAULT 0,
+			confidence       REAL,
+			authorship       TEXT NOT NULL DEFAULT '',
+			citations        TEXT NOT NULL DEFAULT '[]',
+			validation_state TEXT NOT NULL DEFAULT '',
+			validated_at     INTEGER,
+			changed_at       INTEGER NOT NULL,
+			actor            TEXT NOT NULL DEFAULT '',
+			actor_kind       TEXT NOT NULL DEFAULT '',
+			cause            TEXT NOT NULL DEFAULT '',
+			reason           TEXT NOT NULL DEFAULT '',
+			UNIQUE(memory_id, seq)
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_memory_revisions_changed ON memory_revisions(changed_at)`,
+		// memory_jobs is the durable job queue (see store.JobStore). memory_id
+		// is NULL for a batch job; a memory-tied job goes with its memory on a
+		// hard delete. claims is the claim token, never reset; AUTOINCREMENT
+		// keeps a completed job's id from being reused, so (id, claims) never
+		// names two different claims. For a parked job next_run_at holds the
+		// park instant. Timestamps are unix millis, as in memories.
+		`CREATE TABLE IF NOT EXISTS memory_jobs (
+			id          INTEGER PRIMARY KEY AUTOINCREMENT,
+			kind        TEXT NOT NULL,
+			dedup_key   TEXT NOT NULL,
+			namespace   TEXT NOT NULL,
+			memory_id   TEXT REFERENCES memories(id) ON DELETE CASCADE,
+			payload     TEXT NOT NULL DEFAULT '{}',
+			state       TEXT NOT NULL DEFAULT 'pending',
+			attempts    INTEGER NOT NULL DEFAULT 0,
+			rearms      INTEGER NOT NULL DEFAULT 0,
+			claims      INTEGER NOT NULL DEFAULT 0,
+			next_run_at INTEGER NOT NULL DEFAULT 0,
+			last_error  TEXT NOT NULL DEFAULT '',
+			created_at  INTEGER NOT NULL,
+			updated_at  INTEGER NOT NULL,
+			UNIQUE(kind, dedup_key)
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_memory_jobs_claim ON memory_jobs(kind, next_run_at, id) WHERE state = 'pending'`,
+		`CREATE INDEX IF NOT EXISTS idx_memory_jobs_memory ON memory_jobs(memory_id)`,
 	}
 	for _, q := range stmts {
 		if _, err := s.db.ExecContext(ctx, q); err != nil {
@@ -507,6 +572,28 @@ func (s *Store) addColumnIfMissing(ctx context.Context, table, column, decl stri
 	return nil
 }
 
+// encodeUpsertJSON encodes the JSON-valued columns Upsert writes: metadata,
+// tags, linked memory ids and citations.
+func encodeUpsertJSON(m *memory.Memory) (meta, tags, linked []byte, citations string, err error) {
+	if meta, err = json.Marshal(store.OrEmptyMap(m.Metadata)); err != nil {
+		return nil, nil, nil, "", fmt.Errorf("sqlitevec: marshal metadata: %w", err)
+	}
+	if tags, err = json.Marshal(store.OrEmptySlice(m.Tags)); err != nil {
+		return nil, nil, nil, "", fmt.Errorf("sqlitevec: marshal tags: %w", err)
+	}
+	linkedIDs := m.LinkedMemoryIDs
+	if linkedIDs == nil {
+		linkedIDs = []string{}
+	}
+	if linked, err = json.Marshal(linkedIDs); err != nil {
+		return nil, nil, nil, "", fmt.Errorf("sqlitevec: marshal linked memory ids: %w", err)
+	}
+	if citations, err = encodeCitations(m.Citations); err != nil {
+		return nil, nil, nil, "", fmt.Errorf("sqlitevec: %w", err)
+	}
+	return meta, tags, linked, citations, nil
+}
+
 // Upsert inserts or replaces a memory and its vector/keyword index entries.
 // When m.Embedding is empty the row is stored with no vec_memories entry
 // (keyword index still written) — the write path used when embedding
@@ -515,21 +602,9 @@ func (s *Store) Upsert(ctx context.Context, m *memory.Memory) error {
 	if len(m.Embedding) != 0 && len(m.Embedding) != s.dims {
 		return fmt.Errorf("sqlitevec: embedding has %d dims, store expects %d", len(m.Embedding), s.dims)
 	}
-	metaJSON, err := json.Marshal(store.OrEmptyMap(m.Metadata))
+	metaJSON, tagsJSON, linkedJSON, citationsJSON, err := encodeUpsertJSON(m)
 	if err != nil {
-		return fmt.Errorf("sqlitevec: marshal metadata: %w", err)
-	}
-	tagsJSON, err := json.Marshal(store.OrEmptySlice(m.Tags))
-	if err != nil {
-		return fmt.Errorf("sqlitevec: marshal tags: %w", err)
-	}
-	linkedIDs := m.LinkedMemoryIDs
-	if linkedIDs == nil {
-		linkedIDs = []string{}
-	}
-	linkedJSON, err := json.Marshal(linkedIDs)
-	if err != nil {
-		return fmt.Errorf("sqlitevec: marshal linked memory ids: %w", err)
+		return err
 	}
 	var vec []byte
 	if len(m.Embedding) != 0 {
@@ -548,10 +623,11 @@ func (s *Store) Upsert(ctx context.Context, m *memory.Memory) error {
 	defer func() { _ = tx.Rollback() }()
 
 	var rowID int64
-	var existingNS, existingFP string
+	var existingNS, existingFP, existingContent, existingSummary string
 	var op string
-	err = tx.QueryRowContext(ctx, `SELECT rowid, namespace, fingerprint FROM memories WHERE id = ?`, m.ID).
-		Scan(&rowID, &existingNS, &existingFP)
+	err = tx.QueryRowContext(ctx,
+		`SELECT rowid, namespace, fingerprint, content, summary FROM memories WHERE id = ?`, m.ID).
+		Scan(&rowID, &existingNS, &existingFP, &existingContent, &existingSummary)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		op = "insert"
@@ -559,13 +635,15 @@ func (s *Store) Upsert(ctx context.Context, m *memory.Memory) error {
 			(id, namespace, tier, content, summary, metadata, tags, importance,
 			 created_at, updated_at, last_accessed_at, access_count, expires_at, superseded_by,
 			 valid_from, valid_to, confidence, assessed_importance, fingerprint, level,
-			 linked_memory_ids, embed_state, embed_next_run_at)
-			VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+			 linked_memory_ids, embed_state, embed_next_run_at,
+			 authorship, citations, validated_at, validated_hash, validation_state)
+			VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 			m.ID, m.Namespace, string(m.Tier), m.Content, m.Summary, string(metaJSON), string(tagsJSON),
 			m.Importance, ms(m.CreatedAt), ms(m.UpdatedAt), ms(m.LastAccessedAt), m.AccessCount,
 			msPtr(m.ExpiresAt), strPtr(m.SupersededBy), msPtr(m.ValidFrom), msPtr(m.ValidTo), f64Ptr(m.Confidence),
 			f64Ptr(m.AssessedImportance), fp, string(m.Level), string(linkedJSON), m.EmbedState,
-			repairDueAt(m.EmbedState))
+			repairDueAt(m.EmbedState),
+			string(m.Authorship), citationsJSON, msPtr(m.ValidatedAt), m.ValidatedHash, string(m.Validation))
 		if ierr != nil {
 			return fmt.Errorf("sqlitevec: insert memory: %w", ierr)
 		}
@@ -579,21 +657,41 @@ func (s *Store) Upsert(ctx context.Context, m *memory.Memory) error {
 		if existingNS != m.Namespace {
 			return fmt.Errorf("sqlitevec: id %q exists in namespace %q: %w", m.ID, existingNS, store.ErrConflict)
 		}
+		// A text change keeps the prior version, read before the UPDATE below
+		// rewrites it.
+		if err := s.captureTextChange(ctx, tx, m, existingContent, existingSummary); err != nil {
+			return err
+		}
 		// created_at is intentionally absent: it is immutable after insert.
 		// Including it let an update-by-ID (CreatedAt=now) corrupt recency
-		// ranking and GetByFingerprint's created_at DESC ordering.
+		// ranking and GetByFingerprint's created_at DESC ordering. So are the
+		// validation columns: only a validation verdict may change them, never
+		// a write-back of a possibly stale snapshot.
+		// While the stored row is invalid, valid_to, confidence and the two
+		// invalidated_ metadata keys belong to ApplyVerdict: the stored values
+		// are kept so a stale snapshot cannot reopen the row or lose the
+		// confidence a confirmation restores. Every SET reads the pre-update row.
 		if _, uerr := tx.ExecContext(ctx, `UPDATE memories SET
-			tier=?, content=?, summary=?, metadata=?, tags=?, importance=?,
+			tier=?, content=?, summary=?,
+			metadata=CASE WHEN validation_state = 'invalid' THEN json_set(?,
+				'$.invalidated_reason', json_extract(metadata, '$.invalidated_reason'),
+				'$.invalidated_prev_confidence', json_extract(metadata, '$.invalidated_prev_confidence'))
+				ELSE ? END,
+			tags=?, importance=?,
 			updated_at=?, last_accessed_at=?, access_count=?, expires_at=?, superseded_by=?,
-			valid_from=?, valid_to=?, confidence=?, assessed_importance=?, fingerprint=?,
-			level=?, linked_memory_ids=?,
+			valid_from=?,
+			valid_to=CASE WHEN validation_state = 'invalid' THEN valid_to ELSE ? END,
+			confidence=CASE WHEN validation_state = 'invalid' THEN confidence ELSE ? END,
+			assessed_importance=?, fingerprint=?,
+			level=?, linked_memory_ids=?, authorship=?, citations=?,
 			embed_state=?, embed_attempts=CASE WHEN ?='' THEN 0 ELSE embed_attempts END,
 			embed_next_run_at=?
 			WHERE rowid=?`,
-			string(m.Tier), m.Content, m.Summary, string(metaJSON), string(tagsJSON),
+			string(m.Tier), m.Content, m.Summary, string(metaJSON), string(metaJSON), string(tagsJSON),
 			m.Importance, ms(m.UpdatedAt), ms(m.LastAccessedAt), m.AccessCount,
 			msPtr(m.ExpiresAt), strPtr(m.SupersededBy), msPtr(m.ValidFrom), msPtr(m.ValidTo), f64Ptr(m.Confidence),
 			f64Ptr(m.AssessedImportance), fp, string(m.Level), string(linkedJSON),
+			string(m.Authorship), citationsJSON,
 			m.EmbedState, m.EmbedState, repairDueAt(m.EmbedState), rowID); uerr != nil {
 			return fmt.Errorf("sqlitevec: update memory: %w", uerr)
 		}
@@ -627,6 +725,22 @@ func (s *Store) Upsert(ctx context.Context, m *memory.Memory) error {
 			return err
 		}
 	}
+	if err := s.writeFTSTx(ctx, tx, rowID, m); err != nil {
+		return err
+	}
+	if err := enqueueSpecsTx(ctx, tx, m); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	m.Jobs = nil
+	s.metrics.Upsert(op, string(m.Tier), store.MemoryTypeLabel(m))
+	return nil
+}
+
+// writeFTSTx replaces a memory's keyword-index row inside Upsert's transaction.
+func (s *Store) writeFTSTx(ctx context.Context, tx *sql.Tx, rowID int64, m *memory.Memory) error {
 	if _, err := tx.ExecContext(ctx, `DELETE FROM fts_memories WHERE rowid=?`, rowID); err != nil {
 		return fmt.Errorf("sqlitevec: clear fts: %w", err)
 	}
@@ -639,10 +753,6 @@ func (s *Store) Upsert(ctx context.Context, m *memory.Memory) error {
 	if _, err := tx.ExecContext(ctx, ftsInsert, ftsArgs...); err != nil {
 		return fmt.Errorf("sqlitevec: insert fts: %w", err)
 	}
-	if err := tx.Commit(); err != nil {
-		return err
-	}
-	s.metrics.Upsert(op, string(m.Tier), store.MemoryTypeLabel(m))
 	return nil
 }
 
@@ -919,10 +1029,13 @@ func (s *Store) SetSuperseded(ctx context.Context, namespace, id, supersededBy s
 	return nil
 }
 
-// Restore clears superseded_by/valid_to so a tombstoned memory is live again.
+// Restore clears superseded_by/valid_to so a tombstoned memory is live again;
+// an invalid row keeps its valid_to (see store.Store.Restore).
 func (s *Store) Restore(ctx context.Context, namespace, id string) error {
 	res, err := s.execVecMeta(ctx,
-		`UPDATE memories SET superseded_by=NULL, valid_to=NULL WHERE id=? AND namespace=?`,
+		`UPDATE memories SET superseded_by=NULL,
+			valid_to=CASE WHEN validation_state = 'invalid' THEN valid_to ELSE NULL END
+		 WHERE id=? AND namespace=?`,
 		id, namespace)
 	if err != nil {
 		return err
@@ -1210,6 +1323,11 @@ func (s *Store) DeleteNamespace(ctx context.Context, namespace string) (int64, e
 	if err != nil {
 		return 0, err
 	}
+	// Batch jobs carry no memory to cascade from, so they go explicitly, and
+	// unconditionally: a namespace can hold jobs and no memories.
+	if _, err := tx.ExecContext(ctx, `DELETE FROM memory_jobs WHERE namespace=?`, namespace); err != nil {
+		return 0, fmt.Errorf("sqlitevec: delete namespace: jobs: %w", err)
+	}
 	if len(rowIDs) > 0 {
 		for _, q := range []string{
 			scrubEventContentSQL + ` IN (SELECT id FROM memories WHERE namespace=?)`,
@@ -1289,6 +1407,10 @@ func (s *Store) Reassign(ctx context.Context, fromNS string, ids []string, toNS 
 		// one in the namespace the memory now lives in.
 		if err := reassignChunks(ctx, tx, rowID, toNS); err != nil {
 			return 0, err
+		}
+		// Jobs tied to the memory follow it; the foreign key covers deletes only.
+		if _, err := tx.ExecContext(ctx, `UPDATE memory_jobs SET namespace=? WHERE memory_id=?`, toNS, id); err != nil {
+			return 0, fmt.Errorf("sqlitevec: reassign jobs: %w", err)
 		}
 		moved++
 	}
@@ -1379,6 +1501,81 @@ func (s *Store) MarkContradicted(ctx context.Context, namespace, id, contradicte
 		contradictedBy, confidence, ms(now), ms(now), id, namespace)
 	if err != nil {
 		return fmt.Errorf("sqlitevec: mark contradicted: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return store.ErrNotFound
+	}
+	return nil
+}
+
+// verdictClosedSQLite matches a row a verdict or a contradiction closed by
+// ?1 (the verdict time): its validity window has ended and either an invalid
+// verdict or a contradiction stamped it.
+const verdictClosedSQLite = `(valid_to IS NOT NULL AND valid_to <= ?1 AND
+	(validation_state = 'invalid' OR json_type(metadata, '$.contradicted_by') IS NOT NULL))`
+
+// savedConfidenceSQLite is the confidence snapshotted before the row was
+// closed, preferring an earlier verdict's snapshot over a contradiction's.
+const savedConfidenceSQLite = `COALESCE(json_extract(metadata, '$.invalidated_prev_confidence'),
+	json_extract(metadata, '$.contradicted_prev_confidence'))`
+
+// ApplyVerdict records a validation verdict in one UPDATE. As in
+// MarkContradicted, every SET expression reads the pre-update row, so the
+// verdict-closed test and the saved confidence see the row as it was.
+func (s *Store) ApplyVerdict(ctx context.Context, namespace, id string, v store.Verdict) error {
+	var conf any
+	if v.Confidence != nil {
+		conf = *v.Confidence
+	}
+	var (
+		q    string
+		args []any
+	)
+	switch v.State {
+	case memory.ValidationInvalid:
+		// ?1 at, ?2 confidence, ?3 reason, ?4 id, ?5 namespace.
+		q = `UPDATE memories SET
+			valid_to = CASE WHEN valid_to IS NULL OR valid_to > ?1 THEN ?1 ELSE valid_to END,
+			validation_state = 'invalid',
+			metadata = json_set(metadata,
+				'$.invalidated_reason', ?3,
+				'$.invalidated_prev_confidence', COALESCE(` + savedConfidenceSQLite + `, confidence)),
+			confidence = CASE WHEN ?2 IS NOT NULL AND confidence IS NOT NULL THEN ?2 ELSE confidence END,
+			updated_at = CASE WHEN ?2 IS NOT NULL AND confidence IS NOT NULL THEN ?1 ELSE updated_at END
+		 WHERE id = ?4 AND namespace = ?5`
+		args = []any{ms(v.At), conf, v.Reason, id, namespace}
+	case memory.ValidationConfirmed:
+		// ?1 at, ?2 confidence, ?3 hash, ?4 id, ?5 namespace.
+		q = `UPDATE memories SET
+			validated_at = ?1,
+			validated_hash = ?3,
+			validation_state = 'confirmed',
+			valid_to = CASE WHEN ` + verdictClosedSQLite + ` THEN NULL ELSE valid_to END,
+			confidence = CASE
+				WHEN confidence IS NULL THEN NULL
+				WHEN ?2 IS NOT NULL THEN ?2
+				WHEN ` + verdictClosedSQLite + ` THEN COALESCE(` + savedConfidenceSQLite + `, confidence)
+				ELSE confidence END,
+			metadata = CASE WHEN ` + verdictClosedSQLite + `
+				THEN json_remove(metadata, '$.invalidated_reason', '$.invalidated_prev_confidence',
+					'$.contradicted_by', '$.contradicted_prev_confidence')
+				ELSE metadata END,
+			updated_at = CASE
+				WHEN ` + verdictClosedSQLite + ` THEN ?1
+				WHEN ?2 IS NOT NULL AND confidence IS NOT NULL THEN ?1
+				ELSE updated_at END
+		 WHERE id = ?4 AND namespace = ?5`
+		args = []any{ms(v.At), conf, v.Hash, id, namespace}
+	default:
+		return fmt.Errorf("sqlitevec: apply verdict: unknown state %q", v.State)
+	}
+	res, err := s.execVecMeta(ctx, q, args...)
+	if err != nil {
+		return fmt.Errorf("sqlitevec: apply verdict: %w", err)
 	}
 	n, err := res.RowsAffected()
 	if err != nil {

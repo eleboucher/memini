@@ -292,6 +292,7 @@ func clientSettingsToAPI(s store.ClientSettings) ClientSettings {
 		MinCaptureChars:          s.MinCaptureChars,
 		CaptureUserMaxChars:      s.CaptureUserMaxChars,
 		CaptureAssistantMaxChars: s.CaptureAssistantMaxChars,
+		PromptQueryMaxChars:      s.PromptQueryMaxChars,
 		RequestTimeoutMs:         s.RequestTimeoutMs,
 		NamespacePrefix:          s.NamespacePrefix,
 	}
@@ -343,6 +344,7 @@ func clientSettingsFromAPI(s ClientSettings) store.ClientSettings {
 		MinCaptureChars:          s.MinCaptureChars,
 		CaptureUserMaxChars:      s.CaptureUserMaxChars,
 		CaptureAssistantMaxChars: s.CaptureAssistantMaxChars,
+		PromptQueryMaxChars:      s.PromptQueryMaxChars,
 		RequestTimeoutMs:         s.RequestTimeoutMs,
 		NamespacePrefix:          s.NamespacePrefix,
 	}

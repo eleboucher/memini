@@ -45,6 +45,10 @@ type Scored struct {
 	// the matched chunk) did. The memory itself is untouched, so identity
 	// (the content hash) is still computed over the full content.
 	Excerpt string
+	// RerankTruncated is set by the service only, never by a store: a reranker
+	// judged this hit on a prefix of its text, so its position may not reflect
+	// the whole memory. False for every hit a reranker did not judge.
+	RerankTruncated bool
 }
 
 // WithScore returns the hit with only its score changed. Score adjusters must
@@ -150,6 +154,13 @@ type Store interface {
 	// other embedding length must equal the store's configured dims, or
 	// Upsert errors. VectorSearch never returns a vectorless row. Returns
 	// ErrConflict when the given ID already exists under a different namespace.
+	//
+	// While the stored row's validation state is invalid, an update keeps the
+	// stored valid_to, confidence and metadata keys invalidated_reason and
+	// invalidated_prev_confidence, ignoring the values on m: only ApplyVerdict
+	// changes them, so a stale snapshot written back by a job, a re-import or a
+	// repair cannot reopen the row or lose the confidence a confirmation
+	// restores. This is silent; every other column and metadata key is written.
 	Upsert(ctx context.Context, m *memory.Memory) error
 
 	// Get returns a memory by ID, or ErrNotFound.
@@ -200,7 +211,9 @@ type Store interface {
 	SetSuperseded(ctx context.Context, namespace, id, supersededBy string) error
 
 	// Restore clears superseded_by/valid_to so a tombstoned memory is live
-	// again. Returns ErrNotFound if missing.
+	// again. A row whose validation state is invalid keeps its valid_to (only
+	// ApplyVerdict reopens it); superseded_by is still cleared. Returns
+	// ErrNotFound if missing.
 	Restore(ctx context.Context, namespace, id string) error
 
 	// VectorSearch returns the k memories nearest to vec, best-first.
@@ -300,11 +313,32 @@ type Store interface {
 	// missing.
 	MarkContradicted(ctx context.Context, namespace, id, contradictedBy string, confidence float64, now time.Time) error
 
+	// ApplyVerdict records a validation verdict in place; the validation
+	// columns are written only here, never by Upsert. An invalid verdict closes
+	// validity at v.At the way MarkContradicted does, keeping the earliest saved
+	// confidence in metadata for reversal; a confirmed verdict stamps
+	// validated_at and the hash, and on a row a verdict or contradiction closed
+	// it reopens validity and restores that saved confidence. updated_at moves
+	// to v.At only when confidence is written or the row is reopened: otherwise
+	// the verdict is an annotation and must not reset confidence lazy-decay.
+	// Confidence is never written on a row whose column is NULL. Returns
+	// ErrNotFound if missing.
+	ApplyVerdict(ctx context.Context, namespace, id string, v Verdict) error
+
 	// Ping verifies the backend is reachable, for readiness checks.
 	Ping(ctx context.Context) error
 
 	// Close releases backend resources.
 	Close() error
+}
+
+// Verdict is a validation outcome applied by Store.ApplyVerdict.
+type Verdict struct {
+	State      memory.ValidationState // ValidationConfirmed or ValidationInvalid
+	Reason     string                 // "refuted" or "outdated" when State is invalid
+	At         time.Time
+	Hash       string   // memory.ValidationHash at the time of a confirmation
+	Confidence *float64 // new stored confidence, nil to leave it
 }
 
 // EmbedModelStore is implemented by drivers that record which embedding model
@@ -596,6 +630,178 @@ type RepairStore interface {
 	RepairStateOf(ctx context.Context, namespace, id string) (RepairState, int, string, error)
 }
 
+// Revision causes: why a memory's text changed. RevisionWrite is what a
+// revision records when the writing context carries no cause.
+const (
+	RevisionWrite       = "write"
+	RevisionUpdate      = "update"
+	RevisionConsolidate = "consolidate"
+	RevisionDedupMerge  = "dedup_merge"
+	RevisionRevert      = "revert"
+
+	// DefaultRevisionMaxPerMemory is the per-memory revision cap a store
+	// enforces in the write until told otherwise.
+	DefaultRevisionMaxPerMemory = 20
+)
+
+// RevisionCause attributes a text change. It travels on the context into
+// Upsert (WithRevisionCause), because Upsert's signature is shared by every
+// write path and only a few of them know why they are writing.
+type RevisionCause struct {
+	Cause     string    // one of the Revision* causes; empty reads as RevisionWrite
+	Actor     string    // API key name, "" for the env key and background work
+	ActorKind string    // "key", "env", "none", or "system" for background work
+	Reason    string    // free text, may be empty
+	At        time.Time // change instant; zero means the store's clock
+}
+
+type revisionCauseKey struct{}
+
+// WithRevisionCause returns ctx carrying c for the next Upsert that changes a
+// memory's text. The value survives context.WithoutCancel, so DurableCtx keeps it.
+func WithRevisionCause(ctx context.Context, c RevisionCause) context.Context {
+	return context.WithValue(ctx, revisionCauseKey{}, c)
+}
+
+// RevisionCauseFrom returns the cause ctx carries, and false when none was set.
+func RevisionCauseFrom(ctx context.Context) (RevisionCause, bool) {
+	c, ok := ctx.Value(revisionCauseKey{}).(RevisionCause)
+	return c, ok
+}
+
+// Revision is a memory's text and provenance as they stood before one change,
+// with who made the change and why.
+type Revision struct {
+	MemoryID    string
+	Seq         int64 // 1-based, per memory, ascending with time
+	Content     string
+	Summary     string
+	Tags        []string
+	Importance  float64
+	Confidence  *float64
+	Authorship  memory.Authorship
+	Citations   []memory.Citation
+	Validation  memory.ValidationState
+	ValidatedAt *time.Time
+	ChangedAt   time.Time
+
+	Actor, ActorKind, Cause, Reason string
+}
+
+// RevisionStore reads and prunes memory revisions. Capture is not here: every
+// Upsert that changes a memory's content or summary records the prior version
+// in its own transaction. Revisions carry no namespace; they are scoped by
+// joining their memory, so they follow it through Reassign and go with it on a
+// hard delete. It is an optional capability interface, like RepairStore.
+type RevisionStore interface {
+	// ListRevisions returns a memory's revisions newest first (seq
+	// descending). limit <= 0 means all. Empty, not an error, when the memory
+	// has none or is not in namespace.
+	ListRevisions(ctx context.Context, namespace, id string, limit int) ([]Revision, error)
+	// GetRevision returns one revision, or ErrNotFound when the memory is not
+	// in namespace or has no such seq.
+	GetRevision(ctx context.Context, namespace, id string, seq int64) (*Revision, error)
+	// PruneRevisions deletes revisions with changed_at before olderThan (zero:
+	// no age bound) and, per memory, all but the maxPerMemory highest seqs
+	// (<= 0: no cap). The age bound never deletes a memory's highest seq:
+	// the next seq is MAX+1, so emptying a history would reuse a seq a reader
+	// already saw for a different revision. Returns the rows deleted.
+	PruneRevisions(ctx context.Context, olderThan time.Time, maxPerMemory int) (int64, error)
+}
+
+// JobKind names a durable job's handler. The store treats it as an opaque
+// string.
+type JobKind string
+
+// Job kinds.
+const (
+	JobConsolidate JobKind = "consolidate"
+	JobPromote     JobKind = "promote"
+)
+
+// JobState is where a durable job stands.
+type JobState string
+
+// Job states.
+const (
+	JobPending JobState = "pending"
+	JobFailed  JobState = "failed" // parked: attempts exhausted, waiting for a rearm
+	JobDead    JobState = "dead"   // exhausted through the rearm cap; kept for inspection
+)
+
+// Job is one durable job row.
+type Job struct {
+	ID        int64
+	Kind      JobKind
+	Key       string
+	Namespace string
+	MemoryID  string // "" for a batch job
+	Payload   []byte
+	State     JobState
+	Attempts  int // attempts charged in the current rearm cycle (the per-cycle ceiling counter)
+	Rearms    int
+	// Claim identifies the claim that returned this job. Every ClaimJobs of a
+	// row takes a new value that is never reused, across rearm cycles too
+	// (RearmJobs resets Attempts, so Attempts alone would repeat). The
+	// claim-scoped writes are gated on it.
+	Claim     int64
+	LastError string
+}
+
+// JobStat summarizes the jobs of one kind in one state.
+type JobStat struct {
+	Kind      JobKind
+	State     JobState
+	Count     int
+	OldestAt  time.Time // earliest created_at in the group
+	LastError string    // last_error of the group's most recently updated row
+}
+
+// JobStore is a durable job queue. Jobs are enqueued directly or ride on a
+// memory into Upsert's transaction (memory.Memory.Jobs). A job tied to a
+// memory is deleted with it; a batch job (no MemoryID) lives until it
+// completes or its namespace is deleted. It is an optional capability
+// interface, like RepairStore.
+//
+// A claim leases a job: it is not claimable again until the lease runs out,
+// and when it does a second claim may run it while the first is still going.
+// Every write that reports a claim's outcome therefore names the claim (the
+// Job.Claim it returned) and applies only while the job is pending and that
+// claim is still the latest; false means a later claim owns the job (or it is
+// gone), and the caller stops.
+type JobStore interface {
+	// EnqueueJobs inserts each job as pending and due now. A job whose (Kind,
+	// Key) already exists in any state is skipped, and so is a job naming a
+	// MemoryID that is not in its Namespace (the memory was deleted first).
+	// Returns the number inserted.
+	EnqueueJobs(ctx context.Context, jobs []Job) (int64, error)
+	// ClaimJobs claims up to limit pending jobs of kind whose next run has
+	// passed, oldest due first, in one statement: attempts+1, a new claim
+	// token, and next run = now+lease. now is honoured by SQLite and ignored by
+	// Postgres, which uses the database clock.
+	ClaimJobs(ctx context.Context, kind JobKind, now time.Time, lease time.Duration, limit int) ([]Job, error)
+	// SaveJobPayload replaces the payload of a job the claim still owns.
+	SaveJobPayload(ctx context.Context, id, claim int64, payload []byte) (bool, error)
+	// CompleteJob deletes a job the claim still owns.
+	CompleteJob(ctx context.Context, id, claim int64) (bool, error)
+	// FailJob records an error on a job the claim still owns; it stays pending
+	// and is due again at nextRunAt.
+	FailJob(ctx context.Context, id, claim int64, lastErr string, nextRunAt time.Time) (bool, error)
+	// ParkJob moves a job the claim still owns to failed, parked at now.
+	ParkJob(ctx context.Context, id, claim int64, lastErr string, now time.Time) (bool, error)
+	// MarkJobDead moves a job the claim still owns to dead, where it stays.
+	MarkJobDead(ctx context.Context, id, claim int64, lastErr string, now time.Time) (bool, error)
+	// RearmJobs returns failed jobs parked at or before failedBefore to
+	// pending, due at now, with attempts 0 and rearms+1. Dead jobs never move.
+	// Returns the number moved.
+	RearmJobs(ctx context.Context, failedBefore, now time.Time) (int64, error)
+	// JobExists reports whether a job of kind with key exists, in any state.
+	JobExists(ctx context.Context, kind JobKind, key string) (bool, error)
+	// JobStats returns one entry per (kind, state) that has rows, ordered by
+	// kind then state.
+	JobStats(ctx context.Context) ([]JobStat, error)
+}
+
 // NamespaceLink is a directed cross-namespace read link: recall scoped to Src
 // additionally reads durable memories from Dst. Tiers restricts which tiers
 // cross the boundary; nil means the service layer applies its durable-tier
@@ -774,6 +980,9 @@ type ClientSettings struct {
 	// CaptureAssistantMaxChars truncates the assistant side of a captured turn
 	// to this many characters, marking the cut; 0 captures it whole.
 	CaptureAssistantMaxChars *int `json:"capture_assistant_max_chars,omitempty"`
+	// PromptQueryMaxChars caps the prompt text a client sends as the recall
+	// query, keeping the head; 0 sends the whole prompt.
+	PromptQueryMaxChars *int `json:"prompt_query_max_chars,omitempty"`
 	// RequestTimeoutMs is how long a client waits on one memini HTTP call before
 	// giving up; it must stay above the server's own RerankTimeout, or a slow
 	// reranker returns nothing at all instead of the composite-order fallback
@@ -831,6 +1040,7 @@ func (s ClientSettings) Validate() error {
 		{"min_capture_chars", s.MinCaptureChars},
 		{"capture_user_max_chars", s.CaptureUserMaxChars},
 		{"capture_assistant_max_chars", s.CaptureAssistantMaxChars},
+		{"prompt_query_max_chars", s.PromptQueryMaxChars},
 	}
 	// request_timeout_ms is checked separately: its floor is 100, not 0.
 	for _, f := range nonNegativeInts {
@@ -932,6 +1142,7 @@ func DefaultClientSettings() ClientSettings {
 		MinCaptureChars:          new(0),
 		CaptureUserMaxChars:      new(1000),
 		CaptureAssistantMaxChars: new(3000),
+		PromptQueryMaxChars:      new(2000),
 		// Above the server's 10s default RerankTimeout, with room for the 250ms
 		// response margin, the query embed and HTTP overhead — and already what
 		// MEMINI_TIMEOUT_MS means in the pi/opencode integrations, so the knob
@@ -1058,6 +1269,9 @@ func MergeClientSettings(layers ...SettingsLayer) (ClientSettings, map[string]st
 		}
 		if applyPtr(&out.CaptureAssistantMaxChars, s.CaptureAssistantMaxChars) {
 			sources["capture_assistant_max_chars"] = l.Source
+		}
+		if applyPtr(&out.PromptQueryMaxChars, s.PromptQueryMaxChars) {
+			sources["prompt_query_max_chars"] = l.Source
 		}
 		if applyPtr(&out.RequestTimeoutMs, s.RequestTimeoutMs) {
 			sources["request_timeout_ms"] = l.Source
@@ -1335,6 +1549,9 @@ const (
 	// /v1/activity/injected): which served memories a hook actually injected
 	// into model context, and what its local gates suppressed.
 	EventInject EventKind = "inject"
+	// EventValidate is a validation verdict (confirmed or invalid) given on a
+	// memory; its detail carries verdict, reason, evidence and reopened.
+	EventValidate EventKind = "validate"
 )
 
 // ValidEventKind reports whether k is one of the recorded kinds, so the REST
@@ -1342,7 +1559,7 @@ const (
 func ValidEventKind(k EventKind) bool {
 	switch k {
 	case EventRecall, EventGet, EventBriefing, EventRemember, EventUpdate, EventForget, EventSupersede,
-		EventPin, EventUnpin, EventSettings, EventInject:
+		EventPin, EventUnpin, EventSettings, EventInject, EventValidate:
 		return true
 	}
 	return false

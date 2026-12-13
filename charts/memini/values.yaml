@@ -134,6 +134,9 @@ controllers:
   #                                       # past it is stored whole but its vector only
   #                                       # covers the prefix. Raise toward your embedder's
   #                                       # context window if you store long memories.
+  # MEMINI_EMBED_CONTEXT_TOKENS: "4096"   # derive the item cap from the model's context:
+  #                                       # (tokens - 16) * 3 characters. An explicit
+  #                                       # MEMINI_EMBED_MAX_ITEM_CHARS wins.
 
   # --- Optional chunked embedding (off by default) ---
   # Additionally embeds long memories in overlapping segments so recall reaches text past
@@ -163,6 +166,10 @@ controllers:
   # (query, document) pair separately. Too low and a deep RERANK_POOL shards into
   # many *serial* requests and blows MEMINI_RERANK_TIMEOUT. Per-doc cap is 2048.
   # MEMINI_RERANK_MAX_BATCH_CHARS: "120000"
+  # Derive the per-document cap from the cross-encoder's context: (tokens - 16) * 3
+  # characters, less MEMINI_RERANK_MAX_QUERY_CHARS. An explicit
+  # MEMINI_RERANK_MAX_DOC_CHARS wins.
+  # MEMINI_RERANK_CONTEXT_TOKENS: "512"
   # Drop candidates the cross-encoder scores below this (0 = off). Cuts the
   # noise tail on no-answer queries: a fully-gated pool returns EMPTY recall.
   # Threshold is model-specific — pick it with the rerank-gate bench sweep, do

@@ -1,0 +1,668 @@
+{
+  "version": 1,
+  "config": {
+    "suite": "longcontent",
+    "dataset": "longcontent_v1",
+    "dataset_hash": "ee3104d3aade7309e197586abbdfc9dabfb2555fc6255edc89e6ec876d505f76",
+    "ingest_mode": "upsert",
+    "dated": true,
+    "ks": [
+      1,
+      3,
+      5,
+      10
+    ],
+    "concurrency": 1,
+    "fusion_alpha": 0.5,
+    "embedder": "fake",
+    "embed_family": "bag-of-words",
+    "embed_dims": 256
+  },
+  "results": [
+    {
+      "system": "memini-hybrid",
+      "dataset": "longcontent_v1",
+      "k": 1,
+      "questions": 16,
+      "recall_at_k": 0.75,
+      "recall_all_at_k": 0.75,
+      "mrr": 0.75,
+      "p50_ms": 0,
+      "p95_ms": 0,
+      "ingest_ms": 0,
+      "tokens_injected_mean": 516.375,
+      "token_efficiency": 0.03509412804132119,
+      "per_category": {
+        "control": 1,
+        "past-chunk": 0.5,
+        "past-classify": 1,
+        "past-embed": 0.5
+      },
+      "per_category_mrr": {
+        "control": 1,
+        "past-chunk": 0.5,
+        "past-classify": 1,
+        "past-embed": 0.5
+      }
+    },
+    {
+      "system": "memini-hybrid",
+      "dataset": "longcontent_v1",
+      "k": 3,
+      "questions": 16,
+      "recall_at_k": 1,
+      "recall_all_at_k": 1,
+      "mrr": 0.875,
+      "p50_ms": 0,
+      "p95_ms": 0,
+      "ingest_ms": 0,
+      "tokens_injected_mean": 1936.9375,
+      "token_efficiency": 0.13163908522495582,
+      "per_category": {
+        "control": 1,
+        "past-chunk": 1,
+        "past-classify": 1,
+        "past-embed": 1
+      },
+      "per_category_mrr": {
+        "control": 1,
+        "past-chunk": 0.75,
+        "past-classify": 1,
+        "past-embed": 0.75
+      }
+    },
+    {
+      "system": "memini-hybrid",
+      "dataset": "longcontent_v1",
+      "k": 5,
+      "questions": 16,
+      "recall_at_k": 1,
+      "recall_all_at_k": 1,
+      "mrr": 0.875,
+      "p50_ms": 0,
+      "p95_ms": 0,
+      "ingest_ms": 0,
+      "tokens_injected_mean": 2267.0625,
+      "token_efficiency": 0.15407520048932988,
+      "per_category": {
+        "control": 1,
+        "past-chunk": 1,
+        "past-classify": 1,
+        "past-embed": 1
+      },
+      "per_category_mrr": {
+        "control": 1,
+        "past-chunk": 0.75,
+        "past-classify": 1,
+        "past-embed": 0.75
+      }
+    },
+    {
+      "system": "memini-hybrid",
+      "dataset": "longcontent_v1",
+      "k": 10,
+      "questions": 16,
+      "recall_at_k": 1,
+      "recall_all_at_k": 1,
+      "mrr": 0.875,
+      "p50_ms": 0,
+      "p95_ms": 0,
+      "ingest_ms": 0,
+      "tokens_injected_mean": 6207.4375,
+      "token_efficiency": 0.42187287617235286,
+      "per_category": {
+        "control": 1,
+        "past-chunk": 1,
+        "past-classify": 1,
+        "past-embed": 1
+      },
+      "per_category_mrr": {
+        "control": 1,
+        "past-chunk": 0.75,
+        "past-classify": 1,
+        "past-embed": 0.75
+      }
+    },
+    {
+      "system": "memini-vector",
+      "dataset": "longcontent_v1",
+      "k": 1,
+      "questions": 16,
+      "recall_at_k": 0.0625,
+      "recall_all_at_k": 0.0625,
+      "mrr": 0.0625,
+      "p50_ms": 0,
+      "p95_ms": 0,
+      "ingest_ms": 0,
+      "tokens_injected_mean": 75,
+      "token_efficiency": 0.005097186353133071,
+      "per_category": {
+        "control": 0.25,
+        "past-chunk": 0,
+        "past-classify": 0,
+        "past-embed": 0
+      },
+      "per_category_mrr": {
+        "control": 0.25,
+        "past-chunk": 0,
+        "past-classify": 0,
+        "past-embed": 0
+      }
+    },
+    {
+      "system": "memini-vector",
+      "dataset": "longcontent_v1",
+      "k": 3,
+      "questions": 16,
+      "recall_at_k": 0.25,
+      "recall_all_at_k": 0.25,
+      "mrr": 0.15625,
+      "p50_ms": 0,
+      "p95_ms": 0,
+      "ingest_ms": 0,
+      "tokens_injected_mean": 1160.375,
+      "token_efficiency": 0.07886196819355716,
+      "per_category": {
+        "control": 0.5,
+        "past-chunk": 0.25,
+        "past-classify": 0.25,
+        "past-embed": 0
+      },
+      "per_category_mrr": {
+        "control": 0.375,
+        "past-chunk": 0.125,
+        "past-classify": 0.125,
+        "past-embed": 0
+      }
+    },
+    {
+      "system": "memini-vector",
+      "dataset": "longcontent_v1",
+      "k": 5,
+      "questions": 16,
+      "recall_at_k": 0.375,
+      "recall_all_at_k": 0.375,
+      "mrr": 0.18125,
+      "p50_ms": 0,
+      "p95_ms": 0,
+      "ingest_ms": 0,
+      "tokens_injected_mean": 1593.6875,
+      "token_efficiency": 0.10831096234878347,
+      "per_category": {
+        "control": 0.75,
+        "past-chunk": 0.25,
+        "past-classify": 0.5,
+        "past-embed": 0
+      },
+      "per_category_mrr": {
+        "control": 0.425,
+        "past-chunk": 0.125,
+        "past-classify": 0.175,
+        "past-embed": 0
+      }
+    },
+    {
+      "system": "memini-vector",
+      "dataset": "longcontent_v1",
+      "k": 10,
+      "questions": 16,
+      "recall_at_k": 0.6875,
+      "recall_all_at_k": 0.6875,
+      "mrr": 0.2215277777777778,
+      "p50_ms": 0,
+      "p95_ms": 0,
+      "ingest_ms": 0,
+      "tokens_injected_mean": 6465.375,
+      "token_efficiency": 0.43940294957183634,
+      "per_category": {
+        "control": 1,
+        "past-chunk": 0.25,
+        "past-classify": 1,
+        "past-embed": 0.5
+      },
+      "per_category_mrr": {
+        "control": 0.4666666666666667,
+        "past-chunk": 0.125,
+        "past-classify": 0.24166666666666667,
+        "past-embed": 0.05277777777777778
+      }
+    },
+    {
+      "system": "memini-keyword",
+      "dataset": "longcontent_v1",
+      "k": 1,
+      "questions": 16,
+      "recall_at_k": 1,
+      "recall_all_at_k": 1,
+      "mrr": 1,
+      "p50_ms": 0,
+      "p95_ms": 0,
+      "ingest_ms": 0,
+      "tokens_injected_mean": 919.625,
+      "token_efficiency": 0.0625,
+      "per_category": {
+        "control": 1,
+        "past-chunk": 1,
+        "past-classify": 1,
+        "past-embed": 1
+      },
+      "per_category_mrr": {
+        "control": 1,
+        "past-chunk": 1,
+        "past-classify": 1,
+        "past-embed": 1
+      }
+    },
+    {
+      "system": "memini-keyword",
+      "dataset": "longcontent_v1",
+      "k": 3,
+      "questions": 16,
+      "recall_at_k": 1,
+      "recall_all_at_k": 1,
+      "mrr": 1,
+      "p50_ms": 0,
+      "p95_ms": 0,
+      "ingest_ms": 0,
+      "tokens_injected_mean": 1070.6875,
+      "token_efficiency": 0.07276658284626886,
+      "per_category": {
+        "control": 1,
+        "past-chunk": 1,
+        "past-classify": 1,
+        "past-embed": 1
+      },
+      "per_category_mrr": {
+        "control": 1,
+        "past-chunk": 1,
+        "past-classify": 1,
+        "past-embed": 1
+      }
+    },
+    {
+      "system": "memini-keyword",
+      "dataset": "longcontent_v1",
+      "k": 5,
+      "questions": 16,
+      "recall_at_k": 1,
+      "recall_all_at_k": 1,
+      "mrr": 1,
+      "p50_ms": 0,
+      "p95_ms": 0,
+      "ingest_ms": 0,
+      "tokens_injected_mean": 1261.125,
+      "token_efficiency": 0.08570918852793258,
+      "per_category": {
+        "control": 1,
+        "past-chunk": 1,
+        "past-classify": 1,
+        "past-embed": 1
+      },
+      "per_category_mrr": {
+        "control": 1,
+        "past-chunk": 1,
+        "past-classify": 1,
+        "past-embed": 1
+      }
+    },
+    {
+      "system": "memini-keyword",
+      "dataset": "longcontent_v1",
+      "k": 10,
+      "questions": 16,
+      "recall_at_k": 1,
+      "recall_all_at_k": 1,
+      "mrr": 1,
+      "p50_ms": 0,
+      "p95_ms": 0,
+      "ingest_ms": 0,
+      "tokens_injected_mean": 3554.5625,
+      "token_efficiency": 0.2415768995514476,
+      "per_category": {
+        "control": 1,
+        "past-chunk": 1,
+        "past-classify": 1,
+        "past-embed": 1
+      },
+      "per_category_mrr": {
+        "control": 1,
+        "past-chunk": 1,
+        "past-classify": 1,
+        "past-embed": 1
+      }
+    }
+  ],
+  "plugin": {
+    "request": {
+      "limit": 3,
+      "max_tokens": 250,
+      "min_rank_score": 0.5
+    },
+    "questions": 16,
+    "recall_at_limit": 1,
+    "tokens_injected_mean": 132.1875,
+    "hits_returned": 40,
+    "empty_answerable": 0,
+    "stale_questions": 0,
+    "abstention_questions": 0,
+    "abstention_returned": 0,
+    "abstention_hits": 0
+  },
+  "stored": {
+    "semantic": 16
+  },
+  "questions": [
+    {
+      "query": "what is the zephyrgate1 rollout token",
+      "category": "control",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 0,
+        "memini-keyword": 0,
+        "memini-vector": 5
+      },
+      "plugin": {
+        "ids": [
+          "lc-control-0",
+          "lc-control-3"
+        ],
+        "tokens": 106,
+        "hit": true,
+        "stale": false
+      }
+    },
+    {
+      "query": "what is the moonlatch1 rollout token",
+      "category": "control",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 0,
+        "memini-keyword": 0,
+        "memini-vector": 4
+      },
+      "plugin": {
+        "ids": [
+          "lc-control-1",
+          "lc-control-3"
+        ],
+        "tokens": 106,
+        "hit": true,
+        "stale": false
+      }
+    },
+    {
+      "query": "what is the driftspool1 rollout token",
+      "category": "control",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 0,
+        "memini-keyword": 0,
+        "memini-vector": 1
+      },
+      "plugin": {
+        "ids": [
+          "lc-control-2",
+          "lc-control-3"
+        ],
+        "tokens": 106,
+        "hit": true,
+        "stale": false
+      }
+    },
+    {
+      "query": "what is the cinderwick1 rollout token",
+      "category": "control",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 0,
+        "memini-keyword": 0,
+        "memini-vector": 0
+      },
+      "plugin": {
+        "ids": [
+          "lc-control-3"
+        ],
+        "tokens": 53,
+        "hit": true,
+        "stale": false
+      }
+    },
+    {
+      "query": "what is the zephyrgate2 rollout token",
+      "category": "past-classify",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 0,
+        "memini-keyword": 0,
+        "memini-vector": 4
+      },
+      "plugin": {
+        "ids": [
+          "lc-past-classify-0",
+          "lc-control-3"
+        ],
+        "tokens": 95,
+        "hit": true,
+        "stale": false
+      }
+    },
+    {
+      "query": "what is the moonlatch2 rollout token",
+      "category": "past-classify",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 0,
+        "memini-keyword": 0,
+        "memini-vector": 5
+      },
+      "plugin": {
+        "ids": [
+          "lc-past-classify-1",
+          "lc-control-3",
+          "lc-past-chunk-0"
+        ],
+        "tokens": 151,
+        "hit": true,
+        "stale": false
+      }
+    },
+    {
+      "query": "what is the driftspool2 rollout token",
+      "category": "past-classify",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 0,
+        "memini-keyword": 0,
+        "memini-vector": 9
+      },
+      "plugin": {
+        "ids": [
+          "lc-past-classify-2",
+          "lc-control-3",
+          "lc-past-chunk-0"
+        ],
+        "tokens": 162,
+        "hit": true,
+        "stale": false
+      }
+    },
+    {
+      "query": "what is the cinderwick2 rollout token",
+      "category": "past-classify",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 0,
+        "memini-keyword": 0,
+        "memini-vector": 1
+      },
+      "plugin": {
+        "ids": [
+          "lc-past-classify-3",
+          "lc-control-3"
+        ],
+        "tokens": 109,
+        "hit": true,
+        "stale": false
+      }
+    },
+    {
+      "query": "what is the zephyrgate3 rollout token",
+      "category": "past-chunk",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 0,
+        "memini-keyword": 0,
+        "memini-vector": 1
+      },
+      "plugin": {
+        "ids": [
+          "lc-past-chunk-0",
+          "lc-control-3"
+        ],
+        "tokens": 109,
+        "hit": true,
+        "stale": false
+      }
+    },
+    {
+      "query": "what is the moonlatch3 rollout token",
+      "category": "past-chunk",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 0,
+        "memini-keyword": 0,
+        "memini-vector": -1
+      },
+      "plugin": {
+        "ids": [
+          "lc-past-chunk-1",
+          "lc-control-3",
+          "lc-past-chunk-0"
+        ],
+        "tokens": 163,
+        "hit": true,
+        "stale": false
+      }
+    },
+    {
+      "query": "what is the driftspool3 rollout token",
+      "category": "past-chunk",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 1,
+        "memini-keyword": 0,
+        "memini-vector": -1
+      },
+      "plugin": {
+        "ids": [
+          "lc-past-chunk-2",
+          "lc-control-3",
+          "lc-past-chunk-0"
+        ],
+        "tokens": 165,
+        "hit": true,
+        "stale": false
+      }
+    },
+    {
+      "query": "what is the cinderwick3 rollout token",
+      "category": "past-chunk",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 1,
+        "memini-keyword": 0,
+        "memini-vector": -1
+      },
+      "plugin": {
+        "ids": [
+          "lc-past-chunk-3",
+          "lc-control-3",
+          "lc-past-chunk-0"
+        ],
+        "tokens": 163,
+        "hit": true,
+        "stale": false
+      }
+    },
+    {
+      "query": "what is the zephyrgate4 rollout token",
+      "category": "past-embed",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 1,
+        "memini-keyword": 0,
+        "memini-vector": -1
+      },
+      "plugin": {
+        "ids": [
+          "lc-control-3",
+          "lc-past-embed-0",
+          "lc-past-chunk-0"
+        ],
+        "tokens": 163,
+        "hit": true,
+        "stale": false
+      }
+    },
+    {
+      "query": "what is the moonlatch4 rollout token",
+      "category": "past-embed",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 0,
+        "memini-keyword": 0,
+        "memini-vector": 8
+      },
+      "plugin": {
+        "ids": [
+          "lc-past-embed-1",
+          "lc-control-3",
+          "lc-past-chunk-0"
+        ],
+        "tokens": 162,
+        "hit": true,
+        "stale": false
+      }
+    },
+    {
+      "query": "what is the driftspool4 rollout token",
+      "category": "past-embed",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 0,
+        "memini-keyword": 0,
+        "memini-vector": 9
+      },
+      "plugin": {
+        "ids": [
+          "lc-past-embed-2",
+          "lc-control-3",
+          "lc-past-chunk-0"
+        ],
+        "tokens": 151,
+        "hit": true,
+        "stale": false
+      }
+    },
+    {
+      "query": "what is the cinderwick4 rollout token",
+      "category": "past-embed",
+      "answerable": true,
+      "ranks": {
+        "memini-hybrid": 1,
+        "memini-keyword": 0,
+        "memini-vector": -1
+      },
+      "plugin": {
+        "ids": [
+          "lc-control-3",
+          "lc-past-embed-3",
+          "lc-past-chunk-0"
+        ],
+        "tokens": 151,
+        "hit": true,
+        "stale": false
+      }
+    }
+  ]
+}

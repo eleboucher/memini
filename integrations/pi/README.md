@@ -185,6 +185,7 @@ authority is restored.
 | `MEMINI_MIN_CAPTURE_CHARS`           | `0`              | Minimum settled user-text length required for capture.                                        |
 | `MEMINI_CAPTURE_USER_MAX_CHARS`      | `1000`           | Per-turn captured user-text cap; `0` is unbounded.                                            |
 | `MEMINI_CAPTURE_ASSISTANT_MAX_CHARS` | `3000`           | Per-turn captured assistant-text cap; `0` is unbounded.                                       |
+| `MEMINI_PROMPT_QUERY_MAX_CHARS`      | `2000`           | Prompt-recall query cap, keeping the head; `0` sends the whole prompt.                        |
 
 An already injected memory stays suppressed while **either** configured
 cooldown still holds and may return only after both lapse. Explicit read tools

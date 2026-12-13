@@ -384,23 +384,58 @@ func TestAdminKeyWriteHasNoAuthorStamp(t *testing.T) {
 	}
 }
 
-func TestCallerSetAuthorPreserved(t *testing.T) {
+func TestNonAdminKeyCannotSetAuthor(t *testing.T) {
 	h, ks := newServerWithKeyStore(t, "")
 	if err := ks.PutAPIKey(context.Background(), store.APIKey{Name: "author-bot2", Hash: hashOf("tok-author2")}); err != nil {
 		t.Fatalf("PutAPIKey: %v", err)
 	}
 	rec := do(t, h, http.MethodPost, "/v1/memories", "alice", "tok-author2", map[string]any{
-		"content": "imported from elsewhere", "tier": "semantic",
-		"metadata": map[string]any{"author": "original-author"},
+		"content": "a fact written under a forged name", "tier": "semantic",
+		"metadata": map[string]any{"author": "someone-else"},
 	})
-	if rec.Code != http.StatusCreated {
-		t.Fatalf("remember: want 201, got %d (%s)", rec.Code, rec.Body)
+	var m struct {
+		ID       string         `json:"id"`
+		Metadata map[string]any `json:"metadata"`
 	}
+	mustJSON(t, rec, &m)
+	if rec.Code != http.StatusCreated || m.Metadata["author"] != "author-bot2" {
+		t.Fatalf("code=%d author=%v, want author-bot2", rec.Code, m.Metadata["author"])
+	}
+	// An update through the same key cannot rename the author either.
+	rec = do(t, h, http.MethodPatch, "/v1/memories/"+m.ID, "alice", "tok-author2", map[string]any{
+		"metadata": map[string]any{"author": "someone-else", "reviewed": "yes"}})
+	mustJSON(t, rec, &m)
+	if m.Metadata["author"] != "author-bot2" || m.Metadata["reviewed"] != "yes" {
+		t.Fatalf("after update: %v", m.Metadata)
+	}
+}
+
+func TestAdminPrincipalsMaySetAuthor(t *testing.T) {
+	h, ks := newServerWithKeyStore(t, "admin-secret")
+	if err := ks.PutAPIKey(context.Background(), store.APIKey{Name: "ops-admin", Hash: hashOf("tok-admin"), Admin: true}); err != nil {
+		t.Fatalf("PutAPIKey: %v", err)
+	}
+	for _, tok := range []string{"tok-admin", "admin-secret"} {
+		rec := do(t, h, http.MethodPost, "/v1/memories", "alice", tok, map[string]any{
+			"content": "replayed fact " + tok, "tier": "semantic",
+			"metadata": map[string]any{"author": "original-author"},
+		})
+		var m struct {
+			Metadata map[string]any `json:"metadata"`
+		}
+		mustJSON(t, rec, &m)
+		if rec.Code != http.StatusCreated || m.Metadata["author"] != "original-author" {
+			t.Fatalf("%s: code=%d author=%v, want original-author", tok, rec.Code, m.Metadata["author"])
+		}
+	}
+	// An admin named key that supplies none is still stamped with its own name.
+	rec := do(t, h, http.MethodPost, "/v1/memories", "alice", "tok-admin", map[string]any{
+		"content": "a fact from the admin key", "tier": "semantic"})
 	var m struct {
 		Metadata map[string]any `json:"metadata"`
 	}
 	mustJSON(t, rec, &m)
-	if m.Metadata["author"] != "original-author" {
-		t.Fatalf("caller-set metadata.author must be preserved, got %v", m.Metadata["author"])
+	if m.Metadata["author"] != "ops-admin" {
+		t.Fatalf("author = %v, want ops-admin", m.Metadata["author"])
 	}
 }

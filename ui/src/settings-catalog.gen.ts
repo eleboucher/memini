@@ -222,6 +222,13 @@ export const SETTINGS_CATALOG: SettingsCatalogEntry[] = [
     "min": 0
   },
   {
+    "key": "prompt_query_max_chars",
+    "type": "integer",
+    "default": 2000,
+    "description": "Cap on the prompt text a client sends as the recall query; the head is kept, since it carries the user's intent. A pasted stack trace or log file is a poor semantic query past its first part, and the server truncates embed input anyway. 0 sends the prompt whole.",
+    "min": 0
+  },
+  {
     "key": "request_timeout_ms",
     "type": "integer",
     "default": 30000,

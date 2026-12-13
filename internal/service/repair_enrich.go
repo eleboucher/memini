@@ -78,7 +78,7 @@ func (s *Service) repairEnrich(ctx context.Context, rs store.RepairStore, row st
 	s.repairCorroborate(ctx, m)
 	s.repairContradict(ctx, m)
 	if s.consolidator != nil && s.consolidateMode != ConsolidateOff && m.Tier.Term() == memory.LongTerm {
-		s.enqueueConsolidate(m.Namespace, m.ID)
+		s.queueRepairedConsolidation(ctx, m)
 	}
 	return s.clearRepair(ctx, rs, row)
 }
@@ -146,4 +146,18 @@ func (s *Service) repairCorroborate(ctx context.Context, m *memory.Memory) {
 // repairContradict replays contradiction routing, for the same reason.
 func (s *Service) repairContradict(ctx context.Context, m *memory.Memory) {
 	s.contradictNearestAsync(ctx, m, true)
+}
+
+// queueRepairedConsolidation queues consolidation for a repaired memory. There
+// is no write here for a job to ride on, so with a JobStore it is enqueued on
+// its own; a job the original write already queued is kept, not duplicated.
+func (s *Service) queueRepairedConsolidation(ctx context.Context, m *memory.Memory) {
+	durable, err := s.enqueueConsolidateJob(ctx, m)
+	if err != nil {
+		slog.WarnContext(ctx, "repair: queueing consolidation failed",
+			"namespace", m.Namespace, "id", m.ID, "err", err)
+	}
+	if !durable {
+		s.enqueueConsolidate(m.Namespace, m.ID)
+	}
 }

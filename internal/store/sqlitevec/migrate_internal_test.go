@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 
 	"github.com/eleboucher/memini/internal/memory"
 	"github.com/eleboucher/memini/internal/store"
+	"github.com/eleboucher/memini/internal/store/storetest"
 )
 
 func hasColumn(t *testing.T, db *sql.DB, name string) bool {
@@ -187,6 +189,75 @@ func TestUpgradeFromLegacyDB(t *testing.T) {
 			t.Fatalf("GetByFingerprint = (%v, %v), want m3", got, err)
 		}
 	})
+	t.Run("LegacyRowProvenance", func(t *testing.T) { storetest.AssertLegacyMemory(t, st, "team", "m2") })
+
+	t.Run("JobsTableCreated", func(t *testing.T) {
+		var n int
+		if err := st.db.QueryRow(`SELECT count(*) FROM memory_jobs`).Scan(&n); err != nil {
+			t.Fatalf("count jobs: %v", err)
+		}
+	})
+
+	t.Run("RevisionsTableCreated", func(t *testing.T) {
+		count := func() int {
+			t.Helper()
+			var n int
+			if err := st.db.QueryRow(`SELECT count(*) FROM memory_revisions`).Scan(&n); err != nil {
+				t.Fatalf("count revisions: %v", err)
+			}
+			return n
+		}
+		if n := count(); n != 0 {
+			t.Fatalf("revisions after upgrade = %d, want 0", n)
+		}
+		now := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
+		m := &memory.Memory{
+			ID: "m4", Namespace: "team", Tier: memory.TierSemantic,
+			Content: "first text", Embedding: unit(3),
+			CreatedAt: now, UpdatedAt: now, LastAccessedAt: now,
+		}
+		if err := st.Upsert(ctx, m); err != nil {
+			t.Fatalf("Upsert: %v", err)
+		}
+		m.Content = "second text"
+		if err := st.Upsert(ctx, m); err != nil {
+			t.Fatalf("Upsert edit: %v", err)
+		}
+		if n := count(); n != 1 {
+			t.Fatalf("revisions after a content edit = %d, want 1", n)
+		}
+	})
+}
+
+// TestForeignKeysEnforced pins the DSN's foreign_keys pragma on every pooled
+// connection, and that it is enforced: memory_revisions' cascade depends on it.
+func TestForeignKeysEnforced(t *testing.T) {
+	s, err := Open(context.Background(), filepath.Join(t.TempDir(), "fk.db"), 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	// Every pooled connection, not only the first: hold several open at once.
+	conns := make([]*sql.Conn, 0, 4)
+	for range 4 {
+		c, err := s.db.Conn(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		conns = append(conns, c)
+		var on int
+		if err := c.QueryRowContext(context.Background(), `PRAGMA foreign_keys`).Scan(&on); err != nil || on != 1 {
+			t.Fatalf("PRAGMA foreign_keys = %d, %v; want 1", on, err)
+		}
+	}
+	for _, c := range conns {
+		_ = c.Close()
+	}
+	// Enforcement, not only the setting: a revision with no parent row is refused.
+	_, err = s.db.Exec(`INSERT INTO memory_revisions (memory_id, seq, content, changed_at) VALUES ('no-such-memory', 1, 'x', 1)`)
+	if err == nil || !strings.Contains(err.Error(), "FOREIGN KEY") {
+		t.Fatalf("orphan revision insert: %v, want a FOREIGN KEY failure", err)
+	}
 }
 
 // TestMigrateRenamesProjectMapToPins opens a DB created when the pins table

@@ -197,6 +197,7 @@ func runImport(cmd *cobra.Command, args []string) error {
 	}
 	fmt.Fprintf(out, "%s %s -> %s: %d imported, %d duplicates, %d skipped, %d total\n", //nolint:errcheck
 		verb, importSource, target, rep.Imported, rep.Duplicates, rep.Skipped, rep.Total)
+	printRestoreLoss(cmd.ErrOrStderr(), rep)
 	printNamespaceHistogram(out, rep.Namespaces)
 	for _, e := range rep.Errors {
 		fmt.Fprintln(cmd.ErrOrStderr(), "  error:", e) //nolint:errcheck
@@ -233,6 +234,19 @@ func requireNamespace(cmd *cobra.Command) error {
 		}
 	}
 	return nil
+}
+
+// printRestoreLoss writes one warning line to w when either count is non-zero,
+// and nothing otherwise. The import still succeeded; only a remote restore
+// reports a loss.
+func printRestoreLoss(w io.Writer, rep importer.Report) {
+	if rep.PinsNotCarried == 0 && rep.ValidationNotCarried == 0 {
+		return
+	}
+	fmt.Fprintf(w, "warning: this remote restore could not carry %d pin(s) or high-importance value(s) "+ //nolint:errcheck
+		"and %d validation or citation record(s). The server applies its automatic-write rules "+
+		"to captured and imported rows. Restore into the local store to keep them.\n",
+		rep.PinsNotCarried, rep.ValidationNotCarried)
 }
 
 // dedupFunc runs a post-import dedup pass over the given namespaces and writes a

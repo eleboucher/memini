@@ -30,7 +30,7 @@ Note on the CLI: the server is bare `memini` — there is no `serve` subcommand.
 | `tidy`          | `go.{mod,sum}`          | `go mod tidy`, re-stages                                                |
 | drift gates     | each generator's inputs | the matching `mise run *-check` task from the table below (glob-scoped) |
 
-On push: `go test ./...`, plus a compile-only check of the bench harnesses (`go test -tags bench -run=^$ ./bench/` — builds them, runs nothing, so the minutes-long live-embedder eval never triggers accidentally) and the tests of the bench-tagged code (`go test -tags bench ./cmd/bench/ ./internal/search/ ./internal/service/`). `cmd/bench` builds only with `-tags bench`.
+On push: `go test ./...` (the offline retrieval gate skips there; run it with `mise run bench-gate`), plus a compile-only check of the bench harnesses (`go test -tags bench -run=^$ ./bench/` — builds them, runs nothing, so the minutes-long live-embedder eval never triggers accidentally) and the tests of the bench-tagged code (`go test -tags bench ./cmd/bench/ ./internal/search/ ./internal/service/`). `cmd/bench` builds only with `-tags bench`.
 
 ## Generated files and drift gates
 
@@ -63,11 +63,11 @@ Each `*-check` task regenerates and then `git diff --exit-code`s the output, so 
 
 ### Build tags
 
-| Tag           | What lives behind it                                                                                                                                                                                                                     |
-| ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `integration` | Suites needing external services or a full server boot: the Postgres store conformance tests (`internal/store/postgres`) and the end-to-end server tests (`cmd/memini`). Run with `mise run test-integration`.                           |
-| `gendocs`     | `cmd/memini/gendocs.go` — the `gen-docs` subcommand that renders `docs/reference/cli.md`. Behind a tag so the doc generator stays out of the shipped binary; invoked as `go run -tags gendocs ./cmd/memini gen-docs` by `mise run docs`. |
-| `bench`       | The retrieval-eval harnesses in `bench/` (need a live embedder, take minutes). Compile-checked in CI and on push; run via `mise run bench`.                                                                                              |
+| Tag           | What lives behind it                                                                                                                                                                                                                                                                                                |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `integration` | Suites needing external services or a full server boot: the Postgres store conformance tests (`internal/store/postgres`) and the end-to-end server tests (`cmd/memini`). Run with `mise run test-integration`.                                                                                                      |
+| `gendocs`     | `cmd/memini/gendocs.go` — the `gen-docs` subcommand that renders `docs/reference/cli.md`. Behind a tag so the doc generator stays out of the shipped binary; invoked as `go run -tags gendocs ./cmd/memini gen-docs` by `mise run docs`.                                                                            |
+| `bench`       | The live-embedder retrieval-eval harnesses in `bench/` (need a live embedder, take minutes). Compile-checked in CI and on push; run via `mise run bench`. The offline gate, report and fixture tests are untagged; the heavier gate tests skip unless `MEMINI_BENCH_GATE` is set, which `mise run bench-gate` does. |
 
 ### The Postgres conformance suite
 
@@ -81,6 +81,12 @@ mise run test-e2e
 ```
 
 CI runs exactly this (against `ghcr.io/tensorchord/vchord-postgres`) so the Postgres backend cannot rot untested; the SQLite paths of the e2e suite run with the tag even without the DSN.
+
+### The retrieval gate
+
+`mise run bench-gate` runs the offline retrieval gate: it ingests the two fixed suites with a deterministic embedder and compares the result with the committed files in `bench/baselines/`. It fails when recall drops at all, MRR drops by more than 0.005, mean injected tokens rise by more than 10%, or a harm count (stale results, results for questions with no answer, answerable questions left empty) rises. The failure names the questions that regressed. CI runs it as its own step; it is skipped in a plain `go test ./...` because it takes longer than the push hook should.
+
+When a change is meant to move the numbers, run `mise run bench-baseline`, read the diff, and commit the regenerated baselines in the same commit as the change that caused them, with the diff output in the commit body. `bench/baselines/` is in `.prettierignore` so the format hook does not rewrite the JSON. See `bench/README.md` for what the suites measure and for recording a real-embedder baseline.
 
 ## Documentation conventions
 

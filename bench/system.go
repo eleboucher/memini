@@ -8,8 +8,11 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/eleboucher/memini/internal/api/render"
 	"github.com/eleboucher/memini/internal/chunk"
+	"github.com/eleboucher/memini/internal/config"
 	"github.com/eleboucher/memini/internal/embed"
+	"github.com/eleboucher/memini/internal/embed/embedtest"
 	"github.com/eleboucher/memini/internal/extract"
 	"github.com/eleboucher/memini/internal/llm"
 	"github.com/eleboucher/memini/internal/memory"
@@ -59,9 +62,13 @@ const (
 // landed on it. Rows the write path derived itself (extract-on-write) map to
 // no item and keep their memory ID, which never matches gold — write-mode
 // recall is conservative by construction.
+//
+// BudgetTokens is the hit's cost against a server-enforced token budget for a
+// concise response, the projection the plugin asks for.
 type RecallHit struct {
-	IDs     []string
-	Content string
+	IDs          []string
+	Content      string
+	BudgetTokens int
 }
 
 // System is a memory system under test.
@@ -124,6 +131,17 @@ type SystemOpts struct {
 	// Answerer, when non-nil, enables LLM-backed recall features (query
 	// expansion). Must implement llm.Completer.
 	Answerer llm.Completer
+	// Deterministic makes write-mode runs over one dataset repeatable: two runs
+	// store the same rows (ID, content, tier) and return the same results. The
+	// service draws every ID, including those made by background work, from a
+	// sequential generator ("bench-%08d", one counter per system set);
+	// write-mode ingest settles background work and queued consolidation after
+	// every item; Concurrency is forced to 1 so upserts land in dataset order;
+	// and the vector and keyword systems judge expiry at the recall clock
+	// rather than the wall clock. Ranking itself is untouched: repeatability
+	// comes from fixed insertion order. The zero value keeps the historical
+	// behaviour, with random IDs.
+	Deterministic bool
 }
 
 // meminiBackend holds the store/embedder shared across retrieval strategies;
@@ -146,6 +164,10 @@ type meminiBackend struct {
 	queryRewrite bool
 	chunk        bool
 	factKeys     bool
+	// deterministic mirrors SystemOpts.Deterministic; idSeq backs its ID
+	// generator, one counter per backend so runs in one process match.
+	deterministic bool
+	idSeq         atomic.Uint64
 	// alias maps stored memory ID -> the dataset item IDs that landed on it
 	// (write mode only; built once during ingest, read-only afterwards).
 	alias  map[string][]string
@@ -173,6 +195,9 @@ func newMeminiBackend(st store.Store, e embed.Embedder, o SystemOpts) *meminiBac
 	if o.Concurrency < 1 {
 		o.Concurrency = 1
 	}
+	if o.Deterministic {
+		o.Concurrency = 1
+	}
 	if o.Mode == "" {
 		o.Mode = IngestUpsert
 	}
@@ -180,6 +205,7 @@ func newMeminiBackend(st store.Store, e embed.Embedder, o SystemOpts) *meminiBac
 		store: st, embedder: e, queryPrefix: o.QueryPrefix, concurrency: o.Concurrency,
 		mode: o.Mode, distiller: o.Distiller, dated: o.Dated, recallNow: o.RecallNow,
 		queryRewrite: o.QueryRewrite, chunk: o.Chunk, factKeys: o.FactKeys,
+		deterministic: o.Deterministic,
 	}
 	// When dated, the service reads a mutable clock: ingest advances it per item,
 	// then parks it at effectiveNow for the recall phase. Undated runs keep the
@@ -209,6 +235,11 @@ func newMeminiBackend(st store.Store, e embed.Embedder, o SystemOpts) *meminiBac
 	}
 	if o.Answerer != nil {
 		opts = append(opts, service.WithAnswerer(o.Answerer))
+	}
+	if o.Deterministic {
+		opts = append(opts, service.WithIDGenerator(func() string {
+			return fmt.Sprintf("bench-%08d", b.idSeq.Add(1))
+		}))
 	}
 	if o.Chunk {
 		cfg := o.ChunkCfg
@@ -406,6 +437,15 @@ func (b *meminiBackend) ingestWrite(ctx context.Context, items []Item) {
 			b.ingErr = fmt.Errorf("write-mode ingest %s: %w", it.ID, err)
 			return
 		}
+		if b.deterministic {
+			// Settle this item's detached side-effects before the next item, so
+			// what they write (and the IDs they draw) never depends on timing.
+			b.svc.WaitBackground()
+			if err := b.svc.FlushConsolidation(ctx); err != nil {
+				b.ingErr = fmt.Errorf("write-mode ingest %s: flush consolidation: %w", it.ID, err)
+				return
+			}
+		}
 		if m == nil { // dropped by the episodic low-signal gate: accepted, not stored
 			gated++
 			continue
@@ -502,6 +542,36 @@ func sourceMemoryIDs(meta map[string]any) []string {
 	return ids
 }
 
+// searchFilter is the filter the vector and keyword systems search with. A
+// deterministic run judges expiry at the recall clock; otherwise the store
+// falls back to the wall clock, as it always has.
+func (b *meminiBackend) searchFilter() store.Filter {
+	if b.deterministic {
+		return store.Filter{Now: b.effectiveNow()}
+	}
+	return store.Filter{}
+}
+
+// tierCounts counts live rows per tier across the namespaces of items, at the
+// recall clock.
+func (b *meminiBackend) tierCounts(ctx context.Context, items []Item) (map[string]int, error) {
+	namespaces := map[string]bool{}
+	for _, it := range items {
+		namespaces[nsOf(it.Group)] = true
+	}
+	counts := map[string]int{}
+	for ns := range namespaces {
+		mems, err := b.store.List(ctx, ns, store.Filter{Now: b.effectiveNow()}, 0)
+		if err != nil {
+			return nil, err
+		}
+		for _, m := range mems {
+			counts[string(m.Tier)]++
+		}
+	}
+	return counts, nil
+}
+
 // hits converts scored results to RecallHits, translating stored-memory IDs
 // back to dataset item IDs in write mode.
 func (b *meminiBackend) hits(res []store.Scored) []RecallHit {
@@ -511,9 +581,25 @@ func (b *meminiBackend) hits(res []store.Scored) []RecallHit {
 		if a, ok := b.alias[r.Memory.ID]; ok {
 			ids = a
 		}
-		out[i] = RecallHit{IDs: ids, Content: r.Memory.Content}
+		out[i] = RecallHit{IDs: ids, Content: r.Memory.Content, BudgetTokens: conciseBudgetTokens(r.Memory)}
 	}
 	return out
+}
+
+// conciseBudgetTokens mirrors budgetItemCost in internal/service/budget.go for
+// a concise response: the estimate the server charges one item against a
+// recall's MaxTokens when EstimateConcise is set. Keep the two in step.
+func conciseBudgetTokens(m *memory.Memory) int {
+	text, _ := render.Concise(m.Content, m.Summary, render.SearchMax)
+	return render.ApproxTokens(text) + render.ItemOverheadTokens
+}
+
+// OfflineEmbedder is the deterministic bag-of-words embedder behind the same
+// batching wrapper the server uses, so the server's per-item character cap
+// applies to offline runs too.
+func OfflineEmbedder(dims int) embed.Embedder {
+	return embed.NewBatched(embedtest.New(dims),
+		config.DefaultEmbedMaxBatch, config.DefaultEmbedMaxBatchChars, config.DefaultEmbedMaxItemChars)
 }
 
 // MeminiSystems returns the hybrid, vector-only, and keyword-only retrieval
@@ -564,6 +650,30 @@ func (s *hybridSystem) Recall(ctx context.Context, group, q string, k int) ([]Re
 	return s.b.hits(res), nil
 }
 
+// TierCounter is a system that can report what it stored, per tier.
+type TierCounter interface {
+	TierCounts(ctx context.Context, ds *Dataset) (map[string]int, error)
+}
+
+// TierCounts reports live stored rows per tier across the dataset's
+// namespaces. The system must already be ingested.
+func (s *hybridSystem) TierCounts(ctx context.Context, ds *Dataset) (map[string]int, error) {
+	return s.b.tierCounts(ctx, ds.Items)
+}
+
+// RecallPlugin recalls the way the plugin's prompt hook does. NoReinforce
+// keeps repeated passes over one store independent of each other.
+func (s *hybridSystem) RecallPlugin(ctx context.Context, group, q string, req PluginRequest) ([]RecallHit, error) {
+	res, err := s.b.svc.Recall(ctx, service.RecallInput{
+		Namespace: nsOf(group), Query: q, Limit: req.Limit, MaxTokens: req.MaxTokens,
+		EstimateConcise: true, MinRankScore: req.MinRankScore, Source: "prompt", NoReinforce: true,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return s.b.hits(res), nil
+}
+
 type vectorSystem struct{ b *meminiBackend }
 
 func (s *vectorSystem) Name() string                                { return "memini-vector" }
@@ -573,7 +683,7 @@ func (s *vectorSystem) Recall(ctx context.Context, group, q string, k int) ([]Re
 	if err != nil {
 		return nil, err
 	}
-	res, err := s.b.store.VectorSearch(ctx, nsOf(group), vec, store.Filter{}, k)
+	res, err := s.b.store.VectorSearch(ctx, nsOf(group), vec, s.b.searchFilter(), k)
 	if err != nil {
 		return nil, err
 	}
@@ -585,7 +695,7 @@ type keywordSystem struct{ b *meminiBackend }
 func (s *keywordSystem) Name() string                                { return "memini-keyword" }
 func (s *keywordSystem) Ingest(ctx context.Context, it []Item) error { return s.b.ingest(ctx, it) }
 func (s *keywordSystem) Recall(ctx context.Context, group, q string, k int) ([]RecallHit, error) {
-	res, err := s.b.store.KeywordSearch(ctx, nsOf(group), q, store.Filter{}, k)
+	res, err := s.b.store.KeywordSearch(ctx, nsOf(group), q, s.b.searchFilter(), k)
 	if err != nil {
 		return nil, err
 	}

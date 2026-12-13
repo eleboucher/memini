@@ -54,6 +54,8 @@ func Run(t *testing.T, st store.Store, dims int) {
 	t.Run("SetAssessedImportance", func(t *testing.T) { testSetAssessedImportance(t, st, dims) })
 	t.Run("MarkContradicted", func(t *testing.T) { testMarkContradicted(t, st, dims) })
 	t.Run("Meta", func(t *testing.T) { testMeta(t, st) })
+	t.Run("ApplyVerdict", func(t *testing.T) { testApplyVerdict(t, st, dims) })
+	t.Run("InvalidStaysClosed", func(t *testing.T) { testInvalidStaysClosed(t, st, dims) })
 	t.Run("GetByFingerprint", func(t *testing.T) { testGetByFingerprint(t, st, dims) })
 	t.Run("LevelFilter", func(t *testing.T) { testLevelFilter(t, st, dims) })
 	t.Run("VectorlessRow", func(t *testing.T) { testVectorlessRow(t, st, dims) })
@@ -70,7 +72,12 @@ func Run(t *testing.T, st store.Store, dims int) {
 	t.Run("EventLog", func(t *testing.T) { testEventLog(t, st, dims) })
 	t.Run("Chunks", func(t *testing.T) { testChunks(t, st, dims) })
 	t.Run("Repair", func(t *testing.T) { testRepair(t, st, dims) })
+	t.Run("Revisions", func(t *testing.T) { testRevisions(t, st, dims) })
+	t.Run("Jobs", func(t *testing.T) { testJobs(t, st, dims) })
 	t.Run("IDsByPrefix", func(t *testing.T) { testIDsByPrefix(t, st, dims) })
+	t.Run("ProvenanceRoundTrip", func(t *testing.T) { testProvenanceRoundTrip(t, st, dims) })
+	t.Run("UpsertKeepsValidation", func(t *testing.T) { testUpsertKeepsValidation(t, st, dims) })
+	t.Run("ListThenUpsertKeepsProvenance", func(t *testing.T) { testListThenUpsertKeepsProvenance(t, st, dims) })
 }
 
 // testIDsByPrefix pins the indexed id-prefix scan backing short-id
@@ -1954,6 +1961,244 @@ func testMarkContradicted(t *testing.T, st store.Store, dims int) {
 
 	if err := st.MarkContradicted(ctx, ns, id(ns, "missing"), id(ns, "new"), 0.1, now); !errors.Is(err, store.ErrNotFound) {
 		t.Errorf("mark contradicted on missing: want ErrNotFound, got %v", err)
+	}
+}
+
+// testApplyVerdict pins both verdict statements: invalid closes validity the
+// way a contradiction does and snapshots the earliest saved confidence;
+// confirmed stamps the validation columns and reopens only a verdict-closed
+// row, restoring the saved confidence and clearing the audit keys.
+func testApplyVerdict(t *testing.T, st store.Store, dims int) { //nolint:gocyclo // one walk over shared fixtures
+	ctx := context.Background()
+	ns := freshNS(t, st)
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	f := func(v float64) *float64 { return &v }
+	put := func(key string, conf *float64, tier memory.Tier) string {
+		m := mem(ns, key, "fact "+key, vec(dims, 1))
+		m.Tier, m.Confidence = tier, conf
+		mustUpsert(t, st, m)
+		return id(ns, key)
+	}
+	get := func(mid string) *memory.Memory {
+		m, err := st.Get(ctx, ns, mid)
+		if err != nil {
+			t.Fatalf("get %s: %v", mid, err)
+		}
+		return m
+	}
+	apply := func(mid string, v store.Verdict) {
+		if err := st.ApplyVerdict(ctx, ns, mid, v); err != nil {
+			t.Fatalf("apply %s: %v", mid, err)
+		}
+	}
+	invalid := func(at time.Time, c *float64) store.Verdict {
+		return store.Verdict{State: memory.ValidationInvalid, Reason: "refuted", At: at, Confidence: c}
+	}
+	confirm := func(at time.Time, c *float64) store.Verdict {
+		return store.Verdict{State: memory.ValidationConfirmed, At: at, Hash: "h1", Confidence: c}
+	}
+
+	// A: invalid on a durable row, then confirm reopens and restores.
+	a := put("a", f(0.7), memory.TierSemantic)
+	apply(a, invalid(now, f(0.13)))
+	g := get(a)
+	if g.Validation != memory.ValidationInvalid || g.ValidTo == nil || !g.ValidTo.Equal(now) {
+		t.Fatalf("A invalid: state=%q valid_to=%v", g.Validation, g.ValidTo)
+	}
+	if g.Confidence == nil || *g.Confidence != 0.13 || !g.UpdatedAt.Equal(now) {
+		t.Errorf("A invalid: confidence=%v updated_at=%v", g.Confidence, g.UpdatedAt)
+	}
+	if g.Metadata["invalidated_reason"] != "refuted" || g.Metadata["invalidated_prev_confidence"] != 0.7 {
+		t.Errorf("A invalid metadata = %v", g.Metadata)
+	}
+	live, err := st.VectorSearch(ctx, ns, vec(dims, 1), store.Filter{Now: now.Add(time.Second)}, 10)
+	if err != nil {
+		t.Fatalf("live search: %v", err)
+	}
+	if slices.Contains(idsOf(live), a) {
+		t.Errorf("A: invalid row returned by live search")
+	}
+	asof, err := st.VectorSearch(ctx, ns, vec(dims, 1), store.Filter{AsOf: now.Add(-time.Hour)}, 10)
+	if err != nil {
+		t.Fatalf("asof search: %v", err)
+	}
+	if !slices.Contains(idsOf(asof), a) {
+		t.Errorf("A: invalid row not reachable with AsOf before the verdict")
+	}
+	t2 := now.Add(time.Hour)
+	apply(a, confirm(t2, nil))
+	g = get(a)
+	if g.Validation != memory.ValidationConfirmed || g.ValidTo != nil || g.ValidatedHash != "h1" ||
+		g.ValidatedAt == nil || !g.ValidatedAt.Equal(t2) || !g.UpdatedAt.Equal(t2) {
+		t.Fatalf("A confirm: %+v", g)
+	}
+	if g.Confidence == nil || *g.Confidence != 0.7 {
+		t.Errorf("A confirm: confidence=%v, want restored 0.7", g.Confidence)
+	}
+	for _, k := range []string{"invalidated_reason", "invalidated_prev_confidence", "contradicted_by", "contradicted_prev_confidence"} {
+		if _, ok := g.Metadata[k]; ok {
+			t.Errorf("A confirm: metadata key %q not removed", k)
+		}
+	}
+
+	// B: confirm on a live row. No confidence => updated_at untouched.
+	b := put("b", f(0.4), memory.TierSemantic)
+	before := get(b).UpdatedAt
+	apply(b, confirm(t2, nil))
+	if g = get(b); !g.UpdatedAt.Equal(before) || *g.Confidence != 0.4 || g.Validation != memory.ValidationConfirmed {
+		t.Errorf("B confirm without confidence: %+v", g)
+	}
+	apply(b, confirm(t2, f(0.46)))
+	if g = get(b); *g.Confidence != 0.46 || !g.UpdatedAt.Equal(t2) {
+		t.Errorf("B confirm with confidence: confidence=%v updated_at=%v", *g.Confidence, g.UpdatedAt)
+	}
+
+	// C: nil confidence stays nil through both verdicts; updated_at moves only on reopen.
+	c := put("c", nil, memory.TierEpisodic)
+	before = get(c).UpdatedAt
+	apply(c, invalid(now, f(0.1)))
+	if g = get(c); g.Confidence != nil || g.ValidTo == nil || !g.UpdatedAt.Equal(before) || g.Metadata["invalidated_prev_confidence"] != nil {
+		t.Errorf("C invalid: %+v", g)
+	}
+	apply(c, confirm(t2, f(0.9)))
+	if g = get(c); g.Confidence != nil || g.ValidTo != nil || !g.UpdatedAt.Equal(t2) {
+		t.Errorf("C confirm: %+v", g)
+	}
+
+	// D: contradicted first, then invalid keeps the earliest snapshot; confirm restores it.
+	d := put("d", f(0.7), memory.TierSemantic)
+	if err := st.MarkContradicted(ctx, ns, d, "other", 0.2, now); err != nil {
+		t.Fatal(err)
+	}
+	apply(d, invalid(now.Add(time.Minute), nil))
+	if g = get(d); g.Metadata["invalidated_prev_confidence"] != 0.7 || !g.ValidTo.Equal(now) {
+		t.Errorf("D invalid after contradiction: %+v", g)
+	}
+	apply(d, confirm(t2, nil))
+	if g = get(d); *g.Confidence != 0.7 || g.ValidTo != nil {
+		t.Errorf("D confirm: %+v", g)
+	}
+
+	// E: a writer-set past valid_to is not reopened by a confirmation.
+	e := mem(ns, "e", "historic fact", vec(dims, 1))
+	past := now.Add(-time.Hour)
+	e.ValidTo = &past
+	mustUpsert(t, st, e)
+	apply(e.ID, confirm(t2, nil))
+	if g = get(e.ID); g.ValidTo == nil || !g.ValidTo.Equal(past) || g.Validation != memory.ValidationConfirmed {
+		t.Errorf("E: %+v", g)
+	}
+
+	// F: a future valid_to is pulled in to the verdict time.
+	fm := mem(ns, "f", "expiring fact", vec(dims, 1))
+	future := now.Add(48 * time.Hour)
+	fm.ValidTo = &future
+	mustUpsert(t, st, fm)
+	apply(fm.ID, invalid(now, nil))
+	if g = get(fm.ID); !g.ValidTo.Equal(now) {
+		t.Errorf("F: valid_to=%v, want %v", g.ValidTo, now)
+	}
+
+	// G: a second invalid verdict keeps the first close time and the first saved confidence.
+	gid := put("g", f(0.7), memory.TierSemantic)
+	apply(gid, invalid(now, f(0.13)))
+	apply(gid, store.Verdict{State: memory.ValidationInvalid, Reason: "outdated", At: t2, Confidence: f(0.05)})
+	if g = get(gid); !g.ValidTo.Equal(now) || g.Metadata["invalidated_prev_confidence"] != 0.7 ||
+		g.Metadata["invalidated_reason"] != "outdated" || *g.Confidence != 0.05 {
+		t.Errorf("G repeated invalid: %+v", g)
+	}
+
+	// An unknown state is rejected and writes nothing.
+	if err := st.ApplyVerdict(ctx, ns, b, store.Verdict{State: "maybe", At: t2}); err == nil {
+		t.Errorf("unknown state accepted")
+	}
+	if g = get(b); g.Validation != memory.ValidationConfirmed {
+		t.Errorf("unknown state changed the row: %+v", g)
+	}
+
+	if err := st.ApplyVerdict(ctx, ns, id(ns, "missing"), confirm(now, nil)); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("missing id: %v", err)
+	}
+	if err := st.ApplyVerdict(ctx, ns+"-other", a, confirm(now, nil)); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("wrong namespace: %v", err)
+	}
+}
+
+// testInvalidStaysClosed pins that a stale snapshot written back through
+// Upsert, or a Restore, cannot reopen a row an invalid verdict closed, nor
+// erase the verdict's reason and the confidence it saved.
+func testInvalidStaysClosed(t *testing.T, st store.Store, dims int) {
+	ctx := context.Background()
+	ns := freshNS(t, st)
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	orig := 0.7
+	x := mem(ns, "x", "stale fact", vec(dims, 1))
+	x.Confidence = &orig
+	mustUpsert(t, st, x)
+	xid := id(ns, "x")
+	snapshot, err := st.Get(ctx, ns, xid) // read before the verdict, as a list-then-upsert job does
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot.Embedding = vec(dims, 1)
+	snapshot.Metadata = map[string]any{"k": "v"} // a job's own metadata edit must still land
+	lowered := 0.13
+	const reason = "outdated"
+	invalid := store.Verdict{State: memory.ValidationInvalid, Reason: reason, At: now, Confidence: &lowered}
+	if err := st.ApplyVerdict(ctx, ns, xid, invalid); err != nil {
+		t.Fatal(err)
+	}
+	closed := func(step string) {
+		t.Helper()
+		g, err := st.Get(ctx, ns, xid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if g.ValidTo == nil || !g.ValidTo.Equal(now) || g.Validation != memory.ValidationInvalid {
+			t.Fatalf("%s: valid_to=%v state=%q, want closed at %v and invalid", step, g.ValidTo, g.Validation, now)
+		}
+		// The verdict's bookkeeping survives too, or a later confirmation could not restore 0.7.
+		if g.Confidence == nil || *g.Confidence != 0.13 ||
+			g.Metadata["invalidated_reason"] != reason || g.Metadata["invalidated_prev_confidence"] != 0.7 {
+			t.Fatalf("%s: confidence=%v metadata=%v, want 0.13 and the two invalidated_ keys", step, g.Confidence, g.Metadata)
+		}
+	}
+	mustUpsert(t, st, snapshot) // stale copy carries valid_to = nil, confidence 0.7 and no invalidated_ keys
+	closed("after stale upsert")
+	if g, _ := st.Get(ctx, ns, xid); g.Metadata["k"] != "v" {
+		t.Errorf("the stale upsert's other metadata was dropped: %v", g.Metadata)
+	}
+	later := now.Add(24 * time.Hour)
+	snapshot.ValidTo = &later
+	mustUpsert(t, st, snapshot)
+	closed("after upsert with a later valid_to")
+
+	if err := st.SetSuperseded(ctx, ns, xid, id(ns, "gone")); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Restore(ctx, ns, xid); err != nil {
+		t.Fatal(err)
+	}
+	closed("after restore")
+	if g, _ := st.Get(ctx, ns, xid); g.SupersededBy != nil {
+		t.Errorf("restore must still clear superseded_by, got %v", *g.SupersededBy)
+	}
+
+	// A confirmation after the stale write-backs still restores the original confidence.
+	if err := st.ApplyVerdict(ctx, ns, xid, store.Verdict{State: memory.ValidationConfirmed, At: now, Hash: "h"}); err != nil {
+		t.Fatal(err)
+	}
+	g, _ := st.Get(ctx, ns, xid)
+	if g.Confidence == nil || *g.Confidence != 0.7 || g.ValidTo != nil || g.Metadata["k"] != "v" {
+		t.Fatalf("confirm after stale write-back: confidence=%v valid_to=%v metadata=%v, want 0.7 restored", g.Confidence, g.ValidTo, g.Metadata)
+	}
+	if _, has := g.Metadata["invalidated_prev_confidence"]; has {
+		t.Errorf("confirm left invalidated_prev_confidence: %v", g.Metadata)
+	}
+	// Once confirmed, Upsert owns valid_to, confidence and metadata again.
+	mustUpsert(t, st, snapshot)
+	if g, _ := st.Get(ctx, ns, xid); g.ValidTo == nil || !g.ValidTo.Equal(later) {
+		t.Errorf("after confirm: valid_to=%v, want %v", g.ValidTo, later)
 	}
 }
 
@@ -3935,5 +4180,185 @@ func testMeta(t *testing.T, st store.Store) {
 		if v, err := ms.Meta(ctx, key); err != nil || v != want {
 			t.Fatalf("read back = %q, %v; want %q", v, err, want)
 		}
+	}
+}
+
+// freshNS empties the subtest's namespace and returns its name. The Postgres
+// test database outlives a run, and Upsert leaves created_at and the validation
+// columns of an existing row alone, so leftovers would change the outcome.
+func freshNS(t *testing.T, st store.Store) string {
+	t.Helper()
+	ns := t.Name()
+	if _, err := st.DeleteNamespace(context.Background(), ns); err != nil {
+		t.Fatalf("clear namespace %s: %v", ns, err)
+	}
+	return ns
+}
+
+var (
+	provenanceAt        = time.Date(2026, 11, 3, 9, 30, 0, 0, time.UTC)
+	provenanceCitations = []memory.Citation{
+		{Path: "internal/store/store.go", LineStart: 52, LineEnd: 60, Symbol: "Filter", Quote: "type Filter struct"},
+		{Path: "README.md"},
+	}
+)
+
+func provenanceMem(ns, short, content string, dims int) *memory.Memory {
+	at := provenanceAt
+	m := mem(ns, short, content, vec(dims, 1))
+	m.Authorship = memory.AuthorshipImported
+	m.Citations = slices.Clone(provenanceCitations)
+	m.ValidatedAt = &at
+	m.ValidatedHash = memory.ValidationHash(content, "")
+	m.Validation = memory.ValidationConfirmed
+	return m
+}
+
+func assertProvenance(t *testing.T, got *memory.Memory, wantAuthor memory.Authorship, wantContentHash string) {
+	t.Helper()
+	if got.Authorship != wantAuthor {
+		t.Errorf("authorship = %q, want %q", got.Authorship, wantAuthor)
+	}
+	if !slices.Equal(got.Citations, provenanceCitations) {
+		t.Errorf("citations = %+v, want %+v", got.Citations, provenanceCitations)
+	}
+	if got.ValidatedAt == nil || !got.ValidatedAt.Equal(provenanceAt) {
+		t.Errorf("validated_at = %v, want %v", got.ValidatedAt, provenanceAt)
+	}
+	if got.ValidatedHash != wantContentHash || got.Validation != memory.ValidationConfirmed {
+		t.Errorf("validation = %q hash %q, want confirmed %q", got.Validation, got.ValidatedHash, wantContentHash)
+	}
+}
+
+// assertNoProvenance checks that all five provenance fields read back as zero values.
+func assertNoProvenance(t *testing.T, m *memory.Memory) {
+	t.Helper()
+	if m.Authorship != "" || len(m.Citations) != 0 || m.ValidatedAt != nil ||
+		m.ValidatedHash != "" || m.Validation != memory.ValidationNone {
+		t.Errorf("provenance is not zero-valued: %+v", m)
+	}
+}
+
+func testProvenanceRoundTrip(t *testing.T, st store.Store, dims int) {
+	ctx := context.Background()
+	ns := freshNS(t, st)
+	const content = "zanzibar provenance roundtrip"
+	hash := memory.ValidationHash(content, "")
+	mustUpsert(t, st, provenanceMem(ns, "p", content, dims))
+	mustUpsert(t, st, mem(ns, "plain", "no provenance here", vec(dims, 0, 1)))
+
+	got, err := st.Get(ctx, ns, id(ns, "p"))
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	assertProvenance(t, got, memory.AuthorshipImported, hash)
+
+	listed := mustList(t, st, ns, store.Filter{Sort: store.Sort{Key: store.SortCreatedAt, Asc: true}})
+	if len(listed) != 2 {
+		t.Fatalf("list = %d rows, want 2", len(listed))
+	}
+	for _, m := range listed {
+		if m.ID == id(ns, "p") {
+			assertProvenance(t, m, memory.AuthorshipImported, hash)
+		}
+	}
+	kw, err := st.KeywordSearch(ctx, ns, "zanzibar", store.Filter{}, 5)
+	if err != nil || len(kw) != 1 {
+		t.Fatalf("keyword search = %v, %v; want one hit", kw, err)
+	}
+	assertProvenance(t, kw[0].Memory, memory.AuthorshipImported, hash)
+	vs := mustSearch(t, st, ns, vec(dims, 1), store.Filter{}, 1)
+	assertProvenance(t, vs[0].Memory, memory.AuthorshipImported, hash)
+
+	plain, err := st.Get(ctx, ns, id(ns, "plain"))
+	if err != nil {
+		t.Fatalf("get plain: %v", err)
+	}
+	assertNoProvenance(t, plain)
+}
+
+func testUpsertKeepsValidation(t *testing.T, st store.Store, dims int) {
+	ctx := context.Background()
+	ns := freshNS(t, st)
+	const content = "validated then rewritten"
+	hash := memory.ValidationHash(content, "")
+
+	// A stale snapshot with no validation must not clear a stored verdict.
+	mustUpsert(t, st, provenanceMem(ns, "v", content, dims))
+	stale := mem(ns, "v", "rewritten text", vec(dims, 0, 1))
+	stale.Authorship = memory.AuthorshipAgent
+	stale.Citations = slices.Clone(provenanceCitations)
+	mustUpsert(t, st, stale)
+	got, err := st.Get(ctx, ns, id(ns, "v"))
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	if got.Content != "rewritten text" {
+		t.Fatalf("update not applied: %q", got.Content)
+	}
+	assertProvenance(t, got, memory.AuthorshipAgent, hash) // authorship updated, validation kept
+
+	// And an update must not be able to set one either.
+	mustUpsert(t, st, mem(ns, "n", "never validated", vec(dims, 1)))
+	mustUpsert(t, st, provenanceMem(ns, "n", "never validated", dims))
+	got, err = st.Get(ctx, ns, id(ns, "n"))
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	if got.ValidatedAt != nil || got.ValidatedHash != "" || got.Validation != memory.ValidationNone {
+		t.Errorf("update wrote validation columns: %+v", got)
+	}
+	if got.Authorship != memory.AuthorshipImported || !slices.Equal(got.Citations, provenanceCitations) {
+		t.Errorf("update did not write authorship/citations: %+v", got)
+	}
+}
+
+func testListThenUpsertKeepsProvenance(t *testing.T, st store.Store, dims int) {
+	ctx := context.Background()
+	ns := freshNS(t, st)
+	const content = "loaded and written back"
+	mustUpsert(t, st, provenanceMem(ns, "r", content, dims))
+
+	rows := mustList(t, st, ns, store.Filter{})
+	if len(rows) != 1 {
+		t.Fatalf("list = %d rows, want 1", len(rows))
+	}
+	rows[0].Importance = 0.9 // what a maintenance job does: stamp one field, write the row back
+	mustUpsert(t, st, rows[0])
+
+	got, err := st.Get(ctx, ns, id(ns, "r"))
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	if got.Importance != 0.9 {
+		t.Fatalf("write-back not applied: importance %v", got.Importance)
+	}
+	assertProvenance(t, got, memory.AuthorshipImported, memory.ValidationHash(content, ""))
+}
+
+// AssertLegacyMemory checks a row written before the provenance columns existed:
+// it reads back with zero values, and a load-and-write-back can set authorship.
+func AssertLegacyMemory(t *testing.T, st store.Store, namespace, id string) {
+	t.Helper()
+	ctx := context.Background()
+	got, err := st.Get(ctx, namespace, id)
+	if err != nil {
+		t.Fatalf("get legacy row: %v", err)
+	}
+	assertNoProvenance(t, got)
+	if got.EffectiveAuthorship() != memory.AuthorshipAgent {
+		t.Errorf("legacy effective authorship = %q, want agent", got.EffectiveAuthorship())
+	}
+	got.Authorship = memory.AuthorshipCaptured
+	got.Citations = []memory.Citation{{Path: "docs/index.md", Quote: "legacy"}}
+	if err := st.Upsert(ctx, got); err != nil {
+		t.Fatalf("write back legacy row: %v", err)
+	}
+	again, err := st.Get(ctx, namespace, id)
+	if err != nil {
+		t.Fatalf("re-get legacy row: %v", err)
+	}
+	if again.Authorship != memory.AuthorshipCaptured || len(again.Citations) != 1 || again.Citations[0].Quote != "legacy" {
+		t.Errorf("legacy write-back lost provenance: %+v", again)
 	}
 }

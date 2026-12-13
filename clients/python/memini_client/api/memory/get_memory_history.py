@@ -7,7 +7,7 @@ import httpx2
 from ... import errors
 from ...client import AuthenticatedClient, Client
 from ...models.get_memory_history_response_404 import GetMemoryHistoryResponse404
-from ...models.list_response import ListResponse
+from ...models.history_response import HistoryResponse
 from ...types import UNSET, Response, Unset
 
 
@@ -33,9 +33,9 @@ def _get_kwargs(
 
 def _parse_response(
     *, client: AuthenticatedClient | Client, response: httpx2.Response
-) -> GetMemoryHistoryResponse404 | ListResponse | None:
+) -> GetMemoryHistoryResponse404 | HistoryResponse | None:
     if response.status_code == 200:
-        response_200 = ListResponse.from_dict(response.json())
+        response_200 = HistoryResponse.from_dict(response.json())
 
         return response_200
 
@@ -52,7 +52,7 @@ def _parse_response(
 
 def _build_response(
     *, client: AuthenticatedClient | Client, response: httpx2.Response
-) -> Response[GetMemoryHistoryResponse404 | ListResponse]:
+) -> Response[GetMemoryHistoryResponse404 | HistoryResponse]:
     return Response(
         status_code=HTTPStatus(response.status_code),
         content=response.content,
@@ -66,12 +66,15 @@ def sync_detailed(
     *,
     client: AuthenticatedClient | Client,
     x_memini_namespace: str | Unset = UNSET,
-) -> Response[GetMemoryHistoryResponse404 | ListResponse]:
+) -> Response[GetMemoryHistoryResponse404 | HistoryResponse]:
     """The full version chain (supersession lineage) of a memory
 
      Returns every version linked to this memory by supersession, oldest first: the memories it
     superseded and the ones that superseded it, including tombstoned rows. Useful for auditing how a
-    fact evolved.
+    fact evolved. `revisions` lists the stored prior versions of the requested memory's own text, newest
+    first; pass a revision's `seq` to POST /v1/memories/{id}/revert to restore it. Earlier text stays in
+    the revisions after an edit, so removing a secret means forgetting the memory, not editing it
+    (DELETE /v1/memories/{id} deletes the revisions too).
 
     Args:
         id (str):
@@ -82,7 +85,7 @@ def sync_detailed(
         httpx2.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        Response[GetMemoryHistoryResponse404 | ListResponse]
+        Response[GetMemoryHistoryResponse404 | HistoryResponse]
     """
 
     kwargs = _get_kwargs(
@@ -102,12 +105,15 @@ def sync(
     *,
     client: AuthenticatedClient | Client,
     x_memini_namespace: str | Unset = UNSET,
-) -> GetMemoryHistoryResponse404 | ListResponse | None:
+) -> GetMemoryHistoryResponse404 | HistoryResponse | None:
     """The full version chain (supersession lineage) of a memory
 
      Returns every version linked to this memory by supersession, oldest first: the memories it
     superseded and the ones that superseded it, including tombstoned rows. Useful for auditing how a
-    fact evolved.
+    fact evolved. `revisions` lists the stored prior versions of the requested memory's own text, newest
+    first; pass a revision's `seq` to POST /v1/memories/{id}/revert to restore it. Earlier text stays in
+    the revisions after an edit, so removing a secret means forgetting the memory, not editing it
+    (DELETE /v1/memories/{id} deletes the revisions too).
 
     Args:
         id (str):
@@ -118,7 +124,7 @@ def sync(
         httpx2.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        GetMemoryHistoryResponse404 | ListResponse
+        GetMemoryHistoryResponse404 | HistoryResponse
     """
 
     return sync_detailed(
@@ -133,12 +139,15 @@ async def asyncio_detailed(
     *,
     client: AuthenticatedClient | Client,
     x_memini_namespace: str | Unset = UNSET,
-) -> Response[GetMemoryHistoryResponse404 | ListResponse]:
+) -> Response[GetMemoryHistoryResponse404 | HistoryResponse]:
     """The full version chain (supersession lineage) of a memory
 
      Returns every version linked to this memory by supersession, oldest first: the memories it
     superseded and the ones that superseded it, including tombstoned rows. Useful for auditing how a
-    fact evolved.
+    fact evolved. `revisions` lists the stored prior versions of the requested memory's own text, newest
+    first; pass a revision's `seq` to POST /v1/memories/{id}/revert to restore it. Earlier text stays in
+    the revisions after an edit, so removing a secret means forgetting the memory, not editing it
+    (DELETE /v1/memories/{id} deletes the revisions too).
 
     Args:
         id (str):
@@ -149,7 +158,7 @@ async def asyncio_detailed(
         httpx2.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        Response[GetMemoryHistoryResponse404 | ListResponse]
+        Response[GetMemoryHistoryResponse404 | HistoryResponse]
     """
 
     kwargs = _get_kwargs(
@@ -167,12 +176,15 @@ async def asyncio(
     *,
     client: AuthenticatedClient | Client,
     x_memini_namespace: str | Unset = UNSET,
-) -> GetMemoryHistoryResponse404 | ListResponse | None:
+) -> GetMemoryHistoryResponse404 | HistoryResponse | None:
     """The full version chain (supersession lineage) of a memory
 
      Returns every version linked to this memory by supersession, oldest first: the memories it
     superseded and the ones that superseded it, including tombstoned rows. Useful for auditing how a
-    fact evolved.
+    fact evolved. `revisions` lists the stored prior versions of the requested memory's own text, newest
+    first; pass a revision's `seq` to POST /v1/memories/{id}/revert to restore it. Earlier text stays in
+    the revisions after an edit, so removing a secret means forgetting the memory, not editing it
+    (DELETE /v1/memories/{id} deletes the revisions too).
 
     Args:
         id (str):
@@ -183,7 +195,7 @@ async def asyncio(
         httpx2.TimeoutException: If the request takes longer than Client.timeout.
 
     Returns:
-        GetMemoryHistoryResponse404 | ListResponse
+        GetMemoryHistoryResponse404 | HistoryResponse
     """
 
     return (

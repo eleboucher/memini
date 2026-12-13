@@ -3,6 +3,7 @@ package service_test
 import (
 	"context"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -115,6 +116,39 @@ func TestConsolidateUpdateMergesInPlace(t *testing.T) {
 	}
 	if len(res) != 1 {
 		t.Fatalf("expected a single merged memory, got %d", len(res))
+	}
+}
+
+func TestSyncUpdateFromLowerRankStoresLinkedMemory(t *testing.T) {
+	fc := &fakeConsolidator{}
+	svc := newConsolidatingService(t, fc)
+	ctx := context.Background()
+
+	first := remember(t, svc, "postgres is a database")
+
+	fc.dec = llm.Decision{
+		Action: llm.ActionUpdate, Target: first.ID,
+		Content: "postgres is an advanced relational database",
+	}
+	got, err := svc.Remember(ctx, service.RememberInput{
+		Namespace: "alice", Content: "postgres rdbms", Tier: memory.TierSemantic,
+		Authorship: memory.AuthorshipImported,
+	})
+	if err != nil {
+		t.Fatalf("remember imported: %v", err)
+	}
+	if got.ID == first.ID {
+		t.Fatalf("an imported write was merged into the agent memory %s", first.ID)
+	}
+	if !slices.Contains(got.LinkedMemoryIDs, first.ID) {
+		t.Fatalf("links = %v, want them to contain %s", got.LinkedMemoryIDs, first.ID)
+	}
+	old, err := svc.Get(ctx, "alice", first.ID)
+	if err != nil {
+		t.Fatalf("get first: %v", err)
+	}
+	if old.Content != "postgres is a database" {
+		t.Fatalf("agent memory rewritten: %q", old.Content)
 	}
 }
 

@@ -169,3 +169,31 @@ func TestCaptureHomeIsSetByTheServer(t *testing.T) {
 		t.Errorf("an update set capture_home to %v", h)
 	}
 }
+
+// The home copy is a derived fact like the project one: a captured source
+// makes both captured, so copying never launders a capture into an agent fact.
+func TestPersonalHomeCopyKeepsCapturedAuthorship(t *testing.T) {
+	ctx := context.Background()
+	d := &scopedDistiller{facts: scopedFacts()}
+	svc, st := newHomeService(t, true, d)
+	if _, err := svc.Remember(ctx, service.RememberInput{
+		Namespace: "acme/app", Home: "people/alice", Tier: memory.TierEpisodic,
+		Metadata: map[string]any{"format": "turn"},
+		Content:  "user: keep commit messages short please\nassistant: will do",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	svc.WaitBackground()
+	const pref = "the user prefers short commit messages"
+	for ns, m := range map[string]*memory.Memory{
+		"acme/app":     contents(t, st, "acme/app")[pref],
+		"people/alice": contents(t, st, "people/alice")[pref],
+	} {
+		if m == nil {
+			t.Fatalf("%s lacks the preference", ns)
+		}
+		if m.Authorship != memory.AuthorshipCaptured {
+			t.Errorf("%s: authorship %q, want captured", ns, m.Authorship)
+		}
+	}
+}

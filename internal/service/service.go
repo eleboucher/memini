@@ -29,8 +29,8 @@ const ttlSecondsMetaKey = "ttl_seconds"
 // Session-marker id prefixes written by the Claude Code session-end / stop
 // hooks (plugin/scripts/session-end.mjs, stop.mjs). See WithReinforceSkipMarkers.
 const (
-	sessionEndIDPrefix = "session-end:"
-	stopIDPrefix       = "stop:"
+	sessionEndIDPrefix = memory.SessionEndIDPrefix
+	stopIDPrefix       = memory.StopIDPrefix
 )
 
 // distillOnWriteTimeout is the default bound on one write-time distillation
@@ -294,6 +294,9 @@ type Service struct {
 	// limit itself, which reorders the result set but cannot rescue a candidate
 	// from below it. See WithRerankPool.
 	rerankPool int
+	// rerankTruncation reports whether the reranker cuts a candidate's text
+	// to its own budget. nil (the default) never flags a hit.
+	rerankTruncation func(text string) bool
 	// importancePoolReserve reserves up to N rerank-pool slots for candidates
 	// whose effective importance clears importancePoolMin, so a high-importance
 	// memory the composite score buried below the pool cut still reaches the
@@ -384,6 +387,9 @@ type Service struct {
 	// handoffSameKeyOnly restricts handoff reads to their author. See
 	// WithHandoffSameKeyOnly.
 	handoffSameKeyOnly bool
+	// embedMaxItemChars is the embedder's per-item rune cap (document prefix
+	// already deducted); 0 means unknown. Used only to report write notices.
+	embedMaxItemChars int
 	// promoteWholeMaxChars bounds LLM-less whole-content promotion (runes); a
 	// longer marker-less source is never promoted. See config.PromoteWholeMaxChars.
 	promoteWholeMaxChars int
@@ -492,6 +498,14 @@ type Service struct {
 	// repair starts in milliseconds rather than on the next poll tick. Capacity
 	// 1 and edge-triggered; see kickRepair for why dropping a send is correct.
 	repairKick chan struct{}
+	// jobKick wakes RunJobWorker when a job is queued or rearmed; capacity 1
+	// and edge-triggered like repairKick. nil without a JobStore.
+	jobKick chan struct{}
+	// jobsInFlight counts the durable jobs this process is running, so
+	// FlushConsolidation can wait for the worker's.
+	jobsInFlight jobTracker
+	// jobDead is the dead-job count SweepJobs last logged, per kind.
+	jobDead deadJobLog
 	// backgroundEmbedTimeout bounds the embed inside a background repair,
 	// deliberately independent of writeEmbedTimeout: the write budget exists to
 	// bound a caller's latency, and a repair has no caller. 0 selects
@@ -578,6 +592,19 @@ func WithReranker(r rerank.Reranker, name string) Option {
 		s.reranker = r
 		s.rerankName = name
 	}
+}
+
+// WithRerankTruncation sets the predicate that reports whether the reranker
+// cuts the given candidate text to its own budget. Recall hits the reranker
+// judged on such text are flagged RerankTruncated. nil (the default) never
+// flags.
+func WithRerankTruncation(truncates func(text string) bool) Option {
+	return func(s *Service) { s.rerankTruncation = truncates }
+}
+
+// rerankTruncated reports whether the reranker would cut content.
+func (s *Service) rerankTruncated(content string) bool {
+	return s.rerankTruncation != nil && s.rerankTruncation(content)
 }
 
 // WithRerankPool sets how many composite-ranked candidates are handed to the
@@ -738,6 +765,10 @@ func WithPromoteMinAccess(n int) Option { return func(s *Service) { s.promoteMin
 // WithClassifyMaxChars bounds a write that picked no tier, in runes. 0 declines
 // every classification, so untier'd writes take the working default.
 func WithClassifyMaxChars(n int) Option { return func(s *Service) { s.classifyMaxChars = n } }
+
+// WithEmbedMaxItemChars tells the service the embedder's per-item rune cap so a
+// write over it reports an embed_truncated notice. 0 means unknown: no notice.
+func WithEmbedMaxItemChars(n int) Option { return func(s *Service) { s.embedMaxItemChars = n } }
 
 // WithPromoteWholeMaxChars bounds LLM-less whole-content promotion, in runes.
 // 0 leaves only marker extraction.
@@ -1075,9 +1106,14 @@ func New(st store.Store, e embed.Embedder, opts ...Option) *Service {
 	if s.metrics == nil {
 		s.metrics = nopMetrics{}
 	}
-	// The async queue exists only when consolidation can actually run.
-	if s.consolidator != nil && s.consolidateMode == ConsolidateAsync {
+	// The in-memory queue exists only when consolidation can actually run and
+	// the store has no durable job table to carry it instead.
+	_, durableJobs := s.jobStore()
+	if s.consolidator != nil && s.consolidateMode == ConsolidateAsync && !durableJobs {
 		s.consolidateQueue = make(chan consolidateJob, defaultConsolidateQueueCap)
+	}
+	if durableJobs {
+		s.jobKick = make(chan struct{}, 1)
 	}
 	// Bounds concurrent write-time enrichment (LLM distillation or the no-LLM
 	// heuristic extraction; the two are mutually exclusive at runtime).

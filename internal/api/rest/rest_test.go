@@ -2046,3 +2046,85 @@ func TestGetBriefingScopeHeaderAndChildren(t *testing.T) {
 		t.Errorf("leaf scope_header = %q, want %q", b.ScopeHeader, want)
 	}
 }
+
+func TestHistoryRevisionsAndRevert(t *testing.T) {
+	h := newServer(t)
+	rec := do(t, h, http.MethodPost, "/v1/memories", "alice", apiKey,
+		map[string]any{"content": "the cache TTL is 5 minutes", "tier": "semantic", "tags": []string{"cache"}})
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("remember: %d %s", rec.Code, rec.Body)
+	}
+	var created struct {
+		ID string `json:"id"`
+	}
+	mustJSON(t, rec, &created)
+	path := "/v1/memories/" + created.ID
+
+	type hist struct {
+		Memories []struct {
+			ID string `json:"id"`
+		} `json:"memories"`
+		Revisions []struct {
+			Seq     int64  `json:"seq"`
+			Content string `json:"content"`
+			Cause   string `json:"cause"`
+		} `json:"revisions"`
+	}
+	var before hist
+	mustJSON(t, do(t, h, http.MethodGet, path+"/history", "alice", apiKey, nil), &before)
+	if len(before.Memories) != 1 || before.Revisions == nil || len(before.Revisions) != 0 {
+		t.Fatalf("fresh history = %+v, want one memory and an empty revisions array", before)
+	}
+
+	rec = do(t, h, http.MethodPatch, path, "alice", apiKey, map[string]any{"content": "the cache TTL is 10 minutes"})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("update: %d %s", rec.Code, rec.Body)
+	}
+	rec = do(t, h, http.MethodGet, path+"/history", "alice", apiKey, nil)
+	if strings.Contains(rec.Body.String(), "validated_hash") {
+		t.Errorf("history leaks validated_hash: %s", rec.Body)
+	}
+	var after hist
+	mustJSON(t, rec, &after)
+	if len(after.Revisions) != 1 || after.Revisions[0].Seq != 1 ||
+		after.Revisions[0].Content != "the cache TTL is 5 minutes" || after.Revisions[0].Cause != "update" {
+		t.Fatalf("revisions = %+v", after.Revisions)
+	}
+
+	rec = do(t, h, http.MethodPost, path+"/revert", "alice", apiKey, map[string]any{"revision": 1})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("revert: %d %s", rec.Code, rec.Body)
+	}
+	var m struct {
+		ID      string `json:"id"`
+		Content string `json:"content"`
+	}
+	mustJSON(t, rec, &m)
+	if m.Content != "the cache TTL is 5 minutes" {
+		t.Fatalf("content after revert = %q", m.Content)
+	}
+
+	// The revert kept the 10-minute text as revision 2; reach it through an
+	// id prefix.
+	rec = do(t, h, http.MethodPost, "/v1/memories/"+created.ID[:8]+"/revert", "alice", apiKey, map[string]any{"revision": 2})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("revert by prefix: %d %s", rec.Code, rec.Body)
+	}
+	mustJSON(t, rec, &m)
+	if m.ID != created.ID || m.Content != "the cache TTL is 10 minutes" {
+		t.Fatalf("revert by prefix = %+v, want full id %s and the 10-minute text", m, created.ID)
+	}
+
+	for body, want := range map[string]int{`{"revision": 99}`: 404, `{}`: 400, `{"revision": 0}`: 400} {
+		rec = do(t, h, http.MethodPost, path+"/revert", "alice", apiKey, json.RawMessage(body))
+		if rec.Code != want {
+			t.Errorf("revert %s = %d, want %d", body, rec.Code, want)
+		}
+	}
+	if rec = do(t, h, http.MethodPost, "/v1/memories/nope/revert", "alice", apiKey, map[string]any{"revision": 1}); rec.Code != 404 {
+		t.Errorf("revert of a missing memory = %d, want 404", rec.Code)
+	}
+	if rec = do(t, h, http.MethodPost, path+"/revert", "bob", apiKey, map[string]any{"revision": 1}); rec.Code != 404 {
+		t.Errorf("revert from another namespace = %d, want 404", rec.Code)
+	}
+}

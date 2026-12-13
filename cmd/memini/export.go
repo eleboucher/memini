@@ -44,6 +44,15 @@ type exportRecord struct {
 	CreatedAt  string         `json:"created_at,omitempty"`
 	UpdatedAt  string         `json:"updated_at,omitempty"`
 	ExpiresAt  string         `json:"expires_at,omitempty"`
+	ValidFrom  string         `json:"valid_from,omitempty"` // RFC3339Nano
+	ValidTo    string         `json:"valid_to,omitempty"`   // RFC3339Nano; set on a closed or invalidated row
+
+	Authorship    string            `json:"authorship,omitempty"` // the stored value, not the inferred one
+	Confidence    *float64          `json:"confidence,omitempty"`
+	Citations     []memory.Citation `json:"citations,omitempty"`
+	ValidatedAt   string            `json:"validated_at,omitempty"` // RFC3339Nano
+	ValidatedHash string            `json:"validated_hash,omitempty"`
+	Validation    string            `json:"validation,omitempty"`
 }
 
 // exportLink is the round-trippable shape for a namespace link (see
@@ -212,9 +221,24 @@ func toExportRecord(m *memory.Memory) exportRecord {
 		Importance: m.Importance,
 		CreatedAt:  m.CreatedAt.UTC().Format(time.RFC3339Nano),
 		UpdatedAt:  m.UpdatedAt.UTC().Format(time.RFC3339Nano),
+
+		Authorship:    string(m.Authorship),
+		Confidence:    m.Confidence,
+		Citations:     m.Citations,
+		ValidatedHash: m.ValidatedHash,
+		Validation:    string(m.Validation),
 	}
 	if m.ExpiresAt != nil {
 		r.ExpiresAt = m.ExpiresAt.UTC().Format(time.RFC3339Nano)
+	}
+	if m.ValidatedAt != nil {
+		r.ValidatedAt = m.ValidatedAt.UTC().Format(time.RFC3339Nano)
+	}
+	if m.ValidFrom != nil {
+		r.ValidFrom = m.ValidFrom.UTC().Format(time.RFC3339Nano)
+	}
+	if m.ValidTo != nil {
+		r.ValidTo = m.ValidTo.UTC().Format(time.RFC3339Nano)
 	}
 	return r
 }

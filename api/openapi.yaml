@@ -604,8 +604,9 @@ paths:
         memory in the request namespace resolves to it, no match is a 404,
         and more than one match is a 409 whose error lists the colliding full
         ids (retry with a longer prefix). Prefixes shorter than 8 hex chars
-        are never resolved (404, same as any unknown id). GET only —
-        mutations (PATCH/DELETE/supersede) require the verbatim full id.
+        are never resolved (404, same as any unknown id). GET and POST
+        .../validate only — other mutations (PATCH/DELETE/supersede) require
+        the verbatim full id.
       responses:
         "200":
           description: OK
@@ -630,6 +631,11 @@ paths:
         content sanitization), so this is not a bare field write. Content is
         re-embedded only when it actually changes, so a tags- or metadata-only
         update costs no embedder call.
+
+
+        The previous text is kept as a revision (GET /v1/memories/{id}/history),
+        so an update does not remove a secret: removing a secret means
+        forgetting the memory, not editing it (DELETE /v1/memories/{id}).
       requestBody:
         required: true
         content:
@@ -648,6 +654,10 @@ paths:
       operationId: forgetMemory
       tags: [memory]
       summary: Forget (delete) a memory
+      description: >
+        Permanently deletes the memory together with its stored revisions.
+        Removing a secret means forgetting the memory, not editing it: a PATCH
+        or a revert keeps the earlier text as a revision.
       responses:
         "204": { description: Deleted }
         "404": { $ref: "#/components/responses/Error" }
@@ -666,13 +676,54 @@ paths:
         Returns every version linked to this memory by supersession, oldest
         first: the memories it superseded and the ones that superseded it,
         including tombstoned rows. Useful for auditing how a fact evolved.
+        `revisions` lists the stored prior versions of the requested memory's
+        own text, newest first; pass a revision's `seq` to
+        POST /v1/memories/{id}/revert to restore it.
+        Earlier text stays in the revisions after an edit, so removing a
+        secret means forgetting the memory, not editing it
+        (DELETE /v1/memories/{id} deletes the revisions too).
       responses:
         "200":
           description: OK
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/ListResponse" }
+              schema: { $ref: "#/components/schemas/HistoryResponse" }
         "404": { $ref: "#/components/responses/Error" }
+  /v1/memories/{id}/revert:
+    parameters:
+      - { $ref: "#/components/parameters/Namespace" }
+      - name: id
+        in: path
+        required: true
+        schema: { type: string }
+    post:
+      operationId: revertMemory
+      tags: [memory]
+      summary: Restore a memory from one of its revisions
+      description: >
+        Restores the content, summary, tags, importance and citations stored
+        in revision `revision` (a `seq` from GET /v1/memories/{id}/history).
+        The current version is kept as a new revision, so a revert can itself
+        be reverted. Authorship and the verdict are left as they are. The id
+        may be a unique prefix of at least 8 hex chars, resolved as on
+        GET /v1/memories/{id}: no match is a 404 and more than one match is a
+        409 listing the colliding full ids.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RevertRequest" }
+      responses:
+        "200":
+          description: The memory after the revert, under its full id.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Memory" }
+        "400": { $ref: "#/components/responses/Error" }
+        # No such id, prefix or revision.
+        "404": { $ref: "#/components/responses/Error" }
+        # Ambiguous id prefix — the error message lists the colliding full ids.
+        "409": { $ref: "#/components/responses/Error" }
   /v1/memories/{id}/supersede:
     parameters:
       - { $ref: "#/components/parameters/Namespace" }
@@ -697,6 +748,39 @@ paths:
         "204": { description: Superseded }
         "400": { $ref: "#/components/responses/Error" }
         "404": { $ref: "#/components/responses/Error" }
+  /v1/memories/{id}/validate:
+    parameters:
+      - { $ref: "#/components/parameters/Namespace" }
+      - name: id
+        in: path
+        required: true
+        schema: { type: string }
+    post:
+      operationId: validateMemory
+      tags: [memory]
+      summary: Confirm or invalidate a memory
+      description: >
+        Records a verdict on a memory. `confirmed` stamps it as verified now
+        and reopens it if a verdict or a contradiction had closed it;
+        `invalid` closes its validity so recall stops returning it, without
+        deleting it. The id may be a unique prefix of at least 8 hex chars,
+        resolved as on GET /v1/memories/{id}: no match is a 404 and more than
+        one match is a 409 listing the colliding full ids.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ValidateRequest" }
+      responses:
+        "200":
+          description: The memory after the verdict, under its full id.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Memory" }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        # Ambiguous id prefix — the error message lists the colliding full ids.
+        "409": { $ref: "#/components/responses/Error" }
   /v1/search:
     post:
       operationId: searchMemories
@@ -1174,6 +1258,9 @@ components:
             properties:
               error: { type: string }
   schemas:
+    Authorship:
+      type: string
+      enum: [agent, imported, captured]
     Tier:
       type: string
       enum: [working, episodic, semantic, procedural]
@@ -1265,6 +1352,20 @@ components:
             working or episodic memory is ever distilled, so it changes
             nothing for other writes. Usage-driven promotion still applies
             later. Omit or false for the server's configured behaviour.
+        authorship:
+          allOf:
+            - $ref: "#/components/schemas/Authorship"
+          description: >-
+            Who wrote this content. Omit it for an ordinary save. It can only
+            lower trust: imported or captured is honoured, and a value above
+            what the server infers is ignored.
+        citations:
+          type: array
+          maxItems: 8
+          items: { $ref: "#/components/schemas/Citation" }
+          description: >-
+            Code citations backing the fact. On an upsert by id they replace
+            the stored citations.
     UpdateMemoryRequest:
       type: object
       description: >
@@ -1312,6 +1413,13 @@ components:
           maximum: 1
           description: >
             Omit to keep the stored confidence; ignored for short-term tiers.
+        citations:
+          type: array
+          maxItems: 8
+          items: { $ref: "#/components/schemas/Citation" }
+          description: >-
+            Replaces the stored citations wholesale. Omit to keep them; send
+            an empty array to clear them.
     SupersedeRequest:
       type: object
       required: [by]
@@ -1319,6 +1427,20 @@ components:
         by:
           type: string
           description: ID of the memory that replaces the target.
+    ValidateRequest:
+      type: object
+      required: [verdict]
+      properties:
+        verdict:
+          type: string
+          enum: [confirmed, invalid]
+        reason:
+          type: string
+          enum: [refuted, outdated]
+          description: Required when verdict is invalid; not allowed otherwise.
+        evidence:
+          type: string
+          maxLength: 1000
     MergeHint:
       type: object
       description: >
@@ -1339,6 +1461,23 @@ components:
           description: Fused similarity between the new write and the near-duplicate (0..1).
         tier:
           $ref: "#/components/schemas/Tier"
+    WriteNotice:
+      type: object
+      required: [code, message]
+      description: >
+        Optional. Returned in the notices list of a POST /v1/memories response
+        when a character cap acted on the write.
+      properties:
+        code:
+          type: string
+          enum: [embed_truncated, unclassified_working]
+          description: >
+            embed_truncated: the content exceeds the embedder's per-item limit
+            and only its leading part is embedded. unclassified_working: no
+            tier was given and the content was over the auto-classify limit.
+        message:
+          type: string
+          description: Human-readable explanation naming the limit that applied.
     SearchRequest:
       type: object
       required: [query]
@@ -1546,6 +1685,12 @@ components:
             ("link:shared/golang", "call:acme/other"). Only populated when the
             read drew from a resolved read set (recall/answer); omitted
             otherwise.
+        rerank_truncated:
+          type: boolean
+          description: >
+            Present (true) only when a reranker judged this hit on a truncated
+            prefix of its text, so its position may not reflect the whole
+            memory. Omitted otherwise.
     SearchResponse:
       type: object
       required: [results]
@@ -1623,14 +1768,114 @@ components:
         memories:
           type: array
           items: { $ref: "#/components/schemas/Memory" }
+    HistoryResponse:
+      type: object
+      required: [memories, revisions]
+      properties:
+        memories:
+          type: array
+          description: The supersession lineage, oldest first.
+          items: { $ref: "#/components/schemas/Memory" }
+        revisions:
+          type: array
+          description: The requested memory's stored prior versions, newest first.
+          items: { $ref: "#/components/schemas/MemoryRevision" }
+    MemoryRevision:
+      type: object
+      description: >
+        A memory's text and provenance as they stood before one change, with
+        who made the change and why.
+      required:
+        [
+          memory_id,
+          seq,
+          content,
+          summary,
+          tags,
+          importance,
+          authorship,
+          citations,
+          validation,
+          changed_at,
+          actor,
+          actor_kind,
+          cause,
+          reason,
+        ]
+      properties:
+        memory_id: { type: string }
+        seq:
+          type: integer
+          format: int64
+          description: 1-based per memory; the number POST /v1/memories/{id}/revert takes.
+        content: { type: string }
+        summary: { type: string }
+        tags:
+          type: array
+          items: { type: string }
+        importance: { type: number, format: double }
+        confidence: { type: number, format: double }
+        authorship:
+          type: string
+          enum: ["", agent, imported, captured]
+          description: The stored value; empty for a row written before authorship was recorded.
+        citations:
+          type: array
+          items: { $ref: "#/components/schemas/Citation" }
+        validation:
+          type: string
+          enum: ["", confirmed, invalid]
+          description: The stored verdict; empty when none was recorded.
+        validated_at:
+          type: string
+          format: date-time
+          description: The stored confirmation time when the revision was taken.
+        changed_at:
+          type: string
+          format: date-time
+          description: When the change that replaced this version happened.
+        actor:
+          type: string
+          description: API key name that made the change; empty for the env key and background work.
+        actor_kind:
+          type: string
+          description: key, env, none, or system for background work.
+        cause:
+          type: string
+          enum: [write, update, consolidate, dedup_merge, revert]
+        reason:
+          type: string
+          description: Free text; may be empty.
+    RevertRequest:
+      type: object
+      required: [revision]
+      properties:
+        revision:
+          type: integer
+          format: int64
+          minimum: 1
+          description: The `seq` of the revision to restore.
     EventKind:
       type: string
       description: >
         The operation an activity event records. Reads: recall, get, briefing.
-        Writes: remember, update, forget, supersede, pin, unpin, settings.
+        Writes: remember, update, forget, supersede, validate, pin, unpin, settings.
         Client telemetry: inject (a POST /v1/activity/injected report).
       enum:
-        [recall, get, briefing, remember, update, forget, supersede, pin, unpin, settings, inject]
+        [
+          recall,
+          get,
+          briefing,
+          remember,
+          update,
+          forget,
+          supersede,
+          validate,
+          pin,
+          unpin,
+          settings,
+          inject,
+        ]
     ActivityMemory:
       type: object
       description: >
@@ -2149,6 +2394,17 @@ components:
           type: array
           items: { type: string }
         size: { type: integer }
+    Citation:
+      type: object
+      required: [path]
+      properties:
+        path:
+          type: string
+          description: Repository-relative path. No leading slash, no '..' segment.
+        line_start: { type: integer, minimum: 1 }
+        line_end: { type: integer, minimum: 1 }
+        symbol: { type: string, maxLength: 200 }
+        quote: { type: string, maxLength: 200 }
     Memory:
       type: object
       required:
@@ -2162,6 +2418,7 @@ components:
           updated_at,
           last_accessed_at,
           access_count,
+          authorship,
         ]
       properties:
         id: { type: string }
@@ -2243,6 +2500,36 @@ components:
             content to be, in [0.1,0.9]. Null when never assessed. It refines a
             tier-seeded importance and is cleared whenever a caller supplies an
             explicit importance, so it never overrides what you asked for.
+        authorship:
+          allOf:
+            - $ref: "#/components/schemas/Authorship"
+          readOnly: true
+          description: >-
+            Who wrote the content: agent (a deliberate save), imported (brought
+            in from another system) or captured (recorded automatically from a
+            conversation). Rows written before this field existed report the
+            value the server infers.
+        citations:
+          type: array
+          items: { $ref: "#/components/schemas/Citation" }
+          description: Code citations backing the fact. Omitted when there are none.
+        validation:
+          type: string
+          enum: [confirmed, invalid]
+          readOnly: true
+          description: >-
+            The latest verdict recorded with POST /v1/memories/{id}/validate.
+            Omitted when the memory has never been validated.
+        validated_at:
+          type: string
+          format: date-time
+          readOnly: true
+          description: >-
+            When the memory was last confirmed. Present only while the
+            confirmed text is still the stored content and summary;
+            `validation: confirmed` without it means the text changed
+            afterwards. It appears again if the text is restored to what was
+            confirmed.
         merge_hint:
           $ref: "#/components/schemas/MergeHint"
           description: >
@@ -2269,6 +2556,16 @@ components:
             flag a 201 would read as "created", which is exactly what did not
             happen, and the id would appear to belong to a memory the caller
             wrote when it does not.
+        notices:
+          type: array
+          items:
+            $ref: "#/components/schemas/WriteNotice"
+          description: >
+            Optional. Present only on POST /v1/memories responses when a
+            character cap acted on the write: the content is longer than the
+            embedder's per-item limit and is embedded truncated, or no tier was
+            given and the content was too long to auto-classify so it was filed
+            as working. Omitted when no cap acted.
     ApiKeySource:
       type: string
       enum: [db, file]
@@ -2679,6 +2976,15 @@ components:
             characters, marked like capture_user_max_chars. Larger than the user
             side because the answer usually carries the durable content. 0
             captures the assistant text whole.
+        prompt_query_max_chars:
+          type: integer
+          minimum: 0
+          default: 2000
+          description: >
+            Cap on the prompt text a client sends as the recall query; the head
+            is kept, since it carries the user's intent. A pasted stack trace
+            or log file is a poor semantic query past its first part, and the
+            server truncates embed input anyway. 0 sends the prompt whole.
         request_timeout_ms:
           type: integer
           minimum: 100

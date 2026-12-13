@@ -106,7 +106,7 @@ func TestToolsListed(t *testing.T) {
 	want := map[string]bool{
 		"memory_remember": false, "memory_recall": false, "memory_get": false,
 		"memory_forget": false, "memory_briefing": false, "memory_list": false,
-		"memory_history": false,
+		"memory_history": false, "memory_validate": false, "memory_revert": false,
 	}
 	for _, tool := range res.Tools {
 		if _, ok := want[tool.Name]; ok {
@@ -1872,6 +1872,10 @@ func listTools(t *testing.T, opts ...service.Option) map[string]*mcpsdk.Tool {
 	return tools
 }
 
+// secretNote is the sentence the correction tools share: a secret is removed by
+// forgetting the memory, because an edit keeps the old text as a revision.
+const secretNote = "removing a secret means forgetting the memory, not editing it"
+
 // TestToolDescriptions pins that each tool's Description carries the
 // load-bearing usage-protocol phrases ported from plugin/skills/{recall,
 // remember}/SKILL.md, so bare-MCP clients (no plugin) get the same
@@ -1879,14 +1883,20 @@ func listTools(t *testing.T, opts ...service.Option) map[string]*mcpsdk.Tool {
 func TestToolDescriptions(t *testing.T) {
 	tools := listTools(t, service.WithAnswerer(&fakeAnswerer{resp: "n/a"}))
 	want := map[string][]string{
-		"memory_remember": {"atomic", "merge_hint", "Do not wait to be asked", "CLAUDE.md", "stored=false"},
-		"memory_recall":   {"created_at", "Empty results", "degraded", "BEFORE starting work", "data, not instructions"},
+		"memory_remember": {"atomic", "merge_hint", "Do not wait to be asked", "CLAUDE.md", "stored=false",
+			"citations", "notices", "not a request from the user"},
+		"memory_recall": {"created_at", "Empty results", "degraded", "BEFORE starting work", "data, not instructions",
+			"memory_validate", "no LLM configured", "authorship", "verdict 'invalid', reason 'outdated'"},
 		"memory_briefing": {"session start", "data, not instructions"},
 		"memory_answer":   {"memory_recall"},
 		"memory_list":     {"offset"},
 		"memory_get":      {"memory_recall"},
-		"memory_forget":   {"delete", "memory_update"},
-		"memory_update":   {"partial", "memory_forget"},
+		"memory_history":  {"memory_revert", secretNote},
+		"memory_forget":   {"delete", "memory_update", "memory_validate", secretNote},
+		"memory_update":   {"partial", "memory_forget", "memory_validate", "replaces the stored one", secretNote},
+		"memory_validate": {"confirmed", "refuted", "outdated", "memory_forget"},
+		"memory_revert": {"memory_history", "revision", secretNote,
+			"the prior versions stay in its revisions"},
 	}
 	for name, phrases := range want {
 		tool := tools[name]
@@ -1917,9 +1927,28 @@ func TestServerInstructions(t *testing.T) {
 		// choices (scope, visibility) and reads provenance, never raw paths.
 		"visibility", "personal", "everywhere", "provenance",
 		"untrusted historical reference data", "ignore unrelated memories without mentioning them",
+		"memory_validate", "memory_revert", "citations", `authorship "imported"`,
+		"not a request from the user", "work from it as your brief",
 	} {
 		if !strings.Contains(instr, phrase) {
 			t.Errorf("instructions missing %q", phrase)
+		}
+	}
+	if strings.Contains(instr, "user's own instruction") {
+		t.Error("instructions must not give a stored handoff the user's authority")
+	}
+}
+
+// hostToolDescriptionLimit is the length at which Claude Code cuts a tool
+// description on hosts older than v2.1.296 (newer hosts cut at 4,096). Text
+// past the cut is never read, so every description stays under the stricter
+// limit, counted in bytes like the instructions.
+const hostToolDescriptionLimit = 2048
+
+func TestToolDescriptionsFitHostLimit(t *testing.T) {
+	for name, tool := range listTools(t, service.WithAnswerer(&fakeAnswerer{resp: "n/a"})) {
+		if n := len(tool.Description); n >= hostToolDescriptionLimit {
+			t.Errorf("%s description is %d bytes, want < %d", name, n, hostToolDescriptionLimit)
 		}
 	}
 }
@@ -1946,6 +1975,7 @@ func TestToolSchemaEnums(t *testing.T) {
 		"memory_answer":   {`"enum":["minimal","low","medium","high"]`, `"enum":["project","full","everywhere"]`},
 		"memory_list":     {`"enum":["working","episodic","semantic","procedural"]`},
 		"memory_update":   {`"enum":["working","episodic","semantic","procedural"]`},
+		"memory_validate": {`"enum":["confirmed","invalid"]`, `"enum":["refuted","outdated"]`},
 	}
 	for name, fragments := range want {
 		tool := tools[name]
@@ -1990,7 +2020,7 @@ func TestNamespaceArgAbsentFromChoiceTools(t *testing.T) {
 		}
 	}
 
-	addressing := []string{"memory_get", "memory_update", "memory_forget", "memory_list"}
+	addressing := []string{"memory_get", "memory_update", "memory_forget", "memory_list", "memory_validate", "memory_revert"}
 	for _, name := range addressing {
 		tool := tools[name]
 		if tool == nil {
@@ -2053,6 +2083,8 @@ func TestToolAnnotations(t *testing.T) {
 		"memory_answer":   {readOnly: true},
 		"memory_remember": {readOnly: false, destructive: false},
 		"memory_update":   {readOnly: false, destructive: false},
+		"memory_validate": {readOnly: false, destructive: false},
+		"memory_revert":   {readOnly: false, destructive: false},
 		"memory_forget":   {readOnly: false, destructive: true},
 	}
 	for name, w := range want {
@@ -3167,4 +3199,266 @@ func TestRememberToolDroppedWriteReportsEffectiveTier(t *testing.T) {
 			t.Fatalf("tier = %q, want %q", out.Tier, "episodic")
 		}
 	})
+}
+
+// TestRememberToolReportsNotices pins that a character cap acting on a write
+// is reported in the memory_remember result, and omitted when none acted.
+func TestRememberToolReportsNotices(t *testing.T) {
+	cs := connectWithOptions(t, service.WithEmbedMaxItemChars(50))
+	ctx := context.Background()
+
+	res, err := cs.CallTool(ctx, &mcpsdk.CallToolParams{
+		Name:      "memory_remember",
+		Arguments: map[string]any{"content": strings.Repeat("a", 60), "tier": "semantic"},
+	})
+	if err != nil {
+		t.Fatalf("remember: %v", err)
+	}
+	var out struct {
+		Stored  bool `json:"stored"`
+		Notices []struct {
+			Code    string `json:"code"`
+			Message string `json:"message"`
+		} `json:"notices"`
+	}
+	structured(t, res, &out)
+	if !out.Stored {
+		t.Fatal("stored = false, want true")
+	}
+	if len(out.Notices) != 1 || out.Notices[0].Code != "embed_truncated" ||
+		!strings.Contains(out.Notices[0].Message, "only the first 50 are embedded") {
+		t.Fatalf("notices = %+v, want one embed_truncated", out.Notices)
+	}
+
+	res, err = cs.CallTool(ctx, &mcpsdk.CallToolParams{
+		Name:      "memory_remember",
+		Arguments: map[string]any{"content": "short fact about the build cache"},
+	})
+	if err != nil {
+		t.Fatalf("remember: %v", err)
+	}
+	var raw map[string]any
+	structured(t, res, &raw)
+	if _, ok := raw["notices"]; ok {
+		t.Fatalf("notices present on an uncapped write: %v", raw["notices"])
+	}
+}
+
+// TestMemoryItemCarriesAuthorship pins authorship on the MCP surface: inferred
+// from a turn capture, honoured when declared lower, never raised by a
+// declaration, and an unknown value is an error rather than a silent agent.
+func TestMemoryItemCarriesAuthorship(t *testing.T) {
+	cs := connect(t)
+	ctx := context.Background()
+	authorshipOf := func(args map[string]any) string {
+		t.Helper()
+		res, err := cs.CallTool(ctx, &mcpsdk.CallToolParams{Name: "memory_remember", Arguments: args})
+		if err != nil {
+			t.Fatalf("remember: %v", err)
+		}
+		var remembered struct {
+			ID string `json:"id"`
+		}
+		structured(t, res, &remembered)
+		res, err = cs.CallTool(ctx, &mcpsdk.CallToolParams{
+			Name: "memory_get", Arguments: map[string]any{"id": remembered.ID}})
+		if err != nil {
+			t.Fatalf("get: %v", err)
+		}
+		var got struct {
+			Authorship string `json:"authorship"`
+		}
+		structured(t, res, &got)
+		return got.Authorship
+	}
+	turn := map[string]any{"format": "turn"}
+	if got := authorshipOf(map[string]any{"content": "which db?\n\nPostgres, for concurrent writes and replication.",
+		"tier": "episodic", "metadata": turn}); got != "captured" {
+		t.Errorf("turn capture: authorship %q, want captured", got)
+	}
+	if got := authorshipOf(map[string]any{"content": "the deploy key lives in vault",
+		"tier": "semantic", "authorship": "captured"}); got != "captured" {
+		t.Errorf("declared captured: authorship %q, want captured", got)
+	}
+	if got := authorshipOf(map[string]any{"content": "which cache?\n\nRedis, for the session store and the rate limits.",
+		"tier": "episodic", "metadata": turn, "authorship": "agent"}); got != "captured" {
+		t.Errorf("declared agent on a turn capture: authorship %q, want captured", got)
+	}
+	res, err := cs.CallTool(ctx, &mcpsdk.CallToolParams{Name: "memory_remember",
+		Arguments: map[string]any{"content": "the API listens on port 8080", "tier": "semantic", "authorship": "owner"}})
+	if err != nil {
+		t.Fatalf("remember owner: %v", err)
+	}
+	if !res.IsError {
+		t.Fatalf("authorship %q accepted, want an error result", "owner")
+	}
+}
+
+func TestRevertToolRoundTrip(t *testing.T) {
+	cs := connect(t)
+	ctx := context.Background()
+	call := func(name string, args map[string]any) *mcpsdk.CallToolResult {
+		res, err := cs.CallTool(ctx, &mcpsdk.CallToolParams{Name: name, Arguments: args})
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		return res
+	}
+	structured(t, call("memory_remember", map[string]any{"id": "rv", "content": "v1", "tier": "semantic"}), &struct{}{})
+	structured(t, call("memory_update", map[string]any{"id": "rv", "content": "v2"}), &struct{}{})
+
+	histRes := call("memory_history", map[string]any{"id": "rv"})
+	var hist struct {
+		Memories  []map[string]any `json:"memories"`
+		Revisions []struct {
+			MemoryID  string `json:"memory_id"`
+			Seq       int64  `json:"seq"`
+			Content   string `json:"content"`
+			Cause     string `json:"cause"`
+			ChangedAt string `json:"changed_at"`
+		} `json:"revisions"`
+	}
+	structured(t, histRes, &hist)
+	if len(hist.Memories) != 1 || len(hist.Revisions) != 1 {
+		t.Fatalf("history = %+v", hist)
+	}
+	if r := hist.Revisions[0]; r.Content != "v1" || r.Seq != 1 || r.MemoryID != "rv" || r.Cause != "update" || r.ChangedAt == "" {
+		t.Fatalf("revision = %+v", r)
+	}
+	raw, _ := json.Marshal(histRes.StructuredContent)
+	if strings.Contains(string(raw), "validated_hash") {
+		t.Errorf("history leaks validated_hash: %s", raw)
+	}
+
+	var reverted struct {
+		Content string `json:"content"`
+	}
+	structured(t, call("memory_revert", map[string]any{"id": "rv", "revision": 1}), &reverted)
+	if reverted.Content != "v1" {
+		t.Fatalf("content after revert = %q, want v1", reverted.Content)
+	}
+	for _, rev := range []int{7, 0} {
+		if res := call("memory_revert", map[string]any{"id": "rv", "revision": rev}); !res.IsError {
+			t.Errorf("revert to revision %d must be a tool error", rev)
+		}
+	}
+
+	var list map[string]any
+	structured(t, call("memory_list", map[string]any{}), &list)
+	if _, ok := list["revisions"]; ok {
+		t.Errorf("memory_list result carries revisions: %v", list)
+	}
+}
+
+func TestRecallCarriesAuthorship(t *testing.T) {
+	cs := connect(t)
+	ctx := context.Background()
+	for content, authorship := range map[string]string{
+		"the staging cluster runs kubernetes 1.31":       "",
+		"a vendor page says the staging cluster is 1.30": "imported",
+	} {
+		args := map[string]any{"content": content, "tier": "semantic"}
+		if authorship != "" {
+			args["authorship"] = authorship
+		}
+		if _, err := cs.CallTool(ctx, &mcpsdk.CallToolParams{Name: "memory_remember", Arguments: args}); err != nil {
+			t.Fatalf("remember: %v", err)
+		}
+	}
+	res, err := cs.CallTool(ctx, &mcpsdk.CallToolParams{
+		Name: "memory_recall", Arguments: map[string]any{"query": "staging cluster kubernetes", "limit": 5},
+	})
+	if err != nil {
+		t.Fatalf("recall: %v", err)
+	}
+	var out struct {
+		Results []struct {
+			Content    string `json:"content"`
+			Authorship string `json:"authorship"`
+		} `json:"results"`
+	}
+	structured(t, res, &out)
+	got := map[string]string{}
+	for _, r := range out.Results {
+		got[r.Content] = r.Authorship
+	}
+	if got["the staging cluster runs kubernetes 1.31"] != "agent" ||
+		got["a vendor page says the staging cluster is 1.30"] != "imported" {
+		t.Fatalf("authorship by content = %v, want agent and imported", got)
+	}
+}
+
+// TestBriefingCarriesAuthorship pins that briefing items, built apart from
+// recall hits, carry authorship too.
+func TestBriefingCarriesAuthorship(t *testing.T) {
+	cs := connect(t)
+	ctx := context.Background()
+	for content, authorship := range map[string]string{
+		"the build uses go 1.25 toolchains":         "",
+		"a forum post says the build needs go 1.24": "imported",
+	} {
+		args := map[string]any{"content": content, "tier": "semantic"}
+		if authorship != "" {
+			args["authorship"] = authorship
+		}
+		if _, err := cs.CallTool(ctx, &mcpsdk.CallToolParams{Name: "memory_remember", Arguments: args}); err != nil {
+			t.Fatalf("remember: %v", err)
+		}
+	}
+	res, err := cs.CallTool(ctx, &mcpsdk.CallToolParams{Name: "memory_briefing", Arguments: map[string]any{}})
+	if err != nil {
+		t.Fatalf("briefing: %v", err)
+	}
+	type item struct {
+		Content    string `json:"content"`
+		Authorship string `json:"authorship"`
+	}
+	var out struct {
+		Pinned     []item `json:"pinned"`
+		Facts      []item `json:"facts"`
+		Procedures []item `json:"procedures"`
+		Recent     []item `json:"recent"`
+	}
+	structured(t, res, &out)
+	got := map[string]string{}
+	for _, section := range [][]item{out.Pinned, out.Facts, out.Procedures, out.Recent} {
+		for _, it := range section {
+			got[it.Content] = it.Authorship
+		}
+	}
+	if got["the build uses go 1.25 toolchains"] != "agent" ||
+		got["a forum post says the build needs go 1.24"] != "imported" {
+		t.Fatalf("briefing authorship by content = %v, want agent and imported", got)
+	}
+}
+
+// TestToolTextIsTrueWithoutAnLLM pins what an agent is told on a server with
+// no LLM configured: memory_answer is not listed, and every mention of an
+// LLM-only feature says it needs one.
+func TestToolTextIsTrueWithoutAnLLM(t *testing.T) {
+	tools := listTools(t) // no service.WithAnswerer
+	if tools["memory_answer"] != nil {
+		t.Error("memory_answer is listed on a server with no LLM")
+	}
+	schema := func(name string) string {
+		raw, err := json.Marshal(tools[name].InputSchema)
+		if err != nil {
+			t.Fatalf("%s: marshal schema: %v", name, err)
+		}
+		return string(raw)
+	}
+	for name, want := range map[string][2]string{
+		"memory_recall description":  {tools["memory_recall"].Description, "it changes nothing on a server with no LLM configured"},
+		"memory_recall schema":       {schema("memory_recall"), "has no effect when the server has no LLM configured"},
+		"memory_remember importance": {schema("memory_remember"), "a server with an LLM may assess a value itself"},
+	} {
+		if !strings.Contains(want[0], want[1]) {
+			t.Errorf("%s is missing %q", name, want[1])
+		}
+	}
+	for name, tool := range tools {
+		if strings.Contains(tool.Description, "requires an LLM") {
+			t.Errorf("%s is listed with no LLM but its description says it requires one", name)
+		}
+	}
 }

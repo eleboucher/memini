@@ -1146,6 +1146,7 @@ func (s *Service) finalizeRecall(ctx context.Context, query string, ranked []sto
 		pool = pool[:poolSize]
 	}
 	cands := make([]rerank.Candidate, len(pool))
+	truncated := make(map[string]bool, len(pool))
 	for i, r := range pool {
 		// Judge the passage that matched, when chunked recall found one. The
 		// rerankers cut a candidate to their own budget (300 bytes for the LLM
@@ -1159,6 +1160,7 @@ func (s *Service) finalizeRecall(ctx context.Context, query string, ranked []sto
 			content = r.MatchedChunk
 		}
 		cands[i] = rerank.Candidate{ID: r.Memory.ID, Content: content}
+		truncated[r.Memory.ID] = s.rerankTruncated(content)
 	}
 	// Bound the rerank by the configured timeout and, when the caller imposed a
 	// deadline, by the time left before it minus a response margin — whichever is
@@ -1199,6 +1201,7 @@ func (s *Service) finalizeRecall(ctx context.Context, query string, ranked []sto
 	s.rerankBreaker.success()
 	byID := make(map[string]store.Scored, len(pool))
 	for _, r := range pool {
+		r.RerankTruncated = truncated[r.Memory.ID]
 		byID[r.Memory.ID] = r
 	}
 	out := make([]store.Scored, 0, len(order))

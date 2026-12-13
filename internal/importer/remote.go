@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/eleboucher/memini/internal/maintenance"
 	"github.com/eleboucher/memini/internal/memory"
 )
 
@@ -57,7 +58,8 @@ type remoteRequest struct {
 	Confidence *float64       `json:"confidence,omitempty"`
 	// SkipDistill is sent only when set: a server from before the field
 	// existed rejects unknown fields.
-	SkipDistill bool `json:"skip_distill,omitempty"`
+	SkipDistill bool   `json:"skip_distill,omitempty"`
+	Authorship  string `json:"authorship,omitempty"`
 }
 
 func (c *RemoteClient) write(ctx context.Context, recs []Record, opts Options) (writeResult, error) {
@@ -101,8 +103,34 @@ func (c *RemoteClient) write(ctx context.Context, recs []Record, opts Options) (
 			continue
 		}
 		res.imported++
+		pin, validation := restoreLoss(recs[r.idx], opts)
+		if pin {
+			res.pinsNotCarried++
+		}
+		if validation {
+			res.validationNotCarried++
+		}
 	}
 	return res, authErr
+}
+
+// restoreLoss reports what a remote write of r cannot carry. It is all false
+// unless opts.Source is SourceMemini: an import from another system is limited
+// by design. pin is true when the server will treat r as automatic (captured
+// or imported, an empty r.Authorship declaring nothing) and its automatic-write
+// rules change r's tags or importance; validation is true when r carries
+// validation fields or citations, none of which POST /v1/memories takes.
+func restoreLoss(r Record, opts Options) (pin, validation bool) {
+	if opts.Source != SourceMemini {
+		return false, false
+	}
+	switch memory.LeastTrusted(memory.InferAuthorship(r.ID, r.Metadata), r.Authorship) {
+	case memory.AuthorshipCaptured, memory.AuthorshipImported:
+		tags, importance := maintenance.LimitAutomaticWrite(r.Tags, r.Importance)
+		pin = len(tags) != len(r.Tags) || importance != r.Importance
+	}
+	validation = r.ValidatedAt != nil || r.ValidatedHash != "" || r.Validation != "" || len(r.Citations) > 0
+	return pin, validation
 }
 
 func (c *RemoteClient) put(ctx context.Context, r Record, opts Options) error {
@@ -115,12 +143,21 @@ func (c *RemoteClient) put(ctx context.Context, r Record, opts Options) error {
 		ID:          r.ID,
 		Metadata:    r.Metadata,
 		SkipDistill: opts.SkipDistill,
+		Authorship:  string(memory.AuthorshipImported),
+	}
+	// A restore declares what the export recorded (nothing for an empty value);
+	// the server keeps the less trusted of that and what it infers.
+	if opts.Source == SourceMemini {
+		body.Authorship = string(r.Authorship)
 	}
 	// Seed the low-trust import confidence the local writer applies (a caller
 	// value overrides); the server ignores it for short-term tiers.
-	if opts.Confidence != nil {
+	switch {
+	case opts.Confidence != nil:
 		body.Confidence = opts.Confidence
-	} else {
+	case opts.Source == SourceMemini && r.Confidence != nil:
+		body.Confidence = r.Confidence
+	default:
 		c := memory.ConfidenceSeedImported
 		body.Confidence = &c
 	}

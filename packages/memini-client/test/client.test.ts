@@ -203,10 +203,11 @@ test("resolveHarnessCwd reads the real parent process cwd", () => {
 
 // ─── behavior knobs / effectiveSetting ──────────────────────────────
 
-test("BEHAVIOR_KNOBS covers exactly the 30 behavioral ClientSettings fields, excluding namespace_scope/namespace_prefix", () => {
-  // 30 = the original 29 + inject_telemetry (the injection-telemetry beacon
-  // gate) — the count moves in lockstep with the ClientSettings schema.
-  assert.equal(BEHAVIOR_KNOBS.length, 30);
+test("BEHAVIOR_KNOBS covers exactly the 31 behavioral ClientSettings fields, excluding namespace_scope/namespace_prefix", () => {
+  // 31 = the original 29 + inject_telemetry (the injection-telemetry beacon
+  // gate) + prompt_query_max_chars (the recall query cap) — the count moves in
+  // lockstep with the ClientSettings schema.
+  assert.equal(BEHAVIOR_KNOBS.length, 31);
   const wireKeys = BEHAVIOR_KNOBS.map((k) => k.wireKey);
   assert.equal(new Set(wireKeys).size, wireKeys.length, "wireKey must be unique per knob");
   assert.equal(wireKeys.includes("namespace_scope"), false);

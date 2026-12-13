@@ -11,6 +11,7 @@ from ..models.tier import Tier
 from ..types import UNSET, Unset
 
 if TYPE_CHECKING:
+    from ..models.citation import Citation
     from ..models.update_memory_request_metadata import UpdateMemoryRequestMetadata
 
 
@@ -35,6 +36,8 @@ class UpdateMemoryRequest:
             importance (float | Unset): Omit to keep the stored importance. An explicit value clears the LLM self-assessment
                 (assessed_importance). Note that 0 is currently indistinguishable from omitted and keeps the stored value.
             confidence (float | Unset): Omit to keep the stored confidence; ignored for short-term tiers.
+            citations (list[Citation] | Unset): Replaces the stored citations wholesale. Omit to keep them; send an empty
+                array to clear them.
     """
 
     content: str | Unset = UNSET
@@ -45,6 +48,7 @@ class UpdateMemoryRequest:
     metadata: UpdateMemoryRequestMetadata | Unset = UNSET
     importance: float | Unset = UNSET
     confidence: float | Unset = UNSET
+    citations: list[Citation] | Unset = UNSET
     additional_properties: dict[str, Any] = _attrs_field(init=False, factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -72,6 +76,13 @@ class UpdateMemoryRequest:
 
         confidence = self.confidence
 
+        citations: list[dict[str, Any]] | Unset = UNSET
+        if not isinstance(self.citations, Unset):
+            citations = []
+            for citations_item_data in self.citations:
+                citations_item = citations_item_data.to_dict()
+                citations.append(citations_item)
+
         field_dict: dict[str, Any] = {}
         field_dict.update(self.additional_properties)
         field_dict.update({})
@@ -91,11 +102,14 @@ class UpdateMemoryRequest:
             field_dict["importance"] = importance
         if confidence is not UNSET:
             field_dict["confidence"] = confidence
+        if citations is not UNSET:
+            field_dict["citations"] = citations
 
         return field_dict
 
     @classmethod
     def from_dict(cls: type[T], src_dict: Mapping[str, Any]) -> T:
+        from ..models.citation import Citation  # noqa: PLC0415
         from ..models.update_memory_request_metadata import UpdateMemoryRequestMetadata  # noqa: PLC0415
 
         d = dict(src_dict)
@@ -130,6 +144,15 @@ class UpdateMemoryRequest:
 
         confidence = d.pop("confidence", UNSET)
 
+        _citations = d.pop("citations", UNSET)
+        citations: list[Citation] | Unset = UNSET
+        if _citations is not UNSET:
+            citations = []
+            for citations_item_data in _citations:
+                citations_item = Citation.from_dict(citations_item_data)
+
+                citations.append(citations_item)
+
         update_memory_request = cls(
             content=content,
             summary=summary,
@@ -139,6 +162,7 @@ class UpdateMemoryRequest:
             metadata=metadata,
             importance=importance,
             confidence=confidence,
+            citations=citations,
         )
 
         update_memory_request.additional_properties = d

@@ -77,7 +77,8 @@ type consolidateJob struct {
 
 // StartConsolidator runs the background consolidation worker until ctx is
 // cancelled, then drains queued jobs within a bounded timeout. It is a no-op
-// unless the service was built with a consolidator in async mode. Call once,
+// unless the service was built with a consolidator in async mode over a store
+// without a JobStore (with one, RunJobWorker runs consolidation). Call once,
 // typically in its own goroutine.
 func (s *Service) StartConsolidator(ctx context.Context) {
 	if s.consolidateQueue == nil {
@@ -126,11 +127,21 @@ func (s *Service) drainConsolidate() {
 }
 
 // FlushConsolidation blocks until every consolidation job queued before the
-// call has been processed. It is a no-op without an async consolidator, and
-// needs StartConsolidator running (otherwise it waits until ctx is done).
-// Intended for benches and tests that must let consolidation settle before
-// measuring.
+// call has been processed. Intended for benches and tests that must let
+// consolidation settle before measuring.
+//
+// With a JobStore it runs the due consolidation jobs itself, then waits for
+// any the job worker is running; it needs no running worker. A job that failed
+// and is backing off is not due, so it is not waited for. Without a JobStore
+// it is a no-op unless there is an async consolidator, and needs
+// StartConsolidator running (otherwise it waits until ctx is done).
 func (s *Service) FlushConsolidation(ctx context.Context) error {
+	if _, ok := s.jobStore(); ok {
+		if _, err := s.DrainJobs(ctx, store.JobConsolidate); err != nil {
+			return err
+		}
+		return s.jobsInFlight.wait(ctx)
+	}
 	if s.consolidateQueue == nil {
 		return nil
 	}
@@ -149,8 +160,14 @@ func (s *Service) FlushConsolidation(ctx context.Context) error {
 }
 
 // enqueueConsolidate queues a stored memory for background consolidation,
-// dropping the job (best-effort) if the queue is saturated.
+// dropping the job (best-effort) if the queue is saturated. With a JobStore
+// the job is already a committed row (see attachConsolidateJob), so this only
+// wakes the job worker.
 func (s *Service) enqueueConsolidate(namespace, id string) {
+	if _, ok := s.jobStore(); ok {
+		s.kickJobs()
+		return
+	}
 	if s.consolidateQueue == nil {
 		return
 	}
@@ -241,9 +258,17 @@ func (s *Service) gated(cands []store.Scored) bool {
 	return skip
 }
 
+// errConsolidateSkipped is askConsolidator's answer when the decision must not
+// be applied and asking again would give the same answer (an update whose
+// target the prompt showed only in part). The write stays as it is; a durable
+// job treats it as done, not as a failure to retry.
+var errConsolidateSkipped = errors.New("consolidation skipped")
+
 // askConsolidator builds the LLM input from cands and returns its decision. A
-// transient LLM error yields ok=false so the caller can fall back gracefully.
-func (s *Service) askConsolidator(ctx context.Context, m *memory.Memory, cands []store.Scored) (llm.Decision, bool) {
+// transient LLM error is logged, counted and returned so the caller can fall
+// back gracefully (sync) or retry the job (async); errConsolidateSkipped is
+// returned for a decision skipped for good.
+func (s *Service) askConsolidator(ctx context.Context, m *memory.Memory, cands []store.Scored) (llm.Decision, error) {
 	in := llm.Input{New: m.Content, Tier: string(m.Tier)}
 	cut := map[string]bool{}
 	for _, c := range cands {
@@ -259,7 +284,7 @@ func (s *Service) askConsolidator(ctx context.Context, m *memory.Memory, cands [
 		// LLM is best-effort; a transient failure must not lose the write.
 		slog.WarnContext(ctx, "consolidation failed, storing raw", "err", err)
 		s.metrics.ConsolidateResult("error")
-		return llm.Decision{}, false
+		return llm.Decision{}, err
 	}
 	if dec.Action == llm.ActionUpdate && cut[dec.Target] {
 		// The merged text was written from a partial view of the target;
@@ -267,9 +292,9 @@ func (s *Service) askConsolidator(ctx context.Context, m *memory.Memory, cands [
 		slog.DebugContext(ctx, "consolidation update skipped, target was truncated in the prompt, storing raw",
 			"target", dec.Target)
 		s.metrics.ConsolidateResult("skipped_truncated")
-		return llm.Decision{}, false
+		return llm.Decision{}, errConsolidateSkipped
 	}
-	return dec, true
+	return dec, nil
 }
 
 // vetDecision checks a consolidator decision against the candidates it was
@@ -355,8 +380,8 @@ func (s *Service) consolidateSync(
 		s.metrics.ConsolidateResult("gated")
 		return nil, false, nil
 	}
-	dec, ok := s.askConsolidator(ctx, m, cands)
-	if !ok {
+	dec, err := s.askConsolidator(ctx, m, cands)
+	if err != nil {
 		return nil, false, nil
 	}
 
@@ -412,6 +437,19 @@ func (s *Service) applyUpdate(ctx context.Context, m *memory.Memory, dec llm.Dec
 	if err != nil {
 		return nil, false, err
 	}
+	if invalidOrClosed(target, s.now()) {
+		// Closed while the LLM decided: store m as its own memory rather than
+		// rewrite a row a verdict took out of recall.
+		s.metrics.ConsolidateResult("new")
+		return nil, false, nil
+	}
+	if ranksBelow(m, target) {
+		// Less trusted text never rewrites a more trusted fact: store m as a
+		// new memory linked to the target, the same fall-through as ActionNew.
+		linkTo(m, target.ID)
+		s.metrics.ConsolidateResult("new")
+		return nil, false, nil
+	}
 	prior := target.Content
 	target.Content = content
 	if dec.Summary != "" {
@@ -427,7 +465,7 @@ func (s *Service) applyUpdate(ctx context.Context, m *memory.Memory, dec llm.Dec
 		target.Confidence = &grown
 	}
 	stampAssessedImportance(target, dec)
-	if err := s.store.Upsert(ctx, target); err != nil {
+	if err := s.store.Upsert(s.withRevisionCause(ctx, store.RevisionConsolidate, "merged "+m.ID), target); err != nil {
 		return nil, false, err
 	}
 	s.logConsolidatedUpdate(ctx, target, prior)
@@ -483,60 +521,116 @@ func (s *Service) applySupersede(ctx context.Context, m *memory.Memory, dec llm.
 }
 
 // consolidateOne runs the consolidation pipeline for an already-stored memory
-// (the async path). Because the memory exists, update/supersede operate
-// relative to it: an update merges into the target and tombstones this record;
-// a supersede tombstones the target pointing at this record.
+// (the in-memory queue's path). Failures are logged and counted by
+// consolidateStored; nothing retries them here.
 func (s *Service) consolidateOne(ctx context.Context, job consolidateJob) {
-	m, err := s.store.Get(ctx, job.namespace, job.id)
+	_ = s.consolidateStored(ctx, job.namespace, job.id, "")
+}
+
+// consolidateStored runs the consolidation pipeline for an already-stored
+// memory. Because the memory exists, update/supersede operate relative to it:
+// an update merges into the target and tombstones this record; a supersede
+// tombstones the target pointing at this record.
+//
+// It returns an error exactly where it records ConsolidateResult("error")
+// (store read, re-embed, candidate search, consolidator call, target write),
+// so a durable job retries those, and nil for every outcome a retry would
+// only repeat: a memory gone, tombstoned or validity-closed, a gated search,
+// a decision applied or found moot.
+//
+// writtenAs is the authorship the memory had when its job was queued ("" when
+// unknown). It only lowers the rank the merge is judged at (see asyncUpdate);
+// it is never written onto the memory.
+func (s *Service) consolidateStored(ctx context.Context, namespace, id string, writtenAs memory.Authorship) error {
+	m, err := s.store.Get(ctx, namespace, id)
 	if errors.Is(err, store.ErrNotFound) {
-		return // deleted before we got to it
+		return nil // deleted before we got to it
 	}
 	if err != nil {
 		slog.WarnContext(ctx, "consolidate: get memory", "err", err)
 		s.metrics.ConsolidateResult("error")
-		return
+		return err
 	}
 	if m.SupersededBy != nil {
-		return // already tombstoned by another path
+		return nil // already tombstoned by another path
+	}
+	if invalidOrClosed(m, s.now()) {
+		// Closed after it was queued, which for a durable job can be hours:
+		// never merge or link closed text.
+		return nil
 	}
 	// Get omits the embedding; re-embed to search for candidates. The embedder
 	// cache makes this near-free (the vector was just computed on the write).
 	if m.Embedding, err = s.embedBounded(ctx, s.indexText(m.Content)); err != nil {
 		slog.WarnContext(ctx, "consolidate: re-embed", "err", err)
 		s.metrics.ConsolidateResult("error")
-		return
+		return err
 	}
 
 	cands, err := s.candidates(ctx, m, m.ID)
 	if err != nil {
 		slog.WarnContext(ctx, "consolidate: search", "err", err)
 		s.metrics.ConsolidateResult("error")
-		return
+		return err
 	}
 	if s.gated(cands) {
 		s.metrics.ConsolidateResult("gated")
-		return
+		return nil
 	}
-	dec, ok := s.askConsolidator(ctx, m, cands)
-	if !ok {
-		return
+	dec, err := s.askConsolidator(ctx, m, cands)
+	if errors.Is(err, errConsolidateSkipped) {
+		return nil
+	}
+	if err != nil {
+		return err
 	}
 
 	switch dec.Action {
 	case llm.ActionUpdate:
-		s.asyncUpdate(ctx, m, dec)
+		return s.asyncUpdate(ctx, m, dec, writtenAs)
 	case llm.ActionSupersede:
-		s.asyncSupersede(ctx, m, dec)
+		return s.asyncSupersede(ctx, m, dec)
 	default: // ActionNew
-		s.metrics.ConsolidateResult("new")
 		if len(dec.LinkedIDs) > 0 {
-			m.LinkedMemoryIDs = dec.LinkedIDs
-			if err := s.store.Upsert(ctx, m); err != nil {
-				slog.WarnContext(ctx, "consolidate: link stored memory", "id", m.ID, "err", err)
+			src, ok, err := s.linkStored(ctx, m, dec.LinkedIDs)
+			if !ok {
+				return err
 			}
+			m = src
 		}
+		s.metrics.ConsolidateResult("new")
 		s.keepAssessedImportance(ctx, m, dec)
+		return nil
 	}
+}
+
+// linkStored adds ids to the links of the stored memory m as it stands now,
+// not as it was read before the LLM call: a row deleted, tombstoned or closed
+// meanwhile is left alone (ok false, nil error), and an edit made meanwhile is
+// kept, re-embedded when its content changed. It returns the row it wrote. The
+// write itself is best-effort; a failed re-read or re-embed is returned so a
+// durable job retries.
+func (s *Service) linkStored(ctx context.Context, m *memory.Memory, ids []string) (*memory.Memory, bool, error) {
+	src, ok, err := s.liveForConsolidate(ctx, m.Namespace, m.ID, "stored memory")
+	if !ok {
+		return nil, false, err
+	}
+	for _, id := range ids {
+		linkTo(src, id)
+	}
+	// Get omits the embedding; reuse m's when the text is unchanged.
+	src.Embedding = m.Embedding
+	if src.Content != m.Content {
+		if src.Embedding, err = s.embedBounded(ctx, s.indexText(src.Content)); err != nil {
+			slog.WarnContext(ctx, "consolidate: re-embed stored memory", "id", m.ID, "err", err)
+			s.metrics.ConsolidateResult("error")
+			return nil, false, err
+		}
+	}
+	if err := s.store.Upsert(ctx, src); err != nil {
+		slog.WarnContext(ctx, "consolidate: link stored memory", "id", m.ID, "err", err)
+	}
+	return src, true, nil
 }
 
 // keepAssessedImportance persists the consolidator's importance rating onto the
@@ -554,12 +648,53 @@ func (s *Service) keepAssessedImportance(ctx context.Context, m *memory.Memory, 
 	}
 }
 
+// consolidatedFromKey is the target metadata key listing the sources merged
+// into it, newest last, so a repeated job recognises a merge it already
+// applied. consolidatedFromMax bounds the list.
+const (
+	consolidatedFromKey = "consolidated_from"
+	consolidatedFromMax = 20
+)
+
+// consolidatedFrom returns the source ids recorded on m. Metadata read back
+// from the store decodes a list as []any.
+func consolidatedFrom(m *memory.Memory) []string {
+	switch v := m.Metadata[consolidatedFromKey].(type) {
+	case []string:
+		return v
+	case []any:
+		out := make([]string, 0, len(v))
+		for _, e := range v {
+			if id, ok := e.(string); ok {
+				out = append(out, id)
+			}
+		}
+		return out
+	default:
+		return nil
+	}
+}
+
+// recordConsolidatedFrom appends id to m's consolidated_from list, keeping the
+// last consolidatedFromMax entries.
+func recordConsolidatedFrom(m *memory.Memory, id string) {
+	ids := append(consolidatedFrom(m), id)
+	if len(ids) > consolidatedFromMax {
+		ids = ids[len(ids)-consolidatedFromMax:]
+	}
+	if m.Metadata == nil {
+		m.Metadata = map[string]any{}
+	}
+	m.Metadata[consolidatedFromKey] = ids
+}
+
 // asyncUpdate merges the stored memory m into target, re-embeds, persists the
 // target, and tombstones m onto target (the merged result lives in target).
-func (s *Service) asyncUpdate(ctx context.Context, m *memory.Memory, dec llm.Decision) {
+// writtenAs is described on consolidateStored.
+func (s *Service) asyncUpdate(ctx context.Context, m *memory.Memory, dec llm.Decision, writtenAs memory.Authorship) error {
 	if dec.Target == "" || dec.Target == m.ID {
 		s.metrics.ConsolidateResult("noop")
-		return
+		return nil
 	}
 
 	content := dec.Content
@@ -572,17 +707,52 @@ func (s *Service) asyncUpdate(ctx context.Context, m *memory.Memory, dec llm.Dec
 	if err != nil {
 		slog.WarnContext(ctx, "consolidate: re-embed", "err", err)
 		s.metrics.ConsolidateResult("error")
-		return
+		return err
 	}
-	target, err := s.store.Get(ctx, m.Namespace, dec.Target)
-	if errors.Is(err, store.ErrNotFound) {
+	// m was read before the LLM call. If a verdict closed it meanwhile, its
+	// refuted text must not be merged into the live target.
+	src, ok, err := s.liveForConsolidate(ctx, m.Namespace, m.ID, "source")
+	if !ok {
+		return err
+	}
+	// A target closed while the LLM decided is left alone too: rewriting it
+	// would put new text on a row a verdict took out of recall, and
+	// tombstoning m onto it would hide m as well.
+	target, ok, err := s.liveForConsolidate(ctx, m.Namespace, dec.Target, "target")
+	if !ok {
+		return err
+	}
+	if slices.Contains(consolidatedFrom(target), m.ID) {
+		// A repeat of a merge already written (the process stopped before
+		// the tombstone below): finish it without rewriting the target or
+		// growing its confidence a second time.
+		s.tombstoneMerged(ctx, m, dec.Target)
 		s.metrics.ConsolidateResult("noop")
-		return
+		return nil
 	}
-	if err != nil {
-		slog.WarnContext(ctx, "consolidate: get target", "err", err)
-		s.metrics.ConsolidateResult("error")
-		return
+	if ranksBelow(rankedAs(m, writtenAs), target) {
+		// Less trusted text never rewrites a more trusted fact: keep m as its
+		// own memory linked to the target, as the ActionNew branch does. The
+		// links go onto the row as re-read after the LLM call, added to the
+		// ones it carries, so a change made meanwhile is not written over.
+		for _, id := range dec.LinkedIDs {
+			linkTo(src, id)
+		}
+		linkTo(src, target.ID)
+		// Get omits the embedding; reuse m's when the text is unchanged.
+		src.Embedding = m.Embedding
+		if src.Content != m.Content {
+			if src.Embedding, err = s.embedBounded(ctx, s.indexText(src.Content)); err != nil {
+				slog.WarnContext(ctx, "consolidate: re-embed stored memory", "id", m.ID, "err", err)
+				s.metrics.ConsolidateResult("error")
+				return err
+			}
+		}
+		if err := s.store.Upsert(ctx, src); err != nil {
+			slog.WarnContext(ctx, "consolidate: link stored memory", "id", m.ID, "err", err)
+		}
+		s.metrics.ConsolidateResult("new")
+		return nil
 	}
 
 	now := s.now()
@@ -598,31 +768,85 @@ func (s *Service) asyncUpdate(ctx context.Context, m *memory.Memory, dec llm.Dec
 		target.Confidence = &grown
 	}
 	stampAssessedImportance(target, dec)
-	if err := s.store.Upsert(ctx, target); err != nil {
+	recordConsolidatedFrom(target, m.ID)
+	if err := s.store.Upsert(s.withRevisionCause(ctx, store.RevisionConsolidate, "merged "+m.ID), target); err != nil {
 		slog.WarnContext(ctx, "consolidate: upsert target", "err", err)
 		s.metrics.ConsolidateResult("error")
-		return
+		return err
 	}
 	s.logConsolidatedUpdate(ctx, target, prior)
-	// Tombstone the merged source rather than hard-delete it: a prior supersede
-	// may point another memory at m.ID, and deleting m would orphan that.
-	if err := s.store.SetSuperseded(ctx, m.Namespace, m.ID, dec.Target); err != nil && !errors.Is(err, store.ErrNotFound) {
+	s.tombstoneMerged(ctx, m, dec.Target)
+	s.metrics.ConsolidateResult("update")
+	return nil
+}
+
+// tombstoneMerged supersedes the merged source m onto target. A tombstone
+// rather than a hard delete: a prior supersede may point another memory at
+// m.ID, and deleting m would orphan that.
+func (s *Service) tombstoneMerged(ctx context.Context, m *memory.Memory, target string) {
+	if err := s.store.SetSuperseded(ctx, m.Namespace, m.ID, target); err != nil && !errors.Is(err, store.ErrNotFound) {
 		slog.WarnContext(ctx, "consolidate: tombstone merged source", "err", err)
 	}
-	s.metrics.ConsolidateResult("update")
+}
+
+// rankedAs returns m for a rank comparison at the least trusted of its stored
+// authorship and writtenAs. The result is a copy whenever it differs, so the
+// lowered value never reaches a write of m: authorship only goes down through
+// the write path, never through a job's payload.
+func rankedAs(m *memory.Memory, writtenAs memory.Authorship) *memory.Memory {
+	a := memory.LeastTrusted(writtenAs, m.EffectiveAuthorship())
+	if a == m.EffectiveAuthorship() {
+		return m
+	}
+	probe := *m
+	probe.Authorship = a
+	return &probe
 }
 
 // asyncSupersede tombstones target, pointing it at the already-stored memory m.
-func (s *Service) asyncSupersede(ctx context.Context, m *memory.Memory, dec llm.Decision) {
+func (s *Service) asyncSupersede(ctx context.Context, m *memory.Memory, dec llm.Decision) error {
 	if dec.Target == "" || dec.Target == m.ID {
 		s.metrics.ConsolidateResult("noop")
-		return
+		return nil
+	}
+	// Both rows were judged before the LLM call: a source closed meanwhile is
+	// a refuted claim that must not retire a live fact, and a closed target
+	// has nothing left to supersede.
+	if _, ok, err := s.liveForConsolidate(ctx, m.Namespace, m.ID, "source"); !ok {
+		return err
+	}
+	if _, ok, err := s.liveForConsolidate(ctx, m.Namespace, dec.Target, "target"); !ok {
+		return err
 	}
 	if err := s.store.SetSuperseded(ctx, m.Namespace, dec.Target, m.ID); err != nil && !errors.Is(err, store.ErrNotFound) {
 		slog.WarnContext(ctx, "consolidate: supersede target", "err", err)
 		s.metrics.ConsolidateResult("error")
-		return
+		return err
 	}
 	s.keepAssessedImportance(ctx, m, dec)
 	s.metrics.ConsolidateResult("supersede")
+	return nil
+}
+
+// liveForConsolidate re-reads a row an async job is about to act on and
+// returns it with true while it is still live. A row that is gone, superseded,
+// invalid or past its valid_to records a noop and returns false with a nil
+// error; a read error records an error and returns it. Either way the caller
+// leaves every row as it is.
+func (s *Service) liveForConsolidate(ctx context.Context, ns, id, role string) (*memory.Memory, bool, error) {
+	cur, err := s.store.Get(ctx, ns, id)
+	if errors.Is(err, store.ErrNotFound) {
+		s.metrics.ConsolidateResult("noop")
+		return nil, false, nil
+	}
+	if err != nil {
+		slog.WarnContext(ctx, "consolidate: re-read "+role, "id", id, "err", err)
+		s.metrics.ConsolidateResult("error")
+		return nil, false, err
+	}
+	if cur.SupersededBy != nil || invalidOrClosed(cur, s.now()) {
+		s.metrics.ConsolidateResult("noop")
+		return nil, false, nil
+	}
+	return cur, true, nil
 }
