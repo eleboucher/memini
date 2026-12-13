@@ -1,0 +1,61 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.eleboucher/memini",
+  "title": "memini",
+  "description": "Persistent memory for AI agents: remember, recall and hand off work across sessions",
+  "version": "0.7.41",
+  "packages": [
+    {
+      "registryType": "oci",
+      "identifier": "ghcr.io/eleboucher/memini:0.7.41",
+      "runtimeHint": "docker",
+      "transport": {
+        "type": "stdio"
+      },
+      "runtimeArguments": [
+        {
+          "type": "named",
+          "name": "--mount",
+          "value": "type=volume,src=memini-data,dst=/home/nonroot",
+          "description": "Keep the SQLite database in a named volume across runs"
+        }
+      ],
+      "packageArguments": [
+        {
+          "type": "positional",
+          "valueHint": "command",
+          "value": "mcp"
+        }
+      ],
+      "environmentVariables": [
+        {
+          "name": "MEMINI_NAMESPACE",
+          "description": "Namespace to read and write; without it the container's working directory names it"
+        },
+        {
+          "name": "MEMINI_HOME",
+          "description": "Personal namespace merged into every recall, for example personal/<your-name>"
+        },
+        {
+          "name": "MEMINI_EMBED_BASE_URL",
+          "description": "OpenAI-compatible embeddings endpoint; unset means keyword-only search"
+        },
+        {
+          "name": "MEMINI_EMBED_API_KEY",
+          "description": "API key for the embeddings endpoint",
+          "isSecret": true
+        },
+        {
+          "name": "MEMINI_EMBED_MODEL",
+          "description": "Embedding model name",
+          "default": "text-embedding-3-small"
+        },
+        {
+          "name": "MEMINI_EMBED_DIMS",
+          "description": "Width of the embedding model's vectors; must match the model",
+          "default": "1536"
+        }
+      ]
+    }
+  ]
+}
