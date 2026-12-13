@@ -366,10 +366,13 @@ async function postJSONStatus(path, body, namespace, timeoutMs = requestTimeoutM
     if (!res.ok) {
       // Degrade but never silently: a swallowed 401/500 on a capture or recall
       // looks like "memory isn't working" with nothing to debug. The response
-      // body stays DEBUG-only.
-      const t = DEBUG ? await res.text().catch(() => "") : "";
-      console.error(`[memini] POST ${path} -> ${res.status}${t ? `: ${t.slice(0, 200)}` : ""}`);
-      return { status: res.status, json: null, retryable: res.status >= 500 };
+      // body stays DEBUG-only on stderr; a 400's is kept on the result so a
+      // caller can tell an unknown body field from any other refusal.
+      const t = DEBUG || res.status === 400 ? await res.text().catch(() => "") : "";
+      console.error(`[memini] POST ${path} -> ${res.status}${DEBUG && t ? `: ${t.slice(0, 200)}` : ""}`);
+      const out = { status: res.status, json: null, retryable: res.status >= 500 };
+      if (res.status === 400) out.error = t;
+      return out;
     }
     serverSeenUp = true;
     return { status: res.status, json: await res.json() };
@@ -379,6 +382,20 @@ async function postJSONStatus(path, body, namespace, timeoutMs = requestTimeoutM
     // never got an answer (network error, timeout), or the server answered 5xx.
     return { status: 0, json: null, retryable: true };
   }
+}
+
+/**
+ * rejectsField reports whether res is a 400 whose error names `field` as an
+ * unknown body field: what a server older than that field answers.
+ */
+function rejectsField(res, field) {
+  if (res?.status !== 400 || typeof res.error !== "string") return false;
+  let msg = res.error;
+  try {
+    const parsed = JSON.parse(msg);
+    if (typeof parsed?.error === "string") msg = parsed.error;
+  } catch {}
+  return msg.includes(`unknown field "${field}"`);
 }
 
 /**
@@ -841,11 +858,11 @@ export async function postRemember(content, namespace, opts = {}) {
   if (opts.authorship) {
     send = { ...body, authorship: opts.authorship };
     if (!serverDown) {
-      // A server older than the authorship field rejects unknown body fields
-      // with a 400. Send the write again without it: the write matters more
-      // than the label.
+      // A server older than the authorship field rejects it as an unknown
+      // body field with a 400. Send the write again without it: the write
+      // matters more than the label. Any other 400 is final.
       const first = await postJSONStatus("/v1/memories", send, namespace);
-      if (first.status === 400) send = body;
+      if (rejectsField(first, "authorship")) send = body;
       else if (first.retryable) serverDown = true;
       else return first.json;
     }
@@ -1001,8 +1018,9 @@ async function postOrQueue(path, body, namespace, mode) {
  * delivered. Never throws and never writes stdout.
  *
  * Per entry: 2xx removes it. A 400 on a write that carries the original time
- * (valid_from, which the flush adds) or an authorship label is sent once more
- * without either, for a server older than the fields. Any other 4xx removes
+ * (valid_from, which the flush adds) is sent once more without it, and without
+ * its authorship label too when the 400 names authorship or valid_from as an
+ * unknown field, for a server older than the fields. Any other 4xx removes
  * it, except 401/403 (a missing or wrong key in this one process says nothing
  * about the write) and 408/429 (the server is asking for a later attempt),
  * which stop the flush and keep the queue.
@@ -1061,11 +1079,18 @@ export async function flushRetryQueue({ budgetMs = 2000, max = 20 } = {}) {
       const stamped = entry.path === "/v1/memories" && body && typeof body === "object" && body.valid_from === undefined && typeof entry.queued_at === "string";
       if (stamped) body = { ...body, valid_from: entry.queued_at };
       let res = await postJSONStatus(entry.path, body, entry.namespace, left());
-      const labelled = entry.path === "/v1/memories" && body?.authorship !== undefined;
-      if (res.status === 400 && (stamped || labelled)) {
+      // The label is dropped only for a server that names it, or the older
+      // valid_from, as an unknown field: one that predates valid_from
+      // predates authorship too.
+      const unlabel = entry.path === "/v1/memories" && body?.authorship !== undefined && (rejectsField(res, "authorship") || rejectsField(res, "valid_from"));
+      if (res.status === 400 && (stamped || unlabel)) {
         // A server older than valid_from or authorship: send the write as plainly
-        // as it was before either field existed.
-        const { authorship: _label, ...plain } = entry.body;
+        // as it was before the field it refused existed.
+        let plain = entry.body;
+        if (unlabel) {
+          const { authorship: _label, ...rest } = plain;
+          plain = rest;
+        }
         res = await postJSONStatus(entry.path, plain, entry.namespace, left());
       }
       if (res.retryable || [0, 401, 403, 408, 429].includes(res.status)) {

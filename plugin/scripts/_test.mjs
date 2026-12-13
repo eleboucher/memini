@@ -8451,9 +8451,11 @@ async function startFlakyMock(hs = mkHS({ namespace: "memini" })) {
       }
       writes.push({ url: req.url, ns: req.headers["x-memini-namespace"], auth: req.headers["authorization"], body: parsed });
       if (state.mode === "hang") return;
-      const status = typeof state.mode === "function" ? state.mode(req, parsed) : state.mode === "ok" ? 201 : Number(state.mode);
+      // A mode function returns a status, or [status, error message].
+      const out = typeof state.mode === "function" ? state.mode(req, parsed) : state.mode === "ok" ? 201 : Number(state.mode);
+      const [status, error] = Array.isArray(out) ? out : [out, "x"];
       res.statusCode = status;
-      res.end(JSON.stringify(status < 300 ? { id: "m1" } : { error: "x" }));
+      res.end(JSON.stringify(status < 300 ? { id: "m1" } : { error }));
     }),
   );
   return { ...mock, writes, state };
@@ -8648,11 +8650,30 @@ test("retry queue: a queued write labelled captured reaches a server older than 
       m.enqueueWrite("/v1/memories", { content: "a scraped block", authorship: "captured" }, "memini");
     });
     // An older server: 400 on the unknown authorship field, 201 without it.
-    state.mode = (_req, body) => (body && "authorship" in body ? 400 : 201);
+    state.mode = (_req, body) => (body && "authorship" in body ? [400, 'invalid JSON body: json: unknown field "authorship"'] : 201);
     await runHook("session-start.mjs", JSON.stringify({ hook_event_name: "SessionStart", session_id: "fx-label", cwd: __dirname, source: "startup" }), env);
     const mine = writes.filter((w) => w.body?.content === "a scraped block");
     assert.deepEqual(mine.map((w) => "authorship" in w.body), [true, false]);
     assert.equal(queueFiles(cache).length, 0, "the write was delivered");
+  } finally {
+    await close();
+  }
+});
+
+test("retry queue: a 400 that does not name the authorship field keeps the label on the resend", async () => {
+  const cache = freshCache();
+  const { url, close, writes, state } = await startFlakyMock();
+  const env = { MEMINI_BASE_URL: url, XDG_CACHE_HOME: cache };
+  try {
+    await withEnv({ XDG_CACHE_HOME: cache, MEMINI_BASE_URL: url }, async () => {
+      const m = await import(`./_shared.mjs?label400=${Date.now()}`);
+      m.enqueueWrite("/v1/memories", { content: "a labelled block", authorship: "captured" }, "memini");
+    });
+    state.mode = () => [400, "content: too long"];
+    await runHook("session-start.mjs", JSON.stringify({ hook_event_name: "SessionStart", session_id: "fx-label400", cwd: __dirname, source: "startup" }), env);
+    const mine = writes.filter((w) => w.body?.content === "a labelled block");
+    assert.ok(mine.length >= 1);
+    for (const w of mine) assert.equal(w.body.authorship, "captured", "the label is never dropped for an unrelated 400");
   } finally {
     await close();
   }
@@ -9231,6 +9252,7 @@ test("stop.mjs: an inline <memory> block is posted once per session, as captured
   );
   const inline = [];
   let rejectAuthorship = false;
+  let rejectOther = false;
   let failInline = false;
   let attempts = 0;
   const { url, close } = await startMockServer(
@@ -9242,6 +9264,11 @@ test("stop.mjs: an inline <memory> block is posted once per session, as captured
       if (isInline && failInline) {
         res.statusCode = 500;
         res.end("{}");
+        return;
+      }
+      if (isInline && rejectOther) {
+        res.statusCode = 400;
+        res.end(JSON.stringify({ error: "content: too long" }));
         return;
       }
       if (isInline && rejectAuthorship && "authorship" in parsed) {
@@ -9276,6 +9303,13 @@ test("stop.mjs: an inline <memory> block is posted once per session, as captured
     assert.equal(attempts, 2, "one refused request and one accepted, then nothing on the second Stop");
 
     rejectAuthorship = false;
+    rejectOther = true; // a 400 for another reason is not the unknown-field case
+    attempts = 0;
+    await run("inl2b");
+    assert.equal(attempts, 1, "a 400 that does not name authorship is not resent without the label");
+    assert.equal(inline.length, 2);
+    rejectOther = false;
+
     failInline = true; // a server error is not the unknown-field case
     attempts = 0;
     await run("inl3");
