@@ -253,6 +253,14 @@ pnpm run gen-api
 pnpm exec openapi-typescript ../api/openapi.yaml -o ../packages/memini-client/src/api.gen.ts
 '''
 
+[tasks.ci-gen]
+description = "Render .github/workflows/ci.yml from .forgejo/workflows/ci.yml"
+run = "node scripts/gen-github-ci.mjs"
+
+[tasks.ci-gen-check]
+description = "Fail if .github/workflows/ci.yml is not the render of the Forgejo workflow (CI gate)"
+run = "node scripts/gen-github-ci.mjs --check"
+
 [tasks.gen-api-check]
 description = "Fail if the generated UI API files are stale (CI gate)"
 dir = "ui"

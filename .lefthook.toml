@@ -44,6 +44,10 @@ glob = ["charts/*/values.yaml", "charts/*/Chart.yaml"]
 run = "mise run helm-docs-check"
 stage_fixed = true
 
+[pre-commit.commands.ci-gen]
+glob = [".forgejo/workflows/ci.yml", ".github/workflows/ci.yml", "scripts/gen-github-ci.mjs"]
+run = "mise run ci-gen-check"
+
 [pre-commit.commands.gen-api]
 glob = ["api/openapi.yaml", "ui/scripts/gen-catalog.mjs"]
 run = "mise run gen-api-check"

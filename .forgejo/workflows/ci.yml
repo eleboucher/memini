@@ -152,6 +152,11 @@ jobs:
       - name: Check generated UI files are current and UI type-checks
         run: mise run gen-api-check
 
+      # .github/workflows/ci.yml is rendered from this file; fail if it was
+      # edited by hand or left stale.
+      - name: Check the GitHub workflow is current
+        run: mise run ci-gen-check
+
       # Claude Code, Codex and Cursor hook scripts and host wiring (pure node,
       # no deps).
       - name: Test Claude Code, Codex and Cursor plugin scripts
