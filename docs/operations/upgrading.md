@@ -403,18 +403,18 @@ Nothing in this section has changed yet. These defaults are expected to change i
 
 Setting the "keep" value now is safe: it is today's default, so it changes nothing until the default moves.
 
-Two things were considered and are staying as they are.
+Two defaults are not planned to change.
 
-**Distilling on write stays on.** [`MEMINI_DISTILL_ON_WRITE`](../reference/configuration.md#memini_distill_on_write) keeps its default of `true`. The one recorded test found it extracted nothing, but on a corpus that was already written as facts. It will not be turned off by default without a benchmark on turn-shaped captures.
+**Distilling on write stays on.** [`MEMINI_DISTILL_ON_WRITE`](../reference/configuration.md#memini_distill_on_write) keeps its default of `true`. The one recorded test found it extracted nothing, but on a corpus that was already written as facts; it stays on until a benchmark on turn-shaped captures says otherwise.
 
-**The importance-assessment job keeps running whenever an LLM is configured.** The proposal was to run it only when something reads its output. Its output, `assessed_importance`, is read in these places:
+**The importance-assessment job keeps running whenever an LLM is configured.** Its output, `assessed_importance`, is read in these places:
 
 - Every memory returned by the REST API and the MCP tools carries `assessed_importance`. This is on the default path: a client that reads the field would stop seeing it on memories the consolidator did not rate.
 - With a reranker configured (`MEMINI_RERANK`, off by default), the importance reserve (`MEMINI_RECALL_IMPORTANCE_RESERVE`, default `2`) keeps reranker slots for memories whose assessed importance is at least `MEMINI_RECALL_IMPORTANCE_MIN`.
 - With `MEMINI_ASSESSED_SALIENCE_WEIGHT` above its default of `0`, the assessment feeds salience, which recall's quality term, short-term cap eviction and the dedup pass's choice of survivor all use. At `0` those read the stored importance only.
 - Demotion never reads it; it uses the stored importance.
 
-Because the field is visible through the API in a default configuration, stopping the job is a visible change and it was not made. To stop it yourself and save its LLM calls, set [`MEMINI_ASSESS_INTERVAL=0`](../reference/configuration.md#memini_assess_interval).
+Because the field is visible through the API in a default configuration, stopping the job by default would be a visible change. To stop it yourself and save its LLM calls, set [`MEMINI_ASSESS_INTERVAL=0`](../reference/configuration.md#memini_assess_interval).
 
 ## New opt-in settings
 
@@ -870,7 +870,7 @@ Run `/reload-plugins` after updating.
 
 ### `<private>` spans are stripped by the other integrations too
 
-The opencode plugin (both generations), the Pi extension, the OpenClaw plugin, the Hermes provider and the Open WebUI filter now remove text wrapped in `<private>…</private>` from what they send on their own: the per-prompt recall query and both sides of the captured turn, on Pi the shell commands listed in a pre-compaction checkpoint or session digest, and on Hermes the mirrored `MEMORY.md` / `USER.md` entries (an entry that is private in full is no longer mirrored). The rule is the one the Claude Code, Codex and Cursor plugin applies: an unclosed `<private>` removes everything after it, a prompt that is private in full is not searched, and a turn whose user message or reply is private in full is not captured. Text that does not contain the tag is sent exactly as before. Explicit memory tool calls are not filtered. The message itself still reaches the model: the tag keeps text out of memory, not out of the conversation.
+The opencode plugin (both generations), the Pi extension, the OpenClaw plugin, the Hermes provider and the Open WebUI filter now remove text wrapped in `<private>…</private>` from what they send on their own: the per-prompt recall query and both sides of the captured turn, on Pi the shell commands listed in a pre-compaction checkpoint or session digest, and on Hermes the mirrored `MEMORY.md` / `USER.md` entries (an entry that is private in full is no longer mirrored). The rule is the one the Claude Code, Codex and Cursor plugin applies ([above](#private-spans-are-stripped-before-capture)); in addition, a prompt that is private in full is not searched, and a turn whose reply is private in full is not captured. Explicit memory tool calls are not filtered, and the message itself still reaches the model.
 
 ### Codex: the session digest is written at `SessionEnd`
 
