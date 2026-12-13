@@ -10,7 +10,9 @@ are not importable.
 """
 
 import asyncio
+import contextlib
 import importlib.util
+import io
 import json
 import os
 import tempfile
@@ -776,6 +778,70 @@ class PrivateVectorsTest(unittest.TestCase):
         for case in fixture["cases"]:
             with self.subTest(case["name"]):
                 self.assertEqual(flt.strip_private(case["text"]), case["expect"])
+
+
+def _fixture(name):
+    path = os.path.join(HERE, "..", "..", "packages", "memini-client", "test", "fixtures", name)
+    with open(path, encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+@unittest.skipUnless(_HAVE_DEPS, "pydantic/aiohttp not installed")
+class SharedVectorsTest(_AiohttpSessionPatchMixin, unittest.TestCase):
+    """Replays the capture-gate and transport fixtures that the TypeScript
+    client core also replays. Cases go in the fixtures. The filter has no
+    recall budget, so recall-budget-vectors.json is not replayed here."""
+
+    def test_capture_gate_vectors(self):
+        for case in _fixture("capture-gate-vectors.json")["cases"]:
+            with self.subTest(case["name"]):
+                if case["degraded"]:
+                    self.skipTest("6.1: the filter captures through a failed handshake (owner decision)")
+                if case["min_capture_chars"] > 0:
+                    self.skipTest("6.1: the filter has no min_capture_chars (owner decision)")
+                calls = []
+                f = flt.Filter()
+                f._handshake = _no_handshake
+                f.valves.capture = case["capture"]
+
+                async def fake_post(path, payload, namespace):
+                    calls.append(payload)
+                    return {"id": "mem_1"}
+
+                f._post_json = fake_post
+                asyncio.run(f.outlet({"chat_id": "c1", "messages": [
+                    {"role": "user", "content": case["user"]},
+                    {"role": "assistant", "content": case["assistant"]},
+                ]}))
+                want = case["expect"]
+                if "skip" in want:
+                    self.assertEqual(calls, [])
+                else:
+                    self.assertEqual([c["content"] for c in calls], [f"{want['user']}\n\n{want['assistant']}"])
+
+    def test_transport_vectors(self):
+        self._patch_session(_session_returning(200, {}))
+        prev = os.environ.get("MEMINI_API_KEY")
+        self.addCleanup(
+            lambda: os.environ.pop("MEMINI_API_KEY", None)
+            if prev is None
+            else os.environ.__setitem__("MEMINI_API_KEY", prev)
+        )
+        for case in _fixture("transport-vectors.json")["cases"]:
+            with self.subTest(case["name"]):
+                f = flt.Filter()
+                f.valves.base_url = case["base_url"]
+                raw = (case["require_https"] or "").strip().lower()
+                f.valves.require_https = raw not in ("", "0", "false", "no", "off")
+                os.environ["MEMINI_API_KEY"] = case["secret"]
+                out = io.StringIO()
+                try:
+                    with contextlib.redirect_stdout(out):
+                        asyncio.run(f._post_json("/v1/search", {"query": "q"}, "ns"))
+                    got = "warn" if "plaintext HTTP" in out.getvalue() else "ok"
+                except RuntimeError:
+                    got = "refuse"
+                self.assertEqual(got, case["expect"])
 
 
 if __name__ == "__main__":
