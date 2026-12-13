@@ -17,7 +17,7 @@ A Claude Code / Codex / Cursor / opencode plugin that wires the [memini](../) me
 | `PreCompact`         | Before context compaction, distills the buffer into an episodic emergency checkpoint (Claude Code only)                                                                                            |
 | `SessionEnd`         | Distills the buffer into one durable episodic **session digest**                                                                                                                                   |
 
-The table describes the full Claude lifecycle. Codex uses the same shared scripts for its documented events but omits `SessionEnd` and all transcript-dependent behavior; see [Codex CLI](#codex-cli) for the stable differences. Cursor wires six of them in its native hook format (no `preToolUse`: file recall runs from `postToolUse`, and there is no per-prompt recall) and shares Codex's transcript-related limitations; see [Cursor](#cursor).
+The table describes the full Claude lifecycle. Codex uses the same shared scripts for its documented events, with a `SessionEnd` the host cuts off after 3 seconds, and omits all transcript-dependent behavior; see [Codex CLI](#codex-cli) for the stable differences. Cursor wires six of them in its native hook format (no `preToolUse`: file recall runs from `postToolUse`, and there is no per-prompt recall) and shares Codex's transcript-related limitations; see [Cursor](#cursor).
 
 ### Auto-save (Stop)
 
@@ -191,7 +191,7 @@ The bundled server targets `http://localhost:8080/mcp`. Start the server (bare `
 
 For a remote URL, disable the bundled MCP server and use the `config.toml` recipe in [`integrations/codex/`](../integrations/codex/). Codex does not support Claude-style URL interpolation in the bundled MCP file.
 
-Codex has no reliable final-session event, and Memini does not parse Codex's unstable transcript format. Rolling Stop checkpoints and PreCompact recovery work, but final SessionEnd digests, transcript-based turn capture, legacy inline extraction, and auto-save nudges remain Claude-only.
+Memini does not parse Codex's unstable transcript format, so transcript-based turn capture, legacy inline extraction, and auto-save nudges remain Claude-only. Rolling Stop checkpoints and PreCompact recovery work. Codex's `SessionEnd` (Codex releases from July 2026 on; older ones ignore the entry) runs during teardown with a ceiling of 3 seconds and always reports the reason `other`. The hook does its local cleanup first and queues the digest before sending it, so a digest the host cuts off is delivered by the next session; until then the last Stop checkpoint stands in for it.
 
 ### Cursor
 

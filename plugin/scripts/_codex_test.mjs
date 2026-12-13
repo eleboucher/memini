@@ -73,14 +73,64 @@ test("Codex Stop ignores transcript paths and always returns valid JSON", () => 
   assert.doesNotMatch(r.stdout + r.stderr, /super-secret-test-token|must\/not\/be\/read/);
 });
 
-test("Codex wiring is documented-event-only and Claude retains SessionEnd", () => {
+test("Codex wiring is documented-event-only", () => {
   const codex = JSON.parse(fs.readFileSync(path.join(root, "hooks", "hooks.codex.json")));
-  const claude = JSON.parse(fs.readFileSync(path.join(root, "hooks", "hooks.claude.json")));
   assert.deepEqual(Object.keys(codex.hooks).sort(), [
-    "PostToolUse", "PreCompact", "PreToolUse", "SessionStart", "Stop", "UserPromptSubmit",
+    "PostToolUse", "PreCompact", "PreToolUse", "SessionEnd", "SessionStart", "Stop", "UserPromptSubmit",
   ].sort());
-  assert.ok(claude.hooks.SessionEnd);
   assert.match(JSON.stringify(codex), /PLUGIN_ROOT/);
+});
+
+test("Codex SessionEnd stays inside the host's limit and cannot be async", () => {
+  // codex-rs/hooks/src/events/session_end.rs: SessionEnd runs during teardown
+  // with a 1 second default and a 3 second ceiling, and discovery.rs ignores
+  // `async` on it.
+  const codex = JSON.parse(fs.readFileSync(path.join(root, "hooks", "hooks.codex.json")));
+  const [handler] = codex.hooks.SessionEnd.flatMap((group) => group.hooks);
+  assert.equal(handler.timeout, 3);
+  assert.equal(handler.async, undefined);
+  assert.match(handler.command, /session-end\.mjs"$/);
+});
+
+test("Codex SessionEnd writes the digest, clears the session buffer and prints nothing", async () => {
+  const cache = fs.mkdtempSync(path.join(os.tmpdir(), "memini-codex-end-"));
+  const requests = [];
+  const server = http.createServer((req, res) => {
+    let body = "";
+    req.on("data", (chunk) => (body += chunk));
+    req.on("end", () => {
+      requests.push({ url: req.url, body: body ? JSON.parse(body) : null });
+      res.setHeader("content-type", "application/json");
+      res.end(JSON.stringify(req.url === "/v1/handshake" ? { namespace: "codex/ns", settings: {} } : { id: "m1" }));
+    });
+  });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const env = { XDG_CACHE_HOME: cache, MEMINI_BASE_URL: `http://127.0.0.1:${server.address().port}`, MEMINI_TIMEOUT_MS: "2000" };
+  const run = (script, payload) =>
+    new Promise((resolve) => {
+      const child = spawn(process.execPath, [path.join(root, "scripts", script)], {
+        cwd: root,
+        env: { ...process.env, PLUGIN_ROOT: root, MEMINI_API_KEY: "super-secret-test-token", ...env },
+      });
+      let stdout = "";
+      child.stdout.on("data", (chunk) => (stdout += chunk));
+      child.on("close", (status) => resolve({ status, stdout }));
+      child.stdin.end(payload);
+    });
+  try {
+    await run("post-tool-use.mjs", fixture("post-tool-bash.json"));
+    const buffer = path.join(cache, "memini", "sessions", "codex-tools.jsonl");
+    assert.ok(fs.existsSync(buffer), "the Bash call is buffered");
+    const end = await run("session-end.mjs", fixture("session-end.json"));
+    assert.equal(end.status, 0);
+    assert.equal(end.stdout, "");
+    assert.equal(fs.existsSync(buffer), false, "the buffer is deleted");
+    const digest = requests.find((r) => r.url === "/v1/memories" && r.body?.id === "session-end:codex-tools");
+    assert.ok(digest, "the session digest is written");
+    assert.equal(digest.body.metadata.reason, "other");
+  } finally {
+    server.close();
+  }
 });
 
 test("neither hooks file carries a comment key", () => {
@@ -100,7 +150,7 @@ test("every Codex handler has a Windows command that bypasses run.sh", () => {
   // the POSIX run.sh; commandWindows overrides `command` under cfg!(windows).
   const codex = JSON.parse(fs.readFileSync(path.join(root, "hooks", "hooks.codex.json")));
   const handlers = Object.values(codex.hooks).flat().flatMap((group) => group.hooks);
-  assert.equal(handlers.length, 6);
+  assert.equal(handlers.length, 7);
   for (const handler of handlers) {
     const script = handler.command.match(/([a-z-]+\.mjs)"$/)?.[1];
     assert.ok(script, `no script in ${handler.command}`);

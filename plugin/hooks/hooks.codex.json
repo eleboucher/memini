@@ -50,6 +50,18 @@
         ]
       }
     ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${PLUGIN_ROOT}/scripts/run.sh\" \"${PLUGIN_ROOT}/scripts/session-end.mjs\"",
+            "commandWindows": "node \"${PLUGIN_ROOT}/scripts/session-end.mjs\"",
+            "timeout": 3
+          }
+        ]
+      }
+    ],
     "PreToolUse": [
       {
         "matcher": "apply_patch|Edit|Write",

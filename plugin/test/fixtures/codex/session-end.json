@@ -1,0 +1,7 @@
+{
+  "session_id": "codex-tools",
+  "transcript_path": "/must/not/be/read/codex.jsonl",
+  "cwd": ".",
+  "hook_event_name": "SessionEnd",
+  "reason": "other"
+}
