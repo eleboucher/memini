@@ -823,3 +823,9 @@ To discard queued writes, delete the directory. Details are in the [plugin READM
 ### Claude Code: failed shell commands reach the session digest
 
 Claude Code runs `PostToolUse` only after a tool succeeds, so a shell command that exited non-zero was never buffered and the digest's `(failed)` marker never appeared for Claude Code sessions. The plugin now also handles `PostToolUseFailure` for `Bash`: the command is buffered as failed (the error output is not stored) and digests read "Ran: npm test (failed); npm test". Expect failed commands in session digests and Stop checkpoints where there were none. Interrupted commands are not recorded. Run `/reload-plugins` after updating.
+
+### Claude Code: subagents get a short briefing
+
+Subagents started with the Agent tool used to begin with no memory context, because the session briefing goes to the main conversation only. The plugin now handles `SubagentStart` and gives each subagent a small read-only block: up to three pinned memories, three facts and three how-tos, about 250 tokens, with no recent-activity section and no save directive. The session's own briefing settings still apply underneath (`inject_briefing_pinned`, `inject_briefing_facts`, `inject_briefing_procedures` set to `0` remove that section; a smaller `inject_briefing_max_tok` wins).
+
+Cost: one briefing request per session every five minutes at most (the text is cached under `$XDG_CACHE_HOME/memini/sessions/`), bounded by `MEMINI_RECALL_BUDGET_MS`; without a cached handshake, or when the server is slow or down, the subagent starts without it. Expect more briefing requests in the activity feed and slightly larger subagent contexts. Set `MEMINI_SUBAGENT_BRIEFING=0` in the agent's environment to turn it off. This is a client environment variable, not a server-pushed setting. Run `/reload-plugins` after updating.

@@ -631,7 +631,9 @@ export async function getBriefing(namespace, opts = {}) {
   setIf("per_section_recent", opts.per_section_recent ?? opts.recent);
   const maxTokens = opts.max_tokens ?? opts.maxTokens;
   if (Number.isInteger(maxTokens) && maxTokens > 0) params.set("max_tokens", String(maxTokens));
-  return getJSON(`/v1/namespaces/briefing?${params.toString()}`, namespace);
+  // `timeoutMs` bounds the call for a caller with its own deadline (the
+  // SubagentStart hook); unset, the request timeout applies as before.
+  return getJSON(`/v1/namespaces/briefing?${params.toString()}`, namespace, opts.timeoutMs ?? requestTimeoutMs);
 }
 
 // --- Injection telemetry (POST /v1/activity/injected) ---------------------
@@ -1402,6 +1404,41 @@ export function deleteInjectedState(sessionId) {
     fs.rmSync(injectedStatePath(sessionId), { force: true });
   } catch (e) {
     if (DEBUG) console.error("[memini] deleteInjectedState failed:", e?.message || e);
+  }
+}
+
+// --- Subagent briefing cache ------------------------------------------------
+//
+// SubagentStart fires for every subagent spawn and resume, and for every
+// message an in-process teammate handles. The rendered briefing is kept for a
+// few minutes per session so a burst of subagents costs one request. In
+// bufferDir(): removed by cleanStaleBuffers.
+
+export const SUBAGENT_BRIEFING_TTL_MS = 5 * 60 * 1000;
+
+function subagentBriefingPath(sessionId) {
+  return join(bufferDir(), safeId(sessionId) + ".subagent-briefing.json");
+}
+
+/** The cached subagent briefing text for this session and namespace, or null. "" is a cached "nothing to say". */
+export function readSubagentBriefing(sessionId, namespace, now = Date.now()) {
+  try {
+    const rec = parseJSON(fs.readFileSync(subagentBriefingPath(sessionId), "utf8"));
+    if (!rec || rec.namespace !== namespace || typeof rec.text !== "string") return null;
+    if (typeof rec.at !== "number" || now - rec.at < 0 || now - rec.at > SUBAGENT_BRIEFING_TTL_MS) return null;
+    return rec.text;
+  } catch {
+    return null;
+  }
+}
+
+/** Cache a rendered subagent briefing (best-effort). */
+export function writeSubagentBriefing(sessionId, namespace, text, now = Date.now()) {
+  try {
+    fs.mkdirSync(bufferDir(), { recursive: true });
+    fs.writeFileSync(subagentBriefingPath(sessionId), JSON.stringify({ at: now, namespace, text }));
+  } catch (e) {
+    if (DEBUG) console.error("[memini] writeSubagentBriefing failed:", e?.message || e);
   }
 }
 

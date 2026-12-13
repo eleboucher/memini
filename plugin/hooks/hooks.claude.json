@@ -84,6 +84,17 @@
           }
         ]
       }
+    ],
+    "SubagentStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/run.sh\" \"${CLAUDE_PLUGIN_ROOT}/scripts/subagent-start.mjs\"",
+            "timeout": 10
+          }
+        ]
+      }
     ]
   }
 }
