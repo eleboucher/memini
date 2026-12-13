@@ -4,14 +4,17 @@ import (
 	"context"
 	"errors"
 	"math"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/eleboucher/memini/internal/embed/embedtest"
 	"github.com/eleboucher/memini/internal/memory"
 	"github.com/eleboucher/memini/internal/service"
 	"github.com/eleboucher/memini/internal/store"
+	"github.com/eleboucher/memini/internal/store/sqlitevec"
 )
 
 func near(a, b float64) bool { return math.Abs(a-b) < 1e-9 }
@@ -306,5 +309,51 @@ func TestUpdateOnInvalidRowReturnsStoredConfidence(t *testing.T) {
 	}
 	if stored := f.get(t, m.ID); !near(*stored.Confidence, 0.36) {
 		t.Errorf("stored confidence = %v, want 0.36", *stored.Confidence)
+	}
+}
+
+// cancelOnVerdict cancels the caller's context once a verdict is stored,
+// standing in for a client that disconnects while Validate runs.
+type cancelOnVerdict struct {
+	*sqlitevec.Store
+	cancel context.CancelFunc
+}
+
+func (c *cancelOnVerdict) ApplyVerdict(ctx context.Context, ns, id string, v store.Verdict) error {
+	err := c.Store.ApplyVerdict(ctx, ns, id, v)
+	c.cancel()
+	return err
+}
+
+// A verdict stored before the client went away is still recorded in the
+// activity log: the re-read and the event do not depend on the request.
+func TestValidateEventSurvivesClientDisconnect(t *testing.T) {
+	st, err := sqlitevec.Open(context.Background(), filepath.Join(t.TempDir(), "v.db"), dims)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	ctx, cancel := context.WithCancel(service.WithActor(context.Background(), "alice", "key"))
+	defer cancel()
+	now := time.Unix(1_700_000_000, 0).UTC()
+	svc := service.New(&cancelOnVerdict{Store: st, cancel: cancel}, embedtest.New(dims),
+		service.WithSyncReinforce(), service.WithClock(func() time.Time { return now }),
+		service.WithEventLog(true), service.WithSyncEventLog())
+	m, err := svc.Remember(context.Background(), service.RememberInput{Namespace: "n", Content: oldFact, Tier: memory.TierSemantic})
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.WaitBackground()
+
+	if _, err := svc.Validate(ctx, service.ValidateInput{Namespace: "n", ID: m.ID,
+		Verdict: memory.ValidationInvalid, Reason: "outdated"}); err != nil {
+		t.Fatalf("Validate after disconnect: %v; the verdict was stored, so the call reports it", err)
+	}
+	page, err := svc.Events(context.Background(), service.EventsInput{Namespace: "n", Kinds: []store.EventKind{store.EventValidate}})
+	if err != nil || len(page.Events) != 1 {
+		t.Fatalf("validate events = %d, %v; want the stored verdict logged", len(page.Events), err)
+	}
+	if ev := page.Events[0]; ev.Actor != "alice" || ev.Detail["verdict"] != "invalid" {
+		t.Fatalf("event = %+v", ev)
 	}
 }

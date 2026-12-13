@@ -66,17 +66,19 @@ func (s *Service) Validate(ctx context.Context, in ValidateInput) (*memory.Memor
 	if in.Verdict == memory.ValidationConfirmed {
 		v.Hash = memory.ValidationHash(m.Content, m.Summary)
 	}
+	// Once the verdict is stored, the re-read and the event run on the durable
+	// context too: a client that disconnects mid-call must not leave a stored
+	// verdict without its activity record.
 	vctx, vcancel := store.DurableCtx(ctx)
-	err = s.store.ApplyVerdict(vctx, in.Namespace, m.ID, v)
-	vcancel()
+	defer vcancel()
+	if err := s.store.ApplyVerdict(vctx, in.Namespace, m.ID, v); err != nil {
+		return nil, err
+	}
+	got, err := s.store.Get(vctx, in.Namespace, m.ID)
+	s.logMemoryEvent(vctx, store.EventValidate, in.Namespace, m, validateDetail(in, m, got))
 	if err != nil {
 		return nil, err
 	}
-	got, err := s.store.Get(ctx, in.Namespace, m.ID)
-	if err != nil {
-		return nil, err
-	}
-	s.logMemoryEvent(ctx, store.EventValidate, in.Namespace, m, validateDetail(in, m, got))
 	return got, nil
 }
 
@@ -138,7 +140,7 @@ func invalidOrClosed(m *memory.Memory, now time.Time) bool {
 
 // validateDetail is the validate event's detail: verdict always, reason for an
 // invalid verdict, evidence when given, and reopened when a confirmation
-// reopened a closed row.
+// reopened a closed row. after is nil when the post-verdict re-read failed.
 func validateDetail(in ValidateInput, before, after *memory.Memory) map[string]any {
 	d := map[string]any{"verdict": string(in.Verdict)}
 	if in.Verdict == memory.ValidationInvalid {
@@ -147,7 +149,7 @@ func validateDetail(in ValidateInput, before, after *memory.Memory) map[string]a
 	if in.Evidence != "" {
 		d["evidence"] = in.Evidence
 	}
-	if in.Verdict == memory.ValidationConfirmed && before.ValidTo != nil && after.ValidTo == nil {
+	if in.Verdict == memory.ValidationConfirmed && before.ValidTo != nil && after != nil && after.ValidTo == nil {
 		d["reopened"] = true
 	}
 	return d
