@@ -225,11 +225,14 @@ async function main() {
   // is also what keeps the shared cache fresh for the network-free hot-path
   // hooks (Pre/PostToolUse) through a long session.
   // acceptStale: when that live handshake fails but an older one is on disk,
-  // its namespace is used so the turn can be queued instead of dropped.
+  // its namespace is used so the turn can be queued instead of dropped. Never
+  // in a process that makes the auto-save decision on Claude Code: there a
+  // failed handshake must keep meaning "env overrides and built-in defaults",
+  // not settings from an hour-old handshake.
   // The detached capture process is not a child of the harness, so its parent
   // pid is no session's legacy cache key: it reads and writes the session key only.
   const keys = DETACHED ? { ppid: cacheKeys(payload).ppid } : cacheKeys(payload);
-  const ctx = await getSessionContext({ cwd, ...keys, allowNetwork: "on-miss", timeoutMs: 2000, acceptStale: true });
+  const ctx = await getSessionContext({ cwd, ...keys, allowNetwork: "on-miss", timeoutMs: 2000, acceptStale: CAPTURE_ONLY || !claudeHost });
   const project = ctx.namespace;
 
   // Refresh this session's recorded project dir. Stop fires once per assistant

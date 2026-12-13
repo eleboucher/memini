@@ -94,7 +94,7 @@ Details:
 
 - What is queued has already had `<private>` spans removed.
 - A delivered write carries the time it was first attempted as `valid_from`; `created_at` is the delivery time, because the API has no field to backdate it. A server too old for `valid_from` gets the write without it.
-- Entries are only sent to the server URL they were queued for, and with the key the delivering session has. A 401 or 403 leaves the queue as it is.
+- Entries are only sent to the server URL they were queued for, and with the key the delivering session has. A 401, 403, 408 or 429 at delivery leaves the queue as it is.
 - The `SessionEnd` digest is written to the queue before its request and removed when the server answers, so a hook the host kills mid-request (Claude Code gives `SessionEnd` 1.5 s) no longer loses the digest: the next session delivers it.
 - When the live handshake fails at `Stop`, `PreCompact` or `SessionEnd` but a handshake from the last hour is cached, its namespace is used and the write goes straight to the queue without waiting on the dead server.
 - Two sessions may flush at once: an entry is claimed by an atomic rename and sent by one of them. A claim left by a killed hook is returned to the queue after 10 minutes.

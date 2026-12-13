@@ -8454,7 +8454,7 @@ test("retry queue: an unreachable server with an older handshake on disk queues 
   await primeSessionCache(cache, __dirname, mkHS({ namespace: "memini-authoritative" }), "rq5", 20 * 60 * 1000);
   const tp = turnTranscript(cache, "q5.jsonl", "what is the retry policy here", "three attempts", "msg_q5");
   const started = Date.now();
-  await runHook("stop.mjs", JSON.stringify({ hook_event_name: "Stop", session_id: "rq5", cwd: __dirname, transcript_path: tp }), {
+  await runHookArgs("stop.mjs", ["--capture-detached"], JSON.stringify({ hook_event_name: "Stop", session_id: "rq5", cwd: __dirname, transcript_path: tp }), {
     MEMINI_BASE_URL: DEAD_URL,
     XDG_CACHE_HOME: cache,
     MEMINI_AUTO_SAVE: "0",
@@ -8467,7 +8467,7 @@ test("retry queue: an unreachable server with an older handshake on disk queues 
 
   // No handshake at all: the namespace would be a guess, so nothing is queued.
   const cache2 = freshCache();
-  await runHook("stop.mjs", JSON.stringify({ hook_event_name: "Stop", session_id: "rq6", cwd: __dirname, transcript_path: tp }), {
+  await runHookArgs("stop.mjs", ["--capture-detached"], JSON.stringify({ hook_event_name: "Stop", session_id: "rq6", cwd: __dirname, transcript_path: tp }), {
     MEMINI_BASE_URL: DEAD_URL,
     XDG_CACHE_HOME: cache2,
     MEMINI_AUTO_SAVE: "0",
@@ -8542,9 +8542,11 @@ test("retry queue: a flush leaves another server's entries, keeps the queue on 4
       m.enqueueWrite("/v1/memories", { content: "for this server" }, "memini");
     });
 
-    state.mode = "401";
-    await start("fx1");
-    assert.equal(queueFiles(cache).length, 2, "a 401 keeps the entry for a later flush");
+    for (const status of ["401", "403", "408", "429"]) {
+      state.mode = status;
+      await start(`fx-${status}`);
+      assert.equal(queueFiles(cache).length, 2, `a ${status} keeps the entry for a later flush`);
+    }
 
     // An older server: 400 on the unknown valid_from, 201 without it.
     writes.length = 0;
@@ -8968,5 +8970,23 @@ test("stop.mjs --capture: the detached process caches a handshake under the sess
     assert.deepEqual(files, [`pid-${hookCacheKey({ session_id: "cap3" })}.handshake.json`]);
   } finally {
     await close();
+  }
+});
+
+test("stop.mjs --decision: with the server down, an expired cached handshake does not supply the auto-save settings", async () => {
+  // Before the retry queue, a Stop whose live handshake failed decided from env
+  // overrides and built-in defaults. The capture half may now fall back to an
+  // older handshake for its namespace; the decision must not.
+  for (const args of [["--decision"], []]) {
+    const cache = freshCache();
+    await primeSessionCache(cache, __dirname, mkHS({ namespace: "memini", settings: { auto_save: false } }), "stale-dec", 20 * 60 * 1000);
+    const env = { MEMINI_BASE_URL: DEAD_URL, XDG_CACHE_HOME: cache, MEMINI_AUTO_SAVE_INTERVAL: "5", MEMINI_AUTO_SAVE_MIN_EVENTS: "0" };
+    const tp = join(cache, "t.jsonl");
+    let out;
+    for (const users of [3, 9]) {
+      writeTranscript(tp, users);
+      out = await runHookArgs("stop.mjs", args, JSON.stringify({ hook_event_name: "Stop", session_id: "stale-dec", cwd: __dirname, transcript_path: tp }), env);
+    }
+    assert.equal(JSON.parse(out.stdout).decision, "block", `mode ${args[0] || "combined"}: the default (auto-save on) applies, as before`);
   }
 });
