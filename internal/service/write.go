@@ -1143,6 +1143,13 @@ func (s *Service) invalidate(ctx context.Context, m *memory.Memory, newID string
 // capture carries a session_id, else per-capture) or the heuristic extractor
 // when no LLM is set.
 func (s *Service) buildFactsOnWrite(ctx context.Context, m *memory.Memory, tier memory.Tier, isCreate bool) {
+	// The background work stamps the source's metadata while Remember's caller
+	// may still be reading m (a handler encoding the response), so it gets its
+	// own copy: a struct copy with its own metadata map, the one thing it
+	// writes in place.
+	cp := *m
+	cp.Metadata = maps.Clone(m.Metadata)
+	m = &cp
 	switch {
 	case s.shouldDistillShortTermOnWrite(tier, isCreate):
 		if !s.enqueueDistillBatch(m) {
