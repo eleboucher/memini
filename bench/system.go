@@ -112,6 +112,9 @@ type SystemOpts struct {
 	// heuristic extractor finds in it (MEMINI_EMBED_FACT_KEYS), in both ingest
 	// modes.
 	FactKeys bool
+	// ExtractStrict selects the strict heuristic extractor for write-time
+	// extraction (MEMINI_EXTRACT_STRICT); only -ingest=write extracts.
+	ExtractStrict bool
 	// MMRLambda > 0 re-orders recall's final window by maximal marginal
 	// relevance (MEMINI_RECALL_MMR_LAMBDA).
 	MMRLambda float64
@@ -231,6 +234,7 @@ func newMeminiBackend(st store.Store, e embed.Embedder, o SystemOpts) *meminiBac
 			service.WithContradictionDownrank(0.625),
 			service.WithEpisodicMinChars(120),
 			service.WithExtractOnWrite(true),
+			service.WithExtractStrict(o.ExtractStrict),
 		)
 		// Distill-on-write mirrors the shipped server's LLM wiring: with a
 		// distiller set it supersedes the heuristic extractor (production

@@ -61,6 +61,8 @@ func run() error {
 	ceRerankModel := flag.String("rerank-model", "", "cross-encoder model name for -rerank-url")
 	factKeys := flag.Bool("fact-keys", false,
 		"embed each memory's content plus its heuristically extracted facts (MEMINI_EMBED_FACT_KEYS)")
+	extractStrict := flag.Bool("extract-strict", false,
+		"with -ingest=write: extract facts with the strict heuristic extractor (MEMINI_EXTRACT_STRICT)")
 	mmrLambda := flag.Float64("mmr", 0,
 		"re-order the final window by maximal marginal relevance with this lambda (MEMINI_RECALL_MMR_LAMBDA); 0 = off")
 	chunkEmbed := flag.Bool("chunk", false,
@@ -204,6 +206,7 @@ func run() error {
 		Concurrency: *concurrency, QueryPrefix: queryPrefix, FusionAlpha: *fusionAlpha,
 		PoolFactor: *poolFactor, PoolFloor: *poolFloor, Mode: ingestMode, Distiller: distiller,
 		Anchored: anchored, SemanticFloor: *semanticFloor, MMRLambda: *mmrLambda, FactKeys: *factKeys,
+		ExtractStrict: *extractStrict,
 	}
 	if *rewrite {
 		client, err := llm.New(llm.API(os.Getenv("MEMINI_LLM_API")), llm.Config{
@@ -271,7 +274,7 @@ func run() error {
 		GitCommit: gitCommit(), Backend: *backend, Arm: *arm,
 		RankingMode: strings.TrimPrefix(*rankingMode, config.RankingLegacy), SemanticFloor: *semanticFloor,
 		MMRLambda: *mmrLambda, ChunkHeaders: opts.ChunkHeaders,
-		FactKeys: *factKeys,
+		FactKeys: *factKeys, ExtractStrict: *extractStrict,
 	}
 	return writeReport(*outDir, ds.Name, cfg, results)
 }
@@ -312,6 +315,7 @@ type runConfig struct {
 	MMRLambda     float64 `json:"mmr_lambda,omitempty"`
 	ChunkHeaders  bool    `json:"chunk_headers,omitempty"`
 	FactKeys      bool    `json:"fact_keys,omitempty"`
+	ExtractStrict bool    `json:"extract_strict,omitempty"`
 	PoolFactor    int     `json:"pool_factor,omitempty"`
 	PoolFloor     int     `json:"pool_floor,omitempty"`
 	EmbedBaseURL  string  `json:"embed_base_url,omitempty"`
