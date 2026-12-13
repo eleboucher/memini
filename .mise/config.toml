@@ -56,10 +56,11 @@ description = "Run Node hook script tests (plugin/scripts/_test.mjs)"
 run = "node --test plugin/scripts/_test.mjs"
 
 [tasks.test-plugin]
-description = "Run all host plugin suites (Claude Code, Codex, Cursor)"
+description = "Run all host plugin suites (Claude Code, Codex, Copilot CLI, Cursor)"
 run = '''
 node --test plugin/scripts/_test.mjs
 node --test plugin/scripts/_codex_test.mjs
+node --test plugin/scripts/_copilot_test.mjs
 node --test plugin/scripts/_cursor_test.mjs
 '''
 
