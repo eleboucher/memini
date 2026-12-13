@@ -21,6 +21,7 @@ import {
   deleteCachedHandshake,
   deleteLastRecallState,
   deleteInjectedState,
+  stripPrivate,
   DEBUG,
 } from "./_shared.mjs";
 
@@ -86,7 +87,7 @@ async function main() {
         session_id: sessionId,
         reason,
         files: digest.files,
-        commands: digest.commands,
+        commands: digest.commands.map((c) => stripPrivate(c)),
       },
     });
     // Supersede the stop:<sessionId> row the Stop hook emitted this session —

@@ -8149,3 +8149,124 @@ test("session-start.mjs: caches the handshake under the session key and, on Clau
     await close();
   }
 });
+
+// ─── Capture controls: <private>, pause, retry queue ───────────────────────
+
+// A mock that accepts every write with 201 and records the JSON bodies by path.
+async function startWriteMock(hs = mkHS({ namespace: "memini" })) {
+  const writes = [];
+  const mock = await startMockServer(
+    withHandshake(hs, (req, res, body) => {
+      let parsed = null;
+      try {
+        parsed = JSON.parse(body);
+      } catch {}
+      writes.push({ method: req.method, url: req.url, body: parsed });
+      res.statusCode = req.url.startsWith("/v1/search") ? 200 : 201;
+      res.setHeader("Content-Type", "application/json");
+      res.end(JSON.stringify(req.url.startsWith("/v1/search") ? searchBody([]) : { id: "m1" }));
+    }),
+  );
+  return { ...mock, writes };
+}
+
+function turnTranscript(dir, name, userText, assistantText, id = "msg_p1") {
+  const tp = join(dir, name);
+  writeFileSync(
+    tp,
+    [
+      JSON.stringify({ type: "user", message: { role: "user", content: userText } }),
+      JSON.stringify({ type: "assistant", message: { id, content: [{ type: "text", text: assistantText }] } }),
+    ].join("\n") + "\n",
+  );
+  return tp;
+}
+
+test("<private>: stripped from the captured turn; a fully private prompt skips the turn", async () => {
+  const cache = freshCache();
+  const { url, close, writes } = await startWriteMock();
+  try {
+    const env = { MEMINI_BASE_URL: url, XDG_CACHE_HOME: cache, MEMINI_AUTO_SAVE: "0" };
+    const tp = turnTranscript(
+      cache,
+      "p1.jsonl",
+      "deploy with <private>token hunter2</private> to staging please",
+      "Deployed. <Private>the token was hunter2</Private> All green, <private>never closed hunter2",
+    );
+    await runHook("stop.mjs", JSON.stringify({ hook_event_name: "Stop", session_id: "priv1", cwd: __dirname, transcript_path: tp }), env);
+    const turns = writes.filter((w) => w.body?.metadata?.format === "turn");
+    assert.equal(turns.length, 1);
+    assert.match(turns[0].body.content, /deploy with\s+to staging please/);
+    assert.match(turns[0].body.content, /All green/);
+    assert.doesNotMatch(JSON.stringify(writes), /hunter2|private>/i);
+
+    writes.length = 0;
+    const tp2 = turnTranscript(cache, "p2.jsonl", "<private>my password is hunter2</private>", "I will not repeat hunter2.", "msg_p2");
+    await runHook("stop.mjs", JSON.stringify({ hook_event_name: "Stop", session_id: "priv2", cwd: __dirname, transcript_path: tp2 }), env);
+    assert.equal(writes.filter((w) => w.url === "/v1/memories").length, 0, "nothing is stored for a fully private prompt");
+  } finally {
+    await close();
+  }
+});
+
+test("<private>: stripped from buffered commands, the checkpoint, the digest and legacy <memory> blocks", async () => {
+  const cache = freshCache();
+  const { url, close, writes } = await startWriteMock();
+  try {
+    const env = { MEMINI_BASE_URL: url, XDG_CACHE_HOME: cache, MEMINI_AUTO_SAVE: "0" };
+    await primeSessionCache(cache, __dirname, mkHS({ namespace: "memini" }), "priv3");
+    await runHook(
+      "post-tool-use.mjs",
+      JSON.stringify({ hook_event_name: "PostToolUse", session_id: "priv3", cwd: __dirname, tool_name: "Bash", tool_input: { command: "curl -H 'Authorization: <private>hunter2</private>' https://example.test" } }),
+      env,
+    );
+    const { readSessionEvents } = await withEnv({ XDG_CACHE_HOME: cache }, () => import("./_shared.mjs"));
+    const events = await withEnv({ XDG_CACHE_HOME: cache }, () => readSessionEvents("priv3"));
+    assert.equal(events.length, 1);
+    assert.doesNotMatch(events[0].cmd, /hunter2/);
+
+    const tp = turnTranscript(
+      cache,
+      "p3.jsonl",
+      "a plain question about the build",
+      'ok <private><memory>{"memories":[{"content":"the secret is hunter2"}]}</memory></private> <memory>{"memories":[{"content":"builds use mise"}]}</memory>',
+    );
+    await runHook("stop.mjs", JSON.stringify({ hook_event_name: "Stop", session_id: "priv3", cwd: __dirname, transcript_path: tp }), env);
+    await runHook("session-end.mjs", JSON.stringify({ hook_event_name: "SessionEnd", session_id: "priv3", cwd: __dirname }), env);
+    const mems = writes.filter((w) => w.url === "/v1/memories");
+    assert.ok(mems.some((w) => w.body.id === "stop:priv3"), "checkpoint written");
+    assert.ok(mems.some((w) => w.body.id === "session-end:priv3"), "digest written");
+    assert.ok(mems.some((w) => w.body.content === "builds use mise"), "the public block is kept");
+    assert.doesNotMatch(JSON.stringify(writes), /hunter2/);
+  } finally {
+    await close();
+  }
+});
+
+test("<private>: stripped from the per-prompt recall query", async () => {
+  const cache = freshCache();
+  const { url, close, writes } = await startWriteMock();
+  try {
+    await primeSessionCache(cache, __dirname, mkHS({ namespace: "memini" }), "priv4");
+    const env = { MEMINI_BASE_URL: url, XDG_CACHE_HOME: cache };
+    await runHook(
+      "user-prompt-submit.mjs",
+      JSON.stringify({ hook_event_name: "UserPromptSubmit", session_id: "priv4", cwd: __dirname, prompt: "how do we rotate the deploy key <private>hunter2</private> safely" }),
+      env,
+    );
+    const searches = writes.filter((w) => w.url === "/v1/search");
+    assert.equal(searches.length, 1);
+    assert.match(searches[0].body.query, /rotate the deploy key/);
+    assert.doesNotMatch(searches[0].body.query, /hunter2|private/);
+
+    writes.length = 0;
+    await runHook(
+      "user-prompt-submit.mjs",
+      JSON.stringify({ hook_event_name: "UserPromptSubmit", session_id: "priv4", cwd: __dirname, prompt: "<private>everything in here is private hunter2</private>" }),
+      env,
+    );
+    assert.equal(writes.filter((w) => w.url === "/v1/search").length, 0, "a fully private prompt sends no query");
+  } finally {
+    await close();
+  }
+});

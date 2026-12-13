@@ -40,6 +40,7 @@ import {
   extractLastTurn,
   readTranscript,
   buildTurnCapture,
+  stripPrivate,
   DEBUG,
 } from "./_shared.mjs";
 
@@ -113,7 +114,13 @@ async function captureTurn(payload, sessionId, project, ctx) {
   // unknown-id session (pre-tool-use excludes by exact session_id match), so
   // cross-session turns would echo into each other. No identity → no capture.
   if (!sessionId || sessionId === "unknown") return;
-  const { userText, assistantText, assistantId } = extractLastTurn(readTranscript(payload.transcript_path));
+  const turn = extractLastTurn(readTranscript(payload.transcript_path));
+  // <private> spans go before the length gate, the dedup key and the cut. A
+  // user message that was private in full skips the turn: the reply to it is
+  // about text the user asked not to keep.
+  const userText = stripPrivate(turn.userText).trim();
+  const assistantText = stripPrivate(turn.assistantText).trim();
+  const assistantId = turn.assistantId;
   if (!userText || !assistantText) return;
   if (userText.trim().length < ctx.setting("min_capture_chars").value) return;
   // Dedup key: the assistant message id when present, else a content hash — so a
@@ -209,7 +216,7 @@ async function main() {
     const assistantTexts = extractAssistantText(transcript);
     const allBlocks = [];
     for (const text of assistantTexts) {
-      for (const mem of parseMemoryBlocks(text)) {
+      for (const mem of parseMemoryBlocks(stripPrivate(text))) {
         allBlocks.push(mem.content);
       }
     }

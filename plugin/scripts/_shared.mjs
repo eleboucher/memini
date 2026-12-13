@@ -43,6 +43,7 @@ import {
   writeSessionCwd,
   deleteSessionCwd,
   buildTurnCapture,
+  stripPrivate,
   envRecallBudgetMs,
   // enforce/ — identity
   isContentHash,
@@ -76,6 +77,7 @@ export {
   writeSessionCwd,
   deleteSessionCwd,
   buildTurnCapture,
+  stripPrivate,
   deleteCachedHandshake,
   invalidateAllHandshakes,
   isContentHash,
@@ -748,11 +750,17 @@ export function labelsEnv(name = "MEMINI_INJECT_LABELS") {
 
 /**
  * POST /v1/memories. Returns the saved Memory on success, null otherwise.
+ *
+ * Every hook write goes through here, so this is where <private> spans are
+ * removed from the content and summary (stripPrivate). Content that is empty
+ * once stripped is not sent at all.
  */
 export async function postRemember(content, namespace, opts = {}) {
+  content = stripPrivate(content);
+  if (typeof content !== "string" || !content.trim()) return null;
   const body = { content, tier: opts.tier || "episodic" };
   if (opts.tags) body.tags = opts.tags;
-  if (opts.summary) body.summary = opts.summary;
+  if (opts.summary) body.summary = stripPrivate(opts.summary);
   if (typeof opts.importance === "number") body.importance = opts.importance;
   if (opts.id) body.id = opts.id;
   if (opts.metadata) body.metadata = opts.metadata;

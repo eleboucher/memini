@@ -20,6 +20,37 @@ export function stripInjectedContext(text: string): string {
 }
 
 /**
+ * Removes every `<private>…</private>` span from `text`: the convention a user
+ * (or the model) wraps around text that must not be stored or sent to the
+ * server. Callers strip before any length gate, truncation or fingerprint.
+ *
+ * Fails closed:
+ *  - an unclosed `<private>` removes everything after it;
+ *  - nested spans are depth-counted, so text between an inner `</private>` and
+ *    the outer one is removed too;
+ *  - a `</private>` with no opener removes only the tag.
+ *
+ * Tag names match case-insensitively and may carry whitespace or attributes.
+ * Text without a tag is returned as is; nothing is trimmed.
+ */
+export function stripPrivate(text: string): string {
+  if (typeof text !== "string" || text.toLowerCase().indexOf("private") === -1) return text;
+  const tag = /<\s*(\/?)\s*private(?:\s[^>]*)?>/gi;
+  let out = "";
+  let depth = 0;
+  let last = 0;
+  let m: RegExpExecArray | null;
+  while ((m = tag.exec(text)) !== null) {
+    if (depth === 0) out += text.slice(last, m.index);
+    if (m[1]) depth = Math.max(0, depth - 1);
+    else depth++;
+    last = tag.lastIndex;
+  }
+  if (depth === 0) out += text.slice(last);
+  return out;
+}
+
+/**
  * Truncates `s` to `max` characters, appending TRUNCATION_MARKER when it cuts.
  * Returns `s` unchanged when `max <= 0` (uncapped) or when it already fits.
  *

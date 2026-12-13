@@ -41,6 +41,26 @@ Two layers run at every `Stop`, both **on by default** so the plugin produces re
 
 Plus 10 skills (`remember`, `recall`, `recap`, `forget`, `pin`, `handoff`, `status`, `namespace`, `doctor`, `backfill`) the agent invokes directly.
 
+### Capture controls
+
+#### `<private>` spans
+
+Text wrapped in `<private>…</private>` is removed before the plugin stores or sends anything: the captured turn (both the user message and the reply), the `Stop` checkpoint, the `PreCompact` and `SessionEnd` digests, buffered shell commands, legacy `<memory>` blocks, and the per-prompt recall query. It applies on Claude Code, Codex and Cursor.
+
+```text
+deploy to staging with <private>token abc123</private> and tell me when it is up
+```
+
+The rules err on the side of removing too much:
+
+- an opening tag with no closing tag removes everything after it;
+- nested spans are removed as a whole, including text between an inner and the outer closing tag;
+- a closing tag with no opening tag removes only the tag;
+- the tag name is case-insensitive and may carry attributes;
+- a user message that is private in full skips the whole turn capture, reply included.
+
+What it does not cover: the model still reads the text (the tags only affect what the plugin captures), a reply that repeats private text outside the tags is captured as written, and a memory the agent saves itself through `memory_remember` is not filtered by the plugin. The function is `stripPrivate` in `@memini/client`; the other integrations do not call it yet.
+
 ### Turning session digests off (`MEMINI_SESSION_DIGEST=0`)
 
 Session digests are **activity records**, not knowledge: "edited `auth.go` (3), ran `go test ./...`". They answer "what was I doing in this repo last week", which is genuinely useful to some people and pure noise to others. If you want memini to hold only durable facts, every session otherwise adds a memory that will never answer a question and quietly dilutes recall.

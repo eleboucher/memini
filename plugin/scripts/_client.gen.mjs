@@ -47,6 +47,22 @@ function stripInjectedContext(text) {
   const stripped = text.replace(envelope, "");
   return stripped === text ? text : stripped.trim();
 }
+function stripPrivate(text) {
+  if (typeof text !== "string" || text.toLowerCase().indexOf("private") === -1) return text;
+  const tag = /<\s*(\/?)\s*private(?:\s[^>]*)?>/gi;
+  let out = "";
+  let depth = 0;
+  let last = 0;
+  let m;
+  while ((m = tag.exec(text)) !== null) {
+    if (depth === 0) out += text.slice(last, m.index);
+    if (m[1]) depth = Math.max(0, depth - 1);
+    else depth++;
+    last = tag.lastIndex;
+  }
+  if (depth === 0) out += text.slice(last);
+  return out;
+}
 function truncateForCapture(s, max) {
   if (typeof max !== "number" || !Number.isFinite(max) || max <= 0) return s;
   const cap = Math.floor(max);
@@ -948,6 +964,7 @@ export {
   resolveNamespace,
   sessionCwdPath,
   stripInjectedContext,
+  stripPrivate,
   syncStoredApiKey,
   truncate,
   truncateForCapture,

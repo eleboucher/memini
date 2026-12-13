@@ -42,6 +42,7 @@ import {
   postInjected,
   injectedReport,
   approxTokens,
+  stripPrivate,
   DEBUG,
 } from "./_shared.mjs";
 
@@ -130,7 +131,9 @@ async function main() {
   // Shape gates (BELOW the bump): prompts that are conversational steering,
   // harness commands, or too short to be a useful semantic query never recall —
   // but have already advanced the counter above.
-  const trimmed = prompt.trim();
+  // <private> spans are removed from the query too: it is sent to the server
+  // and recorded in its activity feed.
+  const trimmed = stripPrivate(prompt).trim();
   if (!trimmed) return;
   if (COMMAND_PREFIXES.some((p) => trimmed.startsWith(p))) return;
   if (trimmed.length < MIN_PROMPT_QUERY_CHARS) return;

@@ -22,6 +22,7 @@ import {
   readInjectedState,
   writeInjectedState,
   recordInjected,
+  stripPrivate,
   DEBUG,
 } from "./_shared.mjs";
 
@@ -149,7 +150,9 @@ async function main() {
     tool: toolName,
     file,
     files: files.length ? files : undefined,
-    cmd: typeof cmd === "string" ? cmd : "",
+    // Stripped here because the digest cuts commands to 80 characters, which
+    // could separate an opening <private> from its close.
+    cmd: typeof cmd === "string" ? stripPrivate(cmd) : "",
   };
   // Mark failures (the harness's error flag) so the session digest can surface
   // failed→fixed command sequences for the distiller to mine.

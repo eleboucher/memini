@@ -38,6 +38,7 @@ export {
   truncateForCapture,
   buildTurnCapture,
   stripInjectedContext,
+  stripPrivate,
 } from "./capture.js";
 
 export {

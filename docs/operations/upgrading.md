@@ -797,3 +797,7 @@ The Claude Code plugin shipped a `commands/` directory holding nine commands tha
 The Codex pre-tool hook was spawned on every `Bash` and `apply_patch` call but could never inject anything: the tool allowlist rejected both and the patch payload carries no file path field. It now treats `apply_patch` as an edit, recalls once per file named in the patch (when `inject_pretool_tools` allows `Edit`, `Write` or `apply_patch`), and is no longer spawned on `Bash`. Expect `pretool` recall events from Codex sessions where there were none.
 
 Every Codex hook entry now sets a `timeout` in seconds (10 to 60, depending on the hook) instead of inheriting Codex's 600 second default.
+
+### `<private>` spans are stripped before capture
+
+The Claude Code, Codex and Cursor plugin now removes text wrapped in `<private>…</private>` before it stores or sends anything: turn captures, the Stop checkpoint, the PreCompact and SessionEnd digests, buffered shell commands, legacy `<memory>` blocks, and the per-prompt recall query. An unclosed `<private>` removes everything after it, and a user message that is private in full skips that turn's capture. Text that does not contain the tag is captured exactly as before. The rules and limits are in the [plugin README](../../plugin/README.md#capture-controls). The pi, OpenClaw, opencode, Hermes and Open WebUI integrations do not strip yet.

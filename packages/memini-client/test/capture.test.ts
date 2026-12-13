@@ -9,6 +9,7 @@ import {
   truncateForCapture,
   buildTurnCapture,
   stripInjectedContext,
+  stripPrivate,
 } from "../src/capture.js";
 
 // The truncation contract lives in test/fixtures/capture-vectors.json and is
@@ -101,4 +102,21 @@ test("stripInjectedContext removes complete generated envelopes and preserves su
 test("buildTurnCapture strips generated context before applying bounds", () => {
   const recalled = "<memini-context read-only>\nold memory\n</memini-context>";
   assert.equal(buildTurnCapture(`${recalled}\ncurrent user`, "current assistant", 7, 0), "current" + TRUNCATION_MARKER + "\n\ncurrent assistant");
+});
+
+test("stripPrivate removes private spans and fails closed", () => {
+  assert.equal(stripPrivate("no tags here, just private words"), "no tags here, just private words");
+  assert.equal(stripPrivate("keep <private>secret</private> this"), "keep  this");
+  assert.equal(stripPrivate("a <PRIVATE>x</Private> b < private reason=\"k\" >y</ private > c"), "a  b  c");
+  assert.equal(stripPrivate("a<private>one</private>b<private>two</private>c"), "abc");
+  // Nested: the text after the inner close is still inside the outer span.
+  assert.equal(stripPrivate("a<private>b<private>c</private>d</private>e"), "ae");
+  // Unclosed: everything after the opener goes.
+  assert.equal(stripPrivate("before <private>never closed\nmore"), "before ");
+  assert.equal(stripPrivate("a<private>b<private>c</private>still inside"), "a");
+  // A stray close removes only the tag.
+  assert.equal(stripPrivate("a</private>b"), "ab");
+  assert.equal(stripPrivate("<private>all of it</private>"), "");
+  // Not the tag: a longer name is left alone.
+  assert.equal(stripPrivate("<privateer>x</privateer>"), "<privateer>x</privateer>");
 });
