@@ -82,7 +82,7 @@ memini connect <host> [flags]
 | `--namespace` |  | pin the namespace: an X-Memini-Namespace header with --url, MEMINI_NAMESPACE over stdio |
 | `--remove` |  | remove the entry instead of writing it |
 | `--scope` |  | user (the host's per-user file) or project (its file in the current directory); default user, or project for a host with no per-user file |
-| `--url` |  | connect over HTTP to a running server's MCP endpoint, e.g. http://localhost:8080/mcp (default: stdio) |
+| `--url` |  | connect over HTTP to a running server's MCP endpoint, e.g. https://memini.example.com/mcp or http://localhost:8080/mcp (default: a local memini over stdio) |
 
 ## `memini doctor`
 

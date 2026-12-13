@@ -200,7 +200,8 @@ func init() {
 			"default user, or project for a host with no per-user file")
 	f.StringVar(&connectFile, "file", "", "edit this file instead of the host's default location")
 	f.StringVar(&connectURL, "url", "",
-		"connect over HTTP to a running server's MCP endpoint, e.g. http://localhost:8080/mcp (default: stdio)")
+		"connect over HTTP to a running server's MCP endpoint, e.g. https://memini.example.com/mcp "+
+			"or http://localhost:8080/mcp (default: a local memini over stdio)")
 	f.StringVar(&connectAPIKey, "api-key", "",
 		"with --url: write this API key into the entry as an Authorization header (stored in the file in plain text)")
 	f.StringVar(&connectNamespace, "namespace", "",
