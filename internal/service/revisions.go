@@ -10,11 +10,16 @@ import (
 )
 
 // Revisions returns the stored prior versions of one memory, newest first.
-// store.ErrNotFound when the memory is absent; empty when the store keeps none.
+// store.ErrNotFound when the memory is absent or is a handoff the request may
+// not read; empty when the store keeps none.
 // The id is taken verbatim, as History takes it.
 func (s *Service) Revisions(ctx context.Context, namespace, id string) ([]store.Revision, error) {
-	if _, err := s.store.Get(ctx, namespace, id); err != nil {
+	m, err := s.store.Get(ctx, namespace, id)
+	if err != nil {
 		return nil, err
+	}
+	if !s.handoffVisible(ctx, m) {
+		return nil, store.ErrNotFound
 	}
 	rs, ok := s.store.(store.RevisionStore)
 	if !ok {
@@ -56,6 +61,9 @@ func (s *Service) RevertTo(ctx context.Context, in RevertInput) (*memory.Memory,
 	}
 	if err != nil {
 		return nil, err
+	}
+	if !s.handoffVisible(ctx, cur) {
+		return nil, store.ErrNotFound
 	}
 	rev, err := rs.GetRevision(ctx, in.Namespace, cur.ID, in.Revision)
 	if err != nil {

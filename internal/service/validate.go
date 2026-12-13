@@ -45,7 +45,7 @@ type ValidateInput struct {
 // validity the way a contradiction does.
 //
 // Errors: ErrInvalidInput for bad input or a superseded row, store.ErrNotFound
-// for no such id or prefix, and *AmbiguousIDError (errors.Is store.ErrConflict)
+// for no such id or prefix (or a handoff the request may not read), and *AmbiguousIDError (errors.Is store.ErrConflict)
 // when a prefix matches two or more memories.
 func (s *Service) Validate(ctx context.Context, in ValidateInput) (*memory.Memory, error) {
 	if err := checkValidateInput(in); err != nil {
@@ -57,6 +57,9 @@ func (s *Service) Validate(ctx context.Context, in ValidateInput) (*memory.Memor
 	}
 	if err != nil {
 		return nil, err
+	}
+	if !s.handoffVisible(ctx, m) {
+		return nil, store.ErrNotFound
 	}
 	if m.SupersededBy != nil {
 		return nil, invalidInputf("validate: memory %q is superseded by %q; validate its successor", m.ID, *m.SupersededBy)
