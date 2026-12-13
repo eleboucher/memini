@@ -54,7 +54,9 @@ hot-reloaded with `/reload`.
   and steering text shorter than 12 characters are skipped; search queries are
   capped at 2,000 characters. The run waits at most `MEMINI_RECALL_BUDGET_MS` (two
   seconds by default) for the search; past that it starts without recalled
-  memories.
+  memories. When the ten-minute handshake cache has expired and the server does
+  not answer, the first prompt can wait up to 2.5 seconds for the handshake
+  instead.
 - **`agent_settled`** captures the final successful user/assistant turn only
   after retries, overflow compaction, and queued continuations have settled.
   Repeated settled events for the same assistant entry are idempotent.

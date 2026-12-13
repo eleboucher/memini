@@ -416,6 +416,8 @@ interface RequestResult {
   status?: number;
   data?: any;
   error?: string;
+  // The request was cut short by a recall budget (see postJsonResult).
+  budgetExpired?: boolean;
 }
 
 interface MeminiClient {
@@ -423,7 +425,15 @@ interface MeminiClient {
   getJson: (path: string, namespace: string, timeoutMs?: number) => Promise<any>;
   // Status-preserving requests let explicit tools distinguish validation,
   // addressing, authentication, throttling, server, timeout, and abort errors.
-  postJsonResult: (path: string, payload: any, namespace: string, timeoutMs?: number) => Promise<RequestResult>;
+  // `budgeted` marks timeoutMs as a recall budget's: its expiry is reported as
+  // budgetExpired instead of logged.
+  postJsonResult: (
+    path: string,
+    payload: any,
+    namespace: string,
+    timeoutMs?: number,
+    budgeted?: boolean,
+  ) => Promise<RequestResult>;
   getJsonResult: (path: string, namespace: string, timeoutMs?: number) => Promise<RequestResult>;
   patchJsonResult: (path: string, payload: any, namespace: string, timeoutMs?: number) => Promise<RequestResult>;
   deleteJsonResult: (path: string, namespace: string, timeoutMs?: number) => Promise<RequestResult>;
@@ -485,6 +495,7 @@ function createClient(staticCfg: StaticConfig, boot: Bootstrap, warn: (m: string
     namespace: string,
     body?: any,
     timeoutMs = staticCfg.timeout_ms,
+    budgeted = false,
   ): Promise<RequestResult> {
     try {
       guard(baseUrl, secret);
@@ -509,10 +520,10 @@ function createClient(staticCfg: StaticConfig, boot: Bootstrap, warn: (m: string
       }
       return { ok: true, status: res.status, data: await res.json().catch(() => ({})) };
     } catch (error) {
-      // A recall budget shorter than the request timeout expiring is expected
-      // on a slow server, not a failure worth reporting.
-      const budgetExpired = timeoutMs < staticCfg.timeout_ms && (error as any)?.name === "TimeoutError";
-      if (!budgetExpired) warn(`memini: ${String(error)}`);
+      if (budgeted && (error as any)?.name === "TimeoutError") {
+        return { ok: false, error: String(error), budgetExpired: true };
+      }
+      warn(`memini: ${String(error)}`);
       return { ok: false, error: String(error) };
     }
   }
@@ -520,8 +531,8 @@ function createClient(staticCfg: StaticConfig, boot: Bootstrap, warn: (m: string
   return {
     postJson: (path, payload, namespace, timeoutMs) => request("POST", path, namespace, payload, timeoutMs),
     getJson: (path, namespace, timeoutMs) => request("GET", path, namespace, undefined, timeoutMs),
-    postJsonResult: (path, payload, namespace, timeoutMs) =>
-      requestResult("POST", path, namespace, payload, timeoutMs),
+    postJsonResult: (path, payload, namespace, timeoutMs, budgeted) =>
+      requestResult("POST", path, namespace, payload, timeoutMs, budgeted),
     getJsonResult: (path, namespace, timeoutMs) =>
       requestResult("GET", path, namespace, undefined, timeoutMs),
     patchJsonResult: (path, payload, namespace, timeoutMs) =>
@@ -1899,8 +1910,9 @@ export default function meminiExtension(pi: ExtensionAPI): void {
     }
     return null;
   };
-  // `deadline` bounds every attempt (recallAttemptTimeoutMs); once it has
-  // passed, the search is skipped rather than failed.
+  // `deadline` bounds every attempt (recallAttemptTimeoutMs); an attempt the
+  // budget cut short, or one the budget leaves no time for, skips the search
+  // rather than failing it.
   const searchExcluding = async (
     body: any,
     excludeIds: string[],
@@ -1910,9 +1922,14 @@ export default function meminiExtension(pi: ExtensionAPI): void {
     const search = async (payload: any): Promise<RequestResult | undefined> => {
       const timeoutMs = recallAttemptTimeoutMs(deadline, Date.now(), staticCfg.timeout_ms);
       if (timeoutMs === 0) return undefined;
-      const result = await client.postJsonResult("/v1/search", payload, namespace, timeoutMs);
-      if (!result.ok && deadline !== undefined && Date.now() >= deadline) return undefined;
-      return result;
+      const result = await client.postJsonResult(
+        "/v1/search",
+        payload,
+        namespace,
+        timeoutMs,
+        timeoutMs < staticCfg.timeout_ms,
+      );
+      return result.budgetExpired ? undefined : result;
     };
     const rankFloorInBody = body.min_rank_score !== undefined;
     const capped = excludeIds.slice(0, MAX_SERVER_EXCLUDE_IDS);
