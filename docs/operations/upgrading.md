@@ -809,6 +809,8 @@ The flip side of the removal is a new capability. `MEMINI_API_KEY` is no longer 
 
 ## Memory authorship, verdicts and revisions
 
+> **Secrets:** editing a memory no longer removes the text you replaced. The old content and summary stay readable through `memory_history` and `GET /v1/memories/{id}/history`. Retention (`MEMINI_REVISION_MAX_AGE`, 180 days; `MEMINI_REVISION_MAX_PER_MEMORY`, 20) drops only older revisions: each memory's most recent prior text is never pruned and stays until the memory is forgotten. To remove a secret or anything else that must not stay readable, **forget the memory** (`memory_forget`); do not edit it.
+
 No variable was removed and nothing needs to be set: every new setting is optional and its default keeps the previous behaviour. The schema change is additive and applied at startup, with no migration step, and an older binary ignores the new columns and tables.
 
 ### What behaves differently
@@ -840,7 +842,6 @@ No variable was removed and nothing needs to be set: every new setting is option
 | 23  | Maintenance that changes rows (demotion, tombstone collection, forget-by-tag, short-term cap eviction, re-embedding and the promoter's working-to-episodic move) reads each row again before acting on it, so a row deleted or changed since it was listed is neither resurrected nor overwritten with a stale copy.                                                                                      | Nothing.                                                                                                 |
 
 > [!WARNING]
-> Editing a memory no longer removes the text you replaced. The old content and summary stay readable through `memory_history` and `GET /v1/memories/{id}/history`. Retention (`MEMINI_REVISION_MAX_AGE`, 180 days; `MEMINI_REVISION_MAX_PER_MEMORY`, 20) drops only older revisions: each memory's most recent prior text is never pruned and stays until the memory is forgotten. To remove a secret or anything else that must not stay readable, **forget the memory** (`memory_forget`); do not edit it.
 
 ### What does not change
 

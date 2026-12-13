@@ -9,7 +9,7 @@ The short version:
 - An hourly sweeper purges the expired, caps the short-term pool, and demotes durable debris that never earned its keep.
 - Durable facts carry a confidence that grows on corroboration and decays with silence — and a validity window, so a superseded fact leaves live recall while staying reachable through time travel.
 - Every change to a memory's text keeps the previous version as a revision, which `memory_revert` can restore. Editing out a secret does not remove it; forgetting the memory does.
-- Consolidation and promotion run as durable jobs in the store, retried and finally kept as `dead` rather than lost; heuristic promotion runs this way even without an LLM.
+- Consolidation and promotion run as durable jobs in the store, retried and finally kept as `dead` for 30 days rather than lost; heuristic promotion runs this way even without an LLM.
 
 ## Reinforcement: recall keeps memories alive
 
@@ -147,7 +147,7 @@ A hard delete takes a memory's revisions with it at once: `memory_forget`, forge
 Background consolidation (`MEMINI_CONSOLIDATE_MODE=async`, the default) and promotion run as jobs stored in the database (both SQLite and Postgres have the job table), not as entries in an in-memory queue, so a restart, a crash or a failed write loses nothing:
 
 - A worker claims a job with a lease. A worker that dies mid-job lets the lease run out and another claim runs it, so every job re-reads the rows it acts on and a repeat is harmless. A promotion retry does not write a fact twice.
-- A failed job is retried with backoff, up to 5 attempts per cycle. After the last attempt it is parked for an hour and then re-armed, up to three times. After that it is marked `dead` and kept for inspection, not deleted.
+- A failed job is retried with backoff, up to 5 attempts per cycle. After the last attempt it is parked for an hour and then re-armed, up to three times. After that it is marked `dead` and kept for inspection for 30 days, then deleted. A new job for the same memory replaces a dead one, so a later edit is consolidated again. While a dead promote job is kept, its source memories are not promoted again.
 - Async consolidation commits its job in the same transaction as the memory, so the job exists exactly when the write does.
 
 What needs an LLM and what runs without an LLM:
@@ -158,7 +158,7 @@ What needs an LLM and what runs without an LLM:
 | distilled promotion | Needs an LLM; without one the same promotion job takes the heuristic path above instead.                                                                                    |
 | consolidation       | Needs an LLM; without one no consolidation job is created, and one left queued by an earlier configuration stays queued, unclaimed (consolidation is inert without an LLM). |
 
-A job that fails for good is kept and reported in the server log; there is no metric or API for the queue. The job sweeper runs every `MEMINI_BACKFILL_INTERVAL` (default one minute, and still once a minute when that variable is `0`), re-arms parked jobs, and logs a warning whenever the number of dead jobs of a kind changes. The message is `job sweep: dead jobs are kept for inspection in memory_jobs`, with the job `kind`, the dead `count` and the `last_error` as attributes.
+A job that fails for good is kept for 30 days and reported in the server log; there is no metric or API for the queue. The job sweeper runs every `MEMINI_BACKFILL_INTERVAL` (default one minute, and still once a minute when that variable is `0`), re-arms parked jobs, deletes jobs dead for more than 30 days, and logs a warning whenever the number of dead jobs of a kind changes. The message is `job sweep: dead jobs are kept for inspection in memory_jobs for 30 days`, with the job `kind`, the dead `count` and the `last_error` as attributes.
 
 With a store that has no job table, the in-memory consolidation queue is used as before.
 
