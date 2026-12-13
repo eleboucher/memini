@@ -213,6 +213,30 @@ func parseServiceEnv(pairs []string) (map[string]string, error) {
 	return env, nil
 }
 
+// pinSQLitePath adds MEMINI_SQLITE_PATH to env as the absolute path of the
+// database this process resolves now, unless env already chooses a path or
+// the Postgres backend. A program started by a service manager or an agent
+// host has its own working directory and environment, so without the pin it
+// could open a different database than the user's shell does.
+func pinSQLitePath(env map[string]string) error {
+	if _, set := env["MEMINI_SQLITE_PATH"]; set || env["MEMINI_BACKEND"] == string(config.BackendPostgres) {
+		return nil
+	}
+	cfg, err := config.Load()
+	if err != nil {
+		return err
+	}
+	if cfg.Backend != config.BackendSQLite {
+		return nil
+	}
+	abs, err := filepath.Abs(cfg.SQLitePath)
+	if err != nil {
+		return err
+	}
+	env["MEMINI_SQLITE_PATH"] = abs
+	return nil
+}
+
 // serviceLoadHint is the command the user runs to load and start the service.
 func serviceLoadHint(kind, path string) string {
 	if kind == kindLaunchd {
@@ -255,18 +279,8 @@ func runServiceInstall(cmd *cobra.Command, _ []string) error {
 	if resolved, err := filepath.EvalSymlinks(binary); err == nil {
 		binary = resolved
 	}
-	if _, set := env["MEMINI_SQLITE_PATH"]; !set && env["MEMINI_BACKEND"] != string(config.BackendPostgres) {
-		cfg, err := config.Load()
-		if err != nil {
-			return err
-		}
-		if cfg.Backend == config.BackendSQLite {
-			abs, err := filepath.Abs(cfg.SQLitePath)
-			if err != nil {
-				return err
-			}
-			env["MEMINI_SQLITE_PATH"] = abs
-		}
+	if err := pinSQLitePath(env); err != nil {
+		return err
 	}
 	spec := serviceSpec{Binary: binary, Env: env, Home: home}
 	content := systemdUnit(spec)

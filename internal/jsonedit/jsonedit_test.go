@@ -104,6 +104,9 @@ func TestDelete(t *testing.T) {
 		{"middle", "{\n  \"s\": {\n    \"a\": 1,\n    \"memini\": {},\n    \"b\": 2\n  }\n}\n", "{\n  \"s\": {\n    \"a\": 1,\n    \"b\": 2\n  }\n}\n"},
 		{"only member", "{\n  \"s\": {\n    \"memini\": {\"x\": 1}\n  },\n  \"t\": 1\n}\n", "{\n  \"s\": {},\n  \"t\": 1\n}\n"},
 		{"only member with trailing comma", "{\n  \"s\": {\n    \"memini\": {},\n  },\n}\n", "{\n  \"s\": {},\n}\n"},
+		{"a comment on the previous member's line is kept", "{\n  \"s\": {\n    \"a\": 1, // about a\n    \"memini\": {}\n  }\n}\n", "{\n  \"s\": {\n    \"a\": 1 // about a\n  }\n}\n"},
+		{"a comment before a trailing-comma last member is kept", "{\n  \"s\": {\n    \"a\": 1, // about a\n    \"memini\": {},\n  }\n}\n", "{\n  \"s\": {\n    \"a\": 1, // about a\n  }\n}\n"},
+		{"one line", `{"s":{"a":1, "memini": {"x":[1]}}}`, `{"s":{"a":1}}`},
 		{"last with trailing comma", "{\n  \"s\": {\n    \"a\": 1,\n    \"memini\": {},\n  }\n}\n", "{\n  \"s\": {\n    \"a\": 1,\n  }\n}\n"},
 	} {
 		got, found, err := jsonedit.Delete([]byte(c.src), "s", "memini")

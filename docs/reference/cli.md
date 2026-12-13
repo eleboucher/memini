@@ -14,6 +14,7 @@ flags below belong to the subcommands only. See the
 | Command | Does |
 | --- | --- |
 | [`memini assess`](#memini-assess) | Backfill LLM-assessed importance on durable memories, on demand |
+| [`memini connect`](#memini-connect) | Add memini to an agent host's MCP configuration file |
 | [`memini doctor`](#memini-doctor) | Diagnose namespace mismatches and store health |
 | [`memini export`](#memini-export) | Export memories to memini's portable JSON (re-importable for backup/migration) |
 | [`memini forget`](#memini-forget) | Bulk-delete memories by tag (e.g. undo a bad import) |
@@ -58,6 +59,30 @@ memini assess [flags]
 | `--max-per-run` | `0` | cap rows touched by this pass (0 uses MEMINI_ASSESS_MAX_PER_RUN) |
 | `--min-age` | `0s` | skip memories younger than this (0 uses MEMINI_ASSESS_MIN_AGE) |
 | `--yes` |  | spend LLM calls and write the assessments (default is a dry-run count) |
+
+## `memini connect`
+
+Write (or with --remove, delete) the memini entry in an agent host's MCP configuration file. Hosts: claude-code, claude-desktop, cline, cursor, gemini-cli, roo, vscode, zed.
+
+By default the entry starts this binary over stdio (`memini mcp`) and pins MEMINI_SQLITE_PATH to the database this command resolves now, so the host opens the same database as your shell. With --url the entry points at a running server's /mcp endpoint instead. An API key is written only when you pass --api-key; it is never taken from the environment.
+
+Only the one entry changes: the rest of the file, including key order, formatting and comments, is kept byte for byte. A file that does not parse is left untouched. Before an existing file is changed, a copy is saved next to it as &lt;file&gt;.memini.bak. Running the command again with the same arguments changes nothing.
+
+```
+memini connect <host> [flags]
+```
+
+| Flag | Default | Does |
+| --- | --- | --- |
+| `--api-key` |  | with --url: write this API key into the entry as an Authorization header (stored in the file in plain text) |
+| `--dry-run` |  | print the change and write nothing |
+| `--env` |  | stdio only: KEY=VALUE to set in the server's environment (repeatable) |
+| `--file` |  | edit this file instead of the host's default location |
+| `--name` | `memini` | name of the entry |
+| `--namespace` |  | pin the namespace: an X-Memini-Namespace header with --url, MEMINI_NAMESPACE over stdio |
+| `--remove` |  | remove the entry instead of writing it |
+| `--scope` |  | user (the host's per-user file) or project (its file in the current directory); default user, or project for a host with no per-user file |
+| `--url` |  | connect over HTTP to a running server's MCP endpoint, e.g. http://localhost:8080/mcp (default: stdio) |
 
 ## `memini doctor`
 

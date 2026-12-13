@@ -483,11 +483,12 @@ func Delete(src []byte, path ...string) ([]byte, bool, error) {
 	m := members[i]
 	var out []byte
 	switch {
+	case i < len(members)-1:
+		out = splice(src, m.keyStart, members[i+1].keyStart, "")
 	case i > 0:
-		// Drop the separator before it along with the member.
-		out = splice(src, members[i-1].valEnd, m.valEnd, "")
-	case len(members) > 1:
-		out = splice(src, m.keyStart, members[1].keyStart, "")
+		if out, err = deleteLast(src, members[i-1], m); err != nil {
+			return nil, false, err
+		}
 	default:
 		s := &scanner{b: src, i: m.valEnd}
 		if err := s.skipSpace(); err != nil {
@@ -505,6 +506,41 @@ func Delete(src []byte, path ...string) ([]byte, bool, error) {
 		}
 	}
 	return out, true, verify(before, out, path, nil, true)
+}
+
+// deleteLast removes m, the last member of its object, which follows prev.
+func deleteLast(src []byte, prev, m member) ([]byte, error) {
+	between := src[prev.valEnd:m.keyStart]
+	if len(bytes.TrimSpace(between)) == 1 { // only the comma and whitespace
+		return splice(src, prev.valEnd, m.valEnd, ""), nil
+	}
+	// A comment sits between the two (typically at the end of prev's line):
+	// keep it, and remove only m and the comma that separated them.
+	s := &scanner{b: src, i: prev.valEnd}
+	if err := s.skipSpace(); err != nil {
+		return nil, err
+	}
+	comma := s.i
+	s.i = m.valEnd
+	if err := s.skipSpace(); err != nil {
+		return nil, err
+	}
+	start, end := m.keyStart, m.valEnd
+	trailing := src[s.i] == ','
+	if trailing {
+		end = s.i + 1
+	}
+	if firstOnLine(src, m.keyStart) {
+		start = bytes.LastIndexByte(src[:m.keyStart], '\n') + 1
+		if nl := bytes.IndexByte(src[end:], '\n'); nl >= 0 && len(bytes.TrimSpace(src[end:end+nl])) == 0 {
+			end += nl + 1
+		}
+	}
+	out := splice(src, start, end, "")
+	if !trailing { // prev is last now and had no trailing comma before
+		out = splice(out, comma, comma+1, "")
+	}
+	return out, nil
 }
 
 // normalize converts v to the generic form decode produces.
