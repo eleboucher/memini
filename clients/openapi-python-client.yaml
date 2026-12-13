@@ -1,0 +1,8 @@
+# Config for `mise run gen-py-client`, which writes clients/python.
+project_name_override: memini-client
+package_name_override: memini_client
+# The generator's default hooks call whatever ruff is on PATH; pin it so the
+# output (and so gen-py-client-check) is the same on every machine.
+post_hooks:
+  - "uvx ruff@${RUFF_VERSION} check . --fix-only"
+  - "uvx ruff@${RUFF_VERSION} format ."

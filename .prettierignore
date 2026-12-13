@@ -15,3 +15,6 @@ cover.out
 
 # Vendored / external data.
 bench/data/
+
+# Generated Python client (mise run gen-py-client).
+clients/python/

@@ -16,6 +16,8 @@ yq = "4.54.3"
 jq = "1.8.2"
 node = "24.23.0"
 pnpm = "11.29.1"
+# Runs the pinned Python client generator and formatter (gen-py-client).
+uv = "0.13.15"
 
 [tool_alias]
 # The registry default is a standalone binary that needs libatomic, which bare
@@ -252,6 +254,34 @@ run = '''
 mise run gen-api
 git diff --exit-code src/settings-catalog.gen.ts src/api-schema.gen.ts ../packages/memini-client/src/api.gen.ts
 pnpm run typecheck
+'''
+
+[tasks.gen-py-client]
+description = "Regenerate the Python client in clients/python from api/openapi.yaml"
+# renovate: datasource=pypi depName=openapi-python-client
+env.OPENAPI_PYTHON_CLIENT_VERSION = "0.30.0"
+# renovate: datasource=pypi depName=ruff
+env.RUFF_VERSION = "0.17.7"
+# The directory is removed first because the generator's --overwrite leaves
+# files the spec no longer produces. --fail-on-warning: otherwise an operation
+# or schema the generator cannot handle is skipped with only a warning.
+run = '''
+rm -rf clients/python
+uvx --from "openapi-python-client==${OPENAPI_PYTHON_CLIENT_VERSION}" openapi-python-client generate \
+  --path api/openapi.yaml \
+  --config clients/openapi-python-client.yaml \
+  --meta uv \
+  --output-path clients/python \
+  --fail-on-warning
+'''
+
+[tasks.gen-py-client-check]
+description = "Fail if the generated Python client is stale (CI gate)"
+# git diff alone misses files the generator adds, so look for untracked ones too.
+run = '''
+mise run gen-py-client
+git diff --exit-code clients/python
+test -z "$(git ls-files --others --exclude-standard clients/python)"
 '''
 
 [tasks.test-race]
