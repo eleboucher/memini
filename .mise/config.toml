@@ -2,7 +2,7 @@
 # `mise install` provisions the toolchain; `mise run <task>` runs a task;
 # `mise tasks` lists them. CI uses the same tasks so local == CI.
 [tools]
-go = "1.27.4"
+go = "1.27.5"
 golangci-lint = "2.15.0"
 lefthook = "2.3.1"
 helm = "4.3.3"
