@@ -671,6 +671,15 @@ type Config struct {
 	// to keep captures without creating facts at write time. Usage-driven
 	// promotion still runs independently.
 	DistillOnWrite bool `env:"MEMINI_DISTILL_ON_WRITE" envDefault:"true"`
+	// ExtractStrict tightens the no-LLM heuristic extractor, which by default
+	// turns any paragraph over 200 bytes with one marker word ("error",
+	// "instead of") into a durable fact. Strict mode reads each turn on
+	// its own without its `user:`/`assistant:` label, drops paragraphs that are
+	// hedged ("maybe", "I think") or over 400 characters, and requires two
+	// separate markers of the same kind. It applies to write-time extraction, to
+	// promotion without an LLM, and to `memini import --extract`. Facts already
+	// extracted are not revisited. Has no effect on LLM distillation.
+	ExtractStrict bool `env:"MEMINI_EXTRACT_STRICT" envDefault:"false"`
 
 	// DistillBatchTokens batches distill-on-write per session: captures
 	// accumulate until roughly this many (estimated) tokens, then distill as

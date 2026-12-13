@@ -13,8 +13,9 @@ import (
 // and timestamp, is tagged with its kind, and gets a content-addressed ID via
 // finalizeRecords so re-imports stay idempotent. The originals are left
 // untouched — callers append the result. The heuristic itself lives in
-// internal/extract, shared with write-time extraction.
-func ExtractTyped(recs []Record) []Record {
+// internal/extract, shared with write-time extraction; strict selects its
+// strict rules (MEMINI_EXTRACT_STRICT).
+func ExtractTyped(recs []Record, strict bool) []Record {
 	var out []Record
 	for _, r := range recs {
 		// Only conversational short-term records carry extractable prose. Skip
@@ -26,7 +27,7 @@ func ExtractTyped(recs []Record) []Record {
 		if _, typed := r.Metadata["memory_type"]; typed {
 			continue
 		}
-		for _, ex := range extract.Typed(r.Content) {
+		for _, ex := range extract.TypedMode(r.Content, strict) {
 			meta := make(map[string]any, len(r.Metadata)+1)
 			maps.Copy(meta, r.Metadata)
 			meta["memory_type"] = string(ex.Kind)

@@ -84,6 +84,47 @@ func TestExtractOnWrite(t *testing.T) {
 		}
 	})
 
+	// One marker word in a long paragraph: today's extractor keeps it, the
+	// strict one does not.
+	const narration = "I looked through the importer and the service packages to see how records flow from the " +
+		"command line into the store. The reader walks every file and hands each exchange to the writer, which " +
+		"stamps a namespace and a tier. There was one error in the log from an earlier run."
+	for _, tc := range []struct {
+		name   string
+		strict bool
+		want   int
+	}{
+		{"strict unset: one-marker narration becomes a fact", false, 1},
+		{"strict: one-marker narration stays short-term", true, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			st := openTestStore(t)
+			svc := service.New(st, embedtest.New(dims), service.WithSyncReinforce(),
+				service.WithExtractOnWrite(true), service.WithExtractStrict(tc.strict))
+			if _, err := svc.Remember(ctx, service.RememberInput{Namespace: ns, Content: narration, Tier: memory.TierEpisodic}); err != nil {
+				t.Fatalf("remember: %v", err)
+			}
+			svc.WaitBackground()
+			if got := durableCount(t, st, ns); got != tc.want {
+				t.Fatalf("durable facts = %d, want %d", got, tc.want)
+			}
+		})
+	}
+
+	t.Run("strict: the fact is the turn, without its role label", func(t *testing.T) {
+		st := openTestStore(t)
+		svc := service.New(st, embedtest.New(dims), service.WithSyncReinforce(),
+			service.WithExtractOnWrite(true), service.WithExtractStrict(true))
+		if _, err := svc.Remember(ctx, service.RememberInput{Namespace: ns, Content: decision, Tier: memory.TierEpisodic}); err != nil {
+			t.Fatalf("remember: %v", err)
+		}
+		svc.WaitBackground()
+		const want = "We decided to use Postgres instead of SQLite because we need concurrent writes."
+		if got := durableOne(t, st, ns).Content; got != want {
+			t.Fatalf("fact = %q, want %q", got, want)
+		}
+	})
+
 	t.Run("off: no extraction", func(t *testing.T) {
 		st := openTestStore(t)
 		svc := service.New(st, embedtest.New(dims), service.WithSyncReinforce()) // extract-on-write not passed

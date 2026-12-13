@@ -8,6 +8,7 @@ package extract
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -152,6 +153,76 @@ func Typed(text string) []Result {
 		}
 	}
 	return out
+}
+
+// TypedMode is Typed, or TypedStrict when strict is set.
+func TypedMode(text string, strict bool) []Result {
+	if strict {
+		return TypedStrict(text)
+	}
+	return Typed(text)
+}
+
+// roleLabel matches a role label opening a line, with the space after it.
+var roleLabel = regexp.MustCompile(`(?mi)^[ \t]*(user|assistant)[ \t]*:[ \t]*`)
+
+// TypedStrict is Typed with the precision rules Classify already applies to a
+// whole write, for stores where Typed promotes too much agent narration. Each
+// turn is scanned on its own with its role label removed, so no result is an
+// exchange or carries a label. A hedged segment or one over ClassifyMaxChars
+// runes is dropped. What remains must match two markers of one kind at
+// different places in the text: length earns nothing, and a phrase that
+// satisfies two patterns at once ("the problem is") counts once.
+func TypedStrict(text string) []Result {
+	var out []Result
+	for seg := range strings.SplitSeq(roleLabel.ReplaceAllString(text, "\n\n"), "\n\n") {
+		seg = strings.TrimSpace(seg)
+		if n := utf8.RuneCountInString(seg); n < MinFactChars || n > ClassifyMaxChars {
+			continue
+		}
+		prose := strings.ToLower(proseOnly(seg))
+		if hedged(prose) {
+			continue
+		}
+		bestKind, bestScore := Kind(""), 0
+		for _, ms := range markerSets {
+			if s := scoreDisjointMarkers(prose, ms.pats); s > bestScore {
+				bestKind, bestScore = ms.kind, s
+			}
+		}
+		if bestScore < 2 {
+			continue
+		}
+		out = append(out, Result{Kind: bestKind, Content: seg})
+		if len(out) >= MaxPerExchange {
+			break
+		}
+	}
+	return out
+}
+
+// scoreDisjointMarkers counts the patterns that match text at a place no
+// earlier pattern already claimed.
+func scoreDisjointMarkers(text string, pats []*regexp.Regexp) int {
+	var claimed [][]int
+	for _, p := range pats {
+		for _, loc := range p.FindAllStringIndex(text, -1) {
+			if !slices.ContainsFunc(claimed, func(c []int) bool { return loc[0] < c[1] && c[0] < loc[1] }) {
+				claimed = append(claimed, loc)
+				break
+			}
+		}
+	}
+	return len(claimed)
+}
+
+func hedged(prose string) bool {
+	for _, h := range hedgePatterns {
+		if h.MatchString(prose) {
+			return true
+		}
+	}
+	return false
 }
 
 // scoreMarkers counts how many distinct patterns match text. Distinct-match

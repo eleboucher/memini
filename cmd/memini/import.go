@@ -134,7 +134,7 @@ func runImport(cmd *cobra.Command, args []string) error {
 	// Distil durable semantic facts from the conversation records, alongside the
 	// transient episodic exchanges (which age out on their TTL).
 	if importExtract {
-		typed := importer.ExtractTyped(recs)
+		typed := importer.ExtractTyped(recs, cfg.ExtractStrict)
 		recs = append(recs, typed...)
 		if isTerm {
 			fmt.Fprintf(w, "extracted %d typed semantic memories\n", len(typed)) //nolint:errcheck

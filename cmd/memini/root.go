@@ -427,6 +427,7 @@ func buildServiceStack(
 		service.WithDistillOnWrite(cfg.DistillOnWrite),
 		service.WithDistillBatch(cfg.DistillBatchTokens, cfg.DistillBatchMaxAge),
 		service.WithExtractOnWrite(cfg.DistillOnWrite),
+		service.WithExtractStrict(cfg.ExtractStrict),
 		service.WithMetrics(metricsImpl),
 	)
 	// Spaced-repetition stability is a process-global tuning constant (peer to

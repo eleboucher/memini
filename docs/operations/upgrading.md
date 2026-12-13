@@ -488,6 +488,16 @@ This adds a column, `api_keys.namespaces`, on both backends. It is created at bo
 - On Postgres during a rolling upgrade, a pod still running the old version does not know the column. It neither clears it nor enforces it: a restricted key is unrestricted on that pod until the rollout finishes. Create restricted keys after every pod runs the new version.
 - After a downgrade the column stays and is ignored, so restricted keys become unrestricted. Disable or delete them before downgrading if that matters.
 
+### A strict mode for the no-LLM extractor
+
+Without an LLM, memini builds durable facts from captures with a marker heuristic. It keeps any paragraph over 200 bytes that contains one marker word ("error", "instead of", "to run"), ignores hedging, and stores a `user:`/`assistant:` exchange whole, so agent narration can end up as durable facts. [`MEMINI_EXTRACT_STRICT=true`](../reference/configuration.md#memini_extract_strict) tightens it:
+
+- each turn is read on its own, without its role label;
+- a paragraph that is hedged ("maybe", "I think", "probably") or longer than 400 characters is skipped;
+- a paragraph needs two separate markers of the same kind, and length no longer counts towards the bar.
+
+It applies to write-time extraction, to promotion without an LLM, and to `memini import --extract` (which reads the variable from the environment of the command). It does nothing when an LLM distils captures. Expect fewer extracted facts; how many fewer on real captures has not been measured. Facts already stored are not re-examined or removed. Promotion still stores a short, often-recalled capture whole when the extractor finds nothing in it.
+
 ## The admin UI now requires signing in
 
 Before this release, when `MEMINI_API_KEY` was set the server **injected** that key into the UI shell (a `<meta name="memini-token">` tag) so the same-origin browser authenticated with no interaction. That injection is **removed**. The served shell is now credential-free (it never contains `MEMINI_API_KEY`), and the UI is a real login: you paste an API key once per browser, it is verified against `GET /v1/self`, and it persists in that browser's `localStorage`.

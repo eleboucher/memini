@@ -216,7 +216,7 @@ func (s *Service) promoteHeuristic(ctx context.Context, ns string, batch []*memo
 	for _, m := range batch {
 		src := strings.TrimSpace(m.Content)
 		var ins []RememberInput
-		if results := extract.Typed(src); len(results) > 0 {
+		if results := extract.TypedMode(src, s.extractStrict); len(results) > 0 {
 			for _, r := range results {
 				ins = append(ins, RememberInput{
 					Namespace: ns, Content: r.Content, Tier: r.Kind.Tier(),

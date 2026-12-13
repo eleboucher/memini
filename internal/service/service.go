@@ -374,6 +374,8 @@ type Service struct {
 	// extractOnWrite runs each fresh episodic capture through the no-LLM heuristic
 	// extractor (internal/extract). Only fires when no distiller is set.
 	extractOnWrite bool
+	// extractStrict selects extract.TypedStrict for every heuristic extraction.
+	extractStrict bool
 	// distiller is optional; when set, RunPromoter distills frequently-accessed
 	// episodic memories into durable semantic facts.
 	distiller        llm.Distiller
@@ -887,6 +889,12 @@ func WithDistillDropNoFact(on bool) Option {
 // heuristic extractor. Only fires when no distiller is configured.
 func WithExtractOnWrite(on bool) Option {
 	return func(s *Service) { s.extractOnWrite = on }
+}
+
+// WithExtractStrict makes the heuristic extractor (write-time and promotion)
+// use its strict rules. See extract.TypedStrict.
+func WithExtractStrict(on bool) Option {
+	return func(s *Service) { s.extractStrict = on }
 }
 
 // WithTemporalTargeting enables temporal targeting in the re-ranker: when a
@@ -3022,7 +3030,7 @@ func (s *Service) distillShortTermAsync(ctx context.Context, m *memory.Memory) {
 // embed+store of each fact is detached. The raw source is kept; a per-fact
 // failure is logged without blocking the rest.
 func (s *Service) extractShortTermAsync(ctx context.Context, m *memory.Memory) {
-	results := extract.Typed(m.Content)
+	results := extract.TypedMode(m.Content, s.extractStrict)
 	if len(results) == 0 {
 		return
 	}

@@ -113,6 +113,7 @@ server deployment. Treat the rest as tuning you reach for when you have a reason
 | [`MEMINI_CONSOLIDATE_MODE`](#memini_consolidate_mode) | `async` | [Consolidation and promotion](#consolidation-and-promotion) |
 | [`MEMINI_CONSOLIDATE_MIN_SCORE`](#memini_consolidate_min_score) | `0.3` | [Consolidation and promotion](#consolidation-and-promotion) |
 | [`MEMINI_DISTILL_ON_WRITE`](#memini_distill_on_write) | `true` | [Consolidation and promotion](#consolidation-and-promotion) |
+| [`MEMINI_EXTRACT_STRICT`](#memini_extract_strict) | `false` | [Consolidation and promotion](#consolidation-and-promotion) |
 | [`MEMINI_DISTILL_BATCH_TOKENS`](#memini_distill_batch_tokens) | `1024` | [Consolidation and promotion](#consolidation-and-promotion) |
 | [`MEMINI_DISTILL_BATCH_MAX_AGE`](#memini_distill_batch_max_age) | `10m` | [Consolidation and promotion](#consolidation-and-promotion) |
 | [`MEMINI_DISTILL_TIMEOUT`](#memini_distill_timeout) | `60s` | [Consolidation and promotion](#consolidation-and-promotion) |
@@ -731,6 +732,12 @@ float64, default `0.3`. Set by `Config.ConsolidateMinScore`.
 bool, default `true`. Set by `Config.DistillOnWrite`.
 
 `MEMINI_DISTILL_ON_WRITE` builds durable facts from fresh short-term captures using the LLM, or the heuristic extractor when no LLM is configured. Set false to keep captures without creating facts at write time. Usage-driven promotion still runs independently.
+
+### `MEMINI_EXTRACT_STRICT`
+
+bool, default `false`. Set by `Config.ExtractStrict`.
+
+`MEMINI_EXTRACT_STRICT` tightens the no-LLM heuristic extractor, which by default turns any paragraph over 200 bytes with one marker word ("error", "instead of") into a durable fact. Strict mode reads each turn on its own without its `user:`/`assistant:` label, drops paragraphs that are hedged ("maybe", "I think") or over 400 characters, and requires two separate markers of the same kind. It applies to write-time extraction, to promotion without an LLM, and to `memini import --extract`. Facts already extracted are not revisited. Has no effect on LLM distillation.
 
 ### `MEMINI_DISTILL_BATCH_TOKENS`
 
