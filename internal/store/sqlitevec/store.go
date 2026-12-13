@@ -1327,6 +1327,30 @@ func collectRowIDs(tx *sql.Tx, ctx context.Context, namespace string) ([]int64, 
 	return ids, rows.Err()
 }
 
+// Meta returns the value stored under key in the meta table, or "" if unset.
+func (s *Store) Meta(ctx context.Context, key string) (string, error) {
+	var v string
+	err := s.db.QueryRowContext(ctx, `SELECT value FROM meta WHERE key=?`, key).Scan(&v)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("sqlitevec: read meta %q: %w", key, err)
+	}
+	return v, nil
+}
+
+// SetMeta stores value under key in the meta table.
+func (s *Store) SetMeta(ctx context.Context, key, value string) error {
+	_, err := s.db.ExecContext(ctx,
+		`INSERT INTO meta(key, value) VALUES(?, ?)
+		 ON CONFLICT(key) DO UPDATE SET value=excluded.value`, key, value)
+	if err != nil {
+		return fmt.Errorf("sqlitevec: set meta %q: %w", key, err)
+	}
+	return nil
+}
+
 const metaEmbedModel = "embed_model"
 
 // EmbedModel returns the recorded embedding model name, or "" if none was set.

@@ -1065,6 +1065,30 @@ func (s *Store) MarkContradicted(ctx context.Context, namespace, id, contradicte
 	return nil
 }
 
+// Meta returns the value stored under key in the meta table, or "" if unset.
+func (s *Store) Meta(ctx context.Context, key string) (string, error) {
+	var v string
+	err := s.pool.QueryRow(ctx, `SELECT value FROM meta WHERE key=$1`, key).Scan(&v)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("postgres: read meta %q: %w", key, err)
+	}
+	return v, nil
+}
+
+// SetMeta stores value under key in the meta table.
+func (s *Store) SetMeta(ctx context.Context, key, value string) error {
+	_, err := s.pool.Exec(ctx,
+		`INSERT INTO meta(key, value) VALUES($1, $2)
+		 ON CONFLICT(key) DO UPDATE SET value=excluded.value`, key, value)
+	if err != nil {
+		return fmt.Errorf("postgres: set meta %q: %w", key, err)
+	}
+	return nil
+}
+
 const metaEmbedModel = "embed_model"
 
 // EmbedModel returns the recorded embedding model name, or "" if none was set.

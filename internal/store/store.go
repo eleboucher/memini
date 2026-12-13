@@ -1209,6 +1209,26 @@ type ClientSettingsStore interface {
 	SetGlobalClientSettings(ctx context.Context, s ClientSettings) error
 }
 
+// MetaStore is implemented by drivers that expose the store-level key/value
+// table (the one EmbedModelStore and ClientSettingsStore keep their values in)
+// for small pieces of bookkeeping a background job wants to survive a restart
+// and share between server processes. It is an optional capability interface:
+// a job that finds it missing behaves as if nothing had ever been recorded.
+// Keys are additive, so a binary that does not know one ignores it.
+type MetaStore interface {
+	// Meta returns the value stored under key, or "" when there is none.
+	Meta(ctx context.Context, key string) (string, error)
+	// SetMeta stores value under key, replacing any previous value.
+	SetMeta(ctx context.Context, key, value string) error
+}
+
+// Keys stored through MetaStore.
+const (
+	// MetaRepairAdoptCleanAt is the RFC 3339 time of the last repair sweep that
+	// found no legacy pending-embed marker to adopt.
+	MetaRepairAdoptCleanAt = "repair_adopt_clean_at"
+)
+
 // EventKind names an operation the activity log records. Reads and writes are
 // both logged; the kinds are the wire-level values the REST filter accepts.
 type EventKind string

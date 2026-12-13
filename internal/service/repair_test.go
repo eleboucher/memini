@@ -527,3 +527,76 @@ func TestRepairParksOnDimensionMismatch(t *testing.T) {
 		t.Errorf("embedder calls on a second drain = %d, want 0 while the rows rest", got)
 	}
 }
+
+// legacyPending writes a row the way a release before the repair columns did:
+// the pending-embed metadata marker and no repair state.
+func legacyPending(t *testing.T, st store.Store, id string) {
+	t.Helper()
+	now := time.Now().UTC()
+	if err := st.Upsert(context.Background(), &memory.Memory{
+		ID: id, Namespace: "alice", Tier: memory.TierSemantic,
+		Content:   "written before the repair columns existed " + id,
+		Metadata:  map[string]any{memory.PendingEmbedKey: memory.PendingEmbedValue},
+		CreatedAt: now, UpdatedAt: now, LastAccessedAt: now,
+	}); err != nil {
+		t.Fatalf("seed legacy row: %v", err)
+	}
+}
+
+// A sweep that finds no legacy marker records that, and later sweeps skip the
+// store-wide scan until the record is a day old. A row an older server writes in
+// between is then adopted on the first sweep after that, not lost.
+func TestSweepSkipsLegacyScanAfterACleanOne(t *testing.T) {
+	ctx := context.Background()
+	st := openRepairStore(t, filepath.Join(t.TempDir(), "m.db"))
+	clock := time.Now().UTC()
+	svc := service.New(st, embedtest.New(dims), service.WithSyncReinforce(),
+		service.WithClock(func() time.Time { return clock }))
+
+	stateOf := func(id string) store.RepairState {
+		t.Helper()
+		state, _, _, err := st.RepairStateOf(ctx, "alice", id)
+		if err != nil {
+			t.Fatalf("repair state: %v", err)
+		}
+		return state
+	}
+	sweep := func() {
+		t.Helper()
+		if err := svc.SweepRepairs(ctx); err != nil {
+			t.Fatalf("sweep: %v", err)
+		}
+	}
+
+	// A store that has marked rows is not clean: the sweep that adopts them
+	// records nothing, because the per-namespace batch may have left more.
+	legacyPending(t, st, "legacy-1")
+	sweep()
+	if got := stateOf("legacy-1"); got != store.RepairPending {
+		t.Fatalf("legacy-1 state = %q, want adopted", got)
+	}
+	if v, err := st.Meta(ctx, store.MetaRepairAdoptCleanAt); err != nil || v != "" {
+		t.Fatalf("clean mark after an adopting sweep = %q, %v; want none", v, err)
+	}
+	if _, err := svc.DrainRepairs(ctx); err != nil {
+		t.Fatalf("drain: %v", err)
+	}
+	svc.WaitBackground()
+
+	sweep() // nothing left to adopt: this one is clean
+	if v, err := st.Meta(ctx, store.MetaRepairAdoptCleanAt); err != nil || v == "" {
+		t.Fatalf("clean mark after a clean sweep = %q, %v; want a time", v, err)
+	}
+
+	legacyPending(t, st, "legacy-2")
+	clock = clock.Add(23 * time.Hour)
+	sweep()
+	if got := stateOf("legacy-2"); got != store.RepairNone {
+		t.Fatalf("legacy-2 state = %q within the day, want the scan skipped", got)
+	}
+	clock = clock.Add(2 * time.Hour)
+	sweep()
+	if got := stateOf("legacy-2"); got != store.RepairPending {
+		t.Fatalf("legacy-2 state = %q after a day, want adopted", got)
+	}
+}

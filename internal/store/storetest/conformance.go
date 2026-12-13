@@ -53,6 +53,7 @@ func Run(t *testing.T, st store.Store, dims int) {
 	t.Run("SetConfidence", func(t *testing.T) { testSetConfidence(t, st, dims) })
 	t.Run("SetAssessedImportance", func(t *testing.T) { testSetAssessedImportance(t, st, dims) })
 	t.Run("MarkContradicted", func(t *testing.T) { testMarkContradicted(t, st, dims) })
+	t.Run("Meta", func(t *testing.T) { testMeta(t, st) })
 	t.Run("GetByFingerprint", func(t *testing.T) { testGetByFingerprint(t, st, dims) })
 	t.Run("LevelFilter", func(t *testing.T) { testLevelFilter(t, st, dims) })
 	t.Run("VectorlessRow", func(t *testing.T) { testVectorlessRow(t, st, dims) })
@@ -3912,5 +3913,27 @@ func testAPIKeySettingsSurviveRename(t *testing.T, ks store.APIKeyStore, ns stri
 	}
 	if got.Settings.InjectBriefingPinned == nil || *got.Settings.InjectBriefingPinned != pinned {
 		t.Fatalf("settings did not survive rename: %+v, want inject_briefing_pinned=%d", got.Settings, pinned)
+	}
+}
+
+// testMeta covers the optional MetaStore: an unset key reads as "", a set key
+// reads back, and a second set replaces the first.
+func testMeta(t *testing.T, st store.Store) {
+	ms, ok := st.(store.MetaStore)
+	if !ok {
+		t.Skip("store does not implement MetaStore")
+	}
+	ctx := context.Background()
+	const key = "storetest_meta_key"
+	if v, err := ms.Meta(ctx, key); err != nil || v != "" {
+		t.Fatalf("unset key = %q, %v; want empty", v, err)
+	}
+	for _, want := range []string{"one", "two"} {
+		if err := ms.SetMeta(ctx, key, want); err != nil {
+			t.Fatalf("set %q: %v", want, err)
+		}
+		if v, err := ms.Meta(ctx, key); err != nil || v != want {
+			t.Fatalf("read back = %q, %v; want %q", v, err, want)
+		}
 	}
 }

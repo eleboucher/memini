@@ -604,14 +604,62 @@ func (s *Service) SweepRepairs(ctx context.Context) error {
 		s.kickRepair()
 	}
 
-	if n, err := s.adoptUnmarked(ctx, rs); err != nil {
-		return err
-	} else if n > 0 {
-		slog.InfoContext(ctx, "repair sweep: adopted memories that owed a vector but carried no repair state",
-			"count", n)
-		s.kickRepair()
+	if s.adoptScanDue(ctx, now) {
+		n, err := s.adoptUnmarked(ctx, rs)
+		if err != nil {
+			return err
+		}
+		if n > 0 {
+			slog.InfoContext(ctx, "repair sweep: adopted memories that owed a vector but carried no repair state",
+				"count", n)
+			s.kickRepair()
+		} else {
+			s.recordAdoptScanClean(ctx, now)
+		}
 	}
 	return s.reportRepairBacklog(ctx, rs)
+}
+
+// adoptRecheckAfter is how long a clean legacy-marker scan stands before the
+// sweep scans again. The scan reads every namespace, so running it on each tick
+// forever is a cost with nothing to find on a store that has been swept. It
+// cannot be switched off for good, though: a server older than the repair
+// columns (before 0.7.16) sharing the database during an upgrade, or one run
+// against it after a downgrade, still writes the bare marker. So a clean scan
+// is trusted for a bounded time, and such a row is adopted within that time
+// instead of on the next tick. It stays keyword-searchable meanwhile.
+const adoptRecheckAfter = 24 * time.Hour
+
+// adoptScanDue reports whether this sweep should scan for legacy markers: always
+// when the store keeps no bookkeeping or none is recorded, otherwise once the
+// last clean scan is older than adoptRecheckAfter. A time in the future (clock
+// skew between servers) does not count as clean.
+func (s *Service) adoptScanDue(ctx context.Context, now time.Time) bool {
+	ms, ok := s.store.(store.MetaStore)
+	if !ok {
+		return true
+	}
+	v, err := ms.Meta(ctx, store.MetaRepairAdoptCleanAt)
+	if err != nil || v == "" {
+		return true
+	}
+	cleanAt, err := time.Parse(time.RFC3339, v)
+	if err != nil || cleanAt.After(now) {
+		return true
+	}
+	return now.Sub(cleanAt) >= adoptRecheckAfter
+}
+
+// recordAdoptScanClean notes that a scan found nothing to adopt. Best-effort: a
+// failed write only means the next sweep scans again.
+func (s *Service) recordAdoptScanClean(ctx context.Context, now time.Time) {
+	ms, ok := s.store.(store.MetaStore)
+	if !ok {
+		return
+	}
+	if err := ms.SetMeta(ctx, store.MetaRepairAdoptCleanAt, now.UTC().Format(time.RFC3339)); err != nil {
+		slog.WarnContext(ctx, "repair sweep: recording the clean legacy-marker scan failed", "err", err)
+	}
 }
 
 // adoptUnmarked finds memories still carrying the legacy pending-embed metadata
@@ -620,7 +668,8 @@ func (s *Service) SweepRepairs(ctx context.Context) error {
 // This is the upgrade path: a database written by a release before the repair
 // columns existed has the marker and no state. It is bounded per tick so a
 // large legacy backlog does not turn one sweep into a single enormous
-// transaction, and it costs nothing on a store that has already been swept.
+// transaction. A scan that finds nothing still reads every namespace, which is
+// why SweepRepairs runs it only when adoptScanDue says so.
 func (s *Service) adoptUnmarked(ctx context.Context, rs store.RepairStore) (int64, error) {
 	namespaces, err := s.store.ListNamespaces(ctx)
 	if err != nil {

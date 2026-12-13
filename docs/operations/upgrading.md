@@ -362,6 +362,12 @@ What you may notice: during an outage the embedder sees one small probe a minute
 
 `memini backfill` (the pre-0.0.11 recovery that seeds a confidence on durable memories that have none) is no longer listed in `memini --help` or the CLI reference, and prints a deprecation notice each time it runs. It still works and its output is unchanged; it will be removed in a later major release. `memini doctor --fix --yes` runs the same seeding as one step of a wider remediation (it also splits catch-all pools, purges expired memories, scrubs junk, demotes stale durable memories and deduplicates), so it is not a like-for-like replacement if the seeding is all you want. A script that parses the command's standard error will see the extra line.
 
+### The scan for memories written before 0.7.16 runs once a day once it finds nothing
+
+Releases before 0.7.16 marked a memory stored without a vector only in its metadata. The repair sweep (every `MEMINI_BACKFILL_INTERVAL`, one minute by default) looked for that mark in every namespace on every tick, which reads the whole store when there is nothing to find. Now a sweep that finds none records the time in the store's `meta` table (key `repair_adopt_clean_at`), and sweeps skip the scan until that record is 24 hours old. Servers sharing a Postgres database share the record.
+
+Nothing changes for memories written by 0.7.16 or later: they carry their repair state from the moment they are written and are retried within the minute, as before. The one difference is a memory written without a vector by a server older than 0.7.16, running against the same database during an upgrade or after a downgrade: it used to get its vector within a minute of the embedder being reachable and can now wait up to 24 hours. It stays findable by keyword in the meantime. The scan is not switched off for good for that reason. An older release ignores the new key.
+
 ## Planned default changes
 
 Nothing in this section has changed yet. These are defaults that are expected to change in a later release, listed so you can try the new value early or pin the current one. Each change waits on evidence that does not exist yet, so none has a date. When one is scheduled, the release before it will say so at boot and here.
