@@ -2,7 +2,7 @@
 
 ## Quick start
 
-[mise](https://mise.jdx.dev/) is the single source of truth for tool versions and dev tasks (`.mise/config.toml`). Both CI workflows (`.forgejo/workflows/ci.yml`, `.github/workflows/ci.yml`) install the tools from that file and run every gate as `mise run <task>`, so a task that is green locally is the command CI runs. Python is the one exception: the Hermes and Open WebUI suites use whatever `python3` is on your PATH, and CI sets up 3.15.
+[mise](https://mise.jdx.dev/) is the single source of truth for tool versions and dev tasks (`.mise/config.toml`). Both CI workflows (`.forgejo/workflows/ci.yml`, `.github/workflows/ci.yml`) install the tools from that file and run every gate as `mise run <task>`, so a task that is green locally is the command CI runs. Edit only the Forgejo workflow: the GitHub one is rendered from it by `mise run ci-gen`, and `ci-gen-check` fails when they differ. Python is the one exception: the Hermes and Open WebUI suites use whatever `python3` is on your PATH, and CI sets up 3.15.
 
 ```sh
 mise install     # toolchain + git hooks (lefthook, via the postinstall hook)
