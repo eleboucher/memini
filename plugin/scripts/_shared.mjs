@@ -632,7 +632,7 @@ export async function getBriefing(namespace, opts = {}) {
   const maxTokens = opts.max_tokens ?? opts.maxTokens;
   if (Number.isInteger(maxTokens) && maxTokens > 0) params.set("max_tokens", String(maxTokens));
   // `timeoutMs` bounds the call for a caller with its own deadline (the
-  // SubagentStart hook); unset, the request timeout applies as before.
+  // SubagentStart hook); unset, the request timeout applies.
   return getJSON(`/v1/namespaces/briefing?${params.toString()}`, namespace, opts.timeoutMs ?? requestTimeoutMs);
 }
 
@@ -1268,7 +1268,7 @@ export function setCapturePaused(scope, key, paused) {
 /**
  * Which pause applies to this hook run: "session", "project" or "" (capture
  * runs). Two stat calls, no network. An unreadable flag directory reads as
- * not paused, which is today's behaviour.
+ * not paused.
  */
 export function capturePaused({ sessionId, facts, cwd } = {}) {
   try {
@@ -1776,10 +1776,9 @@ export function payloadCwd(payload, env = process.env) {
 /**
  * Cache-key identity for the per-session handshake cache: derived from the
  * payload's session id (conversation_id on Cursor), so every hook of one
- * session agrees on it whatever process spawned it. The harness pid it used to
- * be on Claude Code and Codex is not that: Cursor spawns each hook under a
- * fresh parent (observed live: every on-miss hook missed the ppid-keyed
- * cache), and a pid is recycled by the OS. Must stay numeric for the pid-<n>
+ * session agrees on it whatever process spawned it. The harness pid is not
+ * stable: Cursor spawns each hook under a fresh parent (observed live: every
+ * on-miss hook missed the ppid-keyed cache), and a pid is recycled by the OS. Must stay numeric for the pid-<n>
  * filenames: 48 bits of the id's sha256, lifted by 2^47 to stay clear of real
  * pid ranges. A payload with no session id falls back to the parent pid.
  */

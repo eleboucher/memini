@@ -80,13 +80,11 @@ async function main() {
   // Hot path: resolve the namespace + settings from the per-session handshake
   // cache — this hook fires on every prompt, so it never handshakes on its own
   // account. "stale" accepts a cached entry past its TTL (up to
-  // HANDSHAKE_STALE_MAX_MS): the first prompt after a pause used to find the
-  // entry lapsed and recall nothing until the next Stop refreshed it. The one
-  // network case is a session that moved to another project, where a single
-  // handshake inside the recall budget replaces the entry.
-  // Resolved ABOVE the shape gates (it used to sit below them): the prompt
-  // counter below must advance on EVERY prompt, and it lives behind the
-  // settings ctx resolves.
+  // HANDSHAKE_STALE_MAX_MS), so the first prompt after a pause still recalls.
+  // The one network case is a session that moved to another project, where a
+  // single handshake inside the recall budget replaces the entry.
+  // Resolved above the shape gates: the prompt counter below must advance on
+  // every prompt, and it lives behind the settings ctx resolves.
   const ctx = await getSessionContext({
     cwd,
     ...cacheKeys(payload),

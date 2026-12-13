@@ -1516,11 +1516,9 @@ class MeminiMemoryProvider(MemoryProvider):
         old_id = self._mirror_id(target, previous) if previous and action in ("replace", "remove") else ""
         if old_id == new_id:
             old_id = ""
-        # Sent whole. This used to cut at 4000 characters, which had no
-        # counterpart anywhere: the server stores content as unbounded text,
-        # and the only real ceiling is its 4MB request body. Silently losing
-        # the tail of a memory the caller asked to store is worse than a
-        # large write.
+        # Sent whole: the server stores content as unbounded text (the only
+        # ceiling is its 4MB request body), and silently losing the tail of a
+        # memory is worse than a large write.
         # <private> spans are removed from the mirrored text. The ids above stay
         # derived from the entry as Hermes holds it, so a later replace or remove
         # (which names the unstripped entry) still addresses this mirror. An

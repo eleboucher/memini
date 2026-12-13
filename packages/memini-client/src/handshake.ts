@@ -70,10 +70,9 @@ export const HANDSHAKE_TTL_MS = 10 * 60 * 1000;
 /**
  * The oldest cached handshake a hot-path hook may still act on (pass it as
  * lookupCachedHandshake's maxAgeMs). The hooks that run on every prompt and
- * tool call never handshake themselves, so once HANDSHAKE_TTL_MS lapsed
- * between two refreshes (a long turn, a pause before the next prompt) they
- * used to stop recalling until the next refresh. Serving the last answer for a
- * bounded time closes that gap; the hooks that do handshake (session start,
+ * tool call never handshake themselves, so without this they would stop
+ * recalling whenever HANDSHAKE_TTL_MS lapsed between two refreshes (a long
+ * turn, a pause before the next prompt). The hooks that do handshake (session start,
  * turn end) still treat anything older than HANDSHAKE_TTL_MS as a miss, so a
  * server-side change reaches a live session at its next turn end.
  */

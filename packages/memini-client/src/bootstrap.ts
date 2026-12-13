@@ -85,8 +85,8 @@ export const MIN_TIMEOUT_MS = 100;
  * How long a recall that blocks the agent (per-prompt and pre-tool) may take
  * before the turn proceeds without it. Separate from the request timeout on
  * purpose: that one is a ceiling for a slow reranker, this one bounds what a
- * slow or unreachable server can cost every prompt. The opencode plugin has
- * used the same number and env var since it shipped.
+ * slow or unreachable server can cost every prompt. The opencode plugin uses
+ * the same number and env var.
  */
 export const DEFAULT_RECALL_BUDGET_MS = 2000;
 

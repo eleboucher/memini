@@ -3,10 +3,9 @@
 // conversation changes the working directory.
 //
 // The cached handshake is matched by project, so a move inside one repository
-// changes nothing. A move into another project used to be noticed by the next
-// prompt or tool recall, which then paid for a handshake inside its 2 s
-// budget; this does that handshake as soon as the directory changes, so the
-// namespace and settings are already the new project's when recall next runs.
+// changes nothing. A move into another project is handshaken here, so the
+// next prompt or tool recall does not pay for it inside its 2 s budget and
+// already sees the new project's namespace and settings.
 // The session's recorded directory (read by the MCP headers helper when it
 // reconnects) follows too.
 //
