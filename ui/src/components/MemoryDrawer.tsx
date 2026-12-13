@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'preact/hooks'
 import { createPortal } from 'preact/compat'
-import type { Memory, ValidateBody } from '../types'
+import type { Memory, Revision, ValidateBody } from '../types'
 import { api } from '../api'
+import { useAsync } from '../hooks'
 import { refresh, readOnlySession, READ_ONLY_HINT } from '../store'
 import { TierBadge } from './TierBadge'
 import { MemoryTypeBadge } from './MemoryTypeBadge'
@@ -51,6 +52,22 @@ export function MemoryDrawer({ memory, onClose, wide, from, fromNs }: Props) {
   const [reassigning, setReassigning] = useState(false)
   const [reason, setReason] = useState<'outdated' | 'refuted'>('outdated')
   const [judging, setJudging] = useState(false)
+  // Revisions: histNonce refetches the list after a write; armedRev is the
+  // seq of the entry awaiting its second (confirming) click.
+  const [histNonce, setHistNonce] = useState(0)
+  const [armedRev, setArmedRev] = useState<number | null>(null)
+  const [reverting, setReverting] = useState(false)
+  const armTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  useEffect(() => () => {
+    if (armTimer.current) clearTimeout(armTimer.current)
+  }, [])
+  const hist = useAsync(() => api.history(m.id, m.namespace || undefined), [m.id, histNonce])
+  // After a memory swap the previous memory's list stays in hist.data until
+  // the refetch lands: show it only when it belongs to the memory shown now.
+  const histRevisions = hist.data?.revisions ?? []
+  const revisions = histRevisions.every((r) => r.memory_id === m.id) ? histRevisions : []
+  // The confirm banner belongs to an armed entry still in the list.
+  const armedShown = armedRev !== null && revisions.some((r) => r.seq === armedRev)
 
   const drawerRef = useRef<HTMLDivElement>(null)
   const closeRef = useRef<HTMLButtonElement>(null)
@@ -145,7 +162,45 @@ export function MemoryDrawer({ memory, onClose, wide, from, fromNs }: Props) {
   // memory as a fresh read returns it.
   const reload = async () => {
     setM(await api.get(m.id, m.namespace || undefined))
+    setHistNonce((n) => n + 1)
     refresh()
+  }
+
+  const disarmRev = () => {
+    if (armTimer.current) clearTimeout(armTimer.current)
+    armTimer.current = null
+    setArmedRev(null)
+  }
+  // An arm belongs to one memory's list: a swapped memory must not inherit it.
+  useEffect(disarmRev, [m.id])
+
+  // Revert is two-click per entry: the first click arms it for five seconds,
+  // a second click on the same entry sends it. Arming another entry disarms
+  // the first.
+  const revert = async (r: Revision) => {
+    if (armedRev !== r.seq) {
+      if (armTimer.current) clearTimeout(armTimer.current)
+      setArmedRev(r.seq)
+      armTimer.current = setTimeout(() => {
+        armTimer.current = null
+        setArmedRev(null)
+      }, 5000)
+      return
+    }
+    disarmRev()
+    setReverting(true)
+    setErr(null)
+    try {
+      await api.revert(m.id, { revision: r.seq }, m.namespace || undefined)
+      await reload()
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e))
+      // The revision may have been pruned since the list loaded; refetch so a
+      // stale entry disappears.
+      setHistNonce((n) => n + 1)
+    } finally {
+      setReverting(false)
+    }
   }
 
   // A verdict: confirm the memory, or mark it invalid with a reason. The
@@ -399,6 +454,51 @@ export function MemoryDrawer({ memory, onClose, wide, from, fromNs }: Props) {
               Mark invalid
             </button>
           </div>
+
+          <h4>Revisions</h4>
+          {hist.error && (
+            <div class="hint" style={{ marginBottom: '8px' }}>
+              Could not load revisions: {hist.error}
+            </div>
+          )}
+          {!hist.error && !hist.loading && revisions.length === 0 && (
+            <div class="hint">No earlier versions. A revision is saved when the content or summary changes.</div>
+          )}
+          {armedShown && (
+            <div class="banner warn" role="status">
+              Reverting replaces this memory's content, summary, tags, importance and citations with this revision.
+              The current text is saved as a new revision. Click Confirm revert to continue.
+            </div>
+          )}
+          {revisions.length > 0 && (
+            <div style={{ display: 'grid', gap: '12px' }}>
+              {revisions.map((r) => (
+                <div key={r.seq}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginBottom: '6px' }}>
+                    <span class="mono">#{r.seq}</span>
+                    <span class="mono" style={{ color: 'var(--muted)' }}>
+                      {fmtDate(r.changed_at)}
+                    </span>
+                    <span class="chip">{r.cause}</span>
+                    {r.actor && <span class="mono" style={{ color: 'var(--muted)' }}>{r.actor}</span>}
+                    <span style={{ flex: 1 }} />
+                    <button
+                      class="btn ghost"
+                      style={{ whiteSpace: 'nowrap' }}
+                      onClick={() => revert(r)}
+                      title={readOnlySession.value ? READ_ONLY_HINT : undefined}
+                      disabled={reverting || hist.loading || readOnlySession.value}
+                    >
+                      {armedRev === r.seq ? 'Confirm revert' : 'Revert'}
+                    </button>
+                  </div>
+                  <div class="prose">
+                    {r.content.length > 240 ? `${r.content.slice(0, 240)}…` : r.content}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
 
           <h4>Reassign</h4>
           <div class="hint" style={{ marginBottom: '8px' }}>
