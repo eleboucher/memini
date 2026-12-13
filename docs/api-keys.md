@@ -433,6 +433,11 @@ The gate is an **allowlist**, not a denylist. A read-only key may issue:
   makes to resolve its namespace before doing anything else. Denying it would
   make a read-only credential unusable rather than merely unprivileged.
 
+To keep read-only keys from spending LLM tokens, set
+[`MEMINI_READ_ONLY_DENY_ANSWER=true`](reference/configuration.md#memini_read_only_deny_answer):
+`POST /v1/answer` then returns 403 for a read-only key and the `memory_answer`
+MCP tool returns an error result. It is off by default.
+
 Everything else is a write, **including any endpoint added in a future version**.
 That is the point of an allowlist: a new mutating endpoint is refused until
 someone consciously classifies it, so forgetting over-restricts (a loud 403)
@@ -565,7 +570,7 @@ namespace resolves to the key's `default_namespace`, `acme`.
   response). It is never stored and cannot be recovered or redisplayed —
   only its SHA-256 hash is persisted (`store.APIKey.Hash`).
 - **Rotation preserves unspecified fields.** Re-running `memini key add
-<name>` (or `POST /v1/keys/{name}/rotate`) against an existing name
+  <name>` (or `POST /v1/keys/{name}/rotate`) against an existing name
   generates a fresh secret and hash but keeps `CreatedAt`, `home`,
   `default_namespace`, `Disabled`, and `Admin` exactly as they were, unless a
   flag/field is explicitly passed to change it. A key disabled during incident

@@ -18,10 +18,12 @@ import (
 // Like the REST classifier, the default is denial: a tool absent from this map
 // is refused, so forgetting to classify a new write tool over-restricts (a loud
 // refusal) rather than granting write access.
+const toolAnswer = "memory_answer"
+
 var readTools = map[string]bool{
 	"memory_recall":   true,
 	"memory_briefing": true,
-	"memory_answer":   true,
+	toolAnswer:        true,
 	"memory_list":     true,
 	"memory_get":      true,
 	"memory_history":  true,
@@ -40,6 +42,7 @@ type ServerOption func(*serverOpts)
 
 type serverOpts struct {
 	readOnly    bool
+	denyAnswer  bool
 	toolTimeout time.Duration
 	maxTokens   int
 	listMax     int
@@ -114,6 +117,30 @@ func toolTimeoutMiddleware(d time.Duration) mcpsdk.Middleware {
 // every tool outside readTools is refused at call time.
 func WithReadOnly(v bool) ServerOption {
 	return func(o *serverOpts) { o.readOnly = v }
+}
+
+// WithReadOnlyDenyAnswer additionally refuses memory_answer for a read-only
+// session: it changes nothing stored but spends LLM tokens. It has no effect on
+// a session that is not read-only.
+func WithReadOnlyDenyAnswer(v bool) ServerOption {
+	return func(o *serverOpts) { o.denyAnswer = v }
+}
+
+// denyAnswerMiddleware refuses memory_answer, as a tool result for the reason
+// given on readOnlyMiddleware.
+func denyAnswerMiddleware(next mcpsdk.MethodHandler) mcpsdk.MethodHandler {
+	return func(ctx context.Context, method string, req mcpsdk.Request) (mcpsdk.Result, error) {
+		call, ok := req.(*mcpsdk.CallToolRequest)
+		if !ok || call.Params == nil || call.Params.Name != toolAnswer {
+			return next(ctx, method, req)
+		}
+		return &mcpsdk.CallToolResult{
+			IsError: true,
+			Content: []mcpsdk.Content{&mcpsdk.TextContent{Text: "read-only credential: this API key has " +
+				"read_only=true and this server does not let read-only keys call memory_answer. " +
+				"Do not retry — use memory_recall and answer from the results."}},
+		}, nil
+	}
 }
 
 // readOnlyMiddleware refuses a tools/call for any tool outside readTools.

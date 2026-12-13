@@ -874,6 +874,12 @@ type Config struct {
 	// which leaves them open to every key that may write. A server with no keys
 	// at all is unaffected.
 	AdminOnlyMaintenance bool `env:"MEMINI_ADMIN_ONLY_MAINTENANCE" envDefault:"false"`
+	// ReadOnlyDenyAnswer stops read-only keys from calling `POST /v1/answer` and
+	// the `memory_answer` MCP tool. Answering changes nothing stored, so a
+	// read-only key may do it by default, but each call spends LLM tokens; turn
+	// this on when read-only keys are handed to callers who should not be able
+	// to run up that bill. Recall, briefing, list and get are unaffected.
+	ReadOnlyDenyAnswer bool `env:"MEMINI_READ_ONLY_DENY_ANSWER" envDefault:"false"`
 
 	// HandoffSameKeyOnly makes handoff reads (the briefing pointer, get, list,
 	// history, and search with include_handoffs) return only handoffs written

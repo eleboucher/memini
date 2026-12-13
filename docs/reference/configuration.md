@@ -138,6 +138,7 @@ server deployment. Treat the rest as tuning you reach for when you have a reason
 | [`MEMINI_API_KEYS_FILE`](#memini_api_keys_file) | none | [Authentication](#authentication) |
 | [`MEMINI_HANDOFF_SAME_KEY_ONLY`](#memini_handoff_same_key_only) | `false` | [Authentication](#authentication) |
 | [`MEMINI_ADMIN_ONLY_MAINTENANCE`](#memini_admin_only_maintenance) | `false` | [Authentication](#authentication) |
+| [`MEMINI_READ_ONLY_DENY_ANSWER`](#memini_read_only_deny_answer) | `false` | [Authentication](#authentication) |
 | [`MEMINI_MCP_MAX_TOKENS`](#memini_mcp_max_tokens) | `0` | [MCP tool output](#mcp-tool-output) |
 | [`MEMINI_MCP_LIST_MAX_LIMIT`](#memini_mcp_list_max_limit) | `0` | [MCP tool output](#mcp-tool-output) |
 | [`MEMINI_MCP_HISTORY_MAX`](#memini_mcp_history_max) | `0` | [MCP tool output](#mcp-tool-output) |
@@ -917,6 +918,12 @@ bool, default `false`. Set by `Config.HandoffSameKeyOnly`.
 bool, default `false`. Set by `Config.AdminOnlyMaintenance`.
 
 `MEMINI_ADMIN_ONLY_MAINTENANCE` restricts the operations that reach across namespaces or rewrite one wholesale to admin credentials: `POST /v1/fsck`, `POST /v1/dedup` with `all_namespaces`, `POST /v1/namespaces/move` and `POST /v1/namespaces/split`. An admin credential is `MEMINI_API_KEY` or a named key with `admin: true`; any other key gets a 403. Off by default, which leaves them open to every key that may write. A server with no keys at all is unaffected.
+
+### `MEMINI_READ_ONLY_DENY_ANSWER`
+
+bool, default `false`. Set by `Config.ReadOnlyDenyAnswer`.
+
+`MEMINI_READ_ONLY_DENY_ANSWER` stops read-only keys from calling `POST /v1/answer` and the `memory_answer` MCP tool. Answering changes nothing stored, so a read-only key may do it by default, but each call spends LLM tokens; turn this on when read-only keys are handed to callers who should not be able to run up that bill. Recall, briefing, list and get are unaffected.
 
 ## MCP tool output
 

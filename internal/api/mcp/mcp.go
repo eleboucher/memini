@@ -230,6 +230,9 @@ func NewServer(svc *service.Service, defaultNS, home, author, authorKind string,
 	}
 	if cfg.readOnly {
 		s.AddReceivingMiddleware(readOnlyMiddleware)
+		if cfg.denyAnswer {
+			s.AddReceivingMiddleware(denyAnswerMiddleware)
+		}
 	}
 	if cfg.toolTimeout > 0 {
 		s.AddReceivingMiddleware(toolTimeoutMiddleware(cfg.toolTimeout))
@@ -308,7 +311,7 @@ func NewServer(svc *service.Service, defaultNS, home, author, authorKind string,
 	// so headless deployments don't list a tool that would error on every call.
 	if svc.HasAnswerer() {
 		mcpsdk.AddTool(s, &mcpsdk.Tool{
-			Name:  "memory_answer",
+			Name:  toolAnswer,
 			Title: "Answer from memory",
 			Description: "Recall relevant memories and answer a question grounded on them (requires " +
 				"an LLM). Slower than memory_recall; use when you want a synthesized answer with " +

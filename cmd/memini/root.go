@@ -220,6 +220,7 @@ func newServer(
 		InjectMinScore:   injectMinScore(cfg),
 
 		AdminOnlyMaintenance: cfg.AdminOnlyMaintenance,
+		ReadOnlyDenyAnswer:   cfg.ReadOnlyDenyAnswer,
 	}).Mount(srv.Router())
 
 	mcpHandler := mcpapi.HTTPHandlerWithAuth(svc, config.DefaultNamespaceHeader, cfg.DefaultNamespace,
@@ -247,7 +248,10 @@ func newServer(
 // mcpServerOptions maps the MCP settings onto the options every MCP server is
 // built with.
 func mcpServerOptions(cfg *config.Config) []mcpapi.ServerOption {
-	return append([]mcpapi.ServerOption{mcpapi.WithToolTimeout(cfg.RequestTimeout)}, mcpOutputOptions(cfg)...)
+	return append([]mcpapi.ServerOption{
+		mcpapi.WithToolTimeout(cfg.RequestTimeout),
+		mcpapi.WithReadOnlyDenyAnswer(cfg.ReadOnlyDenyAnswer),
+	}, mcpOutputOptions(cfg)...)
 }
 
 // mcpOutputOptions are the MCP output settings shared by the HTTP and stdio

@@ -81,7 +81,17 @@ func isReadRequest(method, path string) bool {
 func (a AuthConfig) readOnlyMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p, ok := principalFromContext(r.Context())
-		if !ok || !p.ReadOnly || isReadRequest(r.Method, r.URL.Path) {
+		if !ok || !p.ReadOnly {
+			next.ServeHTTP(w, r)
+			return
+		}
+		if isReadRequest(r.Method, r.URL.Path) {
+			if a.ReadOnlyDenyAnswer && strings.TrimSuffix(r.URL.Path, "/") == "/v1/answer" {
+				httputil.Error(w, http.StatusForbidden, fmt.Sprintf(
+					"read-only credential: API key %q has read_only=true and this server does not let "+
+						"read-only keys call /v1/answer (MEMINI_READ_ONLY_DENY_ANSWER)", p.Name))
+				return
+			}
 			next.ServeHTTP(w, r)
 			return
 		}

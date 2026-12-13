@@ -76,8 +76,8 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.RecallBudgetPacking {
 		t.Error("RecallBudgetPacking should default to off")
 	}
-	if cfg.AdminOnlyMaintenance {
-		t.Error("AdminOnlyMaintenance should default to off")
+	if cfg.AdminOnlyMaintenance || cfg.ReadOnlyDenyAnswer {
+		t.Error("AdminOnlyMaintenance and ReadOnlyDenyAnswer should default to off")
 	}
 	if cfg.RecallFusionWeight != 0.5 {
 		t.Errorf("RecallFusionWeight = %v, want 0.5 (the weight that was built in)", cfg.RecallFusionWeight)
@@ -575,7 +575,7 @@ var meminiEnvKeys = []string{
 	"MEMINI_PROMOTE_INTERVAL", "MEMINI_PROMOTE_MIN_ACCESS", "MEMINI_BACKFILL_INTERVAL",
 	"MEMINI_SWEEP_INTERVAL", "MEMINI_SHORT_TERM_CAP", "MEMINI_UI_ENABLED",
 	"MEMINI_API_KEY", "MEMINI_API_KEYS_FILE",
-	"MEMINI_ADMIN_ONLY_MAINTENANCE",
+	"MEMINI_ADMIN_ONLY_MAINTENANCE", "MEMINI_READ_ONLY_DENY_ANSWER",
 	"MEMINI_DEFAULT_NAMESPACE", "MEMINI_NAMESPACE",
 	"MEMINI_DEDUP_INTERVAL", "MEMINI_DEDUP_SIMILARITY", "MEMINI_DEDUP_TIERS",
 	"MEMINI_WRITE_EMBED_TIMEOUT", "MEMINI_RECALL_EMBED_TIMEOUT",

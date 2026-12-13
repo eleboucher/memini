@@ -88,6 +88,11 @@ type AuthConfig struct {
 	// may write.
 	AdminOnlyMaintenance bool
 
+	// ReadOnlyDenyAnswer, when true, refuses POST /v1/answer for read-only
+	// keys: it changes nothing stored but spends LLM tokens. false (the
+	// default) keeps it available to them like any other read.
+	ReadOnlyDenyAnswer bool
+
 	// KeyAuth, when non-nil, is used verbatim as the auth policy instead of
 	// New building one from APIKey/APIKeyStore/FileKeys. Set this to share
 	// ONE apiauth.Config (and its cache pointer) with another surface mounted

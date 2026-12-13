@@ -467,6 +467,10 @@ Whether this saves anything depends on the host, and we have not measured any ho
 
 By default every key that may write can run `POST /v1/fsck`, `POST /v1/dedup` with `all_namespaces`, `POST /v1/namespaces/move` and `POST /v1/namespaces/split`, which reach across namespaces or rewrite one wholesale. [`MEMINI_ADMIN_ONLY_MAINTENANCE=true`](../reference/configuration.md#memini_admin_only_maintenance) limits them to `MEMINI_API_KEY` and named keys with `admin: true`; any other key gets a 403. Dedup of the caller's own namespace stays open. A server with no keys configured is unaffected. Off by default.
 
+### Read-only keys can be kept off the answer endpoint
+
+A read-only key may call `POST /v1/answer` and the `memory_answer` MCP tool, because answering changes nothing stored. It does spend LLM tokens. [`MEMINI_READ_ONLY_DENY_ANSWER=true`](../reference/configuration.md#memini_read_only_deny_answer) refuses both for read-only keys (403 on REST, an error tool result on MCP); recall, briefing, list and get still work. Off by default.
+
 ## The admin UI now requires signing in
 
 Before this release, when `MEMINI_API_KEY` was set the server **injected** that key into the UI shell (a `<meta name="memini-token">` tag) so the same-origin browser authenticated with no interaction. That injection is **removed**. The served shell is now credential-free (it never contains `MEMINI_API_KEY`), and the UI is a real login: you paste an API key once per browser, it is verified against `GET /v1/self`, and it persists in that browser's `localStorage`.

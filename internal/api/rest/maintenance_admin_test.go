@@ -17,7 +17,7 @@ import (
 
 // newServerWithAuth is newServerWithKeyStore with a hook to set the opt-in
 // AuthConfig fields a test is about.
-func newServerWithAuth(t *testing.T, adminKey string, mutate func(*rest.AuthConfig)) (http.Handler, store.APIKeyStore) {
+func newServerWithAuth(t *testing.T, adminKey string, mutate func(*rest.AuthConfig), svcOpts ...service.Option) (http.Handler, store.APIKeyStore) {
 	t.Helper()
 	st, err := sqlitevec.Open(context.Background(), filepath.Join(t.TempDir(), "rest-auth.db"), dims)
 	if err != nil {
@@ -31,7 +31,7 @@ func newServerWithAuth(t *testing.T, adminKey string, mutate func(*rest.AuthConf
 		mutate(&cfg)
 	}
 	r := chi.NewRouter()
-	rest.New(service.New(st, embedtest.New(dims)), cfg).Mount(r)
+	rest.New(service.New(st, embedtest.New(dims), svcOpts...), cfg).Mount(r)
 	return r, st
 }
 
