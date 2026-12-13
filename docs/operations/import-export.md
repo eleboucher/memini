@@ -235,27 +235,27 @@ pass `--all-namespaces --include-expired --include-superseded`.
 ### What a record holds
 
 Each entry in the document's `memories` array has these fields (empty ones are
-left out). The last six are new in this version.
+left out, except `importance`, which is always present). The last six are new in this version.
 
-| Field            | Holds                                                                                                                                           |
-| ---------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| `id`             | The memory's id.                                                                                                                                |
-| `namespace`      | Its namespace.                                                                                                                                  |
-| `tier`           | `working`, `episodic`, `semantic` or `procedural`.                                                                                              |
-| `content`        | The text.                                                                                                                                       |
-| `summary`        | The summary, when one was set.                                                                                                                  |
-| `tags`           | Tags, including `pinned` and `handoff`.                                                                                                         |
-| `metadata`       | Free-form metadata, including `author`.                                                                                                         |
-| `importance`     | 0 to 1.                                                                                                                                         |
-| `created_at`     | Creation time.                                                                                                                                  |
-| `updated_at`     | Last update time.                                                                                                                               |
-| `expires_at`     | Expiry, for a memory with a TTL.                                                                                                                |
-| `authorship`     | **New.** The stored authorship (`agent`, `imported` or `captured`). Empty for a row written before this version, which is read by rule instead. |
-| `confidence`     | **New.** The stored confidence.                                                                                                                 |
-| `citations`      | **New.** The file paths (and optional line ranges) the memory cites.                                                                            |
-| `validation`     | **New.** The last verdict: `confirmed` or `invalid`.                                                                                            |
-| `validated_at`   | **New.** When that verdict was given.                                                                                                           |
-| `validated_hash` | **New.** A hash of the normalized text the verdict was given on, so an edit that changes the text hides a confirmation.                         |
+| Field            | Holds                                                                                                                                                                     |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `id`             | The memory's id.                                                                                                                                                          |
+| `namespace`      | Its namespace.                                                                                                                                                            |
+| `tier`           | `working`, `episodic`, `semantic` or `procedural`.                                                                                                                        |
+| `content`        | The text.                                                                                                                                                                 |
+| `summary`        | The summary, when one was set.                                                                                                                                            |
+| `tags`           | Tags, including `pinned` and `handoff`.                                                                                                                                   |
+| `metadata`       | Free-form metadata, including `author`.                                                                                                                                   |
+| `importance`     | 0 to 1.                                                                                                                                                                   |
+| `created_at`     | Creation time.                                                                                                                                                            |
+| `updated_at`     | Last update time.                                                                                                                                                         |
+| `expires_at`     | Expiry, for a memory with a TTL.                                                                                                                                          |
+| `authorship`     | **New.** The stored authorship (`agent`, `imported` or `captured`). Empty for a row written before this version, which is read by rule instead.                           |
+| `confidence`     | **New.** The stored confidence.                                                                                                                                           |
+| `citations`      | **New.** The file paths (and optional line ranges) the memory cites.                                                                                                      |
+| `validation`     | **New.** The last verdict: `confirmed` or `invalid`.                                                                                                                      |
+| `validated_at`   | **New.** When that verdict was given.                                                                                                                                     |
+| `validated_hash` | **New.** A hash of the normalized text the verdict was given on, so an edit that changes the wording hides a confirmation (a change of only case or whitespace keeps it). |
 
 The document also has a top-level `links` array for namespace links. An export
 file from an older version has none of the new fields and still imports; with

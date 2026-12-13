@@ -210,7 +210,7 @@ A revert neither restores nor clears the stored verdict. The confirmation date s
 - An invalid memory is kept, not deleted. It drops out of recall and its validity window closes, but it can still be read, and a confirmation brings it back.
 - A revert is itself a revision. Nothing is lost by reverting, and a revert can be undone the same way.
 - A confirmation belongs to the text that was confirmed. It disappears when the text changes and comes back if that text does.
-- An edit does not erase the old text. It stays in the revisions until retention prunes it or the memory is forgotten, so removing a secret means forgetting the memory, not editing it.
+- An edit does not erase the old text. Retention drops only older revisions; the most recent replaced text stays in the revisions until the memory is forgotten, so removing a secret means forgetting the memory, not editing it.
 
 ## Validated by
 

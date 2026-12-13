@@ -5,10 +5,11 @@ measure how well a system retrieves the gold supporting memories.
 
 The Go eval harnesses in this directory (`*_test.go` files with a `bench` build
 tag) stay out of the default `go test ./...`: they need a live embedder and take
-minutes. Run them with `-tags bench`, as shown below. The regression gate, the
-report and the fixture tests are untagged but skip unless `MEMINI_BENCH_GATE` is
-set, so a plain `go test ./bench/` does not run them. Run them with
-`mise run bench-gate` (CI runs them as their own step; see
+minutes. Run them with `-tags bench`, as shown below. The untagged tests run in
+a plain `go test ./bench/`, except the regression gate and the heavy offline
+harness tests (deterministic write ingest, the harness report, the rank floor,
+the long-content caps), which skip unless `MEMINI_BENCH_GATE` is set. Run those
+with `mise run bench-gate` (CI runs them as their own step; see
 [Regression gate and baselines](#regression-gate-and-baselines)).
 `cmd/bench` builds only with the tag, which keeps its bench-only ranking modes
 (rank fusion with `-fusion` < 0, the separable recency/importance weights of

@@ -138,7 +138,7 @@ Revisions are kept within two limits, pruned by the [sweeper](#the-sweeper):
 | `MEMINI_REVISION_MAX_AGE`        | `4320h` (180 days) | Revisions older than this are deleted, except each memory's newest, which is always kept. `0` keeps them forever. |
 
 > [!WARNING]
-> Editing a memory to remove something does not remove it. The old text stays in the revisions, readable through history, until retention prunes it. To remove a secret or any text for good, forget the memory; do not edit it.
+> Editing a memory to remove something does not remove it. The old text stays in the revisions, readable through history. Retention drops only older revisions: each memory's newest revision, holding the most recent replaced text, is kept until the memory is forgotten. To remove a secret or any text for good, forget the memory; do not edit it.
 
 A hard delete takes a memory's revisions with it at once: `memory_forget`, forget-by-tag, the expiry purge, short-term cap eviction and deleting a namespace. A superseded memory and a memory marked invalid keep theirs: a superseded one until tombstone collection purges the row, an invalid one for as long as the row exists.
 

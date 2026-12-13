@@ -461,7 +461,8 @@ MEMINI_EMBED_CONTEXT_TOKENS=4096
 - A character variable you set yourself still wins over the derived value,
   including an explicit `0`. Setting a token variable to `0` is the same as
   leaving it unset.
-- A token value no larger than the 16-token margin is refused at startup.
+- A token value no larger than the 16-token margin is refused at startup (the
+  rerank one only when a cross-encoder reranker is configured).
 - With `MEMINI_CHUNK_EMBED=true`, an explicit `MEMINI_CHUNK_SIZE` above the
   derived embed cap is refused, and so is a derived chunk size no larger than
   `MEMINI_CHUNK_OVERLAP`. An unset `MEMINI_CHUNK_SIZE` is lowered to the derived
