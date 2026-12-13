@@ -20,7 +20,8 @@ import (
 // fileKeysDoc is the on-disk shape of MEMINI_API_KEYS_FILE (see
 // config.Config.APIKeysFile's doc for the full format and an example under
 // internal/apiauth/testdata/api_keys.example.yaml). One of hash/secret is
-// required per entry; home/default_namespace/disabled/admin are optional.
+// required per entry; home/default_namespace/disabled/admin/read_only/namespaces
+// are optional.
 type fileKeysDoc struct {
 	Keys []fileKeyEntry `yaml:"keys"`
 }
@@ -41,6 +42,10 @@ type fileKeyEntry struct {
 	// for an unattended credential (a mounted Secret in CI), which is why the
 	// capability has to be expressible declaratively and not only over the API.
 	ReadOnly bool `yaml:"read_only"`
+	// Namespaces is the key's optional namespace allowlist
+	// (store.APIKey.Namespaces's doc). Omitted or empty leaves the key
+	// unrestricted, so an existing file keeps working unchanged.
+	Namespaces []string `yaml:"namespaces"`
 	// Settings is an optional per-key ClientSettings override (config-handshake
 	// redesign), decoded as a generic map here and bridged to the JSON-tagged
 	// store.ClientSettings in validateFileKeyEntry — see clientSettingsFromYAML
@@ -81,6 +86,9 @@ type FileKeySet struct {
 //     names both entries by name, never echoing the hash or secret
 //   - home / default_namespace, when given, are normalized
 //     (httputil.NormalizeNamespace) and must pass httputil.ValidateNamespace
+//   - namespaces, when given, is the key's namespace allowlist: each entry is
+//     normalized and validated like home, may not contain "*", may not be
+//     combined with admin, and must cover default_namespace when both are set
 //   - settings, when given, is a per-key ClientSettings override that must
 //     carry only known keys (strict decode) and pass ClientSettings.Validate
 func LoadFileKeys(path string) (*FileKeySet, error) {
@@ -165,6 +173,14 @@ func validateFileKeyEntry(idx int, e fileKeyEntry) (store.APIKey, error) {
 		}
 	}
 
+	namespaces, nerr := NormalizeNamespaceAllowlist(e.Namespaces)
+	if nerr != nil {
+		return store.APIKey{}, fmt.Errorf("%s: %w", label, nerr)
+	}
+	if verr := ValidateKeyNamespaces(namespaces, e.Admin, defNS); verr != nil {
+		return store.APIKey{}, fmt.Errorf("%s: %w", label, verr)
+	}
+
 	settings, serr := clientSettingsFromYAML(e.Settings)
 	if serr != nil {
 		return store.APIKey{}, fmt.Errorf("%s: invalid settings: %w", label, serr)
@@ -179,6 +195,8 @@ func validateFileKeyEntry(idx int, e fileKeyEntry) (store.APIKey, error) {
 		Admin:     e.Admin,
 		ReadOnly:  e.ReadOnly,
 		Settings:  settings,
+
+		Namespaces: namespaces,
 	}, nil
 }
 

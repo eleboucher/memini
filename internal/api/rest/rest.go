@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -63,14 +64,18 @@ func (h *Server) Mount(r chi.Router) {
 		// before attribution or namespace resolution does any work for a
 		// request that will never reach a handler.
 		r.Use(h.auth.readOnlyMiddleware)
-		if h.auth.Limiter != nil {
-			r.Use(h.auth.limitMiddleware)
-		}
 		// Attribution rides on the authenticated principal, so it runs right
 		// after auth and before the handlers that log activity events.
 		r.Use(h.auth.actorMiddleware)
 		r.Use(h.auth.namespaceMiddleware)
 		r.Use(h.auth.homeMiddleware)
+		// The key's namespace allowlist, once the request namespace is known.
+		r.Use(h.auth.allowlistMiddleware)
+		// After every refusal above, so a refused request spends none of the
+		// key's quota.
+		if h.auth.Limiter != nil {
+			r.Use(h.auth.limitMiddleware)
+		}
 		// Timeout is innermost (closest to the handler) so it bounds only
 		// the generated handler's own work, not the surrounding auth checks.
 		// It cancels the request context past the deadline; it does not
@@ -129,7 +134,7 @@ func (h *Server) maintenanceAllowed(w http.ResponseWriter, r *http.Request) bool
 
 // RunFsck implements POST /v1/fsck.
 func (h *Server) RunFsck(w http.ResponseWriter, r *http.Request, _ RunFsckParams) {
-	if !h.maintenanceAllowed(w, r) {
+	if !h.maintenanceAllowed(w, r) || !allowUnscoped(w, r, "fsck (it runs over every namespace)") {
 		return
 	}
 	report, err := h.svc.Fsck(r.Context())
@@ -172,7 +177,7 @@ func (h *Server) RunDedup(w http.ResponseWriter, r *http.Request, _ RunDedupPara
 			in.DryRun = *req.DryRun
 		}
 		if req.AllNamespaces != nil && *req.AllNamespaces {
-			if !h.maintenanceAllowed(w, r) {
+			if !h.maintenanceAllowed(w, r) || !allowUnscoped(w, r, "dedup with all_namespaces") {
 				return
 			}
 			in.Namespaces = nil // empty → every namespace
@@ -240,6 +245,11 @@ func (h *Server) RememberMemory(w http.ResponseWriter, r *http.Request, _ Rememb
 	in.ValidFrom = req.ValidFrom
 	in.ValidTo = req.ValidTo
 	in.Visibility = deref(req.Visibility)
+	if p, ok := restrictedPrincipal(r); ok && !p.AllowsVisibility(in.Namespace, in.Visibility) {
+		denyAllowlist(w, r, p, "visibility \""+in.Visibility+"\" would write to a namespace outside the namespaces API key \""+
+			p.Name+"\" is limited to ("+strings.Join(p.Namespaces, ", ")+")")
+		return
+	}
 	if req.TtlSeconds != nil {
 		d := time.Duration(*req.TtlSeconds) * time.Second
 		in.TTL = &d
@@ -528,6 +538,9 @@ func (h *Server) SearchMemories(w http.ResponseWriter, r *http.Request, _ Search
 	// Explicit namespaces REPLACE the default read set; the service layer
 	// validates entries and enforces the 16-entry cap (ErrInvalidInput → 400).
 	in.Namespaces = deref(req.Namespaces)
+	if !allowReadPatterns(w, r, in.Namespaces) {
+		return
+	}
 	if req.MinScore != nil {
 		in.MinScore = *req.MinScore
 	}
@@ -674,6 +687,9 @@ func (h *Server) ListMemories(w http.ResponseWriter, r *http.Request, params Lis
 	in.IncludeExpired = deref(params.IncludeExpired)
 	in.IncludeSuperseded = deref(params.IncludeSuperseded)
 	in.AllNamespaces = deref(params.AllNamespaces)
+	if in.AllNamespaces && !allowAggregate(w, r, in.Namespaces) {
+		return
+	}
 	if params.Limit != nil {
 		if *params.Limit < 0 {
 			httputil.Error(w, http.StatusBadRequest, fmt.Sprintf("invalid limit %d", *params.Limit))
@@ -782,6 +798,9 @@ func (h *Server) PutLink(w http.ResponseWriter, r *http.Request, _ PutLinkParams
 	}
 	if dst == src {
 		httputil.Error(w, http.StatusBadRequest, "dst namespace equals the request namespace (no self-links)")
+		return
+	}
+	if !allowTarget(w, r, dst) {
 		return
 	}
 	tiers, err := domainTiers(req.Tiers)
@@ -899,6 +918,9 @@ func (h *Server) GetBriefing(w http.ResponseWriter, r *http.Request, params GetB
 		// Explicit namespaces REPLACE the default read set; the service layer
 		// validates entries and enforces the 16-entry cap (ErrInvalidInput → 400).
 		Namespaces: deref(params.Namespaces),
+	}
+	if !allowReadPatterns(w, r, opts.Namespaces) {
+		return
 	}
 	// The generated binding does not enforce the spec enum, so an unknown
 	// scope must be rejected here rather than silently briefed as exact.
@@ -1136,6 +1158,9 @@ func (h *Server) GetStats(w http.ResponseWriter, r *http.Request, params GetStat
 	var s service.Stats
 	var err error
 	if params.AllNamespaces != nil && *params.AllNamespaces {
+		if !allowUnscoped(w, r, "stats with all_namespaces") {
+			return
+		}
 		s, err = h.svc.StatsAll(r.Context())
 	} else {
 		s, err = h.svc.Stats(r.Context(), namespaceFromContext(r.Context()))
@@ -1170,16 +1195,17 @@ func (h *Server) GetStats(w http.ResponseWriter, r *http.Request, params GetStat
 // ListNamespaces implements GET /v1/namespaces.
 //
 // Unlike the other /v1 routes it is not namespace-scoped: it deliberately spans
-// namespaces. memini authenticates with a single MEMINI_API_KEY that already
-// grants access to any namespace (the caller picks it via the namespace
-// header), so enumerating namespaces confers no extra privilege. If memini ever
-// grows per-namespace credentials, this endpoint must be gated behind an admin
-// scope.
+// namespaces. A key with no namespace allowlist may address any namespace (the
+// caller picks it via the namespace header), so enumerating them confers no
+// extra privilege. A key with an allowlist sees only the namespaces inside it.
 func (h *Server) ListNamespaces(w http.ResponseWriter, r *http.Request) {
 	ns, err := h.svc.Namespaces(r.Context())
 	if err != nil {
 		writeError(w, r, http.StatusInternalServerError, err)
 		return
+	}
+	if p, ok := restrictedPrincipal(r); ok {
+		ns = slices.DeleteFunc(ns, func(n string) bool { return !p.AllowsNamespace(n) })
 	}
 	if ns == nil {
 		ns = []string{} // marshal as [] rather than null on an empty store
@@ -1208,7 +1234,9 @@ func (h *Server) DeleteNamespace(w http.ResponseWriter, r *http.Request, _ Delet
 // namespace (X-Memini-Namespace header) by metadata keys, moving each record to
 // the namespace named by the first of the given keys it carries.
 func (h *Server) SplitNamespace(w http.ResponseWriter, r *http.Request, _ SplitNamespaceParams) {
-	if !h.maintenanceAllowed(w, r) {
+	// A split moves records to namespaces named by their own metadata, which no
+	// allowlist can vouch for.
+	if !h.maintenanceAllowed(w, r) || !allowUnscoped(w, r, "namespace split (its targets come from stored metadata)") {
 		return
 	}
 	name := namespaceFromContext(r.Context())
@@ -1275,6 +1303,9 @@ func (h *Server) MoveNamespace(w http.ResponseWriter, r *http.Request, _ MoveNam
 		httputil.Error(w, http.StatusBadRequest, "target namespace equals the source namespace")
 		return
 	}
+	if !allowTarget(w, r, to) {
+		return
+	}
 	dryRun := req.DryRun != nil && *req.DryRun
 	rep, err := maintenance.Move(r.Context(), h.svc.Store(), name, to, dryRun)
 	if err != nil {
@@ -1311,6 +1342,9 @@ func (h *Server) ReassignMemory(w http.ResponseWriter, r *http.Request, id strin
 	ns := namespaceFromContext(r.Context())
 	if to == ns {
 		httputil.Error(w, http.StatusBadRequest, "target namespace equals the request namespace")
+		return
+	}
+	if !allowTarget(w, r, to) {
 		return
 	}
 	n, err := h.svc.Store().Reassign(r.Context(), ns, []string{boundID}, to)

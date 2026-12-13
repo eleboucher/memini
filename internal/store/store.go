@@ -5,6 +5,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -1070,11 +1071,45 @@ type APIKey struct {
 	// Note this is "cannot mutate", not "cannot see": a read-only key can still
 	// name any namespace it likes and read it. Read scoping is a separate axis.
 	ReadOnly bool
+	// Namespaces is the key's namespace allowlist: when non-empty the key may
+	// only address namespaces equal to or below one of these entries (plus its
+	// bound HomeNS). Empty means the key is not restricted. Entries are stored
+	// normalized. Like Admin and ReadOnly the enforcement lives at the API edge
+	// (apiauth.Principal.AllowsNamespace), and rotation preserves it: a rotation
+	// that dropped it would silently lift the restriction.
+	Namespaces []string
 	// Settings is this key's per-key ClientSettings override, merged over the
 	// server's global defaults (ClientSettingsStore) and the built-in
 	// defaults (DefaultClientSettings) by MergeClientSettings. The zero value
 	// (every field nil) means no override at all.
 	Settings ClientSettings
+}
+
+// EncodeKeyNamespaces renders an APIKey.Namespaces allowlist for the
+// api_keys.namespaces column: always a JSON array, "[]" when not restricted.
+func EncodeKeyNamespaces(ns []string) ([]byte, error) {
+	if ns == nil {
+		ns = []string{}
+	}
+	return json.Marshal(ns)
+}
+
+// DecodeKeyNamespaces is the inverse of EncodeKeyNamespaces. Unlike the
+// settings blob it is strict: a value that does not parse is an error, so a
+// damaged allowlist fails the key lookup instead of reading as "not
+// restricted".
+func DecodeKeyNamespaces(raw []byte) ([]string, error) {
+	if len(raw) == 0 {
+		return nil, nil
+	}
+	var ns []string
+	if err := json.Unmarshal(raw, &ns); err != nil {
+		return nil, fmt.Errorf("unmarshal api key namespaces: %w", err)
+	}
+	if len(ns) == 0 {
+		return nil, nil
+	}
+	return ns, nil
 }
 
 // APIKeyStore is implemented by drivers that persist api_keys, the

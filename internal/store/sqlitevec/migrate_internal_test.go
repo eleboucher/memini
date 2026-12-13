@@ -390,3 +390,46 @@ var indexesOverBackfilledColumns = []string{
 	"idx_memories_fingerprint", // fingerprint
 	"idx_memories_repair",      // embed_state, embed_next_run_at
 }
+
+// A key row written before api_keys.namespaces existed must come through the
+// upgrade unrestricted and still usable.
+func TestAPIKeyNamespacesColumnAddedToExistingKeys(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "prenamespaces.db")
+	st, err := Open(ctx, path, 8)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+	db, err := sql.Open("sqlite3", "file:"+path)
+	if err != nil {
+		t.Fatalf("open raw db: %v", err)
+	}
+	for _, q := range []string{
+		`ALTER TABLE api_keys DROP COLUMN namespaces`,
+		`INSERT INTO api_keys (name, key_hash, home_ns, default_ns, created_at, disabled, settings, admin, read_only)
+		 VALUES ('old', 'hash-old', '', 'proj', '2026-01-01T00:00:00Z', 0, '{}', 0, 1)`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	if err := db.Close(); err != nil {
+		t.Fatalf("close raw db: %v", err)
+	}
+
+	st, err = Open(ctx, path, 8)
+	if err != nil {
+		t.Fatalf("reopen: %v", err)
+	}
+	defer func() { _ = st.Close() }()
+	got, err := st.GetAPIKeyByHash(ctx, "hash-old")
+	if err != nil || got == nil {
+		t.Fatalf("get: %v, %v", got, err)
+	}
+	if len(got.Namespaces) != 0 || !got.ReadOnly || got.DefaultNS != "proj" {
+		t.Fatalf("pre-existing key after upgrade = %+v, want no Namespaces and its other fields intact", got)
+	}
+}

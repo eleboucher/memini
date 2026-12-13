@@ -2835,6 +2835,77 @@ func testAPIKeys(t *testing.T, st store.Store, dims int) {
 		t.Run(f.Label+"PreservedOnUpsertWithZeroCreatedAt", func(t *testing.T) { testAPIKeyFlagPreservedOnUpsert(t, ks, ns, f) })
 	}
 	t.Run("ReadOnlyIndependentOfAdmin", func(t *testing.T) { testAPIKeyReadOnlyIndependentOfAdmin(t, ks, ns) })
+	t.Run("NamespacesRoundTrip", func(t *testing.T) { testAPIKeyNamespacesRoundTrip(t, ks, ns) })
+}
+
+// testAPIKeyNamespacesRoundTrip pins that the namespace allowlist survives
+// every path a key row takes: insert, both lookups, an upsert that leaves
+// CreatedAt zero (how rotation writes), and a namespace rename that rewrites
+// the row's other namespace columns. Losing it anywhere would silently lift
+// the restriction. A key stored without one must read back unrestricted.
+func testAPIKeyNamespacesRoundTrip(t *testing.T, ks store.APIKeyStore, ns string) {
+	ctx := context.Background()
+	want := []string{ns + "/team-a", ns + "/shared docs"}
+	restricted := store.APIKey{Name: ns + "-nsallow", Hash: apiKeyHash(ns + "-nsallow"), DefaultNS: ns + "/team-a", Namespaces: want}
+	open := store.APIKey{Name: ns + "-nsopen", Hash: apiKeyHash(ns + "-nsopen")}
+	for _, k := range []store.APIKey{restricted, open} {
+		if err := ks.PutAPIKey(ctx, k); err != nil {
+			t.Fatalf("put %s: %v", k.Name, err)
+		}
+	}
+	check := func(stage string) {
+		t.Helper()
+		got, err := ks.GetAPIKeyByHash(ctx, restricted.Hash)
+		if err != nil || got == nil {
+			t.Fatalf("%s: get restricted key: %v, %v", stage, got, err)
+		}
+		if !slices.Equal(got.Namespaces, want) {
+			t.Fatalf("%s: Namespaces by hash = %q, want %q", stage, got.Namespaces, want)
+		}
+		got, err = ks.GetAPIKeyByHash(ctx, open.Hash)
+		if err != nil || got == nil {
+			t.Fatalf("%s: get unrestricted key: %v, %v", stage, got, err)
+		}
+		if len(got.Namespaces) != 0 {
+			t.Fatalf("%s: unrestricted key reads back Namespaces %q", stage, got.Namespaces)
+		}
+		all, err := ks.ListAPIKeys(ctx)
+		if err != nil {
+			t.Fatalf("%s: list: %v", stage, err)
+		}
+		for _, k := range all {
+			if k.Name == restricted.Name && !slices.Equal(k.Namespaces, want) {
+				t.Fatalf("%s: Namespaces in list = %q, want %q", stage, k.Namespaces, want)
+			}
+			if k.Name == open.Name && len(k.Namespaces) != 0 {
+				t.Fatalf("%s: unrestricted key lists Namespaces %q", stage, k.Namespaces)
+			}
+		}
+	}
+	check("after insert")
+
+	rotated := restricted
+	rotated.Hash = apiKeyHash(ns + "-nsallow-rotated")
+	if err := ks.PutAPIKey(ctx, rotated); err != nil {
+		t.Fatalf("re-put: %v", err)
+	}
+	restricted = rotated
+	check("after an upsert with a new hash")
+
+	if err := ks.RenameAPIKeyNamespaces(ctx, ns+"/team-a", ns+"/team-b"); err != nil {
+		t.Fatalf("rename: %v", err)
+	}
+	check("after a namespace rename")
+
+	// Clearing the list lifts the restriction.
+	restricted.Namespaces = nil
+	if err := ks.PutAPIKey(ctx, restricted); err != nil {
+		t.Fatalf("clear: %v", err)
+	}
+	got, err := ks.GetAPIKeyByHash(ctx, restricted.Hash)
+	if err != nil || got == nil || len(got.Namespaces) != 0 {
+		t.Fatalf("after clearing: got %+v, %v; want no Namespaces", got, err)
+	}
 }
 
 // apiKeyFlag describes one boolean capability column on store.APIKey. The

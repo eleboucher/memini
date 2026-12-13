@@ -479,6 +479,15 @@ A read-only key may call `POST /v1/answer` and the `memory_answer` MCP tool, bec
 
 The bundled integrations treat a refused automatic recall as no memory for that turn and do not show an error. The Hermes, opencode, OpenClaw and Open WebUI ones first retry once without their newer optional fields, because they cannot tell a 429 from an older server rejecting those fields; if that retry gets through they stop sending the fields for the rest of the session. Keep the limits loose enough that ordinary per-turn recall never reaches them.
 
+### A key can be limited to namespaces
+
+A key in `MEMINI_API_KEYS_FILE` may carry `namespaces`, a list of namespace prefixes it is allowed to read and write. Everything outside is refused on REST and MCP. A key without the field can still address any namespace, so existing key files and existing keys behave as before. [Limiting a key to namespaces](../api-keys.md#limiting-a-key-to-namespaces) lists what is refused and the three read legs a restricted key keeps outside its list (parents of the request namespace, links that already exist, its bound home).
+
+This adds a column, `api_keys.namespaces`, on both backends. It is created at boot, defaults to "no restriction" for every existing key, and needs no action. Two things follow from servers that predate it:
+
+- On Postgres during a rolling upgrade, a pod still running the old version does not know the column. It neither clears it nor enforces it: a restricted key is unrestricted on that pod until the rollout finishes. Create restricted keys after every pod runs the new version.
+- After a downgrade the column stays and is ignored, so restricted keys become unrestricted. Disable or delete them before downgrading if that matters.
+
 ## The admin UI now requires signing in
 
 Before this release, when `MEMINI_API_KEY` was set the server **injected** that key into the UI shell (a `<meta name="memini-token">` tag) so the same-origin browser authenticated with no interaction. That injection is **removed**. The served shell is now credential-free (it never contains `MEMINI_API_KEY`), and the UI is a real login: you paste an API key once per browser, it is verified against `GET /v1/self`, and it persists in that browser's `localStorage`.

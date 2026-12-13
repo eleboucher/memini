@@ -858,8 +858,9 @@ type Config struct {
 	//
 	// Boot validation is fail-loud: malformed YAML, a missing name, both or
 	// neither of hash/secret, a hash that isn't valid hex-encoded SHA-256, a
-	// duplicate name within the file, or an invalid home/default_namespace
-	// (httputil.ValidateNamespace, after httputil.NormalizeNamespace) all
+	// duplicate name within the file, an invalid home/default_namespace
+	// (httputil.ValidateNamespace, after httputil.NormalizeNamespace), or an
+	// invalid optional namespaces allowlist (see docs/api-keys.md) all
 	// refuse the boot with a message naming this file and the offending
 	// entry. A file key that shares a name with an existing api_keys table
 	// row wins at auth time (internal/apiauth.Config.Authenticate: file

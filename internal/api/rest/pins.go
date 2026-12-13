@@ -3,6 +3,7 @@ package rest
 import (
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -31,6 +32,9 @@ func (h *Server) ListPins(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeError(w, r, http.StatusInternalServerError, err)
 		return
+	}
+	if p, ok := restrictedPrincipal(r); ok {
+		entries = slices.DeleteFunc(entries, func(e store.Pin) bool { return !p.AllowsNamespace(e.Namespace) })
 	}
 	out := PinListResponse{Entries: make([]Pin, len(entries))}
 	for i, e := range entries {
@@ -71,6 +75,22 @@ func (h *Server) PutPin(w http.ResponseWriter, r *http.Request) {
 	if len(keys) == 0 {
 		httputil.Error(w, http.StatusBadRequest, "at least one of remote_url or toplevel_path is required")
 		return
+	}
+	// A pin decides which namespace every client working in that project
+	// resolves to, so a key with an allowlist may neither point one outside its
+	// namespaces nor take over one that points there now.
+	if _, ok := restrictedPrincipal(r); ok {
+		if !allowTarget(w, r, ns) {
+			return
+		}
+		existing, err := pms.GetPins(r.Context(), keys)
+		if err != nil {
+			writeError(w, r, http.StatusInternalServerError, err)
+			return
+		}
+		if !allowTarget(w, r, pinNamespaces(existing)...) {
+			return
+		}
 	}
 	createdBy := ""
 	if p, ok := principalFromContext(r.Context()); ok {
@@ -142,6 +162,9 @@ func (h *Server) DeletePin(w http.ResponseWriter, r *http.Request) {
 		httputil.Error(w, http.StatusNotFound, "no pin matches the given remote_url/toplevel_path")
 		return
 	}
+	if !allowTarget(w, r, pinNamespaces(existing)...) {
+		return
+	}
 	n, err := pms.DeletePins(r.Context(), keys)
 	if err != nil {
 		writeError(w, r, http.StatusInternalServerError, err)
@@ -161,4 +184,12 @@ func (h *Server) DeletePin(w http.ResponseWriter, r *http.Request) {
 		"keys": deletedKeys,
 	})
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func pinNamespaces(pins []store.Pin) []string {
+	out := make([]string, len(pins))
+	for i, p := range pins {
+		out[i] = p.Namespace
+	}
+	return out
 }

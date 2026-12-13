@@ -313,13 +313,18 @@ func scanAPIKeys(rows *sql.Rows) ([]store.APIKey, error) {
 }
 
 // scanAPIKey scans a single (name, key_hash, home_ns, default_ns,
-// created_at, disabled, settings, admin, read_only) row.
+// created_at, disabled, settings, admin, read_only, namespaces) row.
 func scanAPIKey(s scanner) (store.APIKey, error) {
 	var k store.APIKey
-	var created, settingsJSON string
+	var created, settingsJSON, namespacesJSON string
 	var disabled, admin, readOnly int
-	if err := s.Scan(&k.Name, &k.Hash, &k.HomeNS, &k.DefaultNS, &created, &disabled, &settingsJSON, &admin, &readOnly); err != nil {
+	if err := s.Scan(&k.Name, &k.Hash, &k.HomeNS, &k.DefaultNS, &created, &disabled, &settingsJSON,
+		&admin, &readOnly, &namespacesJSON); err != nil {
 		return k, err
+	}
+	var err error
+	if k.Namespaces, err = store.DecodeKeyNamespaces([]byte(namespacesJSON)); err != nil {
+		return k, fmt.Errorf("sqlitevec: %w", err)
 	}
 	t, err := time.Parse(time.RFC3339Nano, created)
 	if err != nil {

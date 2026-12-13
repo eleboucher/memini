@@ -9,6 +9,8 @@ import (
 	"github.com/eleboucher/memini/internal/httputil"
 )
 
+const answerPath = "/v1/answer"
+
 // readShapedPaths are the /v1 endpoints whose HTTP method does not identify
 // them as reads: each is a query that needs a request body, so it is a POST
 // despite mutating nothing.
@@ -22,8 +24,6 @@ import (
 //
 // Entries must be parameter-free: isReadRequest matches a concrete request path
 // literally, and chi has not resolved the route pattern yet (see below).
-const answerPath = "/v1/answer"
-
 var readShapedPaths = map[string]bool{
 	"/v1/search":    true,
 	answerPath:      true,

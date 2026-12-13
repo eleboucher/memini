@@ -37,7 +37,7 @@ Read these when you want to know why memini behaves the way it does.
 - [**Scopes**](scopes.md). A write lands in exactly one namespace. A read can see more than one. This explains how the read set is composed, and it is the page to read if recall is returning too much or too little.
 - [**Categories**](categories.md). An orthogonal topic axis, for filtering by what a memory is about rather than how durable it is.
 - [**Handoffs**](handoffs.md). The full prompt one session writes for the next. The inverse of a pinned memory: held out of recall, surfaced as a one-line pointer, one live per slot.
-- [**API keys**](api-keys.md). Keys are identity, not isolation: any key can read any namespace. Each carries its own home and default namespace, plus two narrow authorization bits — `admin` (manage keys and server defaults) and `read_only` (refuse every write, for unattended agents).
+- [**API keys**](api-keys.md). Keys are identity, not isolation: by default any key can read any namespace, and a key can optionally be limited to a list of namespaces. Each carries its own home and default namespace, plus two narrow authorization bits — `admin` (manage keys and server defaults) and `read_only` (refuse every write, for unattended agents).
 
 ## How it works
 

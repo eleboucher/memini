@@ -131,7 +131,8 @@ $ memini key add reviewer-bot --default-namespace acme/phoenix
 
 A non-admin key is still a full read/write credential for any namespace (a key
 is [identity, not isolation](../api-keys.md#keys-are-identity-not-isolation)) —
-unless you also make it [read-only](../api-keys.md#the-read-only-attribute).
+unless you also make it [read-only](../api-keys.md#the-read-only-attribute) or
+[limit it to namespaces](../api-keys.md#limiting-a-key-to-namespaces).
 What a non-admin key cannot do is manage other keys. If it tries, it gets a verbatim `403`:
 
 ```json
@@ -188,9 +189,9 @@ $ curl -sS -o /dev/null -w '%{http_code}\n' -X POST http://localhost:8080/v1/sea
 > [!WARNING]
 > Read-only stops the agent **changing** your memory. It does not stop it
 > **reading** — the key can still name any namespace and read it. If the job runs
-> untrusted code, think about what is readable from that namespace tree, or give
-> CI its own memini instance. See
-> [api-keys.md](../api-keys.md#keys-are-identity-not-isolation).
+> untrusted code, also limit the key to the namespaces it needs
+> ([api-keys.md](../api-keys.md#limiting-a-key-to-namespaces)), or give CI its
+> own memini instance.
 
 ## Step 4: the GitOps file-keys pattern
 

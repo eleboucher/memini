@@ -39,6 +39,9 @@ type Principal struct {
 	DefaultNS string
 	Admin     bool
 	ReadOnly  bool
+	// Namespaces is the key's namespace allowlist (store.APIKey.Namespaces).
+	// Empty means the key is not restricted. See AllowsNamespace.
+	Namespaces []string
 }
 
 // keyTableCacheTTL bounds how stale the "does the api_keys table hold any
@@ -152,7 +155,7 @@ func (c Config) Authenticate(ctx context.Context, token string) (p *Principal, o
 			if key.Disabled {
 				return nil, false, nil
 			}
-			return &Principal{Name: key.Name, HomeNS: key.HomeNS, DefaultNS: key.DefaultNS, Admin: key.Admin, ReadOnly: key.ReadOnly}, true, nil
+			return principalOf(key), true, nil
 		}
 	}
 	if token != "" && c.KeyStore != nil {
@@ -161,7 +164,7 @@ func (c Config) Authenticate(ctx context.Context, token string) (p *Principal, o
 			return nil, false, gerr
 		}
 		if key != nil && !key.Disabled {
-			return &Principal{Name: key.Name, HomeNS: key.HomeNS, DefaultNS: key.DefaultNS, Admin: key.Admin, ReadOnly: key.ReadOnly}, true, nil
+			return principalOf(*key), true, nil
 		}
 		return nil, false, nil
 	}
@@ -175,6 +178,13 @@ func (c Config) Authenticate(ctx context.Context, token string) (p *Principal, o
 		return nil, false, nil
 	}
 	return nil, true, nil
+}
+
+func principalOf(key store.APIKey) *Principal {
+	return &Principal{
+		Name: key.Name, HomeNS: key.HomeNS, DefaultNS: key.DefaultNS,
+		Admin: key.Admin, ReadOnly: key.ReadOnly, Namespaces: key.Namespaces,
+	}
 }
 
 // tableNonEmpty reports whether the api_keys table holds at least one row,

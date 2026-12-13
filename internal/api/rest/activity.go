@@ -52,6 +52,9 @@ func (h *Server) ListActivity(w http.ResponseWriter, r *http.Request, params Lis
 	// left to narrow.
 	if deref(params.AllNamespaces) {
 		in.Namespaces = deref(params.Namespace)
+		if !allowAggregate(w, r, in.Namespaces) {
+			return
+		}
 	} else {
 		in.Namespace = namespaceFromContext(r.Context())
 	}

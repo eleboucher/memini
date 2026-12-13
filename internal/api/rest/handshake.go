@@ -101,6 +101,12 @@ func (h *Server) Handshake(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// The client will send this namespace on every later request, where the
+	// allowlist would refuse it; refuse here, where the message can say why.
+	if !allowTarget(w, r, res.Namespace) {
+		return
+	}
+
 	keyName := ""
 	if principal != nil {
 		keyName = principal.Name

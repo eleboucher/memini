@@ -49,6 +49,7 @@ type serverOpts struct {
 	readOnly    bool
 	denyAnswer  bool
 	limiter     *apiauth.Limiter
+	principal   apiauth.Principal
 	toolTimeout time.Duration
 	maxTokens   int
 	listMax     int
@@ -149,6 +150,13 @@ func limitMiddleware(l *apiauth.Limiter, key string) mcpsdk.Middleware {
 			return next(ctx, method, req)
 		}
 	}
+}
+
+// withPrincipal hands the tools the key that authenticated the request, for its
+// namespace allowlist. The zero Principal (stdio, the env key, dev mode) is
+// unrestricted.
+func withPrincipal(p apiauth.Principal) ServerOption {
+	return func(o *serverOpts) { o.principal = p }
 }
 
 // WithReadOnly marks the session as authenticated by a read-only credential, so

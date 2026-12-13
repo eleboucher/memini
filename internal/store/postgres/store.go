@@ -198,6 +198,11 @@ func migrate(ctx context.Context, conn *pgx.Conn, dims int) error {
 		// store.APIKey.ReadOnly). Defaulting to false is what keeps every
 		// pre-existing key read-write across the upgrade.
 		`ALTER TABLE api_keys ADD COLUMN IF NOT EXISTS read_only boolean NOT NULL DEFAULT false`,
+		// api_keys.namespaces holds the per-key namespace allowlist (see
+		// store.APIKey.Namespaces) as a JSON array; '[]' means not restricted,
+		// which is what every pre-existing key gets. A server that predates the
+		// column neither reads nor overwrites it.
+		`ALTER TABLE api_keys ADD COLUMN IF NOT EXISTS namespaces jsonb NOT NULL DEFAULT '[]'`,
 		// memory_events is the activity log (see store.EventLogStore): one row
 		// per (operation, memory), rows of one operation sharing op_id. The
 		// memory_* columns are a snapshot, not a join — they keep the feed a
@@ -1225,14 +1230,18 @@ func (s *Store) PutAPIKey(ctx context.Context, k store.APIKey) error {
 	if err != nil {
 		return fmt.Errorf("postgres: marshal api key settings: %w", err)
 	}
+	namespacesJSON, err := store.EncodeKeyNamespaces(k.Namespaces)
+	if err != nil {
+		return fmt.Errorf("postgres: marshal api key namespaces: %w", err)
+	}
 	_, err = tx.Exec(ctx,
-		`INSERT INTO api_keys (name, key_hash, home_ns, default_ns, created_at, disabled, settings, admin, read_only)
-		VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9)
+		`INSERT INTO api_keys (name, key_hash, home_ns, default_ns, created_at, disabled, settings, admin, read_only, namespaces)
+		VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8,$9,$10::jsonb)
 		ON CONFLICT (name) DO UPDATE SET
 			key_hash=EXCLUDED.key_hash, home_ns=EXCLUDED.home_ns, default_ns=EXCLUDED.default_ns,
 			created_at=EXCLUDED.created_at, disabled=EXCLUDED.disabled, settings=EXCLUDED.settings, admin=EXCLUDED.admin,
-			read_only=EXCLUDED.read_only`,
-		k.Name, k.Hash, k.HomeNS, k.DefaultNS, created, k.Disabled, string(settingsJSON), k.Admin, k.ReadOnly)
+			read_only=EXCLUDED.read_only, namespaces=EXCLUDED.namespaces`,
+		k.Name, k.Hash, k.HomeNS, k.DefaultNS, created, k.Disabled, string(settingsJSON), k.Admin, k.ReadOnly, string(namespacesJSON))
 	if err != nil {
 		return fmt.Errorf("postgres: put api key: %w", err)
 	}
@@ -1252,7 +1261,8 @@ func (s *Store) DeleteAPIKey(ctx context.Context, name string) (bool, error) {
 // ListAPIKeys returns every key ordered by name.
 func (s *Store) ListAPIKeys(ctx context.Context) ([]store.APIKey, error) {
 	rows, err := s.pool.Query(ctx,
-		`SELECT name, key_hash, home_ns, default_ns, created_at, disabled, settings, admin, read_only FROM api_keys ORDER BY name`)
+		`SELECT name, key_hash, home_ns, default_ns, created_at, disabled, settings, admin, read_only, namespaces
+		FROM api_keys ORDER BY name`)
 	if err != nil {
 		return nil, fmt.Errorf("postgres: list api keys: %w", err)
 	}
@@ -1263,7 +1273,8 @@ func (s *Store) ListAPIKeys(ctx context.Context) ([]store.APIKey, error) {
 // does.
 func (s *Store) GetAPIKeyByHash(ctx context.Context, hash string) (*store.APIKey, error) {
 	row := s.pool.QueryRow(ctx,
-		`SELECT name, key_hash, home_ns, default_ns, created_at, disabled, settings, admin, read_only FROM api_keys WHERE key_hash=$1`, hash)
+		`SELECT name, key_hash, home_ns, default_ns, created_at, disabled, settings, admin, read_only, namespaces
+		FROM api_keys WHERE key_hash=$1`, hash)
 	k, err := scanAPIKey(row)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil

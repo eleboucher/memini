@@ -208,6 +208,15 @@ func (a AuthConfig) homeMiddleware(next http.Handler) http.Handler {
 				return
 			}
 		}
+		// A key with a namespace allowlist and no bound home may not pick a
+		// home outside it: the home leg is dropped, and the caller is told.
+		// Never a 403, for the reason given above for a conflicting header.
+		if p, ok := restrictedPrincipal(r); ok && home != "" && !p.AllowsNamespace(home) {
+			slog.DebugContext(r.Context(), "X-Memini-Home ignored: outside the request key's namespaces",
+				"key", p.Name, "header_home", home)
+			w.Header().Set(httputil.WarningHeader, p.HomeDenied(home))
+			home = ""
+		}
 		ctx := context.WithValue(r.Context(), homeKey, home)
 		next.ServeHTTP(w, r.WithContext(ctx))
 	})

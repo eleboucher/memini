@@ -244,7 +244,7 @@ func NewServer(svc *service.Service, defaultNS, home, author, authorKind string,
 	h := &tools{
 		svc: svc, defaultNS: defaultNS, defaultHome: home, defaultAuthor: author,
 		maxTokens: cfg.maxTokens, listMax: cfg.listMax, historyMax: cfg.historyMax,
-		compactText: cfg.compactText,
+		compactText: cfg.compactText, principal: cfg.principal,
 	}
 
 	mcpsdk.AddTool(s, &mcpsdk.Tool{
@@ -472,13 +472,7 @@ func HTTPHandlerWithAuth(svc *service.Service, nsHeader, defaultNS, homeHeader s
 	// stateless server rejects its own outbound requests outright.
 	h := mcpsdk.NewStreamableHTTPHandler(func(r *http.Request) *mcpsdk.Server {
 		p, _ := r.Context().Value(mcpPrincipalKey).(apiauth.Principal)
-		ns := defaultNS
-		if p.DefaultNS != "" {
-			ns = p.DefaultNS
-		}
-		if v := httputil.NormalizeNamespace(r.Header.Get(nsHeader)); v != "" {
-			ns = v
-		}
+		ns := requestNamespace(r, p, nsHeader, defaultNS)
 		// Both headers are canonicalized like REST's middlewares do (trim
 		// spaces, strip surrounding slashes, collapse "//"): the same client
 		// input ("Work//Proj/") must resolve to the same namespace key on
@@ -498,6 +492,14 @@ func HTTPHandlerWithAuth(svc *service.Service, nsHeader, defaultNS, homeHeader s
 			}
 			home = p.HomeNS
 		}
+		// A key with a namespace allowlist and no bound home may not pick a
+		// home outside it: the home leg is dropped. The outer handler puts the
+		// warning on the response.
+		if home != "" && !p.AllowsNamespace(home) {
+			slog.DebugContext(r.Context(), "X-Memini-Home ignored: outside the request key's namespaces",
+				"key", p.Name, "header_home", home)
+			home = ""
+		}
 		// Attribution kind mirrors REST's actorMiddleware: a named principal is
 		// "key"; otherwise a presented bearer (the admin env key authenticated)
 		// is "env", and no bearer at all (dev mode) is "none".
@@ -507,7 +509,8 @@ func HTTPHandlerWithAuth(svc *service.Service, nsHeader, defaultNS, homeHeader s
 		} else if strings.TrimSpace(strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")) != "" {
 			kind = "env"
 		}
-		return NewServer(svc, ns, home, p.Name, kind, append([]ServerOption{WithReadOnly(p.ReadOnly)}, opts...)...)
+		return NewServer(svc, ns, home, p.Name, kind,
+			append([]ServerOption{WithReadOnly(p.ReadOnly), withPrincipal(p)}, opts...)...)
 	}, &mcpsdk.StreamableHTTPOptions{Stateless: true})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
@@ -562,6 +565,17 @@ func HTTPHandlerWithAuth(svc *service.Service, nsHeader, defaultNS, homeHeader s
 			}
 		}
 		if p != nil {
+			// The key's namespace allowlist applies to the namespace this
+			// request's tools will run in, wherever it came from: the header,
+			// the key's default, or the server's. Tool arguments are checked
+			// when they arrive (tools.ns).
+			if ns := requestNamespace(r, *p, nsHeader, defaultNS); !p.AllowsNamespace(ns) {
+				httputil.Error(w, http.StatusForbidden, p.NamespaceDenied(ns))
+				return
+			}
+			if home := httputil.NormalizeNamespace(r.Header.Get(homeHeader)); p.HomeNS == "" && home != "" && !p.AllowsNamespace(home) {
+				w.Header().Set(httputil.WarningHeader, p.HomeDenied(home))
+			}
 			r = r.WithContext(context.WithValue(r.Context(), mcpPrincipalKey, *p))
 			// Surface a home-header override on the response, as REST does: the
 			// getServer callback above logs it but never sees the ResponseWriter.
@@ -572,6 +586,18 @@ func HTTPHandlerWithAuth(svc *service.Service, nsHeader, defaultNS, homeHeader s
 		}
 		h.ServeHTTP(w, r)
 	})
+}
+
+// requestNamespace resolves the namespace an HTTP request's tools run in:
+// the namespace header when present, else the key's default, else the server's.
+func requestNamespace(r *http.Request, p apiauth.Principal, nsHeader, defaultNS string) string {
+	if v := httputil.NormalizeNamespace(r.Header.Get(nsHeader)); v != "" {
+		return v
+	}
+	if p.DefaultNS != "" {
+		return p.DefaultNS
+	}
+	return defaultNS
 }
 
 // RunStdio serves the MCP server over stdio, blocking until ctx is cancelled or
@@ -606,6 +632,9 @@ type tools struct {
 	// compactText swaps the JSON text content of the list-shaped read tools for
 	// a plain-text rendering. See WithCompactText.
 	compactText bool
+	// principal is the key that authenticated the request, consulted for its
+	// namespace allowlist; the zero value is unrestricted.
+	principal apiauth.Principal
 }
 
 // budget resolves a call's max_tokens argument: a positive value wins, anything
@@ -677,6 +706,9 @@ func (t *tools) ns(arg string) (string, error) {
 	if err := httputil.ValidateNamespace(arg); err != nil {
 		return "", fmt.Errorf("invalid namespace: %w", err)
 	}
+	if !t.principal.AllowsNamespace(arg) {
+		return "", fmt.Errorf("%s. Do not retry with this namespace", t.principal.NamespaceDenied(arg))
+	}
 	return arg, nil
 }
 
@@ -740,6 +772,11 @@ type mergeHintResult struct {
 }
 
 func (t *tools) remember(ctx context.Context, _ *mcpsdk.CallToolRequest, in rememberArgs) (*mcpsdk.CallToolResult, rememberResult, error) {
+	if !t.principal.AllowsVisibility(t.defaultNS, in.Visibility) {
+		return nil, rememberResult{}, fmt.Errorf("visibility %q would write to a namespace outside the namespaces "+
+			"this API key is limited to (%s). Use visibility \"project\"",
+			in.Visibility, strings.Join(t.principal.Namespaces, ", "))
+	}
 	input := service.RememberInput{
 		Namespace:  t.defaultNS,
 		Home:       t.defaultHome,

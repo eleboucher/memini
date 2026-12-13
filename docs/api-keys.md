@@ -22,9 +22,13 @@ can reach. Any valid key — admin, named, or file-sourced — can read **any**
 namespace, the same as the single shared `MEMINI_API_KEY` token always could.
 Binding a key to a home namespace makes memini use that namespace by default for
 `visibility:"personal"` writes and the read cascade's home leg; it is a
-convenience default, not a fence. If you need hard namespace isolation between
-teams, that's a deployment-topology decision (separate memini instances/stores),
-not something an API key's bindings enforce.
+convenience default, not a fence.
+
+That is the default, and it is what every existing key keeps. A key can
+optionally carry a namespace allowlist that limits where it may read and write;
+see [Limiting a key to namespaces](#limiting-a-key-to-namespaces) for what it
+does and does not cover. For hard isolation between tenants who must share
+nothing, separate memini instances are still the stronger answer.
 
 A key carries exactly **two** authorization bits, both deliberately narrow, and
 both orthogonal to the namespace bindings above:
@@ -45,8 +49,8 @@ but change neither. See [The admin attribute](#the-admin-attribute) and
 > namespace on the server. For an unattended agent running against an untrusted
 > branch, that reading surface is the thing to think about — read-only removes
 > the risk of it corrupting your memory, not the risk of it seeing something.
-> Restricting what a credential can read is a deployment-topology decision, the
-> same as team isolation above.
+> To restrict what a credential can read, give it a namespace allowlist as well
+> ([Limiting a key to namespaces](#limiting-a-key-to-namespaces)).
 
 ## Three kinds of key
 
@@ -533,6 +537,90 @@ able to write, and who did it". Deleting a read-only key deliberately writes
 nothing: that removes a restriction from a credential that no longer exists, so a
 `read_only: false` event would read as the opposite of what happened.
 
+## Limiting a key to namespaces
+
+A key may carry `namespaces`, a list of namespace prefixes. A key without one
+(the default) can address any namespace, exactly as before. A key with one may
+only read and write namespaces equal to or below an entry:
+
+```yaml
+keys:
+  - name: team-a-agent
+    secret: "from-your-secret-store"
+    default_namespace: acme/team-a
+    namespaces: [acme/team-a]
+```
+
+Matching is by whole path segment: `acme/team-a` covers `acme/team-a` and
+`acme/team-a/api`, and does not cover `acme/team-ab`, `acme` or `ACME/team-a`.
+Entries are normalized like any namespace (`/acme//team-a/` is `acme/team-a`)
+and cannot contain `*`. An empty or omitted list means no restriction; there is
+no way to write "no namespaces at all" (disable the key instead).
+
+The env `MEMINI_API_KEY` and a server with no keys are never restricted. An
+`admin` key cannot carry an allowlist, because it could remove it through the
+key API. A key's `default_namespace` must be inside its allowlist.
+
+### What is refused
+
+Anything outside the allowlist is refused with a 403 that names the key and its
+namespaces (an error tool result on MCP), at every place a namespace comes in:
+
+- the request namespace: the `X-Memini-Namespace` header on REST and MCP, and
+  the key's or the server's default when there is no header;
+- the `namespace` argument of the MCP tools that take one (`memory_get`,
+  `memory_list`, `memory_update`, `memory_forget`, `memory_history`);
+- explicit read sets: `namespaces` on `POST /v1/search` and
+  `GET /v1/namespaces/briefing`, including `prefix/*` entries;
+- `all_namespaces` on list, stats, activity and dedup. List and activity accept
+  it when every `namespace=` filter is inside the allowlist;
+- write targets: the `to` of a namespace move or a memory reassign, the `dst` of
+  a new link, the namespace of a pin, and a `visibility` that names a parent
+  namespace above the allowlist;
+- `POST /v1/fsck` and `POST /v1/namespaces/split`, which act on every namespace
+  or on namespaces chosen by stored metadata;
+- a handshake that resolves to a namespace outside the allowlist.
+
+`GET /v1/namespaces` and `GET /v1/pins` return only the entries inside the
+allowlist. A restricted key cannot change or delete a pin that points outside
+it. Memory ids do not cross namespaces: an id from another namespace reads as
+not found.
+
+### What a restricted key can still read outside its allowlist
+
+Recall, briefing and answer read more than the request namespace, and three of
+those legs can lie outside the allowlist. They are read-only, limited to the
+durable tiers as for any caller, and set up by someone other than the key:
+
+- **Parents of the request namespace.** A key limited to `acme/team-a` working
+  in `acme/team-a/api` still inherits durable memories from `acme`. That is what
+  a parent namespace is for, so do not keep anything in a parent that the keys
+  below it should not read. A key limited to a top-level namespace has no
+  parents.
+- **Links that already exist** on the request namespace. The key cannot create
+  a link to a namespace outside its allowlist, but it reads through one that an
+  unrestricted key put there, and it can delete it.
+- **Its bound home.** A key with `home` set reads that namespace and writes to
+  it with `visibility: "personal"`, and may address it directly, even when it
+  is outside the allowlist. Only that exact namespace, not what is below it.
+
+Everything else that widens a read is closed. An `X-Memini-Home` header naming
+a namespace outside the allowlist is dropped (the response carries
+`X-Memini-Warning`), so a shared client config that always sends one keeps
+working. `scope: "everywhere"` only reaches below the request namespace, which
+is inside the allowlist by construction. Send `scope: "project"` to read the
+request namespace alone.
+
+### Limits of the allowlist
+
+- The activity feed of an allowed namespace shows the titles of memories that
+  recalls there returned, including ones from the three legs above.
+- A namespace move does not rewrite allowlists. If an allowed namespace is
+  renamed, keys limited to the old name lose access until their list is edited.
+- A server older than this feature ignores the allowlist. See the note in
+  [upgrading](operations/upgrading.md#a-key-can-be-limited-to-namespaces) before
+  relying on it during a rollout.
+
 ## Home binding vs default namespace: identity vs context
 
 Two fields can be set per key — `home` and `default_namespace` — and they
@@ -665,12 +753,16 @@ keys:
 ```
 
 Each entry needs a unique `name` and **exactly one** of `hash` or `secret`;
-`home`/`default_namespace`/`disabled`/`admin`/`settings` are optional (`admin`
-defaults to `false`; see [The admin attribute](#the-admin-attribute)).
+`home`/`default_namespace`/`disabled`/`admin`/`read_only`/`namespaces`/`settings`
+are optional (`admin` defaults to `false`; see
+[The admin attribute](#the-admin-attribute); `namespaces` is described in
+[Limiting a key to namespaces](#limiting-a-key-to-namespaces)).
 Validation is
 **fail-loud** at boot: malformed YAML, a missing name, both or neither of
 `hash`/`secret`, a hash that isn't 32 bytes of hex, a duplicate name, two
-entries sharing a secret, an invalid `home`/`default_namespace`, or a
+entries sharing a secret, an invalid `home`/`default_namespace`, a `namespaces`
+list with an invalid entry or one combined with `admin` or with a
+`default_namespace` outside it, or a
 `settings` block carrying an unknown field or a value failing
 `ClientSettings.Validate` all refuse to start the server, naming the
 offending entry (never echoing the hash or secret itself). A file key's
@@ -753,6 +845,7 @@ REST and MCP write paths.
 | `disabled` (per-key)          | `false` | Rejects the key outright at auth time without deleting it (e.g. incident response, mid-rotation holding pattern).                                                                                                                                                                                                                                                                                                                        |
 | `admin` (per-key)             | `false` | Unlocks `/v1/keys` CRUD and `/v1/settings/defaults`. See [The admin attribute](#the-admin-attribute).                                                                                                                                                                                                                                                                                                                                    |
 | `read_only` (per-key)         | `false` | Refuses every mutating request across REST and MCP; reads are untouched. See [The read-only attribute](#the-read-only-attribute).                                                                                                                                                                                                                                                                                                        |
+| `namespaces` (per-key)        | unset   | Limits the key to namespaces equal to or below these prefixes. Unset means any namespace. See [Limiting a key to namespaces](#limiting-a-key-to-namespaces).                                                                                                                                                                                                                                                                             |
 
 ## Revocation lag
 

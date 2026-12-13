@@ -292,6 +292,12 @@ func (s *Store) migrate(ctx context.Context) error {
 	if err := s.addColumnIfMissing(ctx, "api_keys", "read_only", "INTEGER NOT NULL DEFAULT 0"); err != nil {
 		return err
 	}
+	// api_keys.namespaces holds the per-key namespace allowlist (see
+	// store.APIKey.Namespaces) as a JSON array; '[]' means not restricted, which
+	// is what every pre-existing key gets.
+	if err := s.addColumnIfMissing(ctx, "api_keys", "namespaces", "TEXT NOT NULL DEFAULT '[]'"); err != nil {
+		return err
+	}
 	// memory_events.actor/actor_kind carry activity attribution (admin-keys T5):
 	// who performed each operation. Added after the table first shipped, so
 	// ALTER-add them for databases created before attribution existed; a legacy
@@ -1559,15 +1565,19 @@ func (s *Store) PutAPIKey(ctx context.Context, k store.APIKey) error {
 	if err != nil {
 		return fmt.Errorf("sqlitevec: marshal api key settings: %w", err)
 	}
+	namespacesJSON, err := store.EncodeKeyNamespaces(k.Namespaces)
+	if err != nil {
+		return fmt.Errorf("sqlitevec: marshal api key namespaces: %w", err)
+	}
 	_, err = tx.ExecContext(ctx,
-		`INSERT INTO api_keys (name, key_hash, home_ns, default_ns, created_at, disabled, settings, admin, read_only)
-		VALUES (?,?,?,?,?,?,?,?,?)
+		`INSERT INTO api_keys (name, key_hash, home_ns, default_ns, created_at, disabled, settings, admin, read_only, namespaces)
+		VALUES (?,?,?,?,?,?,?,?,?,?)
 		ON CONFLICT(name) DO UPDATE SET
 			key_hash=excluded.key_hash, home_ns=excluded.home_ns, default_ns=excluded.default_ns,
 			created_at=excluded.created_at, disabled=excluded.disabled, settings=excluded.settings, admin=excluded.admin,
-			read_only=excluded.read_only`,
+			read_only=excluded.read_only, namespaces=excluded.namespaces`,
 		k.Name, k.Hash, k.HomeNS, k.DefaultNS, created.Format(time.RFC3339Nano),
-		boolToInt(k.Disabled), string(settingsJSON), boolToInt(k.Admin), boolToInt(k.ReadOnly))
+		boolToInt(k.Disabled), string(settingsJSON), boolToInt(k.Admin), boolToInt(k.ReadOnly), string(namespacesJSON))
 	if err != nil {
 		return fmt.Errorf("sqlitevec: put api key: %w", err)
 	}
@@ -1591,7 +1601,8 @@ func (s *Store) DeleteAPIKey(ctx context.Context, name string) (bool, error) {
 // ListAPIKeys returns every key ordered by name.
 func (s *Store) ListAPIKeys(ctx context.Context) ([]store.APIKey, error) {
 	rows, err := s.db.QueryContext(ctx,
-		`SELECT name, key_hash, home_ns, default_ns, created_at, disabled, settings, admin, read_only FROM api_keys ORDER BY name`)
+		`SELECT name, key_hash, home_ns, default_ns, created_at, disabled, settings, admin, read_only, namespaces
+		FROM api_keys ORDER BY name`)
 	if err != nil {
 		return nil, fmt.Errorf("sqlitevec: list api keys: %w", err)
 	}
@@ -1602,7 +1613,8 @@ func (s *Store) ListAPIKeys(ctx context.Context) ([]store.APIKey, error) {
 // does.
 func (s *Store) GetAPIKeyByHash(ctx context.Context, hash string) (*store.APIKey, error) {
 	row := s.db.QueryRowContext(ctx,
-		`SELECT name, key_hash, home_ns, default_ns, created_at, disabled, settings, admin, read_only FROM api_keys WHERE key_hash=?`, hash)
+		`SELECT name, key_hash, home_ns, default_ns, created_at, disabled, settings, admin, read_only, namespaces
+		FROM api_keys WHERE key_hash=?`, hash)
 	k, err := scanAPIKey(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
