@@ -82,7 +82,7 @@ func TestReserveDurableTiers(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := reserveDurableTiers(pool(tt.tiers...), tt.limit, tt.reserve, defaultReservePromoteRatio, defaultReserveTopAnchor, 0)
+			got := reserveDurableTiers(pool(tt.tiers...), tt.limit, tt.reserve, defaultReservePromoteRatio, defaultReserveTopAnchor, reserveGate{})
 			top := got
 			if len(top) > tt.limit {
 				top = top[:tt.limit]
@@ -151,7 +151,7 @@ func TestReserveDurableTiersRelevanceGate(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := reserveDurableTiers(scoredPool(tt.tiers, tt.scores), tt.limit, tt.reserve, defaultReservePromoteRatio, defaultReserveTopAnchor, 0)
+			got := reserveDurableTiers(scoredPool(tt.tiers, tt.scores), tt.limit, tt.reserve, defaultReservePromoteRatio, defaultReserveTopAnchor, reserveGate{})
 			top := got
 			if len(top) > tt.limit {
 				top = top[:tt.limit]
@@ -168,7 +168,7 @@ func TestReserveDurableTiersPromoteRatioLeg(t *testing.T) {
 	// 'c' (0.6 >= 0.5*0.7); 'e' clears the anchor (0.38 >= 0.36) but not the
 	// next evictee 'b' (0.5*0.8 = 0.40), so only one is promoted.
 	p := scoredPool([]memory.Tier{ep, ep, ep, se, se}, []float64{0.9, 0.8, 0.7, 0.6, 0.38})
-	got := reserveDurableTiers(p, 3, 2, 0.5, defaultReserveTopAnchor, 0)
+	got := reserveDurableTiers(p, 3, 2, 0.5, defaultReserveTopAnchor, reserveGate{})
 	if ids(got[:3]) != "adb" {
 		t.Fatalf("top %q, want %q (full: %q)", ids(got[:3]), "adb", ids(got))
 	}
@@ -177,64 +177,8 @@ func TestReserveDurableTiersPromoteRatioLeg(t *testing.T) {
 func TestReserveDurableTiersPassthrough(t *testing.T) {
 	// Pool no deeper than limit: nothing to compose, returned as-is.
 	p := pool(ep, se)
-	got := reserveDurableTiers(p, 5, 2, defaultReservePromoteRatio, defaultReserveTopAnchor, 0)
+	got := reserveDurableTiers(p, 5, 2, defaultReservePromoteRatio, defaultReserveTopAnchor, reserveGate{})
 	if ids(got) != "ab" {
 		t.Fatalf("small pool should pass through, got %q", ids(got))
-	}
-}
-
-func TestReserveDurableTiersAdaptiveGate(t *testing.T) {
-	tests := []struct {
-		name           string
-		tiers          []memory.Tier
-		scores         []float64
-		limit, reserve int
-		gatePct        float64
-		wantTop        string
-	}{
-		{
-			name:   "off-topic durable below the window percentile is not promoted",
-			tiers:  []memory.Tier{ep, ep, ep, se},
-			scores: []float64{0.9, 0.8, 0.7, 0.3},
-			limit:  3, reserve: 1, gatePct: 10,
-			// P10 of {0.7,0.8,0.9} = 0.72 > 0.3: window stays pure relevance.
-			wantTop: "abc",
-		},
-		{
-			name:   "durable exactly at the percentile bar is promoted",
-			tiers:  []memory.Tier{ep, ep, ep, se},
-			scores: []float64{0.9, 0.8, 0.7, 0.72},
-			limit:  3, reserve: 1, gatePct: 10,
-			// P10 of {0.7,0.8,0.9} = 0.72 <= 0.72: promoted, evicting 'c'.
-			wantTop: "adb",
-		},
-		{
-			name:   "durable above the window floor is promoted",
-			tiers:  []memory.Tier{ep, ep, ep, se},
-			scores: []float64{0.9, 0.8, 0.7, 0.85},
-			limit:  3, reserve: 1, gatePct: 50,
-			// P50 of {0.7,0.8,0.9} = 0.8 <= 0.85: promoted, evicting 'c'.
-			wantTop: "adb",
-		},
-		{
-			name:   "bar is the original window's percentile, not re-derived per eviction",
-			tiers:  []memory.Tier{ep, ep, ep, se, se},
-			scores: []float64{0.9, 0.8, 0.7, 0.85, 0.82},
-			limit:  3, reserve: 2, gatePct: 50,
-			// Both durables clear P50=0.8 of the original window {0.7,0.8,0.9}.
-			wantTop: "ade",
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := reserveDurableTiers(scoredPool(tt.tiers, tt.scores), tt.limit, tt.reserve, defaultReservePromoteRatio, defaultReserveTopAnchor, tt.gatePct)
-			top := got
-			if len(top) > tt.limit {
-				top = top[:tt.limit]
-			}
-			if ids(top) != tt.wantTop {
-				t.Fatalf("top %q, want %q (full: %q)", ids(top), tt.wantTop, ids(got))
-			}
-		})
 	}
 }

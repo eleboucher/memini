@@ -355,11 +355,9 @@ type Service struct {
 	// promoted only when its composite score is also at least this fraction of
 	// the window's top hit. Defaults to defaultReserveTopAnchor; 0 disables it.
 	reserveTopAnchor float64
-	// reserveGatePercentile (> 0) switches the reserve's relevance gate to the
-	// adaptive form: a durable is promoted only when it reaches this percentile
-	// of the window's own scores. 0 keeps the fixed-ratio gate. Tuning/bench
-	// knob; see bench/reserve_sweep_test.go.
-	reserveGatePercentile float64
+	// reserveGate overrides the reserve's relevance bar in bench builds only
+	// (reserve_gate_bench.go); production builds always use the ratio gate.
+	reserveGate reserveGate
 	// episodicMinChars drops an episodic write whose substantive content (role
 	// scaffolding stripped) is below this many characters — the "keep going" /
 	// "ok" chatter that otherwise dominates episodic memory. 0 disables it.
@@ -856,15 +854,6 @@ func WithReservePromoteRatio(ratio float64) Option {
 // defaultReserveTopAnchor, and 0 disables the leg.
 func WithReserveTopAnchor(anchor float64) Option {
 	return func(s *Service) { s.reserveTopAnchor = anchor }
-}
-
-// WithReserveGatePercentile (pct > 0) switches the reserve's relevance gate to
-// the adaptive form: a durable takes a reserved slot only when its composite
-// score reaches the pct-th percentile of the window's own scores, so the bar
-// derives from the pool's score distribution instead of a fixed ratio.
-// Tuning/bench knob (bench/reserve_sweep_test.go); 0 keeps the ratio gate.
-func WithReserveGatePercentile(pct float64) Option {
-	return func(s *Service) { s.reserveGatePercentile = pct }
 }
 
 // WithEpisodicMinChars drops episodic writes whose substantive content is below
@@ -2589,7 +2578,7 @@ func (s *Service) Recall(ctx context.Context, in RecallInput) ([]store.Scored, e
 	ranked := s.fuseAndRank(in, vres, kres)
 	// Reserve slots for durable tiers so episodic chatter can't crowd out
 	// consolidated facts/rules; the pool is already relevance-filtered upstream.
-	ranked = reserveDurableTiers(ranked, k, s.resolveSemanticReserve(in), s.reservePromoteRatio, s.reserveTopAnchor, s.reserveGatePercentile)
+	ranked = reserveDurableTiers(ranked, k, s.resolveSemanticReserve(in), s.reservePromoteRatio, s.reserveTopAnchor, s.reserveGate)
 	ranked = s.applyTurnEchoGuard(in, ranked)
 	var finalized []store.Scored
 	if in.Source == "prompt" && !s.rerankPrompt {
@@ -3080,16 +3069,15 @@ const defaultReserveTopAnchor = 0.4
 // the top `limit` slots hold durable tiers (semantic/procedural): durables just
 // outside the window are promoted in, evicting the lowest-relevance episodic
 // entries, until the reserve is met. Promotion is relevance-gated so a query
-// with no relevance-competitive durable keeps its pure-relevance window: with
-// gatePct <= 0 a candidate must score at least ratio× the entry it evicts and
-// topAnchor× the window's top hit; with gatePct > 0 it must instead reach the
-// gatePct-th percentile of the original window's scores.
+// with no relevance-competitive durable keeps its pure-relevance window: a
+// candidate must score at least ratio× the entry it evicts and topAnchor× the
+// window's top hit, unless gate (bench builds only) replaces that bar.
 //
 // Promoted durables surface directly below the top hit rather than at the
 // window bottom; the top hit is never displaced. Everything else keeps
 // relevance order. reserve <= 0 or a pool no deeper than `limit` returns the
 // input unchanged.
-func reserveDurableTiers(ranked []store.Scored, limit, reserve int, ratio, topAnchor, gatePct float64) []store.Scored {
+func reserveDurableTiers(ranked []store.Scored, limit, reserve int, ratio, topAnchor float64, gate reserveGate) []store.Scored {
 	if reserve <= 0 || limit <= 0 || len(ranked) <= limit {
 		return ranked
 	}
@@ -3110,15 +3098,6 @@ func reserveDurableTiers(ranked []store.Scored, limit, reserve int, ratio, topAn
 		return ranked
 	}
 
-	adaptiveBar := 0.0
-	if gatePct > 0 {
-		window := make([]float64, limit)
-		for i := range limit {
-			window[i] = ranked[i].Score
-		}
-		adaptiveBar = percentile(window, gatePct)
-	}
-
 	for i := limit; i < len(ranked) && durableCount < reserve; i++ {
 		if !durable(ranked[i].Memory.Tier) {
 			continue
@@ -3133,10 +3112,7 @@ func reserveDurableTiers(ranked []store.Scored, limit, reserve int, ratio, topAn
 		if evict < 0 {
 			break // window is all durable; nothing to give up
 		}
-		bar := max(ratio*ranked[evict].Score, topAnchor*ranked[0].Score)
-		if gatePct > 0 {
-			bar = adaptiveBar
-		}
+		bar := gate.bar(ranked, limit, max(ratio*ranked[evict].Score, topAnchor*ranked[0].Score))
 		if ranked[i].Score < bar {
 			// Not relevance-competitive with what it would displace. Later
 			// candidates score lower still and (in ratio mode) the bar never
@@ -3254,20 +3230,6 @@ func reserveImportantPool(deduped []store.Scored, k, poolSize, reserve int, minI
 		count++
 	}
 	return out
-}
-
-// percentile returns the p-th percentile (0 < p <= 100) of scores by linear
-// interpolation over the sorted values. scores is not mutated.
-func percentile(scores []float64, p float64) float64 {
-	sorted := slices.Clone(scores)
-	slices.Sort(sorted)
-	if p >= 100 || len(sorted) == 1 {
-		return sorted[len(sorted)-1]
-	}
-	pos := p / 100 * float64(len(sorted)-1)
-	lo := int(pos)
-	frac := pos - float64(lo)
-	return sorted[lo] + frac*(sorted[lo+1]-sorted[lo])
 }
 
 // gateSemantic drops known vector candidates scoring below floor. Keyword hits
