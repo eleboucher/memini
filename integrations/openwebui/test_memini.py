@@ -236,6 +236,29 @@ class FilterFlow(unittest.TestCase):
         self.assertEqual(len(memory_writes), 1)
         self.assertNotIn("tier", memory_writes[0][1])
 
+    def test_private_spans_are_removed_from_the_query_and_the_capture(self):
+        calls = []
+        f = self._filter(calls)
+        asyncio.run(f.inlet({"messages": [
+            {"role": "user", "content": "deploy with <private>token abc123</private> to staging"},
+        ]}))
+        self.assertEqual(calls[0][1]["query"], "deploy with  to staging")
+        asyncio.run(f.inlet({"messages": [{"role": "user", "content": "<private>only a secret</private>"}]}))
+        self.assertEqual(len(calls), 1)
+
+        def turn(user, assistant):
+            asyncio.run(f.outlet({"chat_id": "c1", "messages": [
+                {"role": "user", "content": user},
+                {"role": "assistant", "content": assistant},
+            ]}))
+
+        turn("the key is <private>abc123</private> ok", "stored <private>abc123</private> for you")
+        turn("<private>all secret</private>", "a reply about the secret")
+        turn("a question", "<private>never closed")
+        turn("plain question", "plain answer")
+        writes = [c[1]["content"] for c in calls if c[0] == "/v1/memories"]
+        self.assertEqual(writes, ["the key is  ok\n\nstored  for you", "plain question\n\nplain answer"])
+
     def test_outlet_without_chat_id_skips_capture(self):
         # A capture without a chat id can never be excluded by inlet recall,
         # so it would echo the chat's own turns back forever.
@@ -735,6 +758,24 @@ class TurnCaptureVectorsTest(unittest.TestCase):
                 self.assertEqual(
                     flt.truncate_for_capture(case["text"], case["max"]), case["expect"]
                 )
+
+
+
+_PRIVATE_VECTORS = os.path.join(
+    HERE, "..", "..", "packages", "memini-client", "test", "fixtures", "private-vectors.json"
+)
+
+
+@unittest.skipUnless(_HAVE_DEPS, "pydantic/aiohttp not installed")
+class PrivateVectorsTest(unittest.TestCase):
+    """Replays the shared <private> contract against this filter's copy."""
+
+    def test_vectors(self):
+        with open(_PRIVATE_VECTORS, encoding="utf-8") as fh:
+            fixture = json.load(fh)
+        for case in fixture["cases"]:
+            with self.subTest(case["name"]):
+                self.assertEqual(flt.strip_private(case["text"]), case["expect"])
 
 
 if __name__ == "__main__":

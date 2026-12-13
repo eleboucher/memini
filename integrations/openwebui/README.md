@@ -33,6 +33,13 @@ What it wires (two methods on the `Filter` class):
   back into memini (episodic, tagged with the chat id) so it can be recalled
   later.
 
+Text wrapped in `<private>…</private>` is removed from the recall query and from
+both sides of a captured turn before anything is sent. An unclosed `<private>`
+removes everything after it; a prompt that is private in full is not searched,
+and a turn whose user message or reply is private in full is not captured. The
+message still reaches the model. The tools (`remember_memory` and the others)
+store what the model passes them and are not filtered.
+
 ### Install
 
 Open WebUI functions are single Python files. Either import from the community
