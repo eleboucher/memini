@@ -321,6 +321,51 @@ type EmbedModelStore interface {
 	SetEmbedModel(ctx context.Context, model string) error
 }
 
+// VectorSet is a set of whole-memory vectors kept for an embedding model and
+// width that is not the active one.
+type VectorSet struct {
+	Model      string    `json:"model"`
+	Dims       int       `json:"dims"`
+	Rows       int       `json:"rows"`
+	ArchivedAt time.Time `json:"archived_at"`
+}
+
+// MemoryRef names one memory.
+type MemoryRef struct {
+	Namespace string
+	ID        string
+}
+
+// VectorArchiveStore is the optional capability behind
+// MEMINI_EMBED_KEEP_RETIRED: it keeps the vectors of a retired embedding model
+// so that switching back re-embeds only the memories whose content changed
+// since. Chunk vectors are not kept; the chunk backfill rebuilds them.
+type VectorArchiveStore interface {
+	// VectorDims returns the width the live vector table was created with,
+	// which can differ from the width the store was opened with.
+	VectorDims(ctx context.Context) (int, error)
+	// ArchiveVectors copies every live whole-memory vector into the set for
+	// (model, dims), replacing that set, and returns the number of rows kept.
+	ArchiveVectors(ctx context.Context, model string, dims int) (int, error)
+	// ResizeVectors drops every live vector, whole-memory and chunk, and
+	// recreates the vector tables at dims.
+	ResizeVectors(ctx context.Context, dims int) error
+	// RestoreVectors writes the vectors kept for (model, dims) back into the
+	// live table for every memory whose content fingerprint is unchanged,
+	// drops their chunk vectors, and returns the memories it restored. The set
+	// itself stays until DropVectorSet, so an interrupted switch can restore
+	// it again.
+	RestoreVectors(ctx context.Context, model string, dims int) ([]MemoryRef, error)
+	// ListVectorSets returns the kept sets, ordered by model then dims.
+	ListVectorSets(ctx context.Context) ([]VectorSet, error)
+	// DropVectorSet deletes the set for (model, dims) and returns the number of
+	// rows deleted.
+	DropVectorSet(ctx context.Context, model string, dims int) (int, error)
+	// LockVectorSwitch serializes vector switches across processes sharing the
+	// store, and returns the function that releases the lock.
+	LockVectorSwitch(ctx context.Context) (func(), error)
+}
+
 // ChunkStore is the optional chunked-embedding capability: per-segment vectors
 // for content that runs past the per-item embed budget, so recall can match
 // text the document vector does not cover.
@@ -1254,6 +1299,11 @@ const (
 	// namespaces it found nothing to do in, as JSON: the options it ran under
 	// and, per namespace, a digest of the rows it clustered.
 	MetaDedupWatermark = "dedup_watermark"
+	// MetaVectorSwitch is set while a switch of embedding model or width is
+	// under way: the outgoing vectors are kept, and the live ones are a mix
+	// that must never be kept over them. Its value is the target, as JSON
+	// {"model":..,"dims":..}; "" when no switch is under way.
+	MetaVectorSwitch = "vector_switch"
 )
 
 // EventKind names an operation the activity log records. Reads and writes are

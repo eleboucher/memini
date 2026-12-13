@@ -39,6 +39,9 @@ flags below belong to the subcommands only. See the
 | [`memini service`](#memini-service) | Write or remove a per-user service file that runs the server |
 | [`memini service install`](#memini-service-install) | Write a launchd agent (macOS) or systemd user unit (Linux) that runs the server |
 | [`memini service uninstall`](#memini-service-uninstall) | Remove the service file written by `memini service install` |
+| [`memini vectors`](#memini-vectors) | List or delete the vector sets kept for retired embedding models |
+| [`memini vectors drop`](#memini-vectors-drop) | Delete a kept vector set |
+| [`memini vectors ls`](#memini-vectors-ls) | List the kept vector sets and the live one |
 | [`memini version`](#memini-version) | Print version information |
 
 ## `memini assess`
@@ -330,7 +333,9 @@ memini namespace split [flags]
 
 ## `memini reembed`
 
-Recompute and rewrite the vector for every stored memory using the model named by MEMINI_EMBED_MODEL, so the store can switch embedding models without being rebuilt from an export. Dimensionality cannot change here (the store is fixed at its original width); to change dims, create a new store and re-import. On success the store's recorded embedding model is updated so the startup guard accepts the new model.
+Recompute and rewrite the vector for every stored memory using the model named by MEMINI_EMBED_MODEL, so the store can switch embedding models without being rebuilt from an export. On success the store's recorded embedding model is updated so the startup guard accepts the new model.
+
+With MEMINI_EMBED_KEEP_RETIRED set, the current vectors are kept instead of overwritten, MEMINI_EMBED_DIMS may change too, and switching back to a kept model and width embeds only the memories whose content changed since. Without it the width cannot change here; to change it, create a new store and re-import.
 
 ```
 memini reembed [flags]
@@ -379,6 +384,35 @@ memini service uninstall [flags]
 | --- | --- | --- |
 | `--dir` |  | directory of the service file (default: ~/Library/LaunchAgents on macOS, $XDG_CONFIG_HOME/systemd/user or ~/.config/systemd/user on Linux) |
 | `--dry-run` |  | print what would be done and change nothing |
+
+## `memini vectors`
+
+With MEMINI_EMBED_KEEP_RETIRED set, a change of embedding model or width keeps the outgoing vectors so that switching back re-embeds only what changed. These commands show those kept sets and delete the ones you no longer need.
+
+```
+memini vectors
+```
+
+## `memini vectors drop`
+
+Delete a kept vector set
+
+```
+memini vectors drop [flags]
+```
+
+| Flag | Default | Does |
+| --- | --- | --- |
+| `--dims` | `0` | width of the set to delete |
+| `--model` |  | model of the set to delete |
+
+## `memini vectors ls`
+
+List the kept vector sets and the live one
+
+```
+memini vectors ls
+```
 
 ## `memini version`
 

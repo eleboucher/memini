@@ -400,8 +400,11 @@ export MEMINI_EMBED_QUERY_PREFIX=$'Instruct: Given a user query, retrieve releva
 
 **Or your embedding model is simply weak.** The vector leg is doing most of the
 work on paraphrase, and a small model is bad at it. Move to a better one, then run
-`memini reembed` to migrate the store. Bear in mind that changing the model is
-allowed; changing the _dimensionality_ still is not.
+`memini reembed` to migrate the store. To compare the two, or to go back if the
+new one recalls worse, set `MEMINI_EMBED_KEEP_RETIRED=true` first: switching
+back then re-embeds only what changed in between (see
+[import-export.md](../operations/import-export.md#keeping-the-old-vectors-to-switch-back)).
+Without it, changing the _dimensionality_ is not possible in place.
 
 ---
 

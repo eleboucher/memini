@@ -372,8 +372,19 @@ type Config struct {
 	// produced with, instead of refusing to start. Off by default: re-embedding
 	// hits the embeddings endpoint once per memory and blocks startup, so it
 	// must be opted into (the `memini reembed` command is the explicit
-	// alternative). Dimensionality still cannot change this way.
+	// alternative). Dimensionality cannot change this way unless
+	// MEMINI_EMBED_KEEP_RETIRED is set.
 	ReembedOnModelChange bool `env:"MEMINI_REEMBED_ON_MODEL_CHANGE" envDefault:"false"`
+	// EmbedKeepRetired keeps the vectors of the outgoing model when the
+	// embedding model or MEMINI_EMBED_DIMS changes, instead of overwriting them,
+	// and lets the width change in place. Switching back to a kept model and
+	// width restores its vectors for every memory whose content has not changed
+	// since, and embeds only the rest. A switch runs at startup when
+	// MEMINI_REEMBED_ON_MODEL_CHANGE is set, or with `memini reembed --yes`.
+	// Each kept set costs about as much disk as the live vectors; list and
+	// delete them with `memini vectors`. Chunk vectors are not kept: the chunk
+	// backfill rebuilds them. Off by default.
+	EmbedKeepRetired bool `env:"MEMINI_EMBED_KEEP_RETIRED" envDefault:"false"`
 
 	// WriteDedupScore is the fused vector similarity (0..1) at or above which a
 	// fresh write is treated as a near-duplicate of its nearest same-tier memory,

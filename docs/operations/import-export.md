@@ -246,11 +246,58 @@ resolve it). The store's recorded model is updated **only after every vector has
 been rewritten**, so an interrupted run leaves the guard pointing at the old
 model and you can simply re-run.
 
-### Dimensionality cannot be migrated in place
+### Keeping the old vectors to switch back
 
-`reembed` keeps the store's width: the store is fixed at whatever
-`MEMINI_EMBED_DIMS` it was created with. Changing dimensions (say 1536 to 1024)
-needs a fresh store:
+With [`MEMINI_EMBED_KEEP_RETIRED=true`](../reference/configuration.md#memini_embed_keep_retired),
+a change of model or of `MEMINI_EMBED_DIMS` keeps the outgoing vectors instead
+of overwriting them. Switching back to a kept model and width then restores its
+vectors for every memory whose content has not changed since, and embeds only
+the memories written or edited in between. Use it to roll back a model change
+that recalls worse, or to compare two models on the same store.
+
+The switch runs with `memini reembed --yes`, or at startup when
+`MEMINI_REEMBED_ON_MODEL_CHANGE` is also set. Without either, the server refuses
+to start, as it does for a plain model change. The dry run says which sets it
+would keep and switch to. `--namespace` is refused, because a switch covers
+every namespace.
+
+```sh
+memini vectors ls                       # the live set and the kept ones
+memini vectors drop --model old --dims 768
+```
+
+What to know before turning it on:
+
+- **Disk.** Each kept set takes about as much room as the live vectors. Drop
+  the ones you no longer need.
+- **Deleted memories.** A kept set still holds the vectors of memories forgotten
+  after it was kept, until the set is dropped. They are never restored, because
+  their memory is gone, but drop the set if those vectors must not stay on disk.
+- **Chunk vectors** of long memories are not kept. The chunk backfill rebuilds
+  them under the new model.
+- **Stop every other server first.** Several replicas on one Postgres database,
+  or a Kubernetes rolling update, leave old servers running while a new one
+  switches. After a width change their writes fail; after a model change they
+  write vectors of the old model into the new set. Scale to one replica or use
+  the `Recreate` update strategy for the deploy that changes the model or width,
+  then scale back. Two new replicas starting together are safe: one switches,
+  the other waits for it.
+- **An interrupted switch** (the embedder fails, the pod is killed) leaves the
+  store marked as switching, and the server refuses to start without
+  `MEMINI_REEMBED_ON_MODEL_CHANGE` or `memini reembed --yes`. Run either again
+  with the new model to finish, or with the old one to go back. The old vectors
+  were kept before anything was changed.
+- **The previous release** reads a store with kept sets as usual. It must not
+  be started mid-switch or after a width change it was not configured for.
+- **Postgres with VectorChord `lists` set:** the vector indexes are rebuilt
+  empty when the width changes. Rebuild them once the switch is done (see
+  [VectorChord `lists` and `probes`](upgrading.md#vectorchord-lists-and-probes-for-large-postgres-stores)).
+
+### Changing dimensionality without the setting
+
+Without `MEMINI_EMBED_KEEP_RETIRED`, `reembed` keeps the store's width: the
+store is fixed at whatever `MEMINI_EMBED_DIMS` it was created with. Changing
+dimensions (say 1536 to 1024) then needs a fresh store:
 
 ```sh
 memini export --all-namespaces -o all.json

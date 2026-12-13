@@ -675,6 +675,14 @@ After that, `MEMINI_POSTGRES_VCHORD_PROBES` is optional: it overrides the probes
 
 The flag needs a server from this release: an older one rejects the unknown field with a 400 and imports nothing. Without the flag the CLI sends what it always sent, so a new CLI works against an old server.
 
+### Keeping the vectors of a retired embedding model
+
+[`MEMINI_EMBED_KEEP_RETIRED`](../reference/configuration.md#memini_embed_keep_retired), off by default, keeps the outgoing vectors when the embedding model or `MEMINI_EMBED_DIMS` changes, and lets the width change in place. Switching back to a kept model and width embeds only the memories written or edited since. `memini vectors ls` and `memini vectors drop` list and delete the kept sets. The runbook, including what a Kubernetes rollout must do, is in [import-export.md](import-export.md#keeping-the-old-vectors-to-switch-back).
+
+Every store gets an empty `vector_archive` table on the first boot of this release, whether the setting is on or not. The previous release ignores it. With the setting off, nothing else changes.
+
+Before rolling back to the previous release: finish any switch that is under way, and make sure `MEMINI_EMBED_DIMS` matches the live vectors (`memini vectors ls` shows them). The previous release cannot finish a switch, and on Postgres it does not check the width.
+
 ### An optional rebuild of the SQLite keyword index: `memini migrate fts-namespace`
 
 On SQLite the keyword index holds no namespace. A keyword search therefore matches its words against every namespace in the store and throws the other namespaces' rows away afterwards, so its cost grows with the whole store, not with the namespace asked about. `memini migrate fts-namespace` rebuilds the index with the namespace in it; after that the index returns only the asked namespace's rows and the others are never fetched. The index still has to walk the store-wide lists of rows containing each query word, so a search keeps slowing as the store grows, only much less than before (compare the first and last rows of the table below, which have namespaces of the same size). Postgres is not affected.

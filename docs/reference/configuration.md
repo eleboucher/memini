@@ -69,6 +69,7 @@ server deployment. Treat the rest as tuning you reach for when you have a reason
 | [`MEMINI_CHUNK_SCORE_WEIGHT`](#memini_chunk_score_weight) | `1.0` | [Embeddings](#embeddings) |
 | [`MEMINI_CHUNK_CONTEXT_HEADERS`](#memini_chunk_context_headers) | `false` | [Embeddings](#embeddings) |
 | [`MEMINI_REEMBED_ON_MODEL_CHANGE`](#memini_reembed_on_model_change) | `false` | [Embeddings](#embeddings) |
+| [`MEMINI_EMBED_KEEP_RETIRED`](#memini_embed_keep_retired) | `false` | [Embeddings](#embeddings) |
 | [`MEMINI_LLM_BASE_URL`](#memini_llm_base_url) | none | [LLM (optional)](#llm-optional) |
 | [`MEMINI_LLM_API_KEY`](#memini_llm_api_key) | none | [LLM (optional)](#llm-optional) |
 | [`MEMINI_LLM_MODEL`](#memini_llm_model) | `gpt-4o-mini` | [LLM (optional)](#llm-optional) |
@@ -431,7 +432,13 @@ bool, default `false`. Set by `Config.ChunkContextHeaders`.
 
 bool, default `false`. Set by `Config.ReembedOnModelChange`.
 
-`MEMINI_REEMBED_ON_MODEL_CHANGE` makes the server re-embed every stored memory at startup when MEMINI_EMBED_MODEL differs from the model the vectors were produced with, instead of refusing to start. Off by default: re-embedding hits the embeddings endpoint once per memory and blocks startup, so it must be opted into (the `memini reembed` command is the explicit alternative). Dimensionality still cannot change this way.
+`MEMINI_REEMBED_ON_MODEL_CHANGE` makes the server re-embed every stored memory at startup when MEMINI_EMBED_MODEL differs from the model the vectors were produced with, instead of refusing to start. Off by default: re-embedding hits the embeddings endpoint once per memory and blocks startup, so it must be opted into (the `memini reembed` command is the explicit alternative). Dimensionality cannot change this way unless MEMINI_EMBED_KEEP_RETIRED is set.
+
+### `MEMINI_EMBED_KEEP_RETIRED`
+
+bool, default `false`. Set by `Config.EmbedKeepRetired`.
+
+`MEMINI_EMBED_KEEP_RETIRED` keeps the vectors of the outgoing model when the embedding model or MEMINI_EMBED_DIMS changes, instead of overwriting them, and lets the width change in place. Switching back to a kept model and width restores its vectors for every memory whose content has not changed since, and embeds only the rest. A switch runs at startup when MEMINI_REEMBED_ON_MODEL_CHANGE is set, or with `memini reembed --yes`. Each kept set costs about as much disk as the live vectors; list and delete them with `memini vectors`. Chunk vectors are not kept: the chunk backfill rebuilds them. Off by default.
 
 ## LLM (optional)
 

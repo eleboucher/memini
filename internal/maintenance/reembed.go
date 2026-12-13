@@ -3,6 +3,7 @@ package maintenance
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/eleboucher/memini/internal/embed"
 	"github.com/eleboucher/memini/internal/memory"
@@ -25,6 +26,17 @@ type ReembedReport struct {
 func Reembed(
 	ctx context.Context, st store.Store, emb embed.Embedder,
 	namespaces []string, batchSize int, indexText func(string) string, onProgress func(done, total int),
+) (ReembedReport, error) {
+	return ReembedExcept(ctx, st, emb, namespaces, batchSize, indexText, onProgress, nil)
+}
+
+// ReembedExcept is Reembed leaving out the memories in skip, which already
+// hold a vector of the current model (restored from a kept set, see
+// store.VectorArchiveStore). They count in Total but not in Reembedded.
+func ReembedExcept(
+	ctx context.Context, st store.Store, emb embed.Embedder,
+	namespaces []string, batchSize int, indexText func(string) string, onProgress func(done, total int),
+	skip map[store.MemoryRef]bool,
 ) (ReembedReport, error) {
 	if batchSize <= 0 {
 		batchSize = 128
@@ -56,6 +68,11 @@ func Reembed(
 		}
 		rep.Namespaces++
 		rep.Total += len(mems)
+		if len(skip) > 0 {
+			mems = slices.DeleteFunc(mems, func(m *memory.Memory) bool {
+				return skip[store.MemoryRef{Namespace: ns, ID: m.ID}]
+			})
+		}
 
 		for start := 0; start < len(mems); start += batchSize {
 			end := min(start+batchSize, len(mems))

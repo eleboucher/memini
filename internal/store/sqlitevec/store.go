@@ -38,6 +38,9 @@ type Store struct {
 	metrics store.Metrics
 	// dropStopwords makes KeywordSearch leave stopwords out of its query.
 	dropStopwords bool
+	// allowVecResize lets Open accept a vector table of another width; the
+	// caller then switches it with ResizeVectors (see vecarchive.go).
+	allowVecResize bool
 	// ftsNamespace is whether the keyword index has the namespace column (see
 	// ftsns.go). False keeps the statements of a store that was never migrated.
 	ftsNamespace bool
@@ -51,6 +54,12 @@ type Option func(*Store)
 // it every word of the query is searched, so "the" and "is" match most rows. A
 // query made only of stopwords is searched as it is.
 func WithStopwordFilter() Option { return func(s *Store) { s.dropStopwords = true } }
+
+// WithVectorResize makes Open accept a vector table created with a width other
+// than dims instead of failing, so the caller can archive its vectors and
+// resize it (MEMINI_EMBED_KEEP_RETIRED). Until then the store cannot write
+// vectors.
+func WithVectorResize() Option { return func(s *Store) { s.allowVecResize = true } }
 
 var _ store.Store = (*Store)(nil)
 
@@ -264,14 +273,28 @@ func (s *Store) migrate(ctx context.Context) error {
 			updated_at TEXT NOT NULL
 		)`,
 		`CREATE INDEX IF NOT EXISTS idx_pins_ns ON pins(namespace)`,
+		// Vectors of retired embedding models (MEMINI_EMBED_KEEP_RETIRED, see
+		// vecarchive.go); empty unless that setting is on.
+		`CREATE TABLE IF NOT EXISTS vector_archive (
+			model       TEXT NOT NULL,
+			dims        INTEGER NOT NULL,
+			namespace   TEXT NOT NULL,
+			memory_id   TEXT NOT NULL,
+			fingerprint TEXT NOT NULL,
+			embedding   BLOB NOT NULL,
+			archived_at INTEGER NOT NULL,
+			PRIMARY KEY (model, dims, namespace, memory_id)
+		)`,
 	}
 	for _, q := range stmts {
 		if _, err := s.db.ExecContext(ctx, q); err != nil {
 			return fmt.Errorf("sqlitevec: migrate: %w\nstatement: %s", err, q)
 		}
 	}
-	if err := s.verifyVecDims(ctx); err != nil {
-		return err
+	if !s.allowVecResize {
+		if err := s.verifyVecDims(ctx); err != nil {
+			return err
+		}
 	}
 	for _, c := range backfillColumns {
 		if err := s.addColumnIfMissing(ctx, "memories", c.name, c.decl); err != nil {
@@ -424,7 +447,8 @@ func (s *Store) verifyVecDims(ctx context.Context) error {
 	}
 	if got != s.dims {
 		return fmt.Errorf("sqlitevec: store was created with %d embedding dims but is configured for %d; "+
-			"set MEMINI_EMBED_DIMS=%d to match the existing data, or migrate to a new database", got, s.dims, got)
+			"set MEMINI_EMBED_DIMS=%d to match the existing data, set MEMINI_EMBED_KEEP_RETIRED=true to change "+
+			"the width in place, or migrate to a new database", got, s.dims, got)
 	}
 	// Chunk vectors are the same space and must be the same width; a mismatch
 	// there would return garbage from chunk recall just as silently.

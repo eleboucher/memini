@@ -24,10 +24,12 @@ var reembedCmd = &cobra.Command{
 	Short: "Re-embed every memory under the currently configured embedding model",
 	Long: "Recompute and rewrite the vector for every stored memory using the " +
 		"model named by MEMINI_EMBED_MODEL, so the store can switch embedding models " +
-		"without being rebuilt from an export. Dimensionality cannot change here " +
-		"(the store is fixed at its original width); to change dims, create a new " +
-		"store and re-import. On success the store's recorded embedding model is " +
-		"updated so the startup guard accepts the new model.",
+		"without being rebuilt from an export. On success the store's recorded embedding " +
+		"model is updated so the startup guard accepts the new model.\n\n" +
+		"With MEMINI_EMBED_KEEP_RETIRED set, the current vectors are kept instead of " +
+		"overwritten, MEMINI_EMBED_DIMS may change too, and switching back to a kept model " +
+		"and width embeds only the memories whose content changed since. Without it the " +
+		"width cannot change here; to change it, create a new store and re-import.",
 	RunE: runReembed,
 }
 
@@ -72,6 +74,21 @@ func runReembed(cmd *cobra.Command, _ []string) error {
 		namespaces = []string{reembedNamespace}
 	}
 
+	live, switching, err := needsVectorSwitch(cmd.Context(), st, cfg)
+	if err != nil {
+		return err
+	}
+	if switching && len(namespaces) > 0 {
+		return fmt.Errorf("--namespace cannot be used to switch from %s to %s/%d: the switch covers every namespace",
+			live, cfg.EmbedModel, cfg.EmbedDims)
+	}
+	if switching && !reembedYes {
+		fmt.Fprintf(out, "dry-run: would keep the %s vectors and switch to %s/%d, "+ //nolint:errcheck
+			"embedding every memory without a kept vector (re-run with --yes to apply)\n",
+			live, cfg.EmbedModel, cfg.EmbedDims)
+		return nil
+	}
+
 	if !reembedYes {
 		n, err := countMemories(cmd.Context(), st, namespaces)
 		if err != nil {
@@ -93,7 +110,12 @@ func runReembed(cmd *cobra.Command, _ []string) error {
 			fmt.Fprintf(w, "\r\033[Kre-embedding... %d/%d", done, total) //nolint:errcheck
 		}
 	}
-	rep, err := maintenance.Reembed(cmd.Context(), st, embedder, namespaces, reembedBatch, reembedIndexText(cfg), onProgress)
+	var rep maintenance.ReembedReport
+	if switching {
+		rep, err = switchVectorSet(cmd.Context(), st, embedder, cfg, log, onProgress)
+	} else {
+		rep, err = maintenance.Reembed(cmd.Context(), st, embedder, namespaces, reembedBatch, reembedIndexText(cfg), onProgress)
+	}
 	if isTerminal(w) {
 		fmt.Fprint(w, "\r\033[K") //nolint:errcheck
 	}

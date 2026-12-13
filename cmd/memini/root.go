@@ -662,6 +662,11 @@ func openStore(ctx context.Context, cfg *config.Config) (store.Store, error) {
 		if cfg.RankingMode == config.RankingAnchored {
 			opts = append(opts, sqlitevec.WithStopwordFilter())
 		}
+		if cfg.EmbedKeepRetired {
+			// The width is checked by guardEmbedModel and changed by
+			// switchVectorSet instead.
+			opts = append(opts, sqlitevec.WithVectorResize())
+		}
 		if err := prepareSQLitePath(cfg); err != nil {
 			return nil, err
 		}
@@ -694,15 +699,26 @@ func guardEmbedModel(ctx context.Context, st store.Store, cfg *config.Config) er
 		return err
 	}
 	if recorded == "" {
-		return ems.SetEmbedModel(ctx, cfg.EmbedModel)
+		if err := ems.SetEmbedModel(ctx, cfg.EmbedModel); err != nil {
+			return err
+		}
+		recorded = cfg.EmbedModel
 	}
-	if recorded == cfg.EmbedModel {
-		return nil
+	if recorded != cfg.EmbedModel {
+		if !embedModelAliasMatches(recorded, cfg) {
+			return embedModelMismatchErr(recorded, cfg.EmbedModel)
+		}
+		if err := ems.SetEmbedModel(ctx, cfg.EmbedModel); err != nil {
+			return err
+		}
 	}
-	if !embedModelAliasMatches(recorded, cfg) {
-		return embedModelMismatchErr(recorded, cfg.EmbedModel)
+	live, switching, err := needsVectorSwitch(ctx, st, cfg)
+	if err != nil || !switching {
+		return err
 	}
-	return ems.SetEmbedModel(ctx, cfg.EmbedModel)
+	return fmt.Errorf("the stored vectors are %s but MEMINI_EMBED_MODEL and MEMINI_EMBED_DIMS ask for %s/%d, "+
+		"or a switch between them did not finish; run `memini reembed --yes` or start the server with "+
+		"MEMINI_REEMBED_ON_MODEL_CHANGE=true to switch, keeping the current vectors", live, cfg.EmbedModel, cfg.EmbedDims)
 }
 
 func embedModelAliasMatches(recorded string, cfg *config.Config) bool {
@@ -717,7 +733,8 @@ func embedModelMismatchErr(recorded, configured string) error {
 		"vectors from different models are not comparable, so recall would silently degrade. "+
 		"Set MEMINI_EMBED_MODEL=%s to match the existing data, run `memini reembed` to re-embed "+
 		"every memory under %q, or set MEMINI_REEMBED_ON_MODEL_CHANGE=true to re-embed automatically "+
-		"at startup", recorded, configured, recorded, configured)
+		"at startup (add MEMINI_EMBED_KEEP_RETIRED=true to keep the current vectors for switching back)",
+		recorded, configured, recorded, configured)
 }
 
 // reconcileEmbedModel handles an embedding-model change for the long-running
@@ -737,7 +754,18 @@ func reconcileEmbedModel(
 		return err
 	}
 	if recorded == "" {
-		return ems.SetEmbedModel(ctx, cfg.EmbedModel)
+		if err := ems.SetEmbedModel(ctx, cfg.EmbedModel); err != nil {
+			return err
+		}
+		recorded = cfg.EmbedModel
+	}
+	if cfg.EmbedKeepRetired {
+		if recorded != cfg.EmbedModel && embedModelAliasMatches(recorded, cfg) {
+			if err := ems.SetEmbedModel(ctx, cfg.EmbedModel); err != nil {
+				return fmt.Errorf("recording embedding model alias rename: %w", err)
+			}
+		}
+		return reconcileKeptVectors(ctx, st, embedder, cfg, log)
 	}
 	if recorded == cfg.EmbedModel {
 		return nil
@@ -769,6 +797,35 @@ func reconcileEmbedModel(
 	}
 	log.Info("re-embedding complete",
 		"memories", rep.Reembedded, "namespaces", rep.Namespaces, "model", cfg.EmbedModel)
+	return nil
+}
+
+// reconcileKeptVectors is reconcileEmbedModel with MEMINI_EMBED_KEEP_RETIRED
+// set: a change of model or width switches vector sets instead of re-embedding
+// over the old vectors.
+func reconcileKeptVectors(
+	ctx context.Context, st store.Store, embedder embed.Embedder, cfg *config.Config, log *slog.Logger,
+) error {
+	live, switching, err := needsVectorSwitch(ctx, st, cfg)
+	if err != nil || !switching {
+		return err
+	}
+	if !cfg.ReembedOnModelChange {
+		return guardEmbedModel(ctx, st, cfg)
+	}
+	if cfg.EmbedBaseURL == "" {
+		return fmt.Errorf("MEMINI_REEMBED_ON_MODEL_CHANGE is set and the vectors must switch from %s to %s/%d, "+
+			"but no embeddings endpoint is configured; set MEMINI_EMBED_BASE_URL", live, cfg.EmbedModel, cfg.EmbedDims)
+	}
+	log.Warn("embedding model or width changed; switching vector sets at startup, keeping the current ones "+
+		"(MEMINI_EMBED_KEEP_RETIRED) — this blocks startup and embeds every memory without a kept vector",
+		"from", live.String(), "to", fmt.Sprintf("%s/%d", cfg.EmbedModel, cfg.EmbedDims))
+	rep, err := switchVectorSet(ctx, st, embedder, cfg, log, nil)
+	if err != nil {
+		return fmt.Errorf("switching vector sets: %w", err)
+	}
+	log.Info("vector switch complete", "embedded", rep.Reembedded, "memories", rep.Total,
+		"model", cfg.EmbedModel, "dims", cfg.EmbedDims)
 	return nil
 }
 

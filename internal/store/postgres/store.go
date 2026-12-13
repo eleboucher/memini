@@ -191,6 +191,18 @@ func migrate(ctx context.Context, conn *pgx.Conn, dims int, vecIndexWith string)
 			PRIMARY KEY (memory_id, chunk_idx)
 		)`, dims),
 		`CREATE INDEX IF NOT EXISTS idx_memory_chunks_ns ON memory_chunks(namespace)`,
+		// Vectors of retired embedding models (MEMINI_EMBED_KEEP_RETIRED, see
+		// vecarchive.go); empty unless that setting is on.
+		`CREATE TABLE IF NOT EXISTS vector_archive (
+			model       text NOT NULL,
+			dims        integer NOT NULL,
+			namespace   text NOT NULL,
+			memory_id   text NOT NULL,
+			fingerprint text NOT NULL,
+			embedding   real[] NOT NULL,
+			archived_at timestamptz NOT NULL,
+			PRIMARY KEY (model, dims, namespace, memory_id)
+		)`,
 		// Mirrors idx_memories_vec so the chunk KNN gets the same plan.
 		`CREATE INDEX IF NOT EXISTS ` + chunksVecIndex + ` ON memory_chunks USING vchordrq (embedding vector_l2_ops)` + vecIndexWith,
 		// ListUnchunked/CountUnchunked filter on char_length(content) every
