@@ -221,3 +221,33 @@ func TestRunMigrateScopesDryRunEndToEnd(t *testing.T) {
 		t.Errorf("acme/_shared has %d memories after dry-run, want unchanged 1", len(mems))
 	}
 }
+
+// `memini migrate fts-namespace` previews by default, rebuilds with --yes, and
+// has nothing to do the second time.
+func TestMigrateFTSNamespaceCommand(t *testing.T) {
+	ctx := context.Background()
+	st, err := sqlitevec.Open(ctx, filepath.Join(t.TempDir(), "m.db"), migrateTestDims)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	seedShared(t, st, embedtest.New(migrateTestDims), "alpha", "a1", "blue green rollouts")
+
+	run := func(apply bool) string {
+		t.Helper()
+		var out bytes.Buffer
+		if err := migrateFTSNamespaceOn(ctx, &out, st, apply); err != nil {
+			t.Fatalf("migrate: %v", err)
+		}
+		return out.String()
+	}
+	if got := run(false); !strings.Contains(got, "dry-run") || st.HasFTSNamespace() {
+		t.Fatalf("dry run changed the store or did not say so: %q", got)
+	}
+	if got := run(true); !strings.Contains(got, "rebuilt the keyword index for 1 memories") || !st.HasFTSNamespace() {
+		t.Fatalf("apply did not rebuild: %q", got)
+	}
+	if got := run(true); !strings.Contains(got, "nothing to do") {
+		t.Fatalf("second apply = %q, want nothing to do", got)
+	}
+}

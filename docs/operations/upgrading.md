@@ -621,6 +621,36 @@ After that, `MEMINI_POSTGRES_VCHORD_PROBES` is optional: it overrides the probes
 
 The flag needs a server from this release: an older one rejects the unknown field with a 400 and imports nothing. Without the flag the CLI sends what it always sent, so a new CLI works against an old server.
 
+### An optional rebuild of the SQLite keyword index: `memini migrate fts-namespace`
+
+On SQLite the keyword index holds no namespace. A keyword search therefore matches its words against every namespace in the store and throws the other namespaces' rows away afterwards, so its cost grows with the whole store, not with the namespace asked about. `memini migrate fts-namespace` rebuilds the index with the namespace in it; after that a search reads only its own namespace's rows. Postgres is not affected.
+
+Nothing happens unless you run it. A store that is not migrated, new or old, keeps the index and the queries it had.
+
+```sh
+memini migrate fts-namespace        # says whether there is anything to do
+memini migrate fts-namespace --yes  # rebuilds
+```
+
+Before you run it:
+
+- Back up the database file. The rebuild is one transaction, so a failure or an interruption leaves the store as it was, but there is no command that goes back to the old index afterwards.
+- Stop the server. Writers are blocked while the rebuild runs, and a server that was already running would not start using the new index until it restarts.
+- Leave room on disk: the write-ahead log grows by about the size of the new index during the rebuild.
+
+Measured on generated stores (100 namespaces of equal size, 40 words per memory, five-word queries; Apple M6, 12 cores, 32 GB, macOS 27.2.1, local SSD). Your numbers depend on your disk and your content:
+
+| Memories  | Rebuild | Write-ahead log after | Keyword query before, median | Keyword query after, median | Check at every start afterwards |
+| --------- | ------- | --------------------- | ---------------------------- | --------------------------- | ------------------------------- |
+| 100,000   | 0.83 s  | 39 MiB                | 18.6 ms                      | 4.3 ms                      | 45 ms                           |
+| 1,000,000 | 11.2 s  | 371 MiB               | 201 ms                       | 42 ms                       | 465 ms                          |
+
+What changes once a store is migrated:
+
+- Keyword search returns the same memories. Their keyword scores shift slightly, because every indexed row is one token longer and BM25 normalises by length; the order of close results can change.
+- Every start of the server and of any `memini` command that opens the store checks the index against the memories table, which reads both in full (last column above).
+- A release older than this one can still open, read and write the store. Its keyword scores shift the same way. The memories it writes, and the ones it moves between namespaces, are missing from keyword search in this release until this release next opens the store, which repairs them and logs `keyword index: rewrote the namespace of rows an older release wrote or moved`. Do not run an older `memini` command against a migrated store while a current server is using it.
+
 ## The admin UI now requires signing in
 
 Before this release, when `MEMINI_API_KEY` was set the server **injected** that key into the UI shell (a `<meta name="memini-token">` tag) so the same-origin browser authenticated with no interaction. That injection is **removed**. The served shell is now credential-free (it never contains `MEMINI_API_KEY`), and the UI is a real login: you paste an API key once per browser, it is verified against `GET /v1/self`, and it persists in that browser's `localStorage`.

@@ -38,6 +38,9 @@ type Store struct {
 	metrics store.Metrics
 	// dropStopwords makes KeywordSearch leave stopwords out of its query.
 	dropStopwords bool
+	// ftsNamespace is whether the keyword index has the namespace column (see
+	// ftsns.go). False keeps the statements of a store that was never migrated.
+	ftsNamespace bool
 }
 
 // Option configures a Store at Open.
@@ -81,6 +84,10 @@ func Open(ctx context.Context, path string, dims int, opts ...Option) (*Store, e
 		opt(s)
 	}
 	if err := s.migrate(ctx); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	if err := s.openFTSNamespace(ctx); err != nil {
 		_ = db.Close()
 		return nil, err
 	}
@@ -582,9 +589,13 @@ func (s *Store) Upsert(ctx context.Context, m *memory.Memory) error {
 	if _, err := tx.ExecContext(ctx, `DELETE FROM fts_memories WHERE rowid=?`, rowID); err != nil {
 		return fmt.Errorf("sqlitevec: clear fts: %w", err)
 	}
-	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO fts_memories(rowid, content, summary, tags) VALUES (?,?,?,?)`,
-		rowID, m.Content, m.Summary, strings.Join(m.Tags, " ")); err != nil {
+	ftsInsert, ftsArgs := `INSERT INTO fts_memories(rowid, content, summary, tags) VALUES (?,?,?,?)`,
+		[]any{rowID, m.Content, m.Summary, strings.Join(m.Tags, " ")}
+	if s.ftsNamespace {
+		ftsInsert = `INSERT INTO fts_memories(rowid, content, summary, tags, namespace) VALUES (?,?,?,?,?)`
+		ftsArgs = append(ftsArgs, ftsNamespaceToken(m.Namespace))
+	}
+	if _, err := tx.ExecContext(ctx, ftsInsert, ftsArgs...); err != nil {
 		return fmt.Errorf("sqlitevec: insert fts: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
@@ -930,13 +941,21 @@ func (s *Store) KeywordSearch(ctx context.Context, namespace, query string, f st
 		return nil, nil
 	}
 	where, args := filterClause(f)
+	// On a migrated index the match itself names the namespace, so FTS5 visits
+	// only its rows; the weight of 0 keeps that token out of the score. The
+	// join's namespace test stays as the authority either way.
+	rank := `bm25(fts_memories)`
+	if s.ftsNamespace {
+		match = ftsNamespaceMatch(namespace, match)
+		rank = `bm25(fts_memories, 1.0, 1.0, 1.0, 0.0)`
+	}
 	q := fmt.Sprintf(`
-		SELECT %s, bm25(fts_memories) AS rank
+		SELECT %s, %s AS rank
 		FROM fts_memories
 		JOIN memories m ON m.rowid = fts_memories.rowid
 		WHERE fts_memories MATCH ? AND m.namespace = ?%s
 		ORDER BY rank
-		LIMIT ?`, prefixed(memoryColumns, "m"), where)
+		LIMIT ?`, prefixed(memoryColumns, "m"), rank, where)
 
 	callArgs := append([]any{match, namespace}, args...)
 	callArgs = append(callArgs, k)
@@ -1161,7 +1180,8 @@ func (s *Store) DeleteNamespace(ctx context.Context, namespace string) (int64, e
 }
 
 // Reassign moves memories from fromNS to toNS, updating the namespace column
-// and rewriting the vec0 partition row (the FTS row carries no namespace). IDs
+// and rewriting the vec0 partition row (and the FTS row's namespace token on a
+// migrated index, see ftsns.go). IDs
 // absent from fromNS are skipped; IDs are globally unique so a move never
 // collides in toNS. The lookup is a LEFT JOIN (not an inner join) because a
 // vectorless memory (see Upsert) has no vec_memories row at all — an inner
@@ -1191,6 +1211,12 @@ func (s *Store) Reassign(ctx context.Context, fromNS string, ids []string, toNS 
 		}
 		if _, err := tx.ExecContext(ctx, `UPDATE memories SET namespace=? WHERE rowid=?`, toNS, rowID); err != nil {
 			return 0, fmt.Errorf("sqlitevec: reassign memory: %w", err)
+		}
+		if s.ftsNamespace {
+			if _, err := tx.ExecContext(ctx, `UPDATE fts_memories SET namespace=? WHERE rowid=?`,
+				ftsNamespaceToken(toNS), rowID); err != nil {
+				return 0, fmt.Errorf("sqlitevec: reassign keyword index: %w", err)
+			}
 		}
 		// vec_memories.namespace is a partition key; rewrite the row under it.
 		if _, err := tx.ExecContext(ctx, `DELETE FROM vec_memories WHERE rowid=?`, rowID); err != nil {

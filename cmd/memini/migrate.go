@@ -6,6 +6,7 @@ import (
 	"io"
 	"sort"
 	"text/tabwriter"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -24,7 +25,27 @@ var migrateScopesYes bool
 
 var migrateCmd = &cobra.Command{
 	Use:   "migrate",
-	Short: "One-shot data migrations between memini scope models",
+	Short: "One-shot data migrations",
+}
+
+// migrateFTSYes gates whether `memini migrate fts-namespace` rebuilds the index.
+var migrateFTSYes bool
+
+var migrateFTSNamespaceCmd = &cobra.Command{
+	Use:   "fts-namespace",
+	Short: "Rebuild the SQLite keyword index so a keyword search reads only its own namespace",
+	Long: "The SQLite keyword index holds no namespace, so a keyword search matches the query " +
+		"against every namespace in the store and discards the other namespaces' rows afterwards. " +
+		"This command rebuilds the index with the namespace in it, after which a search reads only " +
+		"the rows of the namespace it was asked about. Search results are the same memories; " +
+		"keyword scores shift slightly, because each indexed row is one token longer.\n\n" +
+		"It is optional and one-way: a store that is not migrated keeps working as before. Back up " +
+		"the database file first and stop the server while it runs (the rebuild is one transaction " +
+		"and blocks writers). A release older than this one can still read and write a migrated " +
+		"store, but the rows it writes or moves are invisible to keyword search until this release " +
+		"opens the store again and repairs them. SQLite only; Postgres already filters by namespace.\n\n" +
+		"Defaults to a dry-run report; pass --yes to apply. Re-running it on a migrated store does nothing.",
+	RunE: runMigrateFTSNamespace,
 }
 
 var migrateScopesCmd = &cobra.Command{
@@ -47,6 +68,9 @@ func init() {
 	migrateScopesCmd.Flags().BoolVar(&migrateScopesYes, "yes", false,
 		"apply the migration, including the post-merge dedup pass (default is a dry-run report)")
 	migrateCmd.AddCommand(migrateScopesCmd)
+	migrateFTSNamespaceCmd.Flags().BoolVar(&migrateFTSYes, "yes", false,
+		"rebuild the keyword index (default is a dry-run report)")
+	migrateCmd.AddCommand(migrateFTSNamespaceCmd)
 	rootCmd.AddCommand(migrateCmd)
 }
 
@@ -135,4 +159,43 @@ func printScopesReport(out io.Writer, rep maintenance.ScopesReport) {
 				"(it's likely meant to be someone's home namespace, or a link source/target).\n", ns)
 		}
 	}
+}
+
+// ftsNamespaceMigrator is the SQLite store's keyword-index migration.
+type ftsNamespaceMigrator interface {
+	HasFTSNamespace() bool
+	MigrateFTSNamespace(ctx context.Context, progress func(done, total int64)) (int64, error)
+}
+
+func runMigrateFTSNamespace(cmd *cobra.Command, _ []string) error {
+	return withLocalStore(cmd.Context(), func(st store.Store) error {
+		return migrateFTSNamespaceOn(cmd.Context(), cmd.OutOrStdout(), st, migrateFTSYes)
+	})
+}
+
+func migrateFTSNamespaceOn(ctx context.Context, out io.Writer, st store.Store, apply bool) error {
+	m, ok := st.(ftsNamespaceMigrator)
+	if !ok {
+		fmt.Fprintln(out, "nothing to do: this applies to the SQLite backend only") //nolint:errcheck
+		return nil
+	}
+	if m.HasFTSNamespace() {
+		fmt.Fprintln(out, "nothing to do: the keyword index already holds the namespace") //nolint:errcheck
+		return nil
+	}
+	if !apply {
+		fmt.Fprintln(out, "migrate fts-namespace (dry-run): the keyword index holds no namespace and would be rebuilt.") //nolint:errcheck
+		fmt.Fprintln(out, "Back up the database file and stop the server, then re-run with --yes.")                      //nolint:errcheck
+		return nil
+	}
+	start := time.Now()
+	n, err := m.MigrateFTSNamespace(ctx, func(done, total int64) {
+		fmt.Fprintf(out, "  copied %d of %d\n", done, total) //nolint:errcheck
+	})
+	if err != nil {
+		return fmt.Errorf("the keyword index was left as it was: %w", err)
+	}
+	fmt.Fprintf(out, "migrate fts-namespace: rebuilt the keyword index for %d memories in %s\n", //nolint:errcheck
+		n, time.Since(start).Round(time.Millisecond))
+	return nil
 }
