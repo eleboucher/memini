@@ -1089,6 +1089,11 @@ func apiHandoffPointers(ps []service.HandoffPointer) *[]HandoffPointer {
 			Lines:      optInt(p.Lines),
 			ConsumedAt: optStr(p.ConsumedAt),
 			ConsumedBy: optStr(p.ConsumedBy),
+			Author:     optStr(p.Author),
+			AuthorKind: optStr(p.AuthorKind),
+		}
+		if p.AuthorIsCaller {
+			out[i].AuthorIsCaller = &p.AuthorIsCaller
 		}
 	}
 	return &out

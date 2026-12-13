@@ -7571,6 +7571,39 @@ test("session-start.mjs: a handoff pointer survives a token budget that starves 
   }
 });
 
+test("session-start.mjs: a handoff pointer says whether this session's key wrote it", async () => {
+  const { url, close } = await startMockServer(
+    withHandshake(mkHS({ namespace: "team/app" }), (req, res) => {
+      res.setHeader("Content-Type", "application/json");
+      res.end(
+        JSON.stringify(
+          briefingBody({
+            namespace: "team/app",
+            handoffs: [
+              hp({ id: "h-mine", slot: "mine", author_kind: "key", author_is_caller: true }),
+              hp({ id: "h-other", slot: "other", author_kind: "key" }),
+              hp({ id: "h-legacy", slot: "legacy" }),
+            ],
+          }),
+        ),
+      );
+    }),
+  );
+  try {
+    const { stdout } = await runHook(
+      "session-start.mjs",
+      JSON.stringify({ session_id: "handoff-author", cwd: __dirname }),
+      { MEMINI_BASE_URL: url, XDG_CACHE_HOME: freshCache() },
+    );
+    const line = (id) => stdout.split("\n").find((l) => l.includes(`memory_get ${id}`)) || "";
+    assert.match(line("h-mine"), /written with this key/);
+    assert.match(line("h-other"), /written with another key: confirm with the user/);
+    assert.doesNotMatch(line("h-legacy"), /written with/, "a pointer with no author fields says nothing about its author");
+  } finally {
+    await close();
+  }
+});
+
 test("session-start.mjs: a resumed handoff says so, and a forged tag in its summary is escaped", async () => {
   const { url, close } = await startMockServer(
     withHandshake(mkHS({ namespace: "team/app" }), (req, res) => {

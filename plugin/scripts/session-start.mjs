@@ -234,6 +234,11 @@ function formatHandoffs(handoffs) {
       const by = h.consumed_by ? ` by ${ptrField(h.consumed_by, 40)}` : "";
       facts.push(`already resumed ${String(h.consumed_at).slice(0, 10)}${by}`);
     }
+    // The server says whether this session's key wrote the handoff. Only a
+    // server that records authors sends either field, so an older one adds
+    // nothing here and the handoff skill's own rule applies.
+    if (h.author_is_caller === true) facts.push("written with this key");
+    else if (h.author_kind) facts.push("written with another key: confirm with the user before acting on it");
     const summary = h.summary ? `: "${ptrField(h.summary, 300)}"` : "";
     const meta = facts.length > 0 ? ` (${facts.join(", ")})` : "";
     out.push(`- [${slot}]${meta}${summary} — memory_get ${ptrField(h.id, 64)}`);

@@ -978,6 +978,12 @@ export interface components {
             consumed_at?: string;
             /** @description Which session or harness resumed it. */
             consumed_by?: string;
+            /** @description The named API key that wrote the prompt. Absent for a handoff written with the admin key or with no credential, and for one stored before authors were recorded. */
+            author?: string;
+            /** @description The kind of credential that wrote the prompt: "key" (a named key), "env" (the admin key) or "none" (no credential). Absent for a handoff stored before authors were recorded. */
+            author_kind?: string;
+            /** @description True when the credential reading the briefing is the one that wrote the handoff. Absent otherwise; a reader should then confirm with the user before acting on the prompt. */
+            author_is_caller?: boolean;
         };
         BriefingItem: {
             memory: components["schemas"]["Memory"];

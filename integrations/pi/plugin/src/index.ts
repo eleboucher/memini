@@ -1515,6 +1515,9 @@ function formatHandoffPointers(handoffs: any): string[] {
       const by = h.consumed_by ? ` by ${boundedInjectedText(String(h.consumed_by), 40)}` : "";
       facts.push(`already resumed ${String(h.consumed_at).slice(0, 10)}${by}`);
     }
+    // Only a server that records handoff authors sends either field.
+    if (h.author_is_caller === true) facts.push("written with this key");
+    else if (h.author_kind) facts.push("written with another key: confirm with the user before acting on it");
     const summary = h.summary ? `: "${boundedInjectedText(String(h.summary), 280)}"` : "";
     const meta = facts.length ? ` (${facts.join(", ")})` : "";
     // The id is escaped and capped like every other field: memory_remember

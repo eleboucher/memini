@@ -1032,6 +1032,15 @@ type FsckReport struct {
 
 // HandoffPointer defines model for HandoffPointer.
 type HandoffPointer struct {
+	// Author The named API key that wrote the prompt. Absent for a handoff written with the admin key or with no credential, and for one stored before authors were recorded.
+	Author *string `json:"author,omitempty"`
+
+	// AuthorIsCaller True when the credential reading the briefing is the one that wrote the handoff. Absent otherwise; a reader should then confirm with the user before acting on the prompt.
+	AuthorIsCaller *bool `json:"author_is_caller,omitempty"`
+
+	// AuthorKind The kind of credential that wrote the prompt: "key" (a named key), "env" (the admin key) or "none" (no credential). Absent for a handoff stored before authors were recorded.
+	AuthorKind *string `json:"author_kind,omitempty"`
+
 	// ConsumedAt When some session last resumed this handoff, if any — RFC3339 by convention, but passed through verbatim as the resuming client stamped it rather than parsed, so a malformed value is visible instead of silently dropped. A resumed handoff stays listed: it is still the truth about where the work stands, and hiding it would strand a session interrupted mid-resume.
 	ConsumedAt *string `json:"consumed_at,omitempty"`
 

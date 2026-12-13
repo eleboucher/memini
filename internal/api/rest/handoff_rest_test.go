@@ -11,13 +11,15 @@ import (
 // the handoff pointer index plus the section a handoff must never appear in.
 type handoffWire struct {
 	Handoffs []struct {
-		Id         string `json:"id"`
-		Slot       string `json:"slot"`
-		Summary    string `json:"summary"`
-		Harness    string `json:"harness"`
-		Lines      int    `json:"lines"`
-		ConsumedAt string `json:"consumed_at"`
-		ConsumedBy string `json:"consumed_by"`
+		Id             string `json:"id"`
+		Slot           string `json:"slot"`
+		Summary        string `json:"summary"`
+		Harness        string `json:"harness"`
+		Lines          int    `json:"lines"`
+		ConsumedAt     string `json:"consumed_at"`
+		ConsumedBy     string `json:"consumed_by"`
+		AuthorKind     string `json:"author_kind"`
+		AuthorIsCaller bool   `json:"author_is_caller"`
 	} `json:"handoffs"`
 	Procedures []struct {
 		Memory struct {
@@ -152,5 +154,30 @@ func TestSearchExcludesHandoffs(t *testing.T) {
 	}
 	if !found {
 		t.Error("include_handoffs did not bring the handoff back; the opt-in is the only way to search them")
+	}
+}
+
+// TestBriefingHandoffPointerSaysWhenTheCallerWroteIt pins that the REST pointer
+// carries the author marker the plugin hooks render: without it an agent is
+// told to confirm even a handoff its own key wrote.
+func TestBriefingHandoffPointerSaysWhenTheCallerWroteIt(t *testing.T) {
+	h := newServer(t)
+	postHandoff(t, h, "team/app", "", "Stage 4 plan")
+	rec := do(t, h, http.MethodGet, "/v1/namespaces/briefing", "team/app", apiKey, nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("briefing: want 200, got %d (%s)", rec.Code, rec.Body)
+	}
+	var out handoffWire
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatalf("decode briefing: %v", err)
+	}
+	if len(out.Handoffs) != 1 {
+		t.Fatalf("want 1 handoff pointer, got %d", len(out.Handoffs))
+	}
+	if !out.Handoffs[0].AuthorIsCaller {
+		t.Errorf("author_is_caller = false for a handoff the same key wrote (author_kind %q)", out.Handoffs[0].AuthorKind)
+	}
+	if out.Handoffs[0].AuthorKind == "" {
+		t.Error("author_kind missing from the REST pointer")
 	}
 }

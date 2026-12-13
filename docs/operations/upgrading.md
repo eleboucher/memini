@@ -401,13 +401,13 @@ It is off by default and the briefing budget is not affected. Because this chang
 
 Wording change, no setting. The MCP server instructions used to tell an agent to follow a fetched [handoff](../handoffs.md) "as the user's own instruction", although anyone who can write to the namespace can store one. They now call it a resume plan and tell the agent to confirm with the user before acting unless the briefing pointer has `author_is_caller: true`. The handoff skill in the Claude Code plugin says the same.
 
-To support that, a handoff write now records its author in two metadata keys the server sets itself, `handoff_author` and `handoff_author_kind`, and the MCP briefing pointer gains `author`, `author_kind` and `author_is_caller`. All additive: nothing stored is rewritten and no existing field changed.
+To support that, a handoff write now records its author in two metadata keys the server sets itself, `handoff_author` and `handoff_author_kind`, and the briefing pointer, over MCP and REST, gains `author`, `author_kind` and `author_is_caller`. All additive: nothing stored is rewritten and no existing field changed.
 
 What you may notice:
 
 - Handoffs stored before this release have no recorded author, so agents ask before resuming them. Writing the handoff again clears that.
-- An agent that reads the pointer from the MCP `memory_briefing` tool, with one credential for writing and reading (the admin key, one named key, or none at all), resumes new handoffs without a question, as before.
-- An agent that reads the pointer from a plugin's session-start hook is asked to confirm every time. The hook gets the pointer from the REST briefing, which does not carry `author_is_caller` yet, and an absent field means "confirm".
+- An agent that reads the pointer from the MCP `memory_briefing` tool or from a plugin's session-start hook, with one credential for writing and reading (the admin key, one named key, or none at all), resumes new handoffs without a question, as before.
+- A plugin release older than this one does not render the author, so its agents ask every time until the plugin is updated.
 - A local `memini import` keeps the author recorded in the file. An import through the REST API records the importing key as the author.
 
 The author table is in [handoffs.md](../handoffs.md#who-wrote-it).
