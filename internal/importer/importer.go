@@ -44,6 +44,8 @@ type Record struct {
 	ValidatedAt   *time.Time
 	ValidatedHash string
 	Validation    memory.ValidationState
+	ValidFrom     *time.Time // nil -> CreatedAt
+	ValidTo       *time.Time // nil -> open, except on an invalid record (see toMemory)
 }
 
 // Options tune an import run.
@@ -466,6 +468,19 @@ func (lw *localWriter) toMemory(r Record, opts Options) *memory.Memory {
 		m.ValidatedAt = r.ValidatedAt
 		m.ValidatedHash = r.ValidatedHash
 		m.Validation = r.Validation
+		if r.ValidFrom != nil {
+			m.ValidFrom = r.ValidFrom
+		}
+		m.ValidTo = r.ValidTo
+		if m.Validation == memory.ValidationInvalid && m.ValidTo == nil {
+			// An invalid row is out of recall by its closed window; an export
+			// that did not carry valid_to must not bring it back.
+			closed := updated
+			if r.ValidatedAt != nil {
+				closed = *r.ValidatedAt
+			}
+			m.ValidTo = &closed
+		}
 	} else {
 		m.Authorship = memory.AuthorshipImported
 	}

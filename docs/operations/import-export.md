@@ -96,8 +96,11 @@ every session briefing. See
 
 `memini import --source memini` is a **restore**. Into the local store it keeps
 what the export recorded: authorship (including an empty one, for a row written
-before authorship existed), confidence, citations and validation state, and the
-record's tags and importance as they were. It applies none of those rules.
+before authorship existed), confidence, citations, validation state and validity
+window (`valid_from`, `valid_to`), and the record's tags and importance as they
+were. An `invalid` record from an export that carried no `valid_to` is closed at
+its `validated_at` (else its `updated_at`), so it stays out of recall. An
+`authorship` or `validation` value this version does not know is restored empty. It applies none of those rules.
 
 ### Quality gates
 
@@ -235,7 +238,7 @@ pass `--all-namespaces --include-expired --include-superseded`.
 ### What a record holds
 
 Each entry in the document's `memories` array has these fields (empty ones are
-left out, except `importance`, which is always present). The last six are new in this version.
+left out, except `importance`, which is always present). The last eight are new in this version.
 
 | Field            | Holds                                                                                                                                                                     |
 | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -250,6 +253,8 @@ left out, except `importance`, which is always present). The last six are new in
 | `created_at`     | Creation time.                                                                                                                                                            |
 | `updated_at`     | Last update time.                                                                                                                                                         |
 | `expires_at`     | Expiry, for a memory with a TTL.                                                                                                                                          |
+| `valid_from`     | **New.** When the fact became true, when one was recorded.                                                                                                                |
+| `valid_to`       | **New.** When the fact stopped being true: set on a superseded, contradicted or invalidated memory, which recall leaves out.                                              |
 | `authorship`     | **New.** The stored authorship (`agent`, `imported` or `captured`). Empty for a row written before this version, which is read by rule instead.                           |
 | `confidence`     | **New.** The stored confidence.                                                                                                                                           |
 | `citations`      | **New.** The file paths (and optional line ranges) the memory cites.                                                                                                      |

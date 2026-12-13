@@ -12,6 +12,7 @@ import (
 	"github.com/eleboucher/memini/internal/embed/embedtest"
 	"github.com/eleboucher/memini/internal/importer"
 	"github.com/eleboucher/memini/internal/memory"
+	"github.com/eleboucher/memini/internal/store"
 	"github.com/eleboucher/memini/internal/store/sqlitevec"
 )
 
@@ -140,5 +141,79 @@ func TestExportRoundTripPreservesAuthorshipAndValidation(t *testing.T) {
 	if got.Validation != memory.ValidationConfirmed || got.ValidatedHash != m.ValidatedHash ||
 		got.ValidatedAt == nil || !got.ValidatedAt.Equal(validated) {
 		t.Errorf("validation not preserved: %q %q %v", got.Validation, got.ValidatedHash, got.ValidatedAt)
+	}
+}
+
+// An invalidated memory stays out of recall after an export and a local
+// restore: its validity window travels with it, and a record that lost it
+// (an older export) gets one closed at its verdict time.
+func TestExportRoundTripKeepsInvalidRowsOutOfRecall(t *testing.T) {
+	ctx := context.Background()
+	at := time.Date(2026, 6, 3, 9, 0, 0, 0, time.UTC)
+	from := at.Add(-48 * time.Hour)
+	invalid := &memory.Memory{
+		ID: "bad", Namespace: "demo", Tier: memory.TierSemantic, Content: "the API listens on port 9000",
+		Importance: 0.6, CreatedAt: from, UpdatedAt: at, ValidFrom: &from, ValidTo: &at,
+		Validation: memory.ValidationInvalid, ValidatedAt: &at,
+		ValidatedHash: memory.ValidationHash("the API listens on port 9000", ""),
+	}
+	live := &memory.Memory{
+		ID: "good", Namespace: "demo", Tier: memory.TierSemantic, Content: "the API listens on port 8080",
+		Importance: 0.6, CreatedAt: at, UpdatedAt: at,
+	}
+	rec := toExportRecord(invalid)
+	if rec.ValidFrom == "" || rec.ValidTo == "" {
+		t.Fatalf("export dropped the validity window: %+v", rec)
+	}
+	legacy := toExportRecord(invalid) // an export from before valid_to was carried
+	legacy.ID, legacy.ValidTo = "bad-legacy", ""
+	var buf bytes.Buffer
+	if err := json.NewEncoder(&buf).Encode(exportFile{Memories: []exportRecord{rec, legacy, toExportRecord(live)}}); err != nil {
+		t.Fatalf("encode: %v", err)
+	}
+	recs, err := importer.Parse(importer.SourceMemini, buf.Bytes())
+	if err != nil || len(recs) != 3 {
+		t.Fatalf("parse: %v (%d records)", err, len(recs))
+	}
+	st, err := sqlitevec.Open(ctx, filepath.Join(t.TempDir(), "rt.db"), 32)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	defer func() { _ = st.Close() }()
+	if _, err := importer.NewLocal(st, embedtest.New(32)).Import(ctx, recs,
+		importer.Options{Source: importer.SourceMemini}); err != nil {
+		t.Fatalf("import: %v", err)
+	}
+	got, err := st.Get(ctx, "demo", "bad")
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	if got.ValidTo == nil || !got.ValidTo.Equal(at) || got.ValidFrom == nil || !got.ValidFrom.Equal(from) {
+		t.Fatalf("restored window = %v..%v, want %v..%v", got.ValidFrom, got.ValidTo, from, at)
+	}
+	if got, _ := st.Get(ctx, "demo", "bad-legacy"); got == nil || got.ValidTo == nil || !got.ValidTo.Equal(at) {
+		t.Fatalf("a restored invalid record without valid_to must be closed at its verdict time: %+v", got)
+	}
+	listed, err := st.List(ctx, "demo", store.Filter{}, 10)
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if len(listed) != 1 || listed[0].ID != "good" {
+		ids := make([]string, len(listed))
+		for i, m := range listed {
+			ids[i] = m.ID
+		}
+		t.Fatalf("List = %v, want only the live row", ids)
+	}
+}
+
+func TestParseMeminiDropsUnknownAuthorshipAndValidation(t *testing.T) {
+	recs, err := importer.Parse(importer.SourceMemini, []byte(
+		`[{"id":"x","namespace":"demo","tier":"semantic","content":"c","authorship":"root","validation":"maybe"}]`))
+	if err != nil || len(recs) != 1 {
+		t.Fatalf("parse: %v (%d records)", err, len(recs))
+	}
+	if recs[0].Authorship != "" || recs[0].Validation != "" {
+		t.Fatalf("unknown values kept: authorship=%q validation=%q", recs[0].Authorship, recs[0].Validation)
 	}
 }
