@@ -362,6 +362,32 @@ What you may notice: during an outage the embedder sees one small probe a minute
 
 `memini backfill` (the pre-0.0.11 recovery that seeds a confidence on durable memories that have none) is no longer listed in `memini --help` or the CLI reference, and prints a deprecation notice each time it runs. It still works and its output is unchanged; it will be removed in a later major release. `memini doctor --fix --yes` runs the same seeding as one step of a wider remediation (it also splits catch-all pools, purges expired memories, scrubs junk, demotes stale durable memories and deduplicates), so it is not a like-for-like replacement if the seeding is all you want. A script that parses the command's standard error will see the extra line.
 
+## Planned default changes
+
+Nothing in this section has changed yet. These are defaults that are expected to change in a later release, listed so you can try the new value early or pin the current one. Each change waits on evidence that does not exist yet, so none has a date. When one is scheduled, the release before it will say so at boot and here.
+
+| Planned change                                           | Try it today                                                                                                                        | Keep today's behaviour after the change | Evidence still needed                                                                                                                                                                                                |
+| -------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Anchored ranking becomes the default                     | [`MEMINI_RANKING_MODE=anchored`](../reference/configuration.md#memini_ranking_mode)                                                 | `MEMINI_RANKING_MODE=legacy`            | A benchmark run showing a gain and no regression against `legacy` on both backends, and calibrated values for the anchored injection floor and keyword gate, which are derived from the scale today and not measured |
+| The strict no-LLM extractor becomes the default          | [`MEMINI_EXTRACT_STRICT=true`](../reference/configuration.md#memini_extract_strict)                                                 | `MEMINI_EXTRACT_STRICT=false`           | An injection-precision benchmark that is not worse with strict mode on, and a count of how many fewer facts it extracts from real captures                                                                           |
+| The consolidation gate default rises from `0.3`          | [`MEMINI_CONSOLIDATE_MIN_SCORE`](../reference/configuration.md#memini_consolidate_min_score) set to a value between `0.5` and `0.6` | `MEMINI_CONSOLIDATE_MIN_SCORE=0.3`      | A run of the bench arm that prices the gate, to pick the value: how many LLM calls each candidate saves and what it costs in missed merges                                                                           |
+| MCP recall, briefing and list get a default token budget | [`MEMINI_MCP_MAX_TOKENS`](../reference/configuration.md#memini_mcp_max_tokens) set to a budget of your choice                       | `MEMINI_MCP_MAX_TOKENS=0`               | One release of the setting in use, to choose a budget that does not cut results agents rely on                                                                                                                       |
+
+Setting the "keep" value now is safe: it is today's default, so it changes nothing until the default moves.
+
+Two things were considered and are staying as they are.
+
+**Distilling on write stays on.** [`MEMINI_DISTILL_ON_WRITE`](../reference/configuration.md#memini_distill_on_write) keeps its default of `true`. The one recorded test found it extracted nothing, but on a corpus that was already written as facts. It will not be turned off by default without a benchmark on turn-shaped captures.
+
+**The importance-assessment job keeps running whenever an LLM is configured.** The proposal was to run it only when something reads its output. Its output, `assessed_importance`, is read in these places:
+
+- Every memory returned by the REST API and the MCP tools carries `assessed_importance`. This is on the default path: a client that reads the field would stop seeing it on memories the consolidator did not rate.
+- With a reranker configured (`MEMINI_RERANK`, off by default), the importance reserve (`MEMINI_RECALL_IMPORTANCE_RESERVE`, default `2`) keeps reranker slots for memories whose assessed importance is at least `MEMINI_RECALL_IMPORTANCE_MIN`.
+- With `MEMINI_ASSESSED_SALIENCE_WEIGHT` above its default of `0`, the assessment feeds salience, which recall's quality term, short-term cap eviction and the dedup pass's choice of survivor all use. At `0` those read the stored importance only.
+- Demotion never reads it; it uses the stored importance.
+
+Because the field is visible through the API in a default configuration, stopping the job is a visible change and it was not made. To stop it yourself and save its LLM calls, set [`MEMINI_ASSESS_INTERVAL=0`](../reference/configuration.md#memini_assess_interval).
+
 ## New opt-in settings
 
 Each of these is off, or set to the value that was built in, until you change it. Leaving them unset keeps the behaviour of the previous release.
