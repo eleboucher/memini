@@ -869,7 +869,7 @@ The opencode plugin (both generations), the Pi extension, the OpenClaw plugin, t
 
 ### Codex: the session digest is written at `SessionEnd`
 
-The Codex hooks file now registers `SessionEnd` (Codex releases from July 2026 on; an older Codex ignores the entry). When a thread is torn down the plugin deletes the session's local state and writes the same final session digest it writes on Claude Code, replacing that session's `Stop` checkpoint. Codex gives the hook at most 3 seconds: the digest is queued before it is sent, so one that is cut off is delivered by the next session. Codex lists one more hook under `/hooks` to review and trust; until it is trusted nothing changes. `MEMINI_SESSION_DIGEST=0` (or the server setting) still turns the digest off.
+The Codex hooks file now registers `SessionEnd` (added to Codex in July 2026; a Codex without the event ignores the entry). When a thread is torn down the plugin deletes the session's local state and writes the same final session digest it writes on Claude Code, replacing that session's `Stop` checkpoint. Codex gives the hook at most 3 seconds: the digest is queued before it is sent, so one that is cut off is delivered by the next session. Codex lists one more hook under `/hooks` to review and trust; until it is trusted nothing changes. `MEMINI_SESSION_DIGEST=0` (or the server setting) still turns the digest off.
 
 ### Codex: opt-in turn capture from the hook payloads
 
