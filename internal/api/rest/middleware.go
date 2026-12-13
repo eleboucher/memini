@@ -82,6 +82,12 @@ type AuthConfig struct {
 	// built-in defaults.
 	InjectMinScore *float64
 
+	// AdminOnlyMaintenance, when true, restricts fsck, dedup across all
+	// namespaces, and namespace move and split to admin credentials (see
+	// requireAdmin). false (the default) leaves them open to every key that
+	// may write.
+	AdminOnlyMaintenance bool
+
 	// KeyAuth, when non-nil, is used verbatim as the auth policy instead of
 	// New building one from APIKey/APIKeyStore/FileKeys. Set this to share
 	// ONE apiauth.Config (and its cache pointer) with another surface mounted

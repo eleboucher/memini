@@ -256,7 +256,9 @@ var groups = []group{
 		Title: "Authentication",
 		Intro: "See [API keys](../api-keys.md) for the full model, including how a named key's bound home and default " +
 			"namespace interact with per-request headers.",
-		Vars: []string{"MEMINI_API_KEY", "MEMINI_API_KEYS_FILE", "MEMINI_HANDOFF_SAME_KEY_ONLY"},
+		Vars: []string{
+			"MEMINI_API_KEY", "MEMINI_API_KEYS_FILE", "MEMINI_HANDOFF_SAME_KEY_ONLY", "MEMINI_ADMIN_ONLY_MAINTENANCE",
+		},
 	},
 	{
 		Key:   "mcp",

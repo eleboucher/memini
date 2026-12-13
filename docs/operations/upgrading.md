@@ -463,6 +463,10 @@ The structured content is unchanged and the other tools keep their JSON text.
 
 Whether this saves anything depends on the host, and we have not measured any host: one that passes the text block to the model gets the shorter text, one that passes the structured content gets what it got before. The text keeps what an agent acts on (full ids, the namespace of anything outside the session's own, handoff pointers with `author_is_caller`, the `omitted` and degraded notices) and leaves out content hashes, levels, confidence, metadata and access counts, which stay available through `memory_get`. Leave it off for any client that parses the text block as JSON. The stdio transport does not read it.
 
+### Maintenance operations can be limited to admin keys
+
+By default every key that may write can run `POST /v1/fsck`, `POST /v1/dedup` with `all_namespaces`, `POST /v1/namespaces/move` and `POST /v1/namespaces/split`, which reach across namespaces or rewrite one wholesale. [`MEMINI_ADMIN_ONLY_MAINTENANCE=true`](../reference/configuration.md#memini_admin_only_maintenance) limits them to `MEMINI_API_KEY` and named keys with `admin: true`; any other key gets a 403. Dedup of the caller's own namespace stays open. A server with no keys configured is unaffected. Off by default.
+
 ## The admin UI now requires signing in
 
 Before this release, when `MEMINI_API_KEY` was set the server **injected** that key into the UI shell (a `<meta name="memini-token">` tag) so the same-origin browser authenticated with no interaction. That injection is **removed**. The served shell is now credential-free (it never contains `MEMINI_API_KEY`), and the UI is a real login: you paste an API key once per browser, it is verified against `GET /v1/self`, and it persists in that browser's `localStorage`.

@@ -117,8 +117,18 @@ func writeError(w http.ResponseWriter, r *http.Request, status int, err error) {
 	httputil.Error(w, status, err.Error())
 }
 
+// maintenanceAllowed gates the operations that reach across namespaces or
+// rewrite one wholesale (fsck, dedup with all_namespaces, namespace move and
+// split). With AdminOnlyMaintenance unset every caller passes, as before.
+func (h *Server) maintenanceAllowed(w http.ResponseWriter, r *http.Request) bool {
+	return !h.auth.AdminOnlyMaintenance || requireAdmin(w, r)
+}
+
 // RunFsck implements POST /v1/fsck.
 func (h *Server) RunFsck(w http.ResponseWriter, r *http.Request, _ RunFsckParams) {
+	if !h.maintenanceAllowed(w, r) {
+		return
+	}
 	report, err := h.svc.Fsck(r.Context())
 	if err != nil {
 		writeError(w, r, http.StatusInternalServerError, err)
@@ -159,6 +169,9 @@ func (h *Server) RunDedup(w http.ResponseWriter, r *http.Request, _ RunDedupPara
 			in.DryRun = *req.DryRun
 		}
 		if req.AllNamespaces != nil && *req.AllNamespaces {
+			if !h.maintenanceAllowed(w, r) {
+				return
+			}
 			in.Namespaces = nil // empty → every namespace
 		}
 		if req.Tiers != nil && len(*req.Tiers) > 0 {
@@ -1192,6 +1205,9 @@ func (h *Server) DeleteNamespace(w http.ResponseWriter, r *http.Request, _ Delet
 // namespace (X-Memini-Namespace header) by metadata keys, moving each record to
 // the namespace named by the first of the given keys it carries.
 func (h *Server) SplitNamespace(w http.ResponseWriter, r *http.Request, _ SplitNamespaceParams) {
+	if !h.maintenanceAllowed(w, r) {
+		return
+	}
 	name := namespaceFromContext(r.Context())
 	if err := httputil.ValidateNamespace(name); err != nil {
 		httputil.Error(w, http.StatusBadRequest, "invalid namespace: "+err.Error())
@@ -1228,6 +1244,9 @@ func (h *Server) SplitNamespace(w http.ResponseWriter, r *http.Request, _ SplitN
 // MoveNamespace implements POST /v1/namespaces/move. Relocates every memory in
 // the request namespace (X-Memini-Namespace header) to the target namespace.
 func (h *Server) MoveNamespace(w http.ResponseWriter, r *http.Request, _ MoveNamespaceParams) {
+	if !h.maintenanceAllowed(w, r) {
+		return
+	}
 	name := namespaceFromContext(r.Context())
 	if err := httputil.ValidateNamespace(name); err != nil {
 		httputil.Error(w, http.StatusBadRequest, "invalid namespace: "+err.Error())

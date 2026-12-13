@@ -137,6 +137,7 @@ server deployment. Treat the rest as tuning you reach for when you have a reason
 | [`MEMINI_API_KEY`](#memini_api_key) | none | [Authentication](#authentication) |
 | [`MEMINI_API_KEYS_FILE`](#memini_api_keys_file) | none | [Authentication](#authentication) |
 | [`MEMINI_HANDOFF_SAME_KEY_ONLY`](#memini_handoff_same_key_only) | `false` | [Authentication](#authentication) |
+| [`MEMINI_ADMIN_ONLY_MAINTENANCE`](#memini_admin_only_maintenance) | `false` | [Authentication](#authentication) |
 | [`MEMINI_MCP_MAX_TOKENS`](#memini_mcp_max_tokens) | `0` | [MCP tool output](#mcp-tool-output) |
 | [`MEMINI_MCP_LIST_MAX_LIMIT`](#memini_mcp_list_max_limit) | `0` | [MCP tool output](#mcp-tool-output) |
 | [`MEMINI_MCP_HISTORY_MAX`](#memini_mcp_history_max) | `0` | [MCP tool output](#mcp-tool-output) |
@@ -910,6 +911,12 @@ Boot validation is fail-loud: malformed YAML, a missing name, both or neither of
 bool, default `false`. Set by `Config.HandoffSameKeyOnly`.
 
 `MEMINI_HANDOFF_SAME_KEY_ONLY` makes handoff reads (the briefing pointer, get, list, history, and search with include_handoffs) return only handoffs written by the credential that is reading, on REST and MCP alike. A handoff written by a named key is then readable with that key alone; one written with the admin key by the admin key; one written with no credential by callers with none. A handoff stored before authors were recorded is hidden from every API caller until it is written again. Updating a hidden handoff is refused; superseding its slot and deleting it by id are not, and the activity feed still shows its summary line. Off by default: every key reads every handoff, and the briefing pointer's author_is_caller tells an agent whether to confirm with the user before acting on one.
+
+### `MEMINI_ADMIN_ONLY_MAINTENANCE`
+
+bool, default `false`. Set by `Config.AdminOnlyMaintenance`.
+
+`MEMINI_ADMIN_ONLY_MAINTENANCE` restricts the operations that reach across namespaces or rewrite one wholesale to admin credentials: `POST /v1/fsck`, `POST /v1/dedup` with `all_namespaces`, `POST /v1/namespaces/move` and `POST /v1/namespaces/split`. An admin credential is `MEMINI_API_KEY` or a named key with `admin: true`; any other key gets a 403. Off by default, which leaves them open to every key that may write. A server with no keys at all is unaffected.
 
 ## MCP tool output
 

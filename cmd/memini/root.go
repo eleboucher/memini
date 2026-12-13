@@ -218,6 +218,8 @@ func newServer(
 		CrossOrigin:      crossOrigin,
 		ClientDefaults:   cfg.ClientDefaults,
 		InjectMinScore:   injectMinScore(cfg),
+
+		AdminOnlyMaintenance: cfg.AdminOnlyMaintenance,
 	}).Mount(srv.Router())
 
 	mcpHandler := mcpapi.HTTPHandlerWithAuth(svc, config.DefaultNamespaceHeader, cfg.DefaultNamespace,

@@ -866,6 +866,14 @@ type Config struct {
 	// checked before the table); the server logs a warning at boot listing
 	// which table keys are shadowed this way.
 	APIKeysFile string `env:"MEMINI_API_KEYS_FILE"`
+	// AdminOnlyMaintenance restricts the operations that reach across namespaces
+	// or rewrite one wholesale to admin credentials: `POST /v1/fsck`,
+	// `POST /v1/dedup` with `all_namespaces`, `POST /v1/namespaces/move` and
+	// `POST /v1/namespaces/split`. An admin credential is `MEMINI_API_KEY` or a
+	// named key with `admin: true`; any other key gets a 403. Off by default,
+	// which leaves them open to every key that may write. A server with no keys
+	// at all is unaffected.
+	AdminOnlyMaintenance bool `env:"MEMINI_ADMIN_ONLY_MAINTENANCE" envDefault:"false"`
 
 	// HandoffSameKeyOnly makes handoff reads (the briefing pointer, get, list,
 	// history, and search with include_handoffs) return only handoffs written
