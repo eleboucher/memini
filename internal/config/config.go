@@ -639,7 +639,8 @@ type Config struct {
 	// Lower values favour variety more. The set of results and their scores
 	// do not change, only the order, and the top result stays first; a result
 	// with no stored vector keeps its place. 0 (the default) turns it off.
-	// Experimental: it has not been benchmarked.
+	// Experimental: at 0.7 on the coding-agent bench corpus it moved MRR by
+	// under one question either way on two small embedding models.
 	RecallMMRLambda float64 `env:"MEMINI_RECALL_MMR_LAMBDA" envDefault:"0"`
 	// RankingMode selects how recall turns raw search scores into the score it
 	// ranks and reports. "legacy" (the default) scales each result list between
@@ -652,7 +653,8 @@ type Config struct {
 	// vector-only match scores well under MEMINI_RECALL_FUSION_WEIGHT), so it
 	// uses MEMINI_ANCHORED_MIN_SCORE in place of MEMINI_RECALL_MIN_SCORE, and
 	// any `min_score` or `min_rank_score` a caller sends must be chosen for
-	// this scale. Anchored mode has not been benchmarked.
+	// this scale. On the coding-agent bench corpus it lowered MRR on two small
+	// embedding models; see the planned default changes in the upgrading guide.
 	RankingMode string `env:"MEMINI_RANKING_MODE" envDefault:"legacy"`
 	// AnchoredMinScore is the fused-score floor in the anchored ranking mode,
 	// used in place of MEMINI_RECALL_MIN_SCORE (whose default is calibrated for
@@ -767,7 +769,8 @@ type Config struct {
 	// MEMINI_EMBED_MAX_ITEM_CHARS are cut off with the rest of the text. The
 	// vector is also what write-time dedup, corroboration and contradiction
 	// compare, so their matches shift with it. Off by default. Experimental:
-	// it has not been benchmarked.
+	// on the coding-agent bench corpus it moved recall by about one question
+	// either way on two small embedding models.
 	EmbedFactKeys bool `env:"MEMINI_EMBED_FACT_KEYS" envDefault:"false"`
 
 	// DistillBatchTokens batches distill-on-write per session: captures

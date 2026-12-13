@@ -443,7 +443,7 @@ Recall fuses its vector and keyword results with a fixed weight of 0.5 each. Tha
 
 ### Anchored ranking mode
 
-[`MEMINI_RANKING_MODE`](../reference/configuration.md#memini_ranking_mode) defaults to `legacy`, which is the ranking of the previous release. `anchored` scores recall results on a fixed scale instead of relative to the other candidates; [How recall works](../how-it-works/recall.md#anchored-ranking-mode-opt-in) describes it. It has not been benchmarked, so treat it as experimental.
+[`MEMINI_RANKING_MODE`](../reference/configuration.md#memini_ranking_mode) defaults to `legacy`, which is the ranking of the previous release. `anchored` scores recall results on a fixed scale instead of relative to the other candidates; [How recall works](../how-it-works/recall.md#anchored-ranking-mode-opt-in) describes it. On the coding-agent bench corpus it kept recall@5 the same and lowered MRR with two small embedding models (see [Planned default changes](#planned-default-changes)), so treat it as experimental.
 
 Scores mean something different in anchored mode and are much lower, so thresholds do not carry over:
 
@@ -474,7 +474,7 @@ It is off by default and the briefing budget is not affected. Because this chang
 
 ### Diversity re-ordering of recall results (experimental)
 
-[`MEMINI_RECALL_MMR_LAMBDA`](../reference/configuration.md#memini_recall_mmr_lambda) (default `0`, off) re-orders the results of a recall so that one which repeats a result ranked above it moves down (maximal marginal relevance over the stored vectors). The results and their scores stay the same and the top result stays first; only the order of the rest changes, which matters when a token budget or the client keeps only the first few. Each recall reads the vectors of its results from the store, one query per namespace. A `query_rewrite` recall re-orders each variant's results, but the merge of the variants then sets the final order. The activity log keeps the rank each result had before the re-ordering. It is experimental and has not been measured; `go run -tags bench ./cmd/bench -mmr 0.5` runs the retrieval benchmark with it on.
+[`MEMINI_RECALL_MMR_LAMBDA`](../reference/configuration.md#memini_recall_mmr_lambda) (default `0`, off) re-orders the results of a recall so that one which repeats a result ranked above it moves down (maximal marginal relevance over the stored vectors). The results and their scores stay the same and the top result stays first; only the order of the rest changes, which matters when a token budget or the client keeps only the first few. Each recall reads the vectors of its results from the store, one query per namespace. A `query_rewrite` recall re-orders each variant's results, but the merge of the variants then sets the final order. The activity log keeps the rank each result had before the re-ordering. It is experimental: at `0.7` on the coding-agent bench corpus it moved MRR by less than one question either way with all-minilm and nomic-embed-text. `go run -tags bench ./cmd/bench -mmr 0.5` runs the retrieval benchmark with it on.
 
 ### Context headers on chunk vectors (experimental)
 
@@ -486,7 +486,7 @@ With [`MEMINI_CHUNK_EMBED`](../reference/configuration.md#memini_chunk_embed) on
 
 It applies to every vector the server builds for a memory: writes, the repair of a write stored without a vector, consolidation, merges and promotion. Two paths still embed content alone: the merges of the periodic dedup pass (`MEMINI_DEDUP_INTERVAL`) and a local `memini import` without `--remote`. Memories already stored keep their vectors until you run `memini reembed`, which builds them the same way when it runs with the setting on; it reads the setting from its own environment, so give it the server's value. Turning it off later works the same way: new writes go back to plain content and `memini reembed` rewrites the rest. Changing the embedding model or its dimensions needs the re-embed you would run anyway, and that re-embed applies the setting as it is then.
 
-The vector is also what write-time dedup, corroboration and contradiction compare, so their matches can change. It is experimental and has not been measured; `go run -tags bench ./cmd/bench -fact-keys` runs the retrieval benchmark with it on.
+The vector is also what write-time dedup, corroboration and contradiction compare, so their matches can change. It is experimental: on the coding-agent bench corpus it moved recall by about one question either way with all-minilm and nomic-embed-text. `go run -tags bench ./cmd/bench -fact-keys` runs the retrieval benchmark with it on.
 
 ### Agents confirm before acting on a handoff they did not write
 
