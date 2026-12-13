@@ -51,6 +51,8 @@ function emitContext(context, host) {
   if (!context) return;
   if (host === "cursor") {
     process.stdout.write(JSON.stringify({ additional_context: context }));
+  } else if (host === "copilot") {
+    process.stdout.write(JSON.stringify({ additionalContext: context }));
   } else if (host === "codex") {
     process.stdout.write(
       JSON.stringify({

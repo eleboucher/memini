@@ -225,6 +225,21 @@ The hooks read `MEMINI_BASE_URL` / `MEMINI_API_KEY` from the environment as usua
 
 Behavior differences from Claude (mechanism and rationale in [docs/how-it-works](../../docs/how-it-works/plugin.md#known-limitations)): `beforeSubmitPrompt` can only return `continue` and `user_message`, so there is no per-prompt recall: the hook just counts the prompt, and the bundled always-apply rule (`rules/memini.mdc`) tells the agent to call `memory_recall` at the start of a task instead; `preToolUse` has no output that reaches the model when the tool is allowed, so per-file recall runs from `postToolUse` and arrives as `additional_context` after the tool result; transcript-dependent features — turn capture, inline `<memory>` extraction, the auto-save nudge — stay Claude-only; `sessionEnd` fires on window close, so the final digest can be skipped (rolling Stop checkpoints bound the loss).
 
+### GitHub Copilot CLI
+
+Not yet run on a real Copilot CLI: the wiring follows GitHub's hooks and plugin reference and is covered by tests against the documented payloads only.
+
+```sh
+copilot plugin marketplace add eleboucher/memini
+copilot plugin install memini@memini
+```
+
+Copilot CLI reads `.github/plugin/plugin.json` before the Claude manifest, and that manifest names `hooks/hooks.copilot.json`: seven events under their PascalCase names (which select the snake_case payloads), each command addressed through `$COPILOT_PLUGIN_ROOT`, with a `powershell` twin that calls `node` directly. `SessionStart` injects the briefing as `additionalContext`. There is no `PreToolUse` entry, because a command hook that crashes there denies the tool call: per-file recall runs from `PostToolUse` on `view`, `edit` and `create` and is appended to the tool result. `UserPromptSubmit` only counts the prompt, since Copilot CLI drops a command hook's output on that event, so there is no per-prompt recall. `Stop` writes the rolling checkpoint and never asks for another turn; `PreCompact` and `SessionEnd` write the checkpoint and the digest. Turn capture, inline `<memory>` extraction and the auto-save nudge stay Claude-only, and memory reads through the MCP tools are not tracked for injection dedupe.
+
+The manifest points at `.mcp.copilot.json`, a static `http://localhost:8080/mcp` entry with no headers: Copilot CLI does not expand variables in a plugin's remote MCP config. The memory tools therefore use the server's default namespace, not the per-project one the hooks resolve. A plugin's server replaces a server of the same name in `~/.copilot/mcp-config.json`, so for a remote server or one with authentication add yours under another name (`copilot mcp add --transport http --header "Authorization: Bearer …" memini-remote https://memini.example.com/mcp`) and disable the bundled one.
+
+The hooks read `MEMINI_BASE_URL` / `MEMINI_API_KEY` from the environment Copilot CLI was started in.
+
 ### opencode
 
 opencode doesn't use the Claude Code hook protocol; it has its own plugin system, shipped separately at [integrations/opencode/](../integrations/opencode/). That plugin already does automatic memory — recall on `chat.message` and per-turn episodic capture on `session.idle`, both on by default — plus the same `memory_*` MCP tools and skills. Defaults match this plugin (`recall_limit=3`, uncapped); see the opencode recipe for its options.
@@ -236,11 +251,14 @@ plugin/
 ├── .claude-plugin/plugin.json   # Claude Code manifest
 ├── .codex-plugin/plugin.json    # Codex manifest
 ├── .cursor-plugin/plugin.json   # Cursor manifest
+├── .github/plugin/plugin.json   # GitHub Copilot CLI manifest
 ├── .mcp.codex.json              # Codex local HTTP MCP server
 ├── .mcp.cursor.json             # Cursor local HTTP MCP server (static env headers)
+├── .mcp.copilot.json            # Copilot CLI local HTTP MCP server (static)
 ├── hooks/
 │   ├── hooks.codex.json         # Codex wiring (${PLUGIN_ROOT}, commandWindows)
 │   ├── hooks.cursor.json        # Cursor wiring (${CURSOR_PLUGIN_ROOT}, camelCase events)
+│   ├── hooks.copilot.json       # Copilot CLI wiring ($COPILOT_PLUGIN_ROOT, bash + powershell)
 │   └── hooks.claude.json        # full Claude Code event set
 ├── scripts/
 │   ├── _shared.mjs              # resolveProject, postJSON/Search/Remember, session buffer + digest

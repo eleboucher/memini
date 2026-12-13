@@ -1,0 +1,7 @@
+{
+  "hook_event_name": "UserPromptSubmit",
+  "session_id": "copilot-session",
+  "timestamp": "2026-12-01T10:00:01.000Z",
+  "cwd": ".",
+  "prompt": "how does the auth token rotation work in this service"
+}

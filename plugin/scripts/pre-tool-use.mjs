@@ -60,6 +60,8 @@ function extractFiles(args) {
   return out;
 }
 
+const COPILOT_TOOL_NAMES = { view: "Read", create: "Write", edit: "Edit", str_replace_editor: "Edit" };
+
 function toolAllowed(toolName, allow) {
   if (!Array.isArray(allow) || allow.length === 0) return true;
   return allow.includes(String(toolName || "").toLowerCase());
@@ -113,8 +115,11 @@ async function main() {
   // Codex edits files through apply_patch: the payload says tool_name
   // "apply_patch" with the patch text in tool_input.command, so it counts as
   // that host's Edit/Write and its files come from the patch headers.
-  const isPatch = hostKind(payload) === "codex" && String(toolName).toLowerCase() === "apply_patch";
-  if (!(isPatch ? ["apply_patch", "edit", "write"] : [toolName]).some((t) => toolAllowed(t, allow))) return;
+  const host = hostKind(payload);
+  const isPatch = host === "codex" && String(toolName).toLowerCase() === "apply_patch";
+  // Copilot CLI's own tool names, under the names the allowlist uses.
+  const copilotName = host === "copilot" ? COPILOT_TOOL_NAMES[String(toolName).toLowerCase()] : undefined;
+  if (!(isPatch ? ["apply_patch", "edit", "write"] : copilotName ? [toolName, copilotName] : [toolName]).some((t) => toolAllowed(t, allow))) return;
 
   const files = isPatch ? filesFromApplyPatch(args) : extractFiles(args);
   if (files.length === 0) return;
@@ -378,10 +383,13 @@ async function main() {
   // hookSpecificOutput envelope. Cursor's preToolUse has no output that reaches
   // the model when the tool is allowed, so there this script is wired to
   // postToolUse instead, whose additional_context is injected after the tool
-  // result.
+  // result. Copilot CLI is wired the same way (a crashed preToolUse command
+  // hook there denies the tool call); its postToolUse takes additionalContext.
   const context = out.join("\n");
-  if (hostKind(payload) === "cursor") {
+  if (host === "cursor") {
     process.stdout.write(JSON.stringify({ additional_context: context }));
+  } else if (host === "copilot") {
+    process.stdout.write(JSON.stringify({ additionalContext: context }));
   } else {
     process.stdout.write(
       JSON.stringify({

@@ -29,7 +29,7 @@ import {
 
 const FILE_KEYS = ["filePath", "file_path", "path", "file", "pattern"];
 // Lowercased, host-agnostic: Claude Code's Edit/Bash, Codex's apply_patch,
-// Cursor's Shell/Delete/StrReplace all land here.
+// Cursor's Shell/Delete/StrReplace, Copilot CLI's create/powershell all land here.
 const RECORDED = new Set([
   "edit",
   "multiedit",
@@ -42,6 +42,9 @@ const RECORDED = new Set([
   "shell",
   "delete",
   "strreplace",
+  "create",
+  "powershell",
+  "str_replace_editor",
 ]);
 
 // memini's own MCP READ tools: what they return lands in the transcript like

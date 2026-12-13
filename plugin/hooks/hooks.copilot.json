@@ -1,0 +1,69 @@
+{
+  "version": 1,
+  "hooks": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "bash": "\"$COPILOT_PLUGIN_ROOT/scripts/run.sh\" \"$COPILOT_PLUGIN_ROOT/scripts/session-start.mjs\"",
+        "powershell": "node \"$env:COPILOT_PLUGIN_ROOT/scripts/session-start.mjs\"",
+        "timeoutSec": 30
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "type": "command",
+        "bash": "\"$COPILOT_PLUGIN_ROOT/scripts/run.sh\" \"$COPILOT_PLUGIN_ROOT/scripts/user-prompt-submit.mjs\"",
+        "powershell": "node \"$env:COPILOT_PLUGIN_ROOT/scripts/user-prompt-submit.mjs\"",
+        "timeoutSec": 30
+      }
+    ],
+    "PostToolUse": [
+      {
+        "type": "command",
+        "matcher": "bash|powershell|edit|create|str_replace_editor|task|Bash|Edit|Write|Agent|Task",
+        "bash": "\"$COPILOT_PLUGIN_ROOT/scripts/run.sh\" \"$COPILOT_PLUGIN_ROOT/scripts/post-tool-use.mjs\"",
+        "powershell": "node \"$env:COPILOT_PLUGIN_ROOT/scripts/post-tool-use.mjs\"",
+        "timeoutSec": 10
+      },
+      {
+        "type": "command",
+        "matcher": "view|edit|create|str_replace_editor|Read|Edit|Write",
+        "bash": "\"$COPILOT_PLUGIN_ROOT/scripts/run.sh\" \"$COPILOT_PLUGIN_ROOT/scripts/pre-tool-use.mjs\"",
+        "powershell": "node \"$env:COPILOT_PLUGIN_ROOT/scripts/pre-tool-use.mjs\"",
+        "timeoutSec": 30
+      }
+    ],
+    "PostToolUseFailure": [
+      {
+        "type": "command",
+        "bash": "\"$COPILOT_PLUGIN_ROOT/scripts/run.sh\" \"$COPILOT_PLUGIN_ROOT/scripts/post-tool-use.mjs\"",
+        "powershell": "node \"$env:COPILOT_PLUGIN_ROOT/scripts/post-tool-use.mjs\"",
+        "timeoutSec": 10
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "bash": "\"$COPILOT_PLUGIN_ROOT/scripts/run.sh\" \"$COPILOT_PLUGIN_ROOT/scripts/stop.mjs\"",
+        "powershell": "node \"$env:COPILOT_PLUGIN_ROOT/scripts/stop.mjs\"",
+        "timeoutSec": 60
+      }
+    ],
+    "PreCompact": [
+      {
+        "type": "command",
+        "bash": "\"$COPILOT_PLUGIN_ROOT/scripts/run.sh\" \"$COPILOT_PLUGIN_ROOT/scripts/pre-compact.mjs\"",
+        "powershell": "node \"$env:COPILOT_PLUGIN_ROOT/scripts/pre-compact.mjs\"",
+        "timeoutSec": 30
+      }
+    ],
+    "SessionEnd": [
+      {
+        "type": "command",
+        "bash": "\"$COPILOT_PLUGIN_ROOT/scripts/run.sh\" \"$COPILOT_PLUGIN_ROOT/scripts/session-end.mjs\"",
+        "powershell": "node \"$env:COPILOT_PLUGIN_ROOT/scripts/session-end.mjs\"",
+        "timeoutSec": 30
+      }
+    ]
+  }
+}

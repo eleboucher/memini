@@ -882,3 +882,7 @@ The opencode 1.x plugin now listens to `experimental.session.compacting` and for
 ### opencode 2.x: the plugin can register the MCP server itself (opt-in)
 
 New plugin option `mcp_register` (default off, opencode 2.x module only). With `"mcp_register": true` and no `mcp` entry named `memini` (or the name in `mcp_server`) in the config, the plugin adds one for the location it is loaded in, with the URL, `MEMINI_API_KEY`, `MEMINI_HOME` and namespace its hooks already use, so the memory tools need no hand-written `mcp` block. An entry the config defines is never replaced; it keeps getting only the namespace header, as before. Unset, nothing changes. On an opencode build whose plugin API cannot add servers the option does nothing.
+
+### GitHub Copilot CLI: the plugin has its own manifest and hooks
+
+The plugin directory now carries `.github/plugin/plugin.json`, `hooks/hooks.copilot.json` and `.mcp.copilot.json`. Copilot CLI reads that manifest before `.claude-plugin/plugin.json`, so a Copilot CLI install that was loading the Claude Code manifest and hooks switches to the Copilot ones on its next update: the session-start briefing arrives as `additionalContext`, file recall runs after `view`, `edit` and `create`, there is no `PreToolUse` hook, and the `Stop` hook no longer asks for another turn. Claude Code, Codex and Cursor do not read the new files. The wiring has not been run on a real Copilot CLI; see the plugin README.

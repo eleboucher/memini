@@ -1,0 +1,9 @@
+{
+  "hook_event_name": "PreCompact",
+  "session_id": "copilot-session",
+  "timestamp": "2026-12-01T10:00:06.000Z",
+  "cwd": ".",
+  "transcript_path": "/nonexistent/copilot-transcript.jsonl",
+  "trigger": "auto",
+  "custom_instructions": ""
+}

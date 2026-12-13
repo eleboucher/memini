@@ -1,0 +1,14 @@
+{
+  "hook_event_name": "PostToolUse",
+  "session_id": "copilot-session",
+  "timestamp": "2026-12-01T10:00:02.000Z",
+  "cwd": ".",
+  "tool_name": "view",
+  "tool_input": {
+    "path": "internal/auth.go"
+  },
+  "tool_result": {
+    "result_type": "success",
+    "text_result_for_llm": "package auth"
+  }
+}

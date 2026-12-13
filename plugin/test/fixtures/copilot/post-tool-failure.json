@@ -1,0 +1,11 @@
+{
+  "hook_event_name": "PostToolUseFailure",
+  "session_id": "copilot-tools",
+  "timestamp": "2026-12-01T10:00:04.000Z",
+  "cwd": ".",
+  "tool_name": "bash",
+  "tool_input": {
+    "command": "go vet ./..."
+  },
+  "error": "exit status 1"
+}

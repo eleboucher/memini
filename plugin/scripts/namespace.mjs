@@ -41,6 +41,7 @@ const HOST = hostKind();
 // static env-based MCP config, so a pin steers their hooks' REST calls only.
 const MCP_APPLY_NOTE = {
   codex: `MCP:    start a new thread (or restart Codex) to apply the new namespace.`,
+  copilot: `MCP:    a pin steers the hooks, not the MCP tools: their headers are static.`,
   cursor: `MCP:    restart Cursor to apply. Its MCP headers are static env vars; a pin steers the hooks, not the MCP tools.`,
   claude: `MCP:    run /reload-plugins to apply (the headersHelper only runs on connect).`,
 }[HOST];

@@ -1732,12 +1732,15 @@ export function promptHint(prompt) {
 // --- Host detection -------------------------------------------------------
 
 /**
- * Which harness invoked this hook: "claude" (default), "codex" (PLUGIN_ROOT
- * set), or "cursor" (CURSOR_VERSION env, or a payload carrying Cursor's
- * cursor_version / camelCase hook_event_name markers). Payload markers beat the env
+ * Which harness invoked this hook: "claude" (default), "copilot"
+ * (COPILOT_PLUGIN_ROOT set), "codex" (PLUGIN_ROOT set), or "cursor"
+ * (CURSOR_VERSION env, or a payload carrying Cursor's cursor_version /
+ * camelCase hook_event_name markers). Payload markers beat the env
  * fallback so a stray CURSOR_VERSION export can't flip another host's payload.
+ * Copilot CLI is tested first: it sets PLUGIN_ROOT and CLAUDE_PLUGIN_ROOT too.
  */
 export function hostKind(payload, env = process.env) {
+  if (env.COPILOT_PLUGIN_ROOT) return "copilot";
   if (env.PLUGIN_ROOT) return "codex";
   if (payload && typeof payload === "object" && (payload.cursor_version != null || (typeof payload.hook_event_name === "string" && /^[a-z]/.test(payload.hook_event_name))))
     return "cursor";
@@ -1793,11 +1796,13 @@ export function hookCacheKey(payload) {
  * keyed by before — still read for one release so a session upgraded in place
  * keeps its handshake, and still written because the Claude MCP headers helper
  * (mcp-headers.mjs) has no payload and finds the session's handshake by pid.
- * Cursor never had a stable parent pid, so it gets no legacy key.
+ * Cursor never had a stable parent pid, so it gets no legacy key; Copilot CLI
+ * has no reader for one.
  */
 export function cacheKeys(payload, env = process.env) {
   const ppid = hookCacheKey(payload);
-  if (ppid === process.ppid || hostKind(payload, env) === "cursor") return { ppid };
+  const host = hostKind(payload, env);
+  if (ppid === process.ppid || host === "cursor" || host === "copilot") return { ppid };
   return { ppid, legacyPpid: process.ppid };
 }
 

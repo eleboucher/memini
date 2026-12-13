@@ -1,0 +1,7 @@
+{
+  "hook_event_name": "SessionEnd",
+  "session_id": "copilot-session",
+  "timestamp": "2026-12-01T10:00:07.000Z",
+  "cwd": ".",
+  "reason": "complete"
+}

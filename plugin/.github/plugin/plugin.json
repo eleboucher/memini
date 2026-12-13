@@ -1,0 +1,15 @@
+{
+  "name": "memini",
+  "description": "Persistent memory for coding agents, with session-start context, file recall after reads and edits, rolling checkpoints and skills.",
+  "author": {
+    "name": "memini maintainers",
+    "url": "https://github.com/eleboucher/memini"
+  },
+  "license": "AGPL-3.0-only",
+  "homepage": "https://github.com/eleboucher/memini",
+  "repository": "https://github.com/eleboucher/memini",
+  "keywords": ["memory", "agent", "copilot-cli", "mcp", "developer-tools"],
+  "skills": "./skills/",
+  "hooks": "./hooks/hooks.copilot.json",
+  "mcpServers": "./.mcp.copilot.json"
+}

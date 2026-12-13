@@ -1,0 +1,7 @@
+{
+  "hook_event_name": "SessionStart",
+  "session_id": "copilot-session",
+  "timestamp": "2026-12-01T10:00:00.000Z",
+  "cwd": ".",
+  "source": "startup"
+}
