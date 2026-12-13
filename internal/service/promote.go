@@ -463,11 +463,31 @@ func (s *Service) markSources(ctx context.Context, batch []*memory.Memory, key, 
 // failed and counts the attempt, so the promoter picks them up again
 // regardless of access count. A source that has used up maxDistillAttempts
 // stays stamped. The batch context is usually what just expired, so the writes
-// run detached from it. Best-effort: a source whose write fails stays stamped.
+// run detached from it. Each source is re-read first, so a row deleted during
+// the call stays deleted and an edit made during it is kept. Best-effort: a
+// source whose re-read, re-embed or write fails stays stamped.
 func (s *Service) releaseForRetry(ctx context.Context, ns string, stamped []*memory.Memory) {
 	wctx, cancel := store.DurableCtx(ctx)
 	defer cancel()
-	for _, m := range stamped {
+	for _, old := range stamped {
+		m, err := s.store.Get(wctx, old.Namespace, old.ID)
+		if err != nil {
+			if !errors.Is(err, store.ErrNotFound) {
+				slog.WarnContext(ctx, "promote: re-read source for retry", "namespace", ns, "id", old.ID, "err", err)
+			}
+			continue
+		}
+		// Get omits the embedding; reuse the stamped copy's when the text is unchanged.
+		m.Embedding = old.Embedding
+		if m.Content != old.Content {
+			if m.Embedding, err = s.embedBounded(wctx, s.indexText(m.Content)); err != nil {
+				slog.WarnContext(ctx, "promote: re-embed source for retry", "namespace", ns, "id", m.ID, "err", err)
+				continue
+			}
+		}
+		if m.Metadata == nil {
+			m.Metadata = map[string]any{}
+		}
 		attempts := distillAttempts(m) + 1
 		m.Metadata[distillRetryKey] = attempts
 		if attempts < maxDistillAttempts {
