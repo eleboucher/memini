@@ -33,7 +33,11 @@ func insertJobTx(ctx context.Context, tx pgx.Tx, j store.Job) (bool, error) {
 		INSERT INTO memory_jobs (kind, dedup_key, namespace, memory_id, payload)
 		SELECT $1, $2, $3, NULLIF($4, ''), $5::jsonb
 		 WHERE $4 = '' OR EXISTS (SELECT 1 FROM memories WHERE id = $4 AND namespace = $3)
-		ON CONFLICT (kind, dedup_key) DO NOTHING`,
+		ON CONFLICT (kind, dedup_key) DO UPDATE
+		   SET namespace = excluded.namespace, memory_id = excluded.memory_id, payload = excluded.payload,
+		       state = 'pending', attempts = 0, rearms = 0, next_run_at = now(), last_error = '',
+		       updated_at = now()
+		 WHERE memory_jobs.state = 'dead'`,
 		string(j.Kind), j.Key, j.Namespace, j.MemoryID, payload)
 	if err != nil {
 		return false, fmt.Errorf("postgres: enqueue job %s/%s: %w", j.Kind, j.Key, err)
@@ -187,6 +191,16 @@ func (s *Store) RearmJobs(ctx context.Context, failedBefore, now time.Time) (int
 		now.UTC(), failedBefore.UTC())
 	if err != nil {
 		return 0, fmt.Errorf("postgres: rearm jobs: %w", err)
+	}
+	return tag.RowsAffected(), nil
+}
+
+// PurgeDeadJobs implements store.JobStore.
+func (s *Store) PurgeDeadJobs(ctx context.Context, before time.Time) (int64, error) {
+	tag, err := s.pool.Exec(ctx,
+		`DELETE FROM memory_jobs WHERE state = 'dead' AND updated_at < $1`, before.UTC())
+	if err != nil {
+		return 0, fmt.Errorf("postgres: purge dead jobs: %w", err)
 	}
 	return tag.RowsAffected(), nil
 }

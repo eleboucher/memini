@@ -32,6 +32,10 @@ const (
 	jobMaxAttempts = 5 // per rearm cycle
 	jobMaxRearms   = 3 // then dead
 	jobRearmAfter  = time.Hour
+	// jobDeadRetention is how long a dead job is kept for inspection. Until
+	// then its payload text stays in memory_jobs, and a dead promote job keeps
+	// its sources from being promoted again.
+	jobDeadRetention = 30 * 24 * time.Hour
 	// jobPollFallback is the worker's poll interval when it is given a
 	// non-positive one: disabling the repair worker must not silently stop
 	// consolidation.
@@ -380,8 +384,9 @@ func (s *Service) RunJobSweeper(ctx context.Context, interval time.Duration) {
 	}
 }
 
-// SweepJobs runs one sweep: rearm jobs parked at least jobRearmAfter ago, and
-// log the dead-job count of each kind when it changed.
+// SweepJobs runs one sweep: rearm jobs parked at least jobRearmAfter ago,
+// delete jobs dead for longer than jobDeadRetention, and log the dead-job count
+// of each kind when it changed.
 func (s *Service) SweepJobs(ctx context.Context) error {
 	js, ok := s.jobStore()
 	if !ok {
@@ -395,6 +400,13 @@ func (s *Service) SweepJobs(ctx context.Context) error {
 	if n > 0 {
 		slog.InfoContext(ctx, "job sweep: rearmed parked jobs after their rest period", "count", n)
 		s.kickJobs()
+	}
+	purged, err := js.PurgeDeadJobs(ctx, now.Add(-jobDeadRetention))
+	if err != nil {
+		return err
+	}
+	if purged > 0 {
+		slog.InfoContext(ctx, "job sweep: deleted dead jobs past their retention", "count", purged, "retention", jobDeadRetention)
 	}
 	stats, err := js.JobStats(ctx)
 	if err != nil {
@@ -428,7 +440,7 @@ func (d *deadJobLog) report(ctx context.Context, dead map[store.JobKind]store.Jo
 			continue
 		}
 		d.seen[kind] = st.Count
-		slog.WarnContext(ctx, "job sweep: dead jobs are kept for inspection in memory_jobs",
+		slog.WarnContext(ctx, "job sweep: dead jobs are kept for inspection in memory_jobs for 30 days",
 			"kind", string(kind), "count", st.Count, "last_error", st.LastError)
 	}
 	for kind := range d.seen {

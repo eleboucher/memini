@@ -33,7 +33,11 @@ func insertJobTx(ctx context.Context, tx *sql.Tx, j store.Job, now time.Time) (b
 		INSERT INTO memory_jobs (kind, dedup_key, namespace, memory_id, payload, next_run_at, created_at, updated_at)
 		SELECT ?, ?, ?, NULLIF(?, ''), ?, 0, ?, ?
 		 WHERE ? = '' OR EXISTS (SELECT 1 FROM memories WHERE id = ? AND namespace = ?)
-		ON CONFLICT (kind, dedup_key) DO NOTHING`,
+		ON CONFLICT (kind, dedup_key) DO UPDATE
+		   SET namespace = excluded.namespace, memory_id = excluded.memory_id, payload = excluded.payload,
+		       state = 'pending', attempts = 0, rearms = 0, next_run_at = 0, last_error = '',
+		       updated_at = excluded.updated_at
+		 WHERE memory_jobs.state = 'dead'`,
 		string(j.Kind), j.Key, j.Namespace, j.MemoryID, payload, ms(now), ms(now),
 		j.MemoryID, j.MemoryID, j.Namespace)
 	if err != nil {
@@ -194,6 +198,16 @@ func (s *Store) RearmJobs(ctx context.Context, failedBefore, now time.Time) (int
 		ms(now), ms(time.Now()), ms(failedBefore))
 	if err != nil {
 		return 0, fmt.Errorf("sqlitevec: rearm jobs: %w", err)
+	}
+	return res.RowsAffected()
+}
+
+// PurgeDeadJobs implements store.JobStore.
+func (s *Store) PurgeDeadJobs(ctx context.Context, before time.Time) (int64, error) {
+	res, err := s.db.ExecContext(ctx,
+		`DELETE FROM memory_jobs WHERE state = 'dead' AND updated_at < ?`, ms(before))
+	if err != nil {
+		return 0, fmt.Errorf("sqlitevec: purge dead jobs: %w", err)
 	}
 	return res.RowsAffected()
 }

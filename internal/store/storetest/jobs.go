@@ -342,6 +342,49 @@ func testJobs(t *testing.T, st store.Store, dims int) { //nolint:gocyclo // one 
 		}
 	})
 
+	t.Run("DeadJobReplacedAndPurged", func(t *testing.T) {
+		k, ns := kindOf(t), freshNS(t, st)
+		const key = "again"
+		enqueue(t, store.Job{Kind: k, Key: key, Namespace: ns, Payload: []byte(`{"v":1}`)})
+		if n, err := js.EnqueueJobs(ctx, []store.Job{{Kind: k, Key: key, Namespace: ns, Payload: []byte(`{"v":2}`)}}); err != nil || n != 0 {
+			t.Fatalf("enqueue over a pending job = %d, %v; want it skipped", n, err)
+		}
+		j := claim(t, k, 1)[0]
+		if ok, err := js.MarkJobDead(ctx, j.ID, j.Claim, "gave up", time.Now()); err != nil || !ok {
+			t.Fatalf("mark dead = %v, %v", ok, err)
+		}
+		// A new job with the dead job's key replaces it, so the work is not
+		// blocked for good by one bad run.
+		enqueue(t, store.Job{Kind: k, Key: key, Namespace: ns, Payload: []byte(`{"v":3}`)})
+		got := claim(t, k, 1)
+		if len(got) != 1 || got[0].Attempts != 1 || got[0].Rearms != 0 {
+			t.Fatalf("replaced job = %+v, want a fresh first attempt", got)
+		}
+		var p struct{ V int }
+		if err := json.Unmarshal(got[0].Payload, &p); err != nil || p.V != 3 {
+			t.Fatalf("replaced payload = %s (%v), want the new one", got[0].Payload, err)
+		}
+		if s := statOf(t, k, store.JobDead); s.Count != 0 {
+			t.Fatalf("dead stat after the replacement = %+v", s)
+		}
+		if ok, err := js.MarkJobDead(ctx, got[0].ID, got[0].Claim, "gave up again", time.Now()); err != nil || !ok {
+			t.Fatalf("mark dead = %v, %v", ok, err)
+		}
+		if _, err := js.PurgeDeadJobs(ctx, time.Now().Add(-time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+		if !exists(t, k, key) {
+			t.Fatal("a job dead for less than the cutoff was purged")
+		}
+		// Postgres stamps updated_at with the database clock; the margin covers skew.
+		if n, err := js.PurgeDeadJobs(ctx, time.Now().Add(time.Minute)); err != nil || n < 1 {
+			t.Fatalf("purge = %d, %v", n, err)
+		}
+		if exists(t, k, key) {
+			t.Fatal("a dead job past the cutoff was kept")
+		}
+	})
+
 	t.Run("DeleteCascadesMemoryJobsOnly", func(t *testing.T) {
 		k, ns := kindOf(t), freshNS(t, st)
 		m := mem(ns, "a", "doomed", vec(dims, 1))

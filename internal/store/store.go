@@ -771,9 +771,10 @@ type JobStat struct {
 // gone), and the caller stops.
 type JobStore interface {
 	// EnqueueJobs inserts each job as pending and due now. A job whose (Kind,
-	// Key) already exists in any state is skipped, and so is a job naming a
-	// MemoryID that is not in its Namespace (the memory was deleted first).
-	// Returns the number inserted.
+	// Key) already exists is skipped, unless the existing job is dead: that one
+	// is replaced by the new job, pending with fresh counters. A job naming a
+	// MemoryID that is not in its Namespace (the memory was deleted first) is
+	// skipped too. Returns the number inserted or replaced.
 	EnqueueJobs(ctx context.Context, jobs []Job) (int64, error)
 	// ClaimJobs claims up to limit pending jobs of kind whose next run has
 	// passed, oldest due first, in one statement: attempts+1, a new claim
@@ -789,12 +790,16 @@ type JobStore interface {
 	FailJob(ctx context.Context, id, claim int64, lastErr string, nextRunAt time.Time) (bool, error)
 	// ParkJob moves a job the claim still owns to failed, parked at now.
 	ParkJob(ctx context.Context, id, claim int64, lastErr string, now time.Time) (bool, error)
-	// MarkJobDead moves a job the claim still owns to dead, where it stays.
+	// MarkJobDead moves a job the claim still owns to dead, where it stays
+	// until PurgeDeadJobs or a new job with its key replaces it.
 	MarkJobDead(ctx context.Context, id, claim int64, lastErr string, now time.Time) (bool, error)
 	// RearmJobs returns failed jobs parked at or before failedBefore to
 	// pending, due at now, with attempts 0 and rearms+1. Dead jobs never move.
 	// Returns the number moved.
 	RearmJobs(ctx context.Context, failedBefore, now time.Time) (int64, error)
+	// PurgeDeadJobs deletes dead jobs last updated before before. Returns the
+	// number deleted.
+	PurgeDeadJobs(ctx context.Context, before time.Time) (int64, error)
 	// JobExists reports whether a job of kind with key exists, in any state.
 	JobExists(ctx context.Context, kind JobKind, key string) (bool, error)
 	// JobStats returns one entry per (kind, state) that has rows, ordered by
