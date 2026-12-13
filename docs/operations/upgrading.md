@@ -541,10 +541,15 @@ The bundled integrations treat a refused automatic recall as no memory for that 
 
 A key may carry `namespaces`, a list of namespace prefixes it is allowed to read and write. Set it in `MEMINI_API_KEYS_FILE`, with `memini key add --namespaces`, through `POST /v1/keys` and `PATCH /v1/keys/{name}`, or in the admin UI's create form. Everything outside is refused on REST and MCP. A key without the field can still address any namespace, so existing key files and existing keys behave as before. The API additions are optional fields: `namespaces` on a key and on the caller identity in `/v1/self` and the handshake, present only for a restricted key. `memini key ls` gains a NAMESPACES column only when some key has a list. [Limiting a key to namespaces](../api-keys.md#limiting-a-key-to-namespaces) lists what is refused and the three read legs a restricted key keeps outside its list (parents of the request namespace, links that already exist, its bound home).
 
-This adds a column, `api_keys.namespaces`, on both backends. It is created at boot, defaults to "no restriction" for every existing key, and needs no action. Two things follow from servers that predate it:
+This adds a column, `api_keys.namespaces`, on both backends. It is created at boot, defaults to "no restriction" for every existing key, and needs no action.
 
-- On Postgres during a rolling upgrade, a pod still running the old version does not know the column. It neither clears it nor enforces it: a restricted key is unrestricted on that pod until the rollout finishes. Create restricted keys after every pod runs the new version.
-- After a downgrade the column stays and is ignored, so restricted keys become unrestricted. Disable or delete them before downgrading if that matters.
+A limited key is stored under a marked hash (`restricted:` in front of the usual `key_hash`), which a release that predates the limits cannot match. Such a release therefore refuses a limited key with 401 instead of serving it with no limit:
+
+- On a rolling upgrade (Kubernetes, several pods), a request with a limited key that lands on a pod still running the old version is refused. Create limited keys after every pod runs the new version, or expect those 401s until the rollout finishes.
+- After a downgrade, limited keys stop working; unlimited keys keep working. Upgrading again brings them back unchanged.
+- Keys declared in `MEMINI_API_KEYS_FILE` are not covered: an older release reads the file itself and ignores `namespaces`, so a limited file key is unlimited on it. Do not downgrade below this release while a keys file limits keys, or remove those keys from the file first.
+
+Every start re-marks a limited key whose hash is unmarked, so a limited key whose secret an older release rotated is marked again on the next start of this release.
 
 ### A strict mode for the no-LLM extractor
 

@@ -433,3 +433,93 @@ func TestAPIKeyNamespacesColumnAddedToExistingKeys(t *testing.T) {
 		t.Fatalf("pre-existing key after upgrade = %+v, want no Namespaces and its other fields intact", got)
 	}
 }
+
+// A namespace-limited key is stored under a marked hash, so a release that
+// looks keys up by the plain hash (one that predates the limits) refuses it
+// instead of serving it unlimited. This store still finds it by the plain
+// hash, and clearing the list stores the plain hash again.
+func TestRestrictedAPIKeyHashIsMarked(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "restricted.db")
+	st, err := Open(ctx, path, 8)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	defer func() { _ = st.Close() }()
+
+	storedHash := func(name string) string {
+		t.Helper()
+		var h string
+		if err := st.db.QueryRowContext(ctx, `SELECT key_hash FROM api_keys WHERE name=?`, name).Scan(&h); err != nil {
+			t.Fatalf("read stored hash: %v", err)
+		}
+		return h
+	}
+
+	k := store.APIKey{Name: "agent", Hash: "hash-agent", Namespaces: []string{"team/app"}}
+	if err := st.PutAPIKey(ctx, k); err != nil {
+		t.Fatalf("put: %v", err)
+	}
+	if got := storedHash("agent"); got != store.RestrictedKeyHashPrefix+"hash-agent" {
+		t.Fatalf("stored hash = %q, want it marked", got)
+	}
+	var n int
+	if err := st.db.QueryRowContext(ctx, `SELECT count(*) FROM api_keys WHERE key_hash=?`, "hash-agent").Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 0 {
+		t.Fatal("an exact match on the plain hash (what an older release runs) still finds the limited key")
+	}
+	got, err := st.GetAPIKeyByHash(ctx, "hash-agent")
+	if err != nil || got == nil {
+		t.Fatalf("get by plain hash: %v, %v", got, err)
+	}
+	if got.Hash != "hash-agent" || len(got.Namespaces) != 1 {
+		t.Fatalf("got %+v, want the plain hash and the namespace list", got)
+	}
+
+	got.Namespaces = nil
+	if err := st.PutAPIKey(ctx, *got); err != nil {
+		t.Fatalf("put cleared: %v", err)
+	}
+	if h := storedHash("agent"); h != "hash-agent" {
+		t.Fatalf("stored hash after clearing the list = %q, want the plain hash", h)
+	}
+}
+
+// A limited key stored under a plain hash (written before the marker, or a
+// secret an older release rotated) is marked when the store opens.
+func TestOpenMarksRestrictedAPIKeyHashes(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "remark.db")
+	st, err := Open(ctx, path, 8)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	if _, err := st.db.ExecContext(ctx, `INSERT INTO api_keys
+		(name, key_hash, home_ns, default_ns, created_at, disabled, settings, admin, read_only, namespaces)
+		VALUES ('limited', 'hash-limited', '', '', '2026-01-01T00:00:00Z', 0, '{}', 0, 0, '["team/app"]'),
+		       ('open', 'hash-open', '', '', '2026-01-01T00:00:00Z', 0, '{}', 0, 0, '[]')`); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+	st, err = Open(ctx, path, 8)
+	if err != nil {
+		t.Fatalf("reopen: %v", err)
+	}
+	defer func() { _ = st.Close() }()
+	for name, want := range map[string]string{
+		"limited": store.RestrictedKeyHashPrefix + "hash-limited",
+		"open":    "hash-open",
+	} {
+		var h string
+		if err := st.db.QueryRowContext(ctx, `SELECT key_hash FROM api_keys WHERE name=?`, name).Scan(&h); err != nil {
+			t.Fatal(err)
+		}
+		if h != want {
+			t.Errorf("%s: stored hash %q, want %q", name, h, want)
+		}
+	}
+}

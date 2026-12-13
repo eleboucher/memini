@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/eleboucher/memini/internal/httputil"
@@ -1083,6 +1084,28 @@ type APIKey struct {
 	// defaults (DefaultClientSettings) by MergeClientSettings. The zero value
 	// (every field nil) means no override at all.
 	Settings ClientSettings
+}
+
+// RestrictedKeyHashPrefix marks the stored key_hash of a key limited to a
+// list of namespaces. A release that predates namespace limits looks a key up
+// by its plain hash, so it cannot match a marked row and refuses the key
+// instead of serving it with no limit. That keeps a rolling upgrade or a
+// downgrade from silently lifting the limit; a limited key stops working on
+// such a release instead.
+const RestrictedKeyHashPrefix = "restricted:"
+
+// StoredKeyHash is the key_hash value to write for k.
+func StoredKeyHash(k APIKey) string {
+	h := strings.TrimPrefix(k.Hash, RestrictedKeyHashPrefix)
+	if len(k.Namespaces) > 0 {
+		return RestrictedKeyHashPrefix + h
+	}
+	return h
+}
+
+// PlainKeyHash strips the marker StoredKeyHash may have added.
+func PlainKeyHash(stored string) string {
+	return strings.TrimPrefix(stored, RestrictedKeyHashPrefix)
 }
 
 // EncodeKeyNamespaces renders an APIKey.Namespaces allowlist for the

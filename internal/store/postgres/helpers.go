@@ -282,6 +282,7 @@ func scanAPIKey(s rowScanner) (store.APIKey, error) {
 		&k.Admin, &k.ReadOnly, &namespacesBytes); err != nil {
 		return k, err
 	}
+	k.Hash = store.PlainKeyHash(k.Hash)
 	var err error
 	if k.Namespaces, err = store.DecodeKeyNamespaces(namespacesBytes); err != nil {
 		return k, fmt.Errorf("postgres: %w", err)

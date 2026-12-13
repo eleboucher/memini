@@ -270,6 +270,13 @@ func migrate(ctx context.Context, conn *pgx.Conn, dims int, vecIndexWith string)
 		// which is what every pre-existing key gets. A server that predates the
 		// column neither reads nor overwrites it.
 		`ALTER TABLE api_keys ADD COLUMN IF NOT EXISTS namespaces jsonb NOT NULL DEFAULT '[]'`,
+		// Mark the hash of every namespace-limited key with
+		// store.RestrictedKeyHashPrefix ("restricted:") so a release that
+		// predates the limits refuses the key rather than serving it unlimited.
+		// Re-run at every start, it also re-marks a limited key whose secret an
+		// older release rotated.
+		`UPDATE api_keys SET key_hash = 'restricted:' || key_hash
+			WHERE namespaces <> '[]'::jsonb AND key_hash NOT LIKE 'restricted:%'`,
 		// memory_events is the activity log (see store.EventLogStore): one row
 		// per (operation, memory), rows of one operation sharing op_id. The
 		// memory_* columns are a snapshot, not a join — they keep the feed a
@@ -1332,7 +1339,8 @@ func (s *Store) PutAPIKey(ctx context.Context, k store.APIKey) error {
 			key_hash=EXCLUDED.key_hash, home_ns=EXCLUDED.home_ns, default_ns=EXCLUDED.default_ns,
 			created_at=EXCLUDED.created_at, disabled=EXCLUDED.disabled, settings=EXCLUDED.settings, admin=EXCLUDED.admin,
 			read_only=EXCLUDED.read_only, namespaces=EXCLUDED.namespaces`,
-		k.Name, k.Hash, k.HomeNS, k.DefaultNS, created, k.Disabled, string(settingsJSON), k.Admin, k.ReadOnly, string(namespacesJSON))
+		k.Name, store.StoredKeyHash(k), k.HomeNS, k.DefaultNS, created, k.Disabled, string(settingsJSON),
+		k.Admin, k.ReadOnly, string(namespacesJSON))
 	if err != nil {
 		return fmt.Errorf("postgres: put api key: %w", err)
 	}
@@ -1365,7 +1373,7 @@ func (s *Store) ListAPIKeys(ctx context.Context) ([]store.APIKey, error) {
 func (s *Store) GetAPIKeyByHash(ctx context.Context, hash string) (*store.APIKey, error) {
 	row := s.pool.QueryRow(ctx,
 		`SELECT name, key_hash, home_ns, default_ns, created_at, disabled, settings, admin, read_only, namespaces
-		FROM api_keys WHERE key_hash=$1`, hash)
+		FROM api_keys WHERE key_hash IN ($1, $2)`, hash, store.RestrictedKeyHashPrefix+hash)
 	k, err := scanAPIKey(row)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil

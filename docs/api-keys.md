@@ -641,9 +641,11 @@ request namespace alone.
   recalls there returned, including ones from the three legs above.
 - A namespace move does not rewrite allowlists. If an allowed namespace is
   renamed, keys limited to the old name lose access until their list is edited.
-- A server older than this feature ignores the allowlist. See the note in
+- A server older than this feature refuses a limited key stored by the server
+  (401) rather than serving it unlimited, but a limited key in
+  `MEMINI_API_KEYS_FILE` is unlimited on it. See the note in
   [upgrading](operations/upgrading.md#a-key-can-be-limited-to-namespaces) before
-  relying on it during a rollout.
+  a rollout or a downgrade.
 
 ## Home binding vs default namespace: identity vs context
 

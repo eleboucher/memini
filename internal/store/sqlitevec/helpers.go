@@ -322,6 +322,7 @@ func scanAPIKey(s scanner) (store.APIKey, error) {
 		&admin, &readOnly, &namespacesJSON); err != nil {
 		return k, err
 	}
+	k.Hash = store.PlainKeyHash(k.Hash)
 	var err error
 	if k.Namespaces, err = store.DecodeKeyNamespaces([]byte(namespacesJSON)); err != nil {
 		return k, fmt.Errorf("sqlitevec: %w", err)

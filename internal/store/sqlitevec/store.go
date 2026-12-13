@@ -305,6 +305,15 @@ func (s *Store) migrate(ctx context.Context) error {
 	if err := s.addColumnIfMissing(ctx, "api_keys", "namespaces", "TEXT NOT NULL DEFAULT '[]'"); err != nil {
 		return err
 	}
+	// Mark the hash of every namespace-limited key (store.RestrictedKeyHashPrefix)
+	// so a release that predates the limits refuses the key rather than serving
+	// it unlimited. Re-run at every open, it also re-marks a limited key whose
+	// secret an older release rotated.
+	if _, err := s.db.ExecContext(ctx, `UPDATE api_keys SET key_hash = ? || key_hash
+		WHERE namespaces <> '[]' AND substr(key_hash, 1, ?) <> ?`,
+		store.RestrictedKeyHashPrefix, len(store.RestrictedKeyHashPrefix), store.RestrictedKeyHashPrefix); err != nil {
+		return fmt.Errorf("sqlitevec: mark restricted api key hashes: %w", err)
+	}
 	// memory_events.actor/actor_kind carry activity attribution (admin-keys T5):
 	// who performed each operation. Added after the table first shipped, so
 	// ALTER-add them for databases created before attribution existed; a legacy
@@ -1626,7 +1635,7 @@ func (s *Store) PutAPIKey(ctx context.Context, k store.APIKey) error {
 			key_hash=excluded.key_hash, home_ns=excluded.home_ns, default_ns=excluded.default_ns,
 			created_at=excluded.created_at, disabled=excluded.disabled, settings=excluded.settings, admin=excluded.admin,
 			read_only=excluded.read_only, namespaces=excluded.namespaces`,
-		k.Name, k.Hash, k.HomeNS, k.DefaultNS, created.Format(time.RFC3339Nano),
+		k.Name, store.StoredKeyHash(k), k.HomeNS, k.DefaultNS, created.Format(time.RFC3339Nano),
 		boolToInt(k.Disabled), string(settingsJSON), boolToInt(k.Admin), boolToInt(k.ReadOnly), string(namespacesJSON))
 	if err != nil {
 		return fmt.Errorf("sqlitevec: put api key: %w", err)
@@ -1664,7 +1673,7 @@ func (s *Store) ListAPIKeys(ctx context.Context) ([]store.APIKey, error) {
 func (s *Store) GetAPIKeyByHash(ctx context.Context, hash string) (*store.APIKey, error) {
 	row := s.db.QueryRowContext(ctx,
 		`SELECT name, key_hash, home_ns, default_ns, created_at, disabled, settings, admin, read_only, namespaces
-		FROM api_keys WHERE key_hash=?`, hash)
+		FROM api_keys WHERE key_hash IN (?, ?)`, hash, store.RestrictedKeyHashPrefix+hash)
 	k, err := scanAPIKey(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
