@@ -106,15 +106,7 @@ func Dedup(ctx context.Context, st store.Store, emb embed.Embedder, opts DedupOp
 	if opts.Similarity < 0 {
 		return rep, nil
 	}
-	if opts.Similarity == 0 {
-		opts.Similarity = defaultDedupSimilarity
-	}
-	if opts.MinClusterSize < 2 {
-		opts.MinClusterSize = defaultDedupMinClusterSize
-	}
-	if opts.NeighboursPerAnchor <= 0 {
-		opts.NeighboursPerAnchor = defaultDedupNeighboursAnchor
-	}
+	opts = opts.withDefaults()
 	if opts.Now.IsZero() {
 		opts.Now = time.Now().UTC()
 	}
@@ -168,6 +160,20 @@ func Dedup(ctx context.Context, st store.Store, emb embed.Embedder, opts DedupOp
 			"dry_run", rep.DryRun)
 	}
 	return rep, nil
+}
+
+// withDefaults fills the clustering knobs a caller left at zero.
+func (o DedupOptions) withDefaults() DedupOptions {
+	if o.Similarity == 0 {
+		o.Similarity = defaultDedupSimilarity
+	}
+	if o.MinClusterSize < 2 {
+		o.MinClusterSize = defaultDedupMinClusterSize
+	}
+	if o.NeighboursPerAnchor <= 0 {
+		o.NeighboursPerAnchor = defaultDedupNeighboursAnchor
+	}
+	return o
 }
 
 // nsDedup is one namespace's contribution to a dedup pass. memoriesSeen is 0
@@ -494,7 +500,9 @@ func (d *DedupJob) pass(ctx context.Context) {
 	opts := d.opts
 	opts.Log = d.log
 	opts.Now = time.Now().UTC()
-	opts.watermark = loadDedupWatermark(ctx, d.store, dedupSignature(ctx, d.store, d.embedder, opts))
+	// The signature is taken with defaults filled in, so a release that changes
+	// a default does not inherit marks made under the old one.
+	opts.watermark = loadDedupWatermark(ctx, d.store, dedupSignature(ctx, d.store, d.embedder, opts.withDefaults()))
 	rep, err := Dedup(ctx, d.store, d.embedder, opts)
 	if err != nil {
 		d.log.WarnContext(ctx, "dedup pass failed", "error", err)

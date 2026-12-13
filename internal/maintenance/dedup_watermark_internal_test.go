@@ -246,6 +246,21 @@ func TestDedupJobWatermarkIsPerOptions(t *testing.T) {
 	}
 }
 
+// The signature names the values a pass runs with, not the zeros a caller left
+// for the defaults to fill.
+func TestDedupSignatureUsesEffectiveOptions(t *testing.T) {
+	f := newWMFixture(t)
+	ctx := context.Background()
+	zero := dedupSignature(ctx, f.st, f.emb, DedupOptions{}.withDefaults())
+	explicit := dedupSignature(ctx, f.st, f.emb, DedupOptions{
+		Similarity: defaultDedupSimilarity, MinClusterSize: defaultDedupMinClusterSize,
+		NeighboursPerAnchor: defaultDedupNeighboursAnchor,
+	})
+	if zero != explicit {
+		t.Fatalf("signature of defaulted options %q differs from the explicit defaults %q", zero, explicit)
+	}
+}
+
 // A pass that tombstones something is followed by a full one, as before, and
 // the one-shot Dedup neither reads nor writes the watermark.
 func TestDedupWatermarkOnlyAfterACleanPassAndOnlyForTheJob(t *testing.T) {
