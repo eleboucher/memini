@@ -33,7 +33,7 @@ glob = ["internal/config/config.go", "api/openapi.yaml"]
 run = "mise run docs-check"
 
 [pre-commit.commands.client-bundle]
-glob = ["packages/memini-client/src/**/*.ts", "packages/memini-client/scripts/bundle.mjs"]
+glob = ["packages/memini-client/src/*.ts", "packages/memini-client/src/**/*.ts", "packages/memini-client/scripts/bundle.mjs"]
 run = "mise run client-check"
 
 [pre-commit.commands.helm-docs]
