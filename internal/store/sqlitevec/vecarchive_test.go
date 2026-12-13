@@ -26,12 +26,25 @@ func putVec(t *testing.T, st *sqlitevec.Store, id, content string, vec []float32
 // Switching from model a to b and back restores a's vectors for memories whose
 // content did not change, and leaves the others for re-embedding.
 func TestVectorArchiveRoundTrip(t *testing.T) {
+	for _, migrated := range []bool{false, true} {
+		t.Run(map[bool]string{false: "plain", true: "vec-metadata"}[migrated], func(t *testing.T) {
+			vectorArchiveRoundTrip(t, migrated)
+		})
+	}
+}
+
+func vectorArchiveRoundTrip(t *testing.T, migrated bool) {
 	ctx := context.Background()
 	st, err := sqlitevec.Open(ctx, filepath.Join(t.TempDir(), "arch.db"), 4)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = st.Close() }()
+	if migrated {
+		if _, err := st.MigrateVecMetadata(ctx, true, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
 
 	aVec := []float32{1, 0, 0, 0}
 	putVec(t, st, "m1", "kept unchanged", aVec)
@@ -76,11 +89,24 @@ func TestVectorArchiveRoundTrip(t *testing.T) {
 // A width change is refused at Open unless the caller asked to resize, and a
 // resize leaves empty tables at the new width that accept new vectors.
 func TestVectorResize(t *testing.T) {
+	for _, migrated := range []bool{false, true} {
+		t.Run(map[bool]string{false: "plain", true: "vec-metadata"}[migrated], func(t *testing.T) {
+			vectorResize(t, migrated)
+		})
+	}
+}
+
+func vectorResize(t *testing.T, migrated bool) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "resize.db")
 	st, err := sqlitevec.Open(ctx, path, 4)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if migrated {
+		if _, err := st.MigrateVecMetadata(ctx, true, nil); err != nil {
+			t.Fatal(err)
+		}
 	}
 	putVec(t, st, "m1", "a memory", []float32{1, 0, 0, 0})
 	if err := st.Close(); err != nil {
@@ -106,6 +132,9 @@ func TestVectorResize(t *testing.T) {
 	}
 	if d, err := st.VectorDims(ctx); err != nil || d != 3 {
 		t.Fatalf("VectorDims after resize = %d (err %v), want 3", d, err)
+	}
+	if st.HasVecMetadata() != migrated {
+		t.Fatalf("HasVecMetadata after resize = %v, want %v", st.HasVecMetadata(), migrated)
 	}
 	if v, _ := st.GetEmbedding(ctx, "ns", "m1"); len(v) != 0 {
 		t.Fatalf("m1 still has a vector after resize: %v", v)

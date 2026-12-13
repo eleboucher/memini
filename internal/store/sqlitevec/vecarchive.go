@@ -48,8 +48,9 @@ func (s *Store) ArchiveVectors(ctx context.Context, model string, dims int) (int
 	return int(n), tx.Commit()
 }
 
-// ResizeVectors recreates vec_memories and vec_chunks at dims, empty. Chunk
-// texts go too: without vectors they would only block the chunk backfill.
+// ResizeVectors recreates vec_memories (keeping its metadata columns, if the
+// store was migrated) and vec_chunks at dims, empty. Chunk texts go too:
+// without vectors they would only block the chunk backfill.
 func (s *Store) ResizeVectors(ctx context.Context, dims int) error {
 	if dims <= 0 {
 		return fmt.Errorf("sqlitevec: dims must be positive, got %d", dims)
@@ -63,10 +64,7 @@ func (s *Store) ResizeVectors(ctx context.Context, dims int) error {
 		`DROP TABLE IF EXISTS vec_memories`,
 		`DROP TABLE IF EXISTS ` + chunkVecTable,
 		`DELETE FROM memory_chunks`,
-		fmt.Sprintf(`CREATE VIRTUAL TABLE vec_memories USING vec0(
-			namespace TEXT partition key,
-			embedding float[%d]
-		)`, dims),
+		vecTableSQL("vec_memories", dims, s.vecMetadata),
 		fmt.Sprintf(`CREATE VIRTUAL TABLE `+chunkVecTable+` USING vec0(
 			namespace TEXT partition key,
 			embedding float[%d]
@@ -131,9 +129,7 @@ func (s *Store) RestoreVectors(ctx context.Context, model string, dims int) ([]s
 				return nil, fmt.Errorf("sqlitevec: restore vectors: %w", err)
 			}
 		}
-		if _, err := tx.ExecContext(ctx,
-			`INSERT INTO vec_memories(rowid, namespace, embedding) VALUES (?, ?, ?)`,
-			k.rowid, k.ref.Namespace, k.vec); err != nil {
+		if err := s.insertVec(ctx, tx, k.rowid, k.ref.Namespace, k.vec); err != nil {
 			return nil, fmt.Errorf("sqlitevec: restore vectors: %w", err)
 		}
 		refs = append(refs, k.ref)
