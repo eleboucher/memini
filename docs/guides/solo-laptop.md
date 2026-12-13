@@ -56,6 +56,27 @@ the UI once per browser by pasting it (or, better, a named key); see
 [signing in to the UI](homelab-team.md#signing-in-to-the-ui) and the
 [access control guide](access-control.md) for the per-key model.
 
+### Keep it running
+
+`memini service install` writes a per-user service file that runs the server: a
+launchd agent on macOS, a systemd user unit on Linux. It writes the file and
+prints the one command that loads it; it starts nothing itself.
+
+```sh
+memini service install --dry-run        # print the file, write nothing
+memini service install \
+  --env MEMINI_EMBED_BASE_URL=http://127.0.0.1:8081/v1 \
+  --env MEMINI_EMBED_MODEL=bge-m3 \
+  --env MEMINI_EMBED_DIMS=1024
+```
+
+A service does not inherit your shell's environment, so pass each setting it
+needs with `--env`. The one thing it works out for you is the database: the file
+pins `MEMINI_SQLITE_PATH` to the absolute path the command resolves when you run
+it, so the service opens the same database as your shell. `memini service
+uninstall` removes the file and prints the command that stops the service. See
+the [CLI reference](../reference/cli.md#memini-service-install).
+
 ## No LLM is a real mode, not a degraded one
 
 `MEMINI_LLM_BASE_URL` is unset here, and that is the point. Without a chat model,

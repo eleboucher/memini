@@ -35,6 +35,9 @@ flags below belong to the subcommands only. See the
 | [`memini namespace move`](#memini-namespace-move) | Move every memory from one namespace to another |
 | [`memini namespace split`](#memini-namespace-split) | Regroup a pooled namespace back into per-source namespaces by metadata |
 | [`memini reembed`](#memini-reembed) | Re-embed every memory under the currently configured embedding model |
+| [`memini service`](#memini-service) | Write or remove a per-user service file that runs the server |
+| [`memini service install`](#memini-service-install) | Write a launchd agent (macOS) or systemd user unit (Linux) that runs the server |
+| [`memini service uninstall`](#memini-service-uninstall) | Remove the service file written by `memini service install` |
 | [`memini version`](#memini-version) | Print version information |
 
 ## `memini assess`
@@ -311,6 +314,44 @@ memini reembed [flags]
 | `--batch` | `0` | memories embedded per request (0 = default) |
 | `--namespace` |  | limit to a single namespace (default: every namespace) |
 | `--yes` |  | apply the re-embedding (default is a dry-run report) |
+
+## `memini service`
+
+Write or remove a per-user service file that runs the server
+
+```
+memini service
+```
+
+## `memini service install`
+
+Write a service file that runs this memini binary as the current user: a launchd agent in ~/Library/LaunchAgents on macOS, a systemd user unit in ~/.config/systemd/user on Linux. It only writes the file and prints the command that loads it; it never loads, starts or enables anything.
+
+With the SQLite backend the file pins MEMINI_SQLITE_PATH to the database this command resolves now, as an absolute path, so the service opens the same database as your shell whatever its working directory. No other setting is copied from the environment (an API key never reaches the file on its own): pass each one the service needs with --env. The file is written with mode 0600.
+
+```
+memini service install [flags]
+```
+
+| Flag | Default | Does |
+| --- | --- | --- |
+| `--dir` |  | directory of the service file (default: ~/Library/LaunchAgents on macOS, $XDG_CONFIG_HOME/systemd/user or ~/.config/systemd/user on Linux) |
+| `--dry-run` |  | print what would be done and change nothing |
+| `--env` |  | KEY=VALUE to set in the service's environment (repeatable), e.g. --env MEMINI_EMBED_BASE_URL=http://127.0.0.1:8081/v1 |
+| `--force` |  | replace an existing service file whose content differs |
+
+## `memini service uninstall`
+
+Remove the service file and print the command that stops and unloads the service. It does not stop anything itself: if the service is loaded, run the printed command first (--dry-run prints it without removing the file).
+
+```
+memini service uninstall [flags]
+```
+
+| Flag | Default | Does |
+| --- | --- | --- |
+| `--dir` |  | directory of the service file (default: ~/Library/LaunchAgents on macOS, $XDG_CONFIG_HOME/systemd/user or ~/.config/systemd/user on Linux) |
+| `--dry-run` |  | print what would be done and change nothing |
 
 ## `memini version`
 
