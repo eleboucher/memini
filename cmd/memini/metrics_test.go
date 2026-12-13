@@ -137,3 +137,17 @@ func TestEmbedCallMetricsExposed(t *testing.T) {
 		}
 	}
 }
+
+func TestConsolidateGateMetric(t *testing.T) {
+	reg := prometheus.NewRegistry()
+	m := newConsolidateMetrics(reg)
+	m.ConsolidateGate(true)
+	m.ConsolidateGate(true)
+	m.ConsolidateGate(false)
+	for result, want := range map[string]float64{"pass": 2, "skip": 1} {
+		got, ok := gatheredCounter(t, reg, "memini_consolidate_gate_total", map[string]string{"result": result})
+		if !ok || got != want {
+			t.Errorf("memini_consolidate_gate_total{result=%q} = %v (found %v), want %v", result, got, ok, want)
+		}
+	}
+}

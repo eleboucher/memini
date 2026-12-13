@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"math"
 	"path/filepath"
 	"testing"
 	"time"
@@ -509,5 +510,85 @@ func TestRememberAsyncReturnsBeforeConsolidation(t *testing.T) {
 	}
 	if len(svc.consolidateQueue) != 1 {
 		t.Fatalf("expected 1 queued job, got %d", len(svc.consolidateQueue))
+	}
+}
+
+type gateMetrics struct {
+	nopMetrics
+	pass, skip int
+}
+
+func (m *gateMetrics) ConsolidateGate(passed bool) {
+	if passed {
+		m.pass++
+	} else {
+		m.skip++
+	}
+}
+
+// The gate metric counts every verdict, so the share of durable writes that
+// reach the LLM is pass / (pass + skip).
+func TestGateVerdictIsCounted(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		minScore   float64
+		pass, skip int
+	}{
+		{"below the gate", 0.7, 0, 1},
+		{"above the gate", 0.5, 1, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mx := &gateMetrics{}
+			svc, st := newAsyncSvc(t, &recordingConsolidator{dec: llm.Decision{Action: llm.ActionNew}}, tc.minScore, mx)
+			e := embedtest.New(testDims)
+			put(t, st, e, "a", "the sky is green")
+			put(t, st, e, "b", "the sky is blue")
+			svc.consolidateOne(context.Background(), consolidateJob{namespace: "ns", id: "b"})
+			if mx.pass != tc.pass || mx.skip != tc.skip {
+				t.Fatalf("pass=%d skip=%d, want pass=%d skip=%d", mx.pass, mx.skip, tc.pass, tc.skip)
+			}
+		})
+	}
+}
+
+// Two opposite unit vectors are as far apart as unit-norm embeddings get, and
+// the store scores them at ConsolidateScoreFloor. The default gate (0.3) sits
+// under that, so it cannot skip a write that has a vector neighbour.
+func TestDefaultGateIsBelowTheUnitNormFloor(t *testing.T) {
+	ctx := context.Background()
+	fc := &recordingConsolidator{dec: llm.Decision{Action: llm.ActionNew}}
+	st, err := sqlitevec.Open(ctx, filepath.Join(t.TempDir(), "a.db"), testDims)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	// No WithConsolidateMinScore: the built-in default is what is under test.
+	svc := New(st, embedtest.New(testDims), WithConsolidator(fc), WithConsolidateMode(ConsolidateAsync))
+
+	now := time.Unix(1_700_000_000, 0).UTC()
+	unit := func(sign float32) []float32 {
+		v := make([]float32, testDims)
+		v[0] = sign
+		return v
+	}
+	for id, v := range map[string][]float32{"a": unit(1), "b": unit(-1)} {
+		m := &memory.Memory{ID: id, Namespace: "ns", Tier: memory.TierSemantic, Content: "fact " + id,
+			CreatedAt: now, UpdatedAt: now, LastAccessedAt: now, Embedding: v}
+		if err := st.Upsert(ctx, m); err != nil {
+			t.Fatalf("upsert %s: %v", id, err)
+		}
+	}
+	got, err := st.VectorSearch(ctx, "ns", unit(1), store.Filter{Now: now}, 2)
+	if err != nil || len(got) != 2 {
+		t.Fatalf("vector search: %v, %d hits", err, len(got))
+	}
+	if farthest := got[1].Score; math.Abs(farthest-ConsolidateScoreFloor) > 1e-6 {
+		t.Fatalf("opposite unit vectors score %v, want the floor %v", farthest, ConsolidateScoreFloor)
+	}
+	if svc.consolidateMinScore > ConsolidateScoreFloor {
+		t.Fatalf("default gate %v is above the floor %v: this test pins today's default", svc.consolidateMinScore, ConsolidateScoreFloor)
+	}
+	if svc.gated(got[1:]) {
+		t.Fatal("the default gate skipped the farthest possible neighbour")
 	}
 }

@@ -227,10 +227,18 @@ func fuseCandidates(vec, kw []store.Scored, excludeID string, limit int) []store
 	return out
 }
 
+// ConsolidateScoreFloor is the lowest score a vector candidate can have when
+// embeddings are unit-norm: both stores score 1/(1+d) over L2 distance, and
+// two unit vectors are at most 2 apart. A consolidation gate at or below it
+// lets every write that has a vector neighbour through to the LLM.
+const ConsolidateScoreFloor = 1.0 / 3
+
 // gated reports whether the candidate set is too dissimilar to be worth an LLM
-// call. cands must be best-first.
+// call, and counts the verdict. cands must be best-first.
 func (s *Service) gated(cands []store.Scored) bool {
-	return len(cands) == 0 || cands[0].Score < s.consolidateMinScore
+	skip := len(cands) == 0 || cands[0].Score < s.consolidateMinScore
+	s.metrics.ConsolidateGate(!skip)
+	return skip
 }
 
 // askConsolidator builds the LLM input from cands and returns its decision. A

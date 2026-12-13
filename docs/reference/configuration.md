@@ -725,7 +725,7 @@ string, default `async`. Set by `Config.ConsolidateMode`.
 
 float64, default `0.3`. Set by `Config.ConsolidateMinScore`.
 
-`MEMINI_CONSOLIDATE_MIN_SCORE` gates the LLM: it runs only when the nearest candidate scores at least this. 0 disables the gate.
+`MEMINI_CONSOLIDATE_MIN_SCORE` gates the LLM: it runs only when the nearest candidate scores at least this. 0 disables the gate. The score is `1/(1+d)` over the L2 distance `d` to the nearest durable memory, so for unit-norm embeddings it runs from 0.33 (opposite) through 0.41 (unrelated, cosine 0) to 1 (identical): the default of 0.3 never skips a write that has a neighbour. 0.5 corresponds to cosine 0.5 and 0.6 to cosine 0.78; values in that range are the ones to try, none has been benchmarked. When the namespace has no embedded durable memory the nearest candidate is a keyword match, whose score is on the keyword scale instead. Watch `memini_consolidate_gate_total` for the share of writes that pass.
 
 ### `MEMINI_DISTILL_ON_WRITE`
 

@@ -376,3 +376,39 @@ func TestTruncationDefaultsMatchPackageConstants(t *testing.T) {
 		}
 	}
 }
+
+// The notice is for an LLM consolidator whose gate cannot skip anything. The
+// default (0.3) is such a gate; the test pins that it stays the default.
+func TestConsolidateGateOpen(t *testing.T) {
+	for _, k := range []string{"MEMINI_CONSOLIDATE_MIN_SCORE", "MEMINI_CONSOLIDATE_MODE"} {
+		t.Setenv(k, "")
+		_ = os.Unsetenv(k)
+	}
+	def, err := config.Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	for _, tc := range []struct {
+		name     string
+		llm      string
+		mode     string
+		minScore float64
+		want     bool
+	}{
+		{"default gate with an LLM", "http://llm", def.ConsolidateMode, def.ConsolidateMinScore, true},
+		{"default gate without an LLM", "", def.ConsolidateMode, def.ConsolidateMinScore, false},
+		{"consolidation off", "http://llm", "off", def.ConsolidateMinScore, false},
+		{"gate at the floor", "http://llm", "async", service.ConsolidateScoreFloor, true},
+		{"gate above the floor", "http://llm", "sync", 0.5, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := &config.Config{LLMBaseURL: tc.llm, ConsolidateMode: tc.mode, ConsolidateMinScore: tc.minScore}
+			if got := consolidateGateOpen(cfg); got != tc.want {
+				t.Errorf("consolidateGateOpen = %v, want %v", got, tc.want)
+			}
+		})
+	}
+	if def.ConsolidateMinScore != 0.3 {
+		t.Errorf("MEMINI_CONSOLIDATE_MIN_SCORE default = %v, want 0.3", def.ConsolidateMinScore)
+	}
+}

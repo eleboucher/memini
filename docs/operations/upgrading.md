@@ -498,6 +498,29 @@ Without an LLM, memini builds durable facts from captures with a marker heuristi
 
 It applies to write-time extraction, to promotion without an LLM, and to `memini import --extract` (which reads the variable from the environment of the command). It does nothing when an LLM distils captures. Expect fewer extracted facts; how many fewer on real captures has not been measured. Facts already stored are not re-examined or removed. Promotion still stores a short, often-recalled capture whole when the extractor finds nothing in it.
 
+### The consolidation gate: a boot notice, a metric, and what the score means
+
+`MEMINI_CONSOLIDATE_MIN_SCORE` decides whether a durable write is worth an LLM call: the consolidator is asked only when the nearest existing durable memory scores at least that much. The score is `1/(1+d)`, where `d` is the L2 distance between the two embeddings, on both backends. For unit-norm embeddings (what most embedding models return; memini does not normalise them) `d` is at most 2, so the score cannot go below 0.33. The default gate is `0.3`, which is under that floor: with an LLM configured, every durable write that has any embedded durable neighbour in its namespace calls the LLM.
+
+The default is not changed in this release. What is new:
+
+- A boot line at info level when an LLM is configured, consolidation is not `off`, and the gate is at or below 0.33. It starts with `MEMINI_CONSOLIDATE_MIN_SCORE is at or below the lowest score`. A default configuration with an LLM logs it.
+- `memini_consolidate_gate_total{result="pass"|"skip"}` counts every gate verdict. `pass / (pass + skip)` is the share of durable writes that reached the LLM. `skip` moves together with the existing `memini_consolidate_results_total{result="gated"}`.
+- The setting's [reference entry](../reference/configuration.md#memini_consolidate_min_score) now describes the scale.
+
+To read a gate value, convert it to a cosine similarity for unit-norm embeddings with `cos = 1 - ((1/score) - 1)^2 / 2`:
+
+| Gate | Cosine similarity of the nearest neighbour |
+| ---- | ------------------------------------------ |
+| 0.33 | -1 (opposite: the floor)                   |
+| 0.41 | 0 (unrelated)                              |
+| 0.5  | 0.5                                        |
+| 0.55 | 0.67                                       |
+| 0.6  | 0.78                                       |
+| 0.7  | 0.91                                       |
+
+That table is arithmetic, not a measurement. `0.5` to `0.6` is the range to try first: raise the gate, watch the pass share fall, and check that merges and supersedes you expect still happen (`memini_consolidate_results_total{result=~"update|supersede"}`). No value has been benchmarked. When a namespace holds no embedded durable memory, the nearest candidate comes from keyword search and its score is on the keyword scale, so the gate compares a different quantity for that write.
+
 ## The admin UI now requires signing in
 
 Before this release, when `MEMINI_API_KEY` was set the server **injected** that key into the UI shell (a `<meta name="memini-token">` tag) so the same-origin browser authenticated with no interaction. That injection is **removed**. The served shell is now credential-free (it never contains `MEMINI_API_KEY`), and the UI is a real login: you paste an API key once per browser, it is verified against `GET /v1/self`, and it persists in that browser's `localStorage`.

@@ -104,6 +104,9 @@ type Metrics interface {
 	ConsolidateResult(result string)
 	// ConsolidateQueueDepth reports the current async queue depth.
 	ConsolidateQueueDepth(depth int)
+	// ConsolidateGate records one similarity-gate verdict: passed means the
+	// nearest candidate cleared the gate and the LLM is about to be asked.
+	ConsolidateGate(passed bool)
 	// RememberResult records the outcome of a Remember call: result is
 	// "ok"|"error" and tier is the memory's tier.
 	RememberResult(result, tier string)
@@ -209,6 +212,7 @@ type nopMetrics struct{}
 
 func (nopMetrics) ConsolidateResult(string)             {}
 func (nopMetrics) ConsolidateQueueDepth(int)            {}
+func (nopMetrics) ConsolidateGate(bool)                 {}
 func (nopMetrics) RememberResult(string, string)        {}
 func (nopMetrics) RecallResult(string, string, string)  {}
 func (nopMetrics) ForgetResult(string)                  {}

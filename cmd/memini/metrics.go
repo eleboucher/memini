@@ -16,8 +16,9 @@ import (
 // for consolidation. The same struct also embeds store.Metrics so the store's
 // events (insert/update/delete/sweep) are reported to the same registry.
 type consolidateMetrics struct {
-	results    *prometheus.CounterVec
-	queueDepth prometheus.Gauge
+	results         *prometheus.CounterVec
+	queueDepth      prometheus.Gauge
+	consolidateGate *prometheus.CounterVec
 
 	// service-level (added with the dashboards work)
 	rememberResults      *prometheus.CounterVec
@@ -106,6 +107,10 @@ func newConsolidateMetrics(reg prometheus.Registerer) *consolidateMetrics {
 			Name: "memini_consolidate_queue_depth",
 			Help: "Current depth of the async consolidation queue.",
 		}),
+		consolidateGate: factory.NewCounterVec(prometheus.CounterOpts{
+			Name: "memini_consolidate_gate_total",
+			Help: "Consolidation similarity-gate verdicts: pass (the LLM is asked) or skip (MEMINI_CONSOLIDATE_MIN_SCORE not reached).",
+		}, []string{labelResult}),
 		rememberResults: factory.NewCounterVec(prometheus.CounterOpts{
 			Name: "memini_remember_results_total",
 			Help: "Outcomes of the Remember API by tier.",
@@ -308,6 +313,14 @@ func (m *consolidateMetrics) ConsolidateResult(result string) {
 
 func (m *consolidateMetrics) ConsolidateQueueDepth(depth int) {
 	m.queueDepth.Set(float64(depth))
+}
+
+func (m *consolidateMetrics) ConsolidateGate(passed bool) {
+	result := "skip"
+	if passed {
+		result = "pass"
+	}
+	m.consolidateGate.WithLabelValues(result).Inc()
 }
 
 func (m *consolidateMetrics) RememberResult(result, tier string) {

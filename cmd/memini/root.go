@@ -355,6 +355,12 @@ func buildServiceStack(
 			service.WithDistiller(chatClient))
 		log.Info("LLM consolidation + answering enabled",
 			"api", cfg.LLMAPI, "model", cfg.LLMModel, "mode", cfg.ConsolidateMode)
+		if consolidateGateOpen(cfg) {
+			log.Info("MEMINI_CONSOLIDATE_MIN_SCORE is at or below the lowest score a unit-norm embedding can produce, "+
+				"so every durable write with a neighbour asks the LLM; see memini_consolidate_gate_total and the "+
+				"setting's reference entry for values to try",
+				"min_score", cfg.ConsolidateMinScore, "floor", service.ConsolidateScoreFloor)
+		}
 	}
 	// Promotion self-selects its engine: the LLM distiller when configured, the
 	// marker extractor otherwise. Wired outside the LLM block so LLM-less
@@ -572,6 +578,13 @@ func buildReranker(cfg *config.Config, chat llm.Client, log *slog.Logger, onInFl
 	log.Info("cross-encoder recall reranking enabled (adds one reranker call per recall)",
 		"base_url", cfg.Rerank, "model", cfg.RerankModel, "min_score", cfg.RerankMinScore)
 	return wrapRerank(ce, cfg.RerankMaxConcurrency, onInFlight, log, "cross_encoder"), "cross_encoder", nil
+}
+
+// consolidateGateOpen reports whether LLM consolidation runs with a gate that
+// cannot skip a write whose nearest neighbour came from the vector search.
+func consolidateGateOpen(cfg *config.Config) bool {
+	return cfg.LLMEnabled() && cfg.ConsolidateMode != string(service.ConsolidateOff) &&
+		cfg.ConsolidateMinScore <= service.ConsolidateScoreFloor
 }
 
 // wrapRerank applies the optional concurrency cap. max <= 0 is a no-op.
