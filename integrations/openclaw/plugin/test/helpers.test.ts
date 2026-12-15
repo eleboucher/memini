@@ -2,8 +2,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   agentPolicy,
+  applyRecallToggleChange,
   applyTemplate,
   approxTokens,
+  configDefaultRecall,
   createSessionContext,
   detectSystemKind,
   effectiveConfig,
@@ -12,17 +14,24 @@ import {
   gatewayFacts,
   memoizeAsync,
   meminiListPath,
+  openRecallToggleStore,
+  parseRecallToggleArgs,
   pinKeyFacts,
+  recallToggleKey,
   registerMeminiCommands,
   registerMeminiTools,
+  renderRecallToggleStatus,
   resolveBaseNamespace,
   resolveConfig,
+  resolveRecallGate,
   sessionIdentity,
   sessionLive,
   shouldSkipSystemTurn,
   startsWithNoisePrefix,
   matchesSkipPattern,
   stripRuntimePreambles,
+  type RecallToggleRecord,
+  type RecallToggleStore,
   type ResolvedConfig,
 } from "../src/index.ts";
 import { execSync } from "node:child_process";
@@ -1067,4 +1076,206 @@ test("fitByTokens: maxTokens<=0 keeps everything; a tight cap drops the tail", (
   assert.equal(fit.dropped, 2);
   // Empty input is safe.
   assert.deepEqual(fitByTokens([], 50), { items: [], dropped: 0 });
+});
+
+// --- per-session recall toggle helpers ---------------------------------------
+
+// An in-memory RecallToggleStore fake: the {available,lookup,set,remove} surface
+// the plugin wraps. `fail` toggles throw-on-every-op to exercise the degrade.
+function fakeStore(opts: { fail?: boolean } = {}): RecallToggleStore & { rows: Map<string, RecallToggleRecord> } {
+  const rows = new Map<string, RecallToggleRecord>();
+  const maybeThrow = () => {
+    if (opts.fail) throw new Error("store down");
+  };
+  return {
+    rows,
+    available: true,
+    async lookup(key: string) {
+      maybeThrow();
+      return rows.get(key);
+    },
+    async set(key: string, record: RecallToggleRecord) {
+      maybeThrow();
+      rows.set(key, record);
+    },
+    async remove(key: string) {
+      maybeThrow();
+      rows.delete(key);
+    },
+  };
+}
+
+test("recallToggleKey prefers sessionKey, falls back to sessionId, trims, and returns empty when neither", () => {
+  assert.equal(recallToggleKey({ sessionKey: "agent:a:s1", sessionId: "raw-uuid" }), "agent:a:s1");
+  // Key wins even when both are present (canonical, incarnation-stable identity).
+  assert.equal(recallToggleKey({ sessionKey: " k1 ", sessionId: "s1" }), "k1");
+  // sessionId is the fallback when there is no key.
+  assert.equal(recallToggleKey({ sessionId: " s1 " }), "s1");
+  // A blank key is skipped, not returned.
+  assert.equal(recallToggleKey({ sessionKey: "   ", sessionId: "s1" }), "s1");
+  // Neither => "" (no persistence, config default rules).
+  assert.equal(recallToggleKey({}), "");
+  assert.equal(recallToggleKey(undefined), "");
+  // Non-string identity never coerces into a key.
+  assert.equal(recallToggleKey({ sessionKey: 42, sessionId: {} }), "");
+});
+
+test("recallToggleKey does NOT prefer sessionId (the sessionIdentity asymmetry is deliberate)", () => {
+  // sessionIdentity() prefers sessionId for capture dedupe; the toggle key
+  // prefers sessionKey so command/UI/hook writes and reads align on the
+  // host's canonical identifier. Guard the distinction so a future refactor
+  // cannot silently swap the two.
+  assert.equal(sessionIdentity({ sessionKey: "agent:a:s1", sessionId: "raw-uuid" }), "raw-uuid");
+  assert.equal(recallToggleKey({ sessionKey: "agent:a:s1", sessionId: "raw-uuid" }), "agent:a:s1");
+});
+
+test("parseRecallToggleArgs accepts on/off/default and the clear aliases, case/space tolerant", () => {
+  assert.deepEqual(parseRecallToggleArgs("on"), { change: "on" });
+  assert.deepEqual(parseRecallToggleArgs("off"), { change: "off" });
+  assert.deepEqual(parseRecallToggleArgs("default"), { change: "default" });
+  for (const alias of ["--default", "clear", "--clear"]) {
+    assert.deepEqual(parseRecallToggleArgs(alias), { change: "default" });
+  }
+  // Case and surrounding space are tolerated.
+  assert.deepEqual(parseRecallToggleArgs("  ON "), { change: "on" });
+  assert.deepEqual(parseRecallToggleArgs("Off"), { change: "off" });
+  assert.deepEqual(parseRecallToggleArgs(" Default "), { change: "default" });
+});
+
+test("parseRecallToggleArgs reports unknown/empty/non-string input as an error, never a throw", () => {
+  for (const bad of ["maybe", "", "   ", "onoff", "defaultx", null, undefined, 42, {}]) {
+    const res = parseRecallToggleArgs(bad);
+    assert.ok("error" in res, `expected an error for ${JSON.stringify(bad)}`);
+    assert.match((res as { error: string }).error, /unknown recall toggle argument/);
+  }
+  // The echo is JSON.stringify'd (the memini-namespace convention): quotes and
+  // backslashes in caller input are escaped, never spliced raw.
+  const quoted = parseRecallToggleArgs('say "on"');
+  assert.ok("error" in quoted);
+  assert.match((quoted as { error: string }).error, /unknown recall toggle argument "say \\"on\\""\. Use on, off, or default\./);
+});
+
+test("resolveRecallGate: an explicit override wins both directions; undefined defers to agent policy", () => {
+  // No override => the per-agent config policy decides.
+  assert.equal(resolveRecallGate(undefined, true), true);
+  assert.equal(resolveRecallGate(undefined, false), false);
+  // Explicit off is absolute (even over an enabled agent policy).
+  assert.equal(resolveRecallGate(false, true), false);
+  // Explicit on overrides a recall:false agent (the objective's precedence).
+  assert.equal(resolveRecallGate(true, false), true);
+});
+
+test("configDefaultRecall: enabled:false and agents.<id>.recall:false each force off; unset is on", () => {
+  // Global kill switch.
+  assert.equal(configDefaultRecall({ enabled: false }, "alice"), false);
+  // Per-agent recall opt-out.
+  assert.equal(configDefaultRecall({ agents: { alice: { recall: false } } }, "alice"), false);
+  // Unlisted agent, no agent id, and empty config all default on.
+  assert.equal(configDefaultRecall({ agents: { alice: { recall: false } } }, "bob"), true);
+  assert.equal(configDefaultRecall({ agents: { alice: { recall: false } } }, undefined), true);
+  assert.equal(configDefaultRecall({}, undefined), true);
+  assert.equal(configDefaultRecall(undefined, undefined), true);
+  // A capture-only row does not touch recall.
+  assert.equal(configDefaultRecall({ agents: { alice: { capture: false } } }, "alice"), true);
+  // Works on a raw pluginConfig OR a resolveConfig() result (both shapes).
+  const resolved = resolveConfig({ agents: { alice: { recall: false } } });
+  assert.equal(configDefaultRecall(resolved, "alice"), false);
+});
+
+test("applyRecallToggleChange: on/off register, default deletes, and it never throws", async () => {
+  const store = fakeStore();
+  const on = await applyRecallToggleChange(store, "k1", "on");
+  assert.equal(on.ok, true);
+  assert.equal(store.rows.get("k1")?.enabled, true);
+  assert.ok(Number.isFinite((on as { record?: RecallToggleRecord }).record?.updatedAt));
+  const off = await applyRecallToggleChange(store, "k1", "off");
+  assert.equal(off.ok, true);
+  assert.equal(store.rows.get("k1")?.enabled, false);
+  const cleared = await applyRecallToggleChange(store, "k1", "default");
+  assert.equal(cleared.ok, true);
+  assert.equal(store.rows.has("k1"), false);
+  // An empty key is rejected without throwing.
+  const noKey = await applyRecallToggleChange(store, "", "on");
+  assert.equal(noKey.ok, false);
+});
+
+test("applyRecallToggleChange: a throwing store degrades to {ok:false,error}", async () => {
+  const store = fakeStore({ fail: true });
+  const on = await applyRecallToggleChange(store, "k1", "on");
+  assert.equal(on.ok, false);
+  assert.match((on as { error: string }).error, /could not persist the recall toggle/);
+  const cleared = await applyRecallToggleChange(store, "k1", "default");
+  assert.equal(cleared.ok, false);
+});
+
+test("openRecallToggleStore: wraps the host keyed store; degrades to a no-op without it", async () => {
+  // The host's openKeyedStoreV2 surface (lookup/register/delete).
+  const rows = new Map<string, RecallToggleRecord>();
+  let openArgs: any;
+  const api = {
+    runtime: {
+      state: {
+        openKeyedStoreV2(options: any) {
+          openArgs = options;
+          return {
+            async lookup(key: string) { return rows.get(key); },
+            async register(key: string, value: any) { rows.set(key, value); },
+            async delete(key: string) { return rows.delete(key); },
+          };
+        },
+      },
+    },
+    logger: { warn() {} },
+  };
+  const store = openRecallToggleStore(api);
+  assert.equal(store.available, true);
+  // Retained mode, plugin-scoped namespace (the host isolates by plugin id).
+  assert.equal(openArgs.namespace, "recall-toggle");
+  assert.equal(openArgs.retention, "retained");
+  await store.set("k", { enabled: false, updatedAt: 1 });
+  assert.equal((await store.lookup("k"))?.enabled, false);
+  await store.remove("k");
+  assert.equal(await store.lookup("k"), undefined);
+
+  // No runtime.state => the no-op fallback loads, warns once, available:false.
+  const warnings: string[] = [];
+  const fallback = openRecallToggleStore({ logger: { warn(m: string) { warnings.push(m); } } });
+  assert.equal(fallback.available, false);
+  assert.equal(await fallback.lookup("k"), undefined);
+  await fallback.set("k", { enabled: true, updatedAt: 1 }); // no throw
+  assert.equal(warnings.length, 1);
+
+  // A store missing a method degrades the same way.
+  const partial = openRecallToggleStore({
+    runtime: { state: { openKeyedStoreV2: () => ({ async lookup() { return undefined; } }) } },
+    logger: { warn() {} },
+  });
+  assert.equal(partial.available, false);
+});
+
+test("renderRecallToggleStatus: shows the three legs, the override timestamp, and usage", () => {
+  const base = renderRecallToggleStatus({ sessionKey: "k1", override: undefined, configDefault: true });
+  assert.match(base, /memini recall — session "k1"/);
+  assert.match(base, /effective:  on/);
+  assert.match(base, /override:   \(none — config default applies\)/);
+  assert.match(base, /config:     on/);
+  assert.match(base, /Usage: \/memini-recall on\|off\|default/);
+  assert.match(base, /Capture and the memory_\* tools are not affected by this toggle\./);
+  // An override flips effective and reports the ISO timestamp.
+  const withOverride = renderRecallToggleStatus({
+    sessionKey: "k1",
+    override: { enabled: false, updatedAt: Date.parse("2026-01-02T03:04:05.000Z") },
+    configDefault: true,
+  });
+  assert.match(withOverride, /effective:  off/);
+  assert.match(withOverride, /override:   off \(set 2026-01-02T03:04:05.000Z\)/);
+  assert.match(withOverride, /config:     on/);
+  // An unavailable store is called out.
+  const unavailable = renderRecallToggleStatus({
+    sessionKey: "k1",
+    override: undefined,
+    configDefault: true,
+    storeAvailable: false,
+  });
+  assert.match(unavailable, /plugin state store is unavailable/);
 });

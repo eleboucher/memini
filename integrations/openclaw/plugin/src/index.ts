@@ -4,6 +4,11 @@
  * Claims plugins.slots.memory via api.registerMemoryCapability, plus:
  *   - before_prompt_build: recall relevant memories as prepend/append context
  *   - agent_end: capture the completed turn into memini
+ *   - a per-session recall toggle (/memini-recall, a Control UI composer
+ *     toggle + session-menu reset, and a gateway read method) that gates
+ *     ONLY the automatic recall injection — capture and the explicit
+ *     memory_* tools are never gated, and transcript history is never
+ *     touched: before_prompt_build can only return ADDITIVE context.
  *
  * Rather than wiring the slot's `runtime`/`flushPlanResolver` (the host-driven
  * pattern the file-backed memory-core plugin uses), memini drives recall and
@@ -51,6 +56,7 @@ import { basename, resolve } from "node:path";
 import { readFileSync } from "node:fs";
 import { Type } from "typebox";
 import { buildJsonPluginConfigSchema, definePluginEntry } from "openclaw/plugin-sdk/plugin-entry";
+import { ErrorCodes, errorShape } from "openclaw/plugin-sdk/gateway-runtime";
 import {
   readBootstrap,
   performHandshake,
@@ -614,6 +620,256 @@ export function sessionIdentity(ctx: any) {
     if (typeof c === "string" && c.trim()) return sanitizeNsSegment(c);
   }
   return "";
+}
+
+// --- per-session recall toggle (/memini-recall + Control UI) --------------------
+//
+// One durable record per EXPLICITLY toggled session; the config default applies
+// only while no record exists. Writes come from three surfaces that share one
+// state machine: the /memini-recall command, the Control UI (composer toggle +
+// session-menu reset via the recallToggle.set session action), and nothing
+// else. The gate in recallHandler consults the record first, then the existing
+// config defaults; capture (agent_end) and the explicit memory_* tools are
+// deliberately NOT gated, and no surface ever rewrites transcript history —
+// before_prompt_build can only return additive context (there is no hook field
+// or API to modify or remove prior messages).
+
+/** One persisted override row: an explicit user choice for one session. */
+export interface RecallToggleRecord {
+  enabled: boolean;
+  updatedAt: number; // Date.now() epoch ms
+}
+
+/**
+ * The store surface the toggle needs — narrow enough that tests inject an
+ * in-memory fake and the host's openKeyedStoreV2 can be wrapped without
+ * leaking its full API into the handlers. `available` is false only for the
+ * no-op fallback (hosts without the durable store): commands and the session
+ * action then REPORT the unavailability instead of pretending to persist.
+ * Every method is async on the real store; failures propagate to callers,
+ * which each decide their own degrade (the recall gate fails open to the
+ * config default with a warn; the read RPC fails closed so the UI shows
+ * "unknown"; the command surfaces the error text).
+ */
+export interface RecallToggleStore {
+  available: boolean;
+  lookup(key: string): Promise<RecallToggleRecord | undefined>;
+  set(key: string, record: RecallToggleRecord): Promise<void>;
+  remove(key: string): Promise<void>;
+}
+
+/**
+ * recallToggleKey picks the identity an override is keyed on: the session
+ * KEY when present (the host's canonical, incarnation-stable identifier),
+ * else the raw session id, else "" (no identity => no persistence, config
+ * default governs). Both fields are optional on every context shape this
+ * sees (hook ctx, command ctx, session-action ctx), so the empty result is
+ * the normal degrade path, not an error.
+ *
+ * Deliberately NOT sessionIdentity(): that one prefers sessionId on purpose
+ * (capture dedupe wants the id), while the toggle wants the KEY — gateway
+ * runs are session-keyed and the session-action dispatch canonicalizes to
+ * the stored key, so keying on it keeps command/UI/hook writes and reads
+ * aligned. Residual asymmetry (a hook ctx carrying only sessionId while the
+ * UI writes on sessionKey) is accepted: in gateway runtime runs both are
+ * present and equal-or-derivable.
+ */
+export function recallToggleKey(ctx: any): string {
+  for (const c of [ctx?.sessionKey, ctx?.sessionId]) {
+    if (typeof c === "string" && c.trim()) return c.trim();
+  }
+  return "";
+}
+
+export type RecallToggleChange = "on" | "off" | "default";
+
+/**
+ * parseRecallToggleArgs normalizes one argument token. Trimmed and
+ * case-folded; "default" also accepts the --default/clear/--clear aliases
+ * so the command reads like memini-namespace's --clear. Anything else is an
+ * error result (never a throw) — the caller owns the wording.
+ */
+export function parseRecallToggleArgs(raw: any): { change: RecallToggleChange } | { error: string } {
+  const arg = typeof raw === "string" ? raw.trim().toLowerCase() : "";
+  if (arg === "on") return { change: "on" };
+  if (arg === "off") return { change: "off" };
+  if (arg === "default" || arg === "--default" || arg === "clear" || arg === "--clear") {
+    return { change: "default" };
+  }
+  // Echoed through JSON.stringify (memini-namespace's convention): arbitrary
+  // caller input is quoted and escaped safely, never spliced raw.
+  const shown = JSON.stringify(typeof raw === "string" ? raw.trim() : String(raw ?? ""));
+  return { error: `unknown recall toggle argument ${shown}. Use on, off, or default.` };
+}
+
+/**
+ * applyRecallToggleChange persists one change: on/off register the record
+ * (register overwrites), default deletes the row. Never throws — a store
+ * failure is reported as {ok:false,error} so command/RPC handlers can hand
+ * it back verbatim.
+ */
+export async function applyRecallToggleChange(
+  store: RecallToggleStore,
+  key: string,
+  change: RecallToggleChange,
+): Promise<{ ok: true; record?: RecallToggleRecord } | { ok: false; error: string }> {
+  if (!key) return { ok: false, error: "no session context for this toggle" };
+  try {
+    if (change === "default") {
+      await store.remove(key);
+      return { ok: true };
+    }
+    const record: RecallToggleRecord = { enabled: change === "on", updatedAt: Date.now() };
+    await store.set(key, record);
+    return { ok: true, record };
+  } catch (error) {
+    return { ok: false, error: `could not persist the recall toggle: ${String(error)}` };
+  }
+}
+
+/**
+ * resolveRecallGate merges the explicit session override with the per-agent
+ * config policy: an explicit override wins in BOTH directions (the toggle
+ * state is persisted only when the user explicitly changed it — an
+ * explicit "on" re-enables an agents.<id>.recall:false agent, an explicit
+ * "off" suppresses an enabled default), and undefined falls through to the
+ * agent policy. Exported for testing; recallHandler uses it verbatim.
+ */
+export function resolveRecallGate(override: boolean | undefined, agentPolicyRecall: boolean): boolean {
+  if (override === false) return false;
+  if (override === true) return true;
+  return agentPolicyRecall;
+}
+
+/**
+ * configDefaultRecall computes the config-only default for automatic
+ * recall: the global `enabled` flag AND the per-agent `agents.<id>.recall`
+ * row (unset means on). Plugin-config-only — no handshake/env leg — so it
+ * resolves synchronously wherever a status/RPC surface needs it. `source`
+ * accepts the raw pluginConfig or a resolveConfig() result; both carry
+ * `enabled` and `agents` with the same shape. Exported for testing.
+ */
+export function configDefaultRecall(source: any, agentId: string | undefined): boolean {
+  if (source?.enabled === false) return false;
+  const id = typeof agentId === "string" ? agentId.trim() : "";
+  const row = id && source?.agents && typeof source.agents === "object" ? source.agents[id] : undefined;
+  return row?.recall !== false;
+}
+
+// The no-op fallback for hosts without the durable store: reads always miss
+// (config default governs), writes are dropped. `available: false` is what
+// lets the command/action surfaces report the unavailability instead of
+// pretending to persist.
+function unavailableRecallToggleStore(): RecallToggleStore {
+  return {
+    available: false,
+    async lookup() {
+      return undefined;
+    },
+    async set() {},
+    async remove() {},
+  };
+}
+
+/**
+ * openRecallToggleStore opens the durable keyed store behind the toggle:
+ * one small row per explicitly-toggled session, gateway-local, surviving
+ * restarts (retention "retained" never evicts; growth is one ~60-byte row
+ * per explicitly-toggled session — no pruning in v1). The host's opener is
+ * SYNCHRONOUS, so register() can call this directly and stay sync; every
+ * store operation is async anyway. Hosts (or builds) without
+ * runtime.state.openKeyedStoreV2 degrade to the no-op store: the plugin
+ * keeps loading, the gate falls back to the config default, and the write
+ * surfaces report the state as unavailable.
+ */
+export function openRecallToggleStore(api: any): RecallToggleStore {
+  const opener = api?.runtime?.state?.openKeyedStoreV2;
+  if (typeof opener !== "function") {
+    api?.logger?.warn?.(
+      "memini: host state store unavailable; the recall toggle cannot be persisted (config default applies)",
+    );
+    return unavailableRecallToggleStore();
+  }
+  let store: any;
+  try {
+    store = opener.call(api.runtime.state, {
+      namespace: RECALL_TOGGLE_STORE_NAMESPACE,
+      retention: "retained",
+    });
+  } catch (error) {
+    api.logger?.warn?.(`memini: recall toggle store failed to open: ${String(error)}`);
+    return unavailableRecallToggleStore();
+  }
+  if (
+    !store ||
+    typeof store.lookup !== "function" ||
+    typeof store.register !== "function" ||
+    typeof store.delete !== "function"
+  ) {
+    api.logger?.warn?.("memini: recall toggle store lacks lookup/register/delete; the toggle cannot be persisted");
+    return unavailableRecallToggleStore();
+  }
+  return {
+    available: true,
+    async lookup(key: string) {
+      return (await store.lookup(key)) ?? undefined;
+    },
+    async set(key: string, record: RecallToggleRecord) {
+      await store.register(key, record);
+    },
+    async remove(key: string) {
+      await store.delete(key);
+    },
+  };
+}
+
+// The usage block, shared by the status report and the unknown-argument reply
+// so both always show the same grammar.
+function recallToggleUsageBlock(): string {
+  return [
+    "Usage: /" + RECALL_TOGGLE_COMMAND + " on|off|default",
+    "  on       enable automatic recall for this session (explicit)",
+    "  off      disable automatic recall for this session (explicit)",
+    "  default  remove the session override; config default applies again",
+    "Capture and the memory_* tools are not affected by this toggle.",
+  ].join("\n");
+}
+
+/**
+ * renderRecallToggleStatus formats the no-args report: the effective state,
+ * the override leg (with when it was set, if any), and the config-default
+ * leg, then the usage block. Pure — exported for testing.
+ */
+export function renderRecallToggleStatus(opts: {
+  sessionKey: string;
+  override: RecallToggleRecord | undefined;
+  configDefault: boolean;
+  storeAvailable?: boolean;
+  notes?: string[];
+}): string {
+  const rec = opts.override && typeof opts.override.enabled === "boolean" ? opts.override : undefined;
+  const effective = rec ? rec.enabled : opts.configDefault;
+  const L: string[] = [];
+  L.push("memini recall — session \"" + opts.sessionKey + "\"");
+  L.push("  effective:  " + (effective ? "on" : "off"));
+  if (rec) {
+    const at = Number.isFinite(rec.updatedAt) ? new Date(rec.updatedAt).toISOString() : "";
+    L.push("  override:   " + (rec.enabled ? "on" : "off") + (at ? " (set " + at + ")" : ""));
+  } else {
+    L.push("  override:   (none — config default applies)");
+  }
+  L.push("  config:     " + (opts.configDefault ? "on" : "off") + "   (agents.<id>.recall / plugin enabled)");
+  if (opts.storeAvailable === false) {
+    L.push("");
+    L.push("NOTE: this host's plugin state store is unavailable — the toggle cannot be persisted or read.");
+  }
+  for (const note of opts.notes ?? []) {
+    L.push("");
+    L.push("NOTE: " + note);
+  }
+  L.push("");
+  L.push(recallToggleUsageBlock());
+  return L.join("\n");
 }
 
 function extractText(content: any) {
@@ -1350,6 +1606,13 @@ export function renderStatus(
 // nothing upstream of registerCommand needs to change.
 const OPENCLAW_STATUS_COMMAND = "memini-status";
 const OPENCLAW_NAMESPACE_COMMAND = "memini-namespace";
+// The per-session recall toggle's command name. The openclaw name validator
+// (/^[a-z][a-z0-9_-]*$/) accepts it and the reserved list does not contain it.
+const RECALL_TOGGLE_COMMAND = "memini-recall";
+// The durable keyed-store namespace for recall toggle overrides. The host
+// isolates stores by the runtime-bound plugin id, so this name only has to be
+// unique WITHIN this plugin.
+const RECALL_TOGGLE_STORE_NAMESPACE = "recall-toggle";
 
 /**
  * registerMeminiCommands wires memini-status and memini-namespace.
@@ -1483,6 +1746,111 @@ export function registerMeminiCommands(api: any, ctx: SessionContext) {
         };
       } catch (error) {
         return { text: `memini: namespace failed: ${String(error)}` };
+      }
+    },
+  });
+}
+
+/**
+ * registerMeminiRecallCommand wires /memini-recall: the explicit-change
+ * surface for the per-session recall toggle. Deliberately a SEPARATE
+ * exported function — registerMeminiCommands keeps its (api, ctx) signature
+ * and its existing callers/tests untouched. Called from register() under
+ * the same registerCommand guard.
+ *
+ * Grammar: no args => status report; on/off => write an explicit override;
+ * default (aliases --default/clear/--clear) => remove the override. The
+ * handler NEVER throws into the host: every path returns {text}.
+ */
+export function registerMeminiRecallCommand(api: any, ctx: SessionContext, store: RecallToggleStore) {
+  // Read the current override without throwing: a store failure becomes a
+  // note on the report, not a dead command.
+  const readOverride = async (key: string): Promise<{ record?: RecallToggleRecord; error?: string }> => {
+    try {
+      return { record: (await store.lookup(key)) ?? undefined };
+    } catch (error) {
+      return { error: String(error) };
+    }
+  };
+
+  api.registerCommand({
+    name: RECALL_TOGGLE_COMMAND,
+    description: "Show or change whether memini automatically recalls memories for this session",
+    acceptsArgs: true,
+    async handler(cmdCtx: any) {
+      try {
+        // Defense in depth: plugin commands are blocked for unauthorized
+        // senders by default (requireAuth), but an explicit refusal here
+        // keeps a host build that relaxes that default from exposing the
+        // toggle. Only an EXPLICIT false refuses; an absent flag means the
+        // host already filtered.
+        if (cmdCtx?.isAuthorizedSender === false) {
+          return { text: "memini: you are not authorized to change the memini recall toggle for this session." };
+        }
+        const key = recallToggleKey(cmdCtx);
+        if (!key) {
+          return {
+            text: "memini: this surface carries no session context, so the recall toggle cannot be shown or changed here. Run it from a session conversation.",
+          };
+        }
+        // The config leg is plugin-config-only (see configDefaultRecall), so
+        // it resolves synchronously — no handshake needed.
+        const configDefault = configDefaultRecall(ctx.cfg, agentIdentity(cmdCtx));
+        const arg = String(cmdCtx?.args || "").trim();
+
+        if (!arg) {
+          const { record, error } = await readOverride(key);
+          return {
+            text: renderRecallToggleStatus({
+              sessionKey: key,
+              override: record,
+              configDefault,
+              storeAvailable: store.available,
+              notes: error ? [`override lookup failed (${error}); showing the config default`] : undefined,
+            }),
+          };
+        }
+
+        const parsed = parseRecallToggleArgs(arg);
+        if ("error" in parsed) {
+          return { text: `memini: ${parsed.error}\n\n` + recallToggleUsageBlock() };
+        }
+        if (!store.available) {
+          return {
+            text: "memini: this host's plugin state store is unavailable, so the recall toggle cannot be changed here. The config default keeps applying.",
+          };
+        }
+
+        // "default" reports whether there was anything to clear: the read
+        // happens BEFORE the delete, so an absent override and a failed
+        // lookup stay distinguishable.
+        const before = parsed.change === "default" ? await readOverride(key) : undefined;
+        const res = await applyRecallToggleChange(store, key, parsed.change);
+        if (!res.ok) {
+          return { text: `memini: ${res.error}` };
+        }
+        const status = renderRecallToggleStatus({
+          sessionKey: key,
+          override: res.record,
+          configDefault,
+          storeAvailable: store.available,
+        });
+        if (parsed.change === "default") {
+          const head = before?.record !== undefined
+            ? "memini recall override cleared for this session — config default applies again from the next turn."
+            : before?.error
+              ? "memini: the previous override could not be read, but the delete was attempted; the config default applies from the next turn."
+              : "No session override was set — nothing to clear.";
+          return { text: `${head}\n\n${status}` };
+        }
+        return {
+          text:
+            `memini recall ${parsed.change} for this session (explicit). Applies from the next turn. Capture and memory_* tools are unaffected.\n\n` +
+              status,
+        };
+      } catch (error) {
+        // A command must never throw into the host.
+        return { text: `memini: recall toggle failed: ${String(error)}` };
       }
     },
   });
@@ -1854,6 +2222,13 @@ const plugin: {
     const sessionCtx = createSessionContext(api.pluginConfig, process.env, harnessCwd());
     const client = createClient(sessionCtx.cfg, api);
 
+    // The durable per-session recall-toggle store (see openRecallToggleStore).
+    // Opened synchronously — the host's opener is synchronous — so register()
+    // stays sync; every store use below is async anyway. A host without the
+    // store degrades to the no-op fallback: config default governs and the
+    // write surfaces report the unavailability.
+    const recallToggleStore = openRecallToggleStore(api);
+
     // Per-agent isolation is the default as of memini 0.0.11 (it was off before).
     // Warn installs that never set it: their pre-0.0.11 memory lives in the shared
     // base namespace and will not be recalled under the new per-agent namespaces
@@ -2086,8 +2461,28 @@ const plugin: {
       const prompt = typeof event?.prompt === "string" ? stripPrivate(stripInjectedContext(event.prompt)).trim() : "";
       if (!prompt) return;
       if (shouldSkipSystemTurn(live, hookCtx)) return;
+      // Per-session explicit override (see recallToggleKey): beats the config
+      // default in BOTH directions — the config default applies only while the
+      // user never changed the toggle for this session. A store-read failure
+      // degrades to the config default with a warn (fail-open): the toggle must
+      // never block a turn. This gates ONLY automatic recall injection; capture
+      // (agent_end) and the explicit memory_* tools are deliberately NOT gated,
+      // and no transcript history is ever touched (the hook contract only
+      // allows additive context).
+      let overrideEnabled: boolean | undefined;
+      const toggleKey = recallToggleKey(hookCtx);
+      if (toggleKey) {
+        try {
+          const rec = await recallToggleStore.lookup(toggleKey);
+          if (rec && typeof rec.enabled === "boolean") overrideEnabled = rec.enabled;
+        } catch (error) {
+          api.logger.warn?.(
+            `memini: recall toggle lookup failed; using config default: ${String(error)}`,
+          );
+        }
+      }
       // Per-agent recall override; the explicit tools are unaffected.
-      if (!agentPolicy(live, hookCtx).recall) return;
+      if (!resolveRecallGate(overrideEnabled, agentPolicy(live, hookCtx).recall)) return;
       const ns = effectiveNamespace(live, hookCtx);
       if (ns == null) return;
       const body: any = { query: prompt, limit: live.recall_limit, reinforce: false };
@@ -2241,13 +2636,141 @@ const plugin: {
       }
     }
 
-    // /memini-status and /memini-namespace. Best-effort for the same reason: a
-    // host build without registerCommand must not cost the plugin its memory slot.
+    // /memini-status, /memini-namespace, and /memini-recall. Best-effort for
+    // the same reason: a host build without registerCommand must not cost the
+    // plugin its memory slot.
     if (typeof api.registerCommand === "function") {
       try {
         registerMeminiCommands(api, sessionCtx);
       } catch (e) {
         api.logger?.warn?.(`memini: command registration skipped: ${String(e)}`);
+      }
+      try {
+        registerMeminiRecallCommand(api, sessionCtx, recallToggleStore);
+      } catch (e) {
+        api.logger?.warn?.(`memini: recall toggle command registration skipped: ${String(e)}`);
+      }
+    }
+
+    // Per-session recall toggle — WRITE surface (Control UI composer toggle +
+    // session-menu reset). The host dispatches this over the
+    // plugins.sessionAction RPC: it canonicalizes the stored session key,
+    // enforces operator.write (the default when requiredScopes is omitted;
+    // admin always passes), validates the payload against the declared
+    // schema, and records audit metadata. The read surface is the
+    // memini.recallToggle.get gateway method below. Every registration is
+    // typeof-guarded: a limited host still loads the memory slot and keeps
+    // config-default behavior.
+    const recallToggleAction = {
+      id: "recallToggle.set",
+      description: "Enable, disable, or reset automatic memini recall for a session",
+      schema: {
+        type: "object",
+        properties: {
+          action: { type: "string", enum: ["on", "off", "default"] },
+        },
+        required: ["action"],
+        additionalProperties: false,
+      },
+      handler: async (actionCtx: any) => {
+        try {
+          const key = recallToggleKey(actionCtx);
+          if (!key) return { ok: false, error: "no session context for this action" };
+          const parsed = parseRecallToggleArgs((actionCtx?.payload as any)?.action);
+          if ("error" in parsed) return { ok: false, error: parsed.error };
+          if (!recallToggleStore.available) {
+            return {
+              ok: false,
+              error: "the host state store is unavailable; the recall toggle cannot be persisted",
+            };
+          }
+          const res = await applyRecallToggleChange(recallToggleStore, key, parsed.change);
+          return res.ok
+            ? { ok: true, result: { sessionKey: key, override: res.record ?? null } }
+            : { ok: false, error: res.error };
+        } catch (error) {
+          return { ok: false, error: `recall toggle failed: ${String(error)}` };
+        }
+      },
+    };
+    if (typeof api.session?.controls?.registerSessionAction === "function") {
+      try {
+        api.session.controls.registerSessionAction(recallToggleAction);
+      } catch (e) {
+        api.logger?.warn?.(`memini: recall toggle session action registration skipped: ${String(e)}`);
+      }
+    } else if (typeof api.registerSessionAction === "function") {
+      // Legacy flat shape some host builds expose.
+      try {
+        api.registerSessionAction(recallToggleAction);
+      } catch (e) {
+        api.logger?.warn?.(`memini: recall toggle session action registration skipped: ${String(e)}`);
+      }
+    } else {
+      api.logger?.warn?.("memini: no session-action surface on this host; the Control UI recall toggle cannot write state");
+    }
+
+    // Per-session recall toggle — READ surface for the Control UI. Scope:
+    // operator.sessions.read, the access the browser catalog/composer
+    // contributions already need; writes ride the session action's
+    // operator.write default. NOTE: the host offers arbitrary plugin gateway
+    // methods no per-session access check, so this does NOT verify the caller
+    // may read the NAMED session — accepted risk: the disclosed payload is a
+    // single boolean about recall, never memory content.
+    if (typeof api.registerGatewayMethod === "function") {
+      try {
+        api.registerGatewayMethod(
+          "memini.recallToggle.get",
+          async (opts: any) => {
+            const { params, respond } = opts || {};
+            try {
+              const sessionKey = typeof params?.sessionKey === "string" ? params.sessionKey.trim() : "";
+              if (!sessionKey) {
+                respond(
+                  false,
+                  undefined,
+                  errorShape(ErrorCodes.INVALID_REQUEST, "params.sessionKey must be a non-empty string"),
+                );
+                return;
+              }
+              const agentId = agentIdentity({ agentId: params?.agentId, sessionKey });
+              const configDefault = configDefaultRecall(api.pluginConfig, agentId);
+              let override: RecallToggleRecord | undefined;
+              try {
+                const rec = await recallToggleStore.lookup(sessionKey);
+                if (rec && typeof rec.enabled === "boolean") {
+                  override = { enabled: rec.enabled, updatedAt: Number(rec.updatedAt) || 0 };
+                }
+              } catch (error) {
+                // Fail closed HERE (unlike the recall gate, which fails open):
+                // the UI must know the state is unknown rather than silently
+                // read the config default as the session's truth.
+                respond(
+                  false,
+                  undefined,
+                  errorShape(ErrorCodes.UNAVAILABLE, `recall toggle store unavailable: ${String(error)}`),
+                );
+                return;
+              }
+              respond(true, {
+                sessionKey,
+                override: override ?? null,
+                explicit: override !== undefined,
+                effective: override?.enabled ?? configDefault,
+                configDefault,
+              });
+            } catch (error) {
+              try {
+                respond(false, undefined, errorShape(ErrorCodes.UNAVAILABLE, `recall toggle get failed: ${String(error)}`));
+              } catch {
+                // respond itself failed; nothing left to do — never throw.
+              }
+            }
+          },
+          { scope: "operator.sessions.read" },
+        );
+      } catch (e) {
+        api.logger?.warn?.(`memini: recall toggle gateway method registration skipped: ${String(e)}`);
       }
     }
   },
