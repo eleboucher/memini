@@ -121,6 +121,7 @@ test("browser entry activates under node with a fake host (DOM-free contract)", 
   const requests = [];
   const toasts = [];
   let invalidated = 0;
+  let listener = () => {};
   const host = {
     sessions: { rows: [{ key: "agent:alice:s1", agentId: "alice" }], selectedKey: "agent:alice:s1", normalizeKey: (k) => k },
     connection: { connected: true, canRead: true, canWrite: true, canGrant: false, canAdmin: false },
@@ -131,7 +132,7 @@ test("browser entry activates under node with a fake host (DOM-free contract)", 
       }
       return { ok: true };
     },
-    subscribe: () => () => {},
+    subscribe: (fn) => { listener = fn; return () => {}; },
     ui: {
       invalidate() { invalidated++; },
       registerAction(action) { actions.push(action); return () => {}; },
@@ -178,6 +179,20 @@ test("browser entry activates under node with a fake host (DOM-free contract)", 
   assert.equal(write.params.sessionKey, "agent:alice:s1");
   assert.deepEqual(write.params.payload, { action: "off" }, "effective on => flip to explicit off");
   assert.ok(toasts.some((toast) => toast.severity === "info"), "success must toast");
+
+  // Host change notifications only trigger a read when the selected session
+  // changes, not on every gateway/session update.
+  const gets = () => requests.filter((r) => r.method === "memini.recallToggle.get").length;
+  const before = gets();
+  listener();
+  listener();
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(gets(), before, "no read while the selected session is unchanged");
+  host.sessions.selectedKey = "agent:alice:s2";
+  listener();
+  listener();
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.equal(gets(), before + 1, "one read per selected-session change");
 
   // A write failure surfaces as an error toast, never a throw.
   const failingHost = {

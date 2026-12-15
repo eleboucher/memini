@@ -1,30 +1,14 @@
 /**
  * memini Control UI contribution: the per-session recall toggle.
  *
- * Two registered actions, one backend:
- *   - "recall-toggle" (composer toolbar, next to the permission picker): a
- *     two-state fast-path toggle. It flips the EFFECTIVE state and persists
- *     it as an explicit session override, so a click always leaves a durable
- *     record (the command grammar's on/off).
- *   - "recall-reset" (session menu): removes the override entirely
- *     ("default"), restoring the config default. Hidden unless the current
- *     session is known to carry an explicit override.
+ *   - "recall-toggle" (composer toolbar): flips the effective state and stores
+ *     it as an explicit session override.
+ *   - "recall-reset" (session menu): removes the override, shown only when one
+ *     exists.
  *
- * State is read through the gateway method memini.recallToggle.get and
- * written through the recallToggle.set plugin session action (host-audited,
- * operator.write by default). The host renders icon-only composer actions,
- * so the action LABEL carries the state ("memini recall: on (session)" etc.)
- * as its accessible name/tooltip.
- *
- * resolve() is SYNCHRONOUS in the host contract — it cannot do RPC — so the
- * current state is cached locally (per session key) and refreshed on
- * activation, on subscribe events (debounced), and after every successful
- * write. Worst case a label is briefly stale until the next snapshot event;
- * that is accepted (plan risk #2).
- *
- * This module must stay DOM-free at module scope AND inside activate():
- * registration only, no document/window access. That keeps the bundle
- * dependency-free and the activate() path unit-testable under node --test.
+ * resolve() is synchronous, so state is cached per session key and refreshed
+ * when the selected session changes and after every write. Must stay DOM-free
+ * so activate() can run under node --test.
  */
 
 import { defineControlUiPlugin } from "openclaw/plugin-sdk/control-ui";
@@ -39,19 +23,15 @@ type ToggleState = {
   configDefault: boolean;
 };
 
-// "unknown" = the gateway could not be reached (offline, missing scope, or
-// store failure). Rendered as such and never guessed from stale state.
+// "unknown" = the gateway read failed (offline, missing scope, store error).
 type CachedState = ToggleState | "unknown";
 
 const GET_METHOD = "memini.recallToggle.get";
 const SESSION_ACTION_METHOD = "plugins.sessionAction";
 const SET_ACTION_ID = "recallToggle.set";
 const PLUGIN_ID = "memini";
-// Small debounce: a session-switch burst costs one request, and the label is
-// never waiting on more than this to update.
-const REFRESH_DEBOUNCE_MS = 50;
 
-// The composer button is icon-only, so the label IS the state report.
+// The composer button is icon-only, so the label carries the state.
 function labelFor(state: CachedState | undefined): string {
   if (!state || state === "unknown") return "memini recall: unknown";
   const mode = state.explicit ? "session" : "default";
@@ -67,13 +47,8 @@ export default defineControlUiPlugin({
   id: PLUGIN_ID,
   activate(host: ControlUiHost): ControlUiDisposer | void {
     const cache = new Map<string, CachedState>();
-    let debounceTimer: ReturnType<typeof setTimeout> | null = null;
-    let pendingKey: string | null = null;
 
-    // host.ui's toast surface, defensively: ControlUiHost.ui.showToast was
-    // added AFTER this plugin's peer floor (2026.12.10), so the optional call
-    // degrades silently on older hosts — the toggle still flips state there,
-    // it just shows no visible confirmation.
+    // showToast is newer than the 2026.12.10 peer floor; older hosts get no toast.
     const toast = (message: string, severity: "info" | "error"): void => {
       const ui = host.ui as Partial<{
         showToast: (toast: {
@@ -85,17 +60,15 @@ export default defineControlUiPlugin({
       ui.showToast?.({ message, severity, placement: "action" });
     };
 
-    // The session-action payload carries agentId for the host's audit
-    // metadata; the gateway resolves the config-default leg itself. Pull it
-    // from the session row when we have one — never from the toggle state.
     const agentIdFor = (sessionKey: string): string | undefined => {
       const row = host.sessions.rows.find((r) => r.key === sessionKey);
       const id = row?.agentId;
       return typeof id === "string" && id ? id : undefined;
     };
 
-    const refresh = async (sessionKey: string): Promise<void> => {
-      if (!sessionKey) return;
+    const refresh = async (sessionKey: string): Promise<CachedState | undefined> => {
+      if (!sessionKey) return undefined;
+      let state: CachedState;
       try {
         const agentId = agentIdFor(sessionKey);
         const res: any = await host.request(GET_METHOD, agentId ? { sessionKey, agentId } : { sessionKey });
@@ -103,36 +76,30 @@ export default defineControlUiPlugin({
           res && typeof res === "object" && res.override && typeof res.override === "object"
             ? (res.override as RecallToggleRecord)
             : null;
-        cache.set(sessionKey, {
+        state = {
           override,
           explicit: res?.explicit === true,
           effective: res?.effective === true,
           configDefault: res?.configDefault === true,
-        });
+        };
       } catch {
-        // Offline / missing scope / store unavailable: show "unknown" rather
-        // than a stale or wrong state. The next subscribe event re-fetches.
-        cache.set(sessionKey, "unknown");
+        state = "unknown";
       }
+      cache.set(sessionKey, state);
       host.ui.invalidate();
+      return state;
     };
 
-    const scheduleRefresh = (sessionKey: string): void => {
-      pendingKey = sessionKey;
-      if (debounceTimer) return;
-      debounceTimer = setTimeout(() => {
-        debounceTimer = null;
-        const key = pendingKey;
-        pendingKey = null;
-        if (key) void refresh(key);
-      }, REFRESH_DEBOUNCE_MS);
-    };
-
-    // Initial state for whatever session is selected, then follow selection
-    // changes. subscribe() fires on session snapshots; the debounce dedupes a
-    // burst so a switch costs one request.
-    void refresh(host.sessions.selectedKey);
-    const unsubscribe = host.subscribe(() => scheduleRefresh(host.sessions.selectedKey));
+    // subscribe() fires on every gateway/session/agent/theme change; only a
+    // change of the selected session needs a new read.
+    let selectedKey = host.sessions.selectedKey;
+    void refresh(selectedKey);
+    const unsubscribe = host.subscribe(() => {
+      const key = host.sessions.selectedKey;
+      if (key === selectedKey) return;
+      selectedKey = key;
+      void refresh(key);
+    });
 
     const setOverride = async (
       sessionKey: string,
@@ -148,8 +115,6 @@ export default defineControlUiPlugin({
       });
     };
 
-    // Composer toolbar toggle (renders immediately before the permission
-    // picker; the host shows icon actions there, label as accessible name).
     host.ui.registerAction({
       id: "recall-toggle",
       label: "memini recall",
@@ -161,23 +126,17 @@ export default defineControlUiPlugin({
       }),
       run: async (ctx) => {
         const sessionKey = ctx.sessionKey;
-        let state = cache.get(sessionKey);
+        // Read first: another client may have changed the state since the
+        // cached label was rendered.
+        const state = await refresh(sessionKey);
         if (!state || state === "unknown") {
-          // Fetch before flipping so the write is based on what the gateway
-          // actually holds — another client may have changed it meanwhile.
-          await refresh(sessionKey);
-          state = cache.get(sessionKey);
-          if (!state || state === "unknown") {
-            toast("memini: recall state is unavailable right now; try again.", "error");
-            return;
-          }
+          toast("memini: recall state is unavailable right now; try again.", "error");
+          return;
         }
-        // Two-state semantics: flip the EFFECTIVE state and persist it as an
-        // explicit override (the command grammar's on/off).
         const next = !state.effective;
         try {
           await setOverride(sessionKey, next ? "on" : "off");
-          await refresh(sessionKey); // authoritative re-read
+          await refresh(sessionKey);
           toast(
             next
               ? "memini: automatic recall enabled for this session."
@@ -190,8 +149,6 @@ export default defineControlUiPlugin({
       },
     });
 
-    // Session-menu reset: tri-state parity with the command grammar. Only
-    // visible once the session is KNOWN to carry an explicit override.
     host.ui.registerAction({
       id: "recall-reset",
       label: "Reset memini recall to default",
@@ -211,9 +168,6 @@ export default defineControlUiPlugin({
       },
     });
 
-    return () => {
-      unsubscribe();
-      if (debounceTimer) clearTimeout(debounceTimer);
-    };
+    return unsubscribe;
   },
 });

@@ -20,6 +20,7 @@ import {
   recallToggleKey,
   registerMeminiCommands,
   registerMeminiTools,
+  recallHardOff,
   renderRecallToggleStatus,
   resolveBaseNamespace,
   resolveConfig,
@@ -1182,6 +1183,16 @@ test("configDefaultRecall: enabled:false and agents.<id>.recall:false each force
   assert.equal(configDefaultRecall(resolved, "alice"), false);
 });
 
+test("recallHardOff: the kill switch, and skip_without_agent only when no agent id", () => {
+  assert.equal(recallHardOff({ enabled: false }, "alice"), true);
+  assert.equal(recallHardOff({ skip_without_agent: true }, undefined), true);
+  assert.equal(recallHardOff({ skip_without_agent: true }, "  "), true);
+  assert.equal(recallHardOff({ skip_without_agent: true }, "alice"), false);
+  assert.equal(recallHardOff({}, undefined), false);
+  assert.equal(configDefaultRecall({ skip_without_agent: true }, undefined), false);
+  assert.equal(configDefaultRecall(resolveConfig({ skip_without_agent: true }), undefined), false);
+});
+
 test("applyRecallToggleChange: on/off register, default deletes, and it never throws", async () => {
   const store = fakeStore();
   const on = await applyRecallToggleChange(store, "k1", "on");
@@ -1229,9 +1240,11 @@ test("openRecallToggleStore: wraps the host keyed store; degrades to a no-op wit
   };
   const store = openRecallToggleStore(api);
   assert.equal(store.available, true);
-  // Retained mode, plugin-scoped namespace (the host isolates by plugin id).
+  // Bounded so abandoned sessions cannot grow the store forever.
   assert.equal(openArgs.namespace, "recall-toggle");
-  assert.equal(openArgs.retention, "retained");
+  assert.equal(openArgs.retention, undefined);
+  assert.equal(openArgs.maxEntries, 10_000);
+  assert.equal(openArgs.overflowPolicy, "evict-oldest");
   await store.set("k", { enabled: false, updatedAt: 1 });
   assert.equal((await store.lookup("k"))?.enabled, false);
   await store.remove("k");
@@ -1278,4 +1291,13 @@ test("renderRecallToggleStatus: shows the three legs, the override timestamp, an
     storeAvailable: false,
   });
   assert.match(unavailable, /plugin state store is unavailable/);
+  // Hard-off config beats an ON override, and the report says why.
+  const hardOff = renderRecallToggleStatus({
+    sessionKey: "k1",
+    override: { enabled: true, updatedAt: 1 },
+    configDefault: false,
+    hardOff: true,
+  });
+  assert.match(hardOff, /effective:  off/);
+  assert.match(hardOff, /override has no effect/);
 });

@@ -2608,3 +2608,36 @@ test("register wires the recallToggle.set session action and the recallToggle.ge
   });
   assert.equal(errResponded.okFlag, false);
 });
+
+test("recall toggle: the session action refuses agents the caller may not access", async () => {
+  const rows = new Map();
+  const actions = [];
+  toggleApi({ enabled: true, namespace_per_agent: false }, rows, {
+    session: { controls: { registerSessionAction(def) { actions.push(def); } } },
+  });
+  const client = { scopes: ["operator.write"], allowsAgent: (id) => id === "alice" };
+  const denied = await actions[0].handler({ sessionKey: "agent:bob:s1", payload: { action: "off" }, client });
+  assert.equal(denied.ok, false);
+  assert.match(denied.error, /not allowed to change recall for agent "bob"/);
+  assert.equal(rows.has("agent:bob:s1"), false, "a refused write must not persist");
+  const allowed = await actions[0].handler({ sessionKey: "agent:alice:s1", payload: { action: "off" }, client });
+  assert.equal(allowed.ok, true);
+  assert.equal(rows.get("agent:alice:s1").enabled, false);
+});
+
+test("recall toggle: the get method reports effective off when config hard-disables recall", async () => {
+  const rows = new Map([["s1", { enabled: true, updatedAt: 1 }]]);
+  const methods = [];
+  toggleApi({ enabled: true, namespace_per_agent: false, skip_without_agent: true }, rows, {
+    registerGatewayMethod(method, handler, opts) { methods.push({ method, handler, opts }); },
+  });
+  let responded = null;
+  await methods[0].handler({
+    params: { sessionKey: "s1" },
+    respond(okFlag, payload) { responded = { okFlag, payload }; },
+  });
+  assert.equal(responded.okFlag, true);
+  assert.equal(responded.payload.explicit, true);
+  assert.equal(responded.payload.effective, false, "skip_without_agent with no agent never recalls");
+  assert.equal(responded.payload.configDefault, false);
+});
