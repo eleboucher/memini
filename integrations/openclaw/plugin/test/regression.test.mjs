@@ -15,6 +15,7 @@ import plugin, {
   gatewayFacts,
   meminiListPath,
   registerMeminiCommands,
+  registerMeminiRecallCommand,
   registerMeminiTools,
   resolveBaseNamespace,
   resolveConfig,
@@ -199,7 +200,7 @@ test("a pin written via memini-namespace is resolved by the gateway's own next h
   }
 });
 
-test("register wires memini-status and memini-namespace when the host supports commands", () => {
+test("register wires memini-status, memini-namespace, and memini-recall when the host supports commands", () => {
   const names = [];
   plugin.register({
     pluginConfig: { enabled: true },
@@ -211,7 +212,7 @@ test("register wires memini-status and memini-namespace when the host supports c
       names.push(def.name);
     },
   });
-  assert.deepEqual(names.sort(), ["memini-namespace", "memini-status"]);
+  assert.deepEqual(names.sort(), ["memini-namespace", "memini-recall", "memini-status"]);
 });
 
 test("register survives a host with no registerCommand at all", () => {
@@ -2163,4 +2164,447 @@ test("private spans are removed from the recall query and the captured turn", as
   } finally {
     globalThis.fetch = realFetch;
   }
+});
+
+// --- per-session recall toggle ------------------------------------------------
+
+// In-memory fake of the plugin's internal RecallToggleStore {lookup,set,remove}
+// surface — the helpers-level injection point registerMeminiRecallCommand takes.
+function fakeToggleStore() {
+  const rows = new Map();
+  return {
+    rows,
+    available: true,
+    async lookup(key) {
+      return rows.get(key);
+    },
+    async set(key, record) {
+      rows.set(key, record);
+    },
+    async remove(key) {
+      rows.delete(key);
+    },
+  };
+}
+
+// Raw host keyed-store fake: what openKeyedStoreV2 hands back (lookup/register/
+// delete), so register()'s wrapper is exercised for real. A shared `rows` map
+// simulates persistence across two plugin instances (gateway restarts).
+function fakeKeyedStore(rows) {
+  return {
+    async lookup(key) {
+      return rows.get(key);
+    },
+    async register(key, value) {
+      rows.set(key, value);
+    },
+    async delete(key) {
+      return rows.delete(key);
+    },
+  };
+}
+
+// Registers the plugin with a fake api carrying the runtime.state store plus
+// any extra surfaces a test needs, and returns the captured hooks, the warn
+// log, and the api itself. (register() must survive WITHOUT any of these — the
+// existing typeof-guard tests above cover that.)
+function toggleApi(pluginConfig, rows, extra = {}) {
+  const hooks = {};
+  const warnings = [];
+  const api = {
+    pluginConfig,
+    registerMemoryCapability() {},
+    registerHook() {},
+    on(name, handler) {
+      hooks[name] = handler;
+    },
+    logger: {
+      warn(msg) {
+        warnings.push(String(msg));
+      },
+      debug() {},
+    },
+    registerTool() {},
+    runtime: { state: { openKeyedStoreV2() { return fakeKeyedStore(rows); } } },
+    ...extra,
+  };
+  plugin.register(api);
+  return { hooks, warnings, api };
+}
+
+// A fetch mock where every search returns one hit — anything the toggle lets
+// through is visibly injected.
+const toggleHitFetch = () =>
+  withHandshakeFailure(async () => ({
+    ok: true,
+    async json() {
+      return { results: [{ memory: { id: "m1", summary: "prior fact", tier: "semantic" }, score: 0.9 }] };
+    },
+    async text() {
+      return "";
+    },
+  }));
+
+// Builds a standalone /memini-recall command definition against a fake store.
+async function recallCommand(pluginConfig, store) {
+  const defs = {};
+  registerMeminiRecallCommand(
+    { registerCommand(def) { defs[def.name] = def; } },
+    createSessionContext(pluginConfig, process.env, tmpdir()),
+    store,
+  );
+  return defs["memini-recall"];
+}
+
+test("memini-recall: status reports the effective, override, and config legs", async () => {
+  const def = await recallCommand({ enabled: true, agents: { alice: { recall: false } } }, fakeToggleStore());
+  assert.equal(def.acceptsArgs, true);
+  const out = await def.handler({ sessionKey: "agent:alice:s1", agentId: "alice", args: "", isAuthorizedSender: true });
+  assert.match(out.text, /memini recall — session "agent:alice:s1"/);
+  assert.match(out.text, /effective:  off/); // agents.alice.recall:false, no override
+  assert.match(out.text, /override:   \(none — config default applies\)/);
+  assert.match(out.text, /config:     off/);
+  assert.match(out.text, /Usage: \/memini-recall on\|off\|default/);
+});
+
+test("memini-recall: on/off persist an explicit override and flip the effective state", async () => {
+  const store = fakeToggleStore();
+  const def = await recallCommand({ enabled: true }, store);
+  const off = await def.handler({ sessionKey: "k1", args: "off", isAuthorizedSender: true });
+  assert.match(off.text, /memini recall off for this session \(explicit\)\. Applies from the next turn\./);
+  assert.match(off.text, /effective:  off/);
+  assert.match(off.text, /override:   off \(set \d{4}-\d{2}-\d{2}T/);
+  assert.equal(store.rows.get("k1").enabled, false);
+  const on = await def.handler({ sessionKey: "k1", args: "ON", isAuthorizedSender: true });
+  assert.match(on.text, /memini recall on for this session \(explicit\)/);
+  assert.match(on.text, /effective:  on/);
+  assert.equal(store.rows.get("k1").enabled, true);
+});
+
+test("memini-recall: default clears the override; an absent override reports nothing to clear", async () => {
+  const store = fakeToggleStore();
+  const def = await recallCommand({ enabled: true }, store);
+  await def.handler({ sessionKey: "k1", args: "off", isAuthorizedSender: true });
+  const cleared = await def.handler({ sessionKey: "k1", args: "--default", isAuthorizedSender: true });
+  assert.match(cleared.text, /memini recall override cleared for this session — config default applies again from the next turn\./);
+  assert.match(cleared.text, /effective:  on/); // the config default is back
+  assert.equal(store.rows.has("k1"), false);
+  const again = await def.handler({ sessionKey: "k1", args: "clear", isAuthorizedSender: true });
+  assert.match(again.text, /No session override was set — nothing to clear\./);
+});
+
+test("memini-recall: unknown arguments get the usage text, never a throw", async () => {
+  const store = fakeToggleStore();
+  const def = await recallCommand({ enabled: true }, store);
+  const out = await def.handler({ sessionKey: "k", args: "maybe", isAuthorizedSender: true });
+  assert.match(out.text, /memini: unknown recall toggle argument "maybe"\. Use on, off, or default\./);
+  assert.match(out.text, /Usage: \/memini-recall on\|off\|default/);
+  assert.equal(store.rows.has("k"), false, "an unknown argument must not write");
+});
+
+test("memini-recall: unauthorized senders and session-less surfaces are refused gracefully", async () => {
+  const store = fakeToggleStore();
+  const def = await recallCommand({ enabled: true }, store);
+  const refused = await def.handler({ sessionKey: "k", isAuthorizedSender: false });
+  assert.match(refused.text, /not authorized/);
+  const noSession = await def.handler({ args: "on" });
+  assert.match(noSession.text, /no session context/);
+  assert.equal(store.rows.has("k"), false);
+});
+
+test("memini-recall: an unavailable host store is reported, not silently ignored", async () => {
+  const def = await recallCommand(
+    { enabled: true },
+    { available: false, async lookup() { return undefined; }, async set() {}, async remove() {} },
+  );
+  const status = await def.handler({ sessionKey: "k", isAuthorizedSender: true });
+  assert.match(status.text, /plugin state store is unavailable/);
+  const change = await def.handler({ sessionKey: "k", args: "on", isAuthorizedSender: true });
+  assert.match(change.text, /cannot be changed here/);
+});
+
+test("recall toggle: an explicit session OFF suppresses automatic recall even with search hits", async () => {
+  const rows = new Map([["agent:alice:s1", { enabled: false, updatedAt: Date.now() }]]);
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = toggleHitFetch();
+  try {
+    const { hooks } = toggleApi({ enabled: true, namespace_per_agent: false }, rows);
+    const result = await hooks.before_prompt_build({ prompt: "q" }, { sessionKey: "agent:alice:s1", agentId: "alice" });
+    assert.equal(result, undefined, "an explicit session off must suppress injection");
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test("recall toggle: an explicit session ON overrides agents.<id>.recall:false", async () => {
+  const rows = new Map([["k1", { enabled: true, updatedAt: Date.now() }]]);
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = toggleHitFetch();
+  try {
+    const { hooks } = toggleApi({ enabled: true, namespace_per_agent: false, agents: { alice: { recall: false } } }, rows);
+    const result = await hooks.before_prompt_build({ prompt: "q" }, { sessionKey: "k1", agentId: "alice" });
+    assert.ok(result, "an explicit session on must re-enable recall for a recall:false agent");
+    assert.match(result.prependContext, /prior fact/);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test("recall toggle: the global enabled:false kill switch beats an explicit ON override", async () => {
+  const rows = new Map([["k1", { enabled: true, updatedAt: Date.now() }]]);
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = toggleHitFetch();
+  try {
+    const { hooks } = toggleApi({ enabled: false, namespace_per_agent: false }, rows);
+    const result = await hooks.before_prompt_build({ prompt: "q" }, { sessionKey: "k1", agentId: "alice" });
+    assert.equal(result, undefined, "enabled:false is absolute");
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test("recall toggle: overrides are per-session; other sessions keep the config default", async () => {
+  const rows = new Map([["k1", { enabled: false, updatedAt: Date.now() }]]);
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = toggleHitFetch();
+  try {
+    const { hooks } = toggleApi({ enabled: true, namespace_per_agent: false }, rows);
+    const suppressed = await hooks.before_prompt_build({ prompt: "q" }, { sessionKey: "k1" });
+    assert.equal(suppressed, undefined);
+    const injected = await hooks.before_prompt_build({ prompt: "q" }, { sessionKey: "k2" });
+    assert.ok(injected, "an untouched session follows the config default (on)");
+    assert.match(injected.prependContext, /prior fact/);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test("recall toggle: a write on one instance is read by the next (shared store)", async () => {
+  const rows = new Map();
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = toggleHitFetch();
+  try {
+    let action;
+    const first = toggleApi({ enabled: true, namespace_per_agent: false }, rows, {
+      session: { controls: { registerSessionAction(def) { action = def; } } },
+    });
+    const res = await action.handler({ sessionKey: "k1", payload: { action: "off" } });
+    assert.equal(res.ok, true);
+    const second = toggleApi({ enabled: true, namespace_per_agent: false }, rows);
+    const result = await second.hooks.before_prompt_build({ prompt: "q" }, { sessionKey: "k1" });
+    assert.equal(result, undefined, "the second instance must see the first's override");
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test("recall toggle: capture is NOT gated — agent_end still writes with an override off", async () => {
+  const rows = new Map([["sess-1", { enabled: false, updatedAt: Date.now() }]]);
+  const requests = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = withHandshakeFailure(async (url, init) => {
+    requests.push({ url: String(url), init });
+    const body = String(url).endsWith("/v1/search") ? { results: [] } : { id: "m1" };
+    return { ok: true, async json() { return body; }, async text() { return ""; } };
+  });
+  try {
+    const { hooks } = toggleApi({ enabled: true, namespace_per_agent: false }, rows);
+    await hooks.agent_end(
+      { success: true, messages: [{ role: "user", content: "q" }, { role: "assistant", content: "a" }] },
+      { sessionId: "sess-1" },
+    );
+    assert.ok(
+      requests.some((r) => r.url.endsWith("/v1/memories")),
+      "capture must still write with the recall toggle off",
+    );
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test("recall toggle: the explicit memory_* tools are NOT gated", async () => {
+  const rows = new Map([["agent:alice:s1", { enabled: false, updatedAt: Date.now() }]]);
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = toggleHitFetch();
+  try {
+    const registrations = [];
+    const hooks = {};
+    plugin.register({
+      pluginConfig: { enabled: true, namespace_per_agent: false }, // expose_tools defaults on
+      registerMemoryCapability() {}, registerHook() {},
+      on(name, handler) { hooks[name] = handler; },
+      logger: { warn() {} },
+      registerTool(factory, opts) { registrations.push({ factory, opts }); },
+      runtime: { state: { openKeyedStoreV2() { return fakeKeyedStore(rows); } } },
+    });
+    // Materialize the tools the way collectTools does: the factory receives
+    // the per-agent OpenClawPluginToolContext.
+    const tools = [].concat(
+      ...registrations.flatMap((r) => r.factory({ agentId: "alice", sessionKey: "agent:alice:s1" })),
+    );
+    const byName = Object.fromEntries(tools.map((t) => [t.name, t]));
+    assert.ok(byName.memory_recall, "memory_recall must still register with the toggle off");
+    const out = await byName.memory_recall.execute("id", { query: "q" });
+    const payload = JSON.parse(out.content[0].text);
+    assert.equal(payload.results.length, 1, "the explicit tool must still search despite the override");
+    assert.equal(payload.results[0].id, "m1");
+    assert.equal(payload.results[0].summary, "prior fact");
+    // And the automatic path stays gated for the same session — the contrast
+    // is the point: tools bypass the toggle, hooks honor it.
+    const gated = await hooks.before_prompt_build({ prompt: "q" }, { sessionKey: "agent:alice:s1", agentId: "alice" });
+    assert.equal(gated, undefined, "automatic recall stays suppressed for the same session");
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test("recall toggle: the get method fails closed (UNAVAILABLE) when the store read fails", async () => {
+  const methods = [];
+  plugin.register({
+    pluginConfig: { enabled: true },
+    registerMemoryCapability() {}, registerHook() {},
+    on() {},
+    logger: { warn() {} },
+    registerTool() {},
+    runtime: {
+      state: {
+        openKeyedStoreV2() {
+          return {
+            async lookup() { throw new Error("store down"); },
+            async register() {},
+            async delete() {},
+          };
+        },
+      },
+    },
+    registerGatewayMethod(method, handler, opts) { methods.push({ method, handler, opts }); },
+  });
+  let responded = null;
+  await methods[0].handler({
+    params: { sessionKey: "k1" },
+    respond(okFlag, payload, err) { responded = { okFlag, payload, err }; },
+  });
+  // Fail CLOSED here (the recall gate fails open): the UI must render
+  // "unknown" rather than silently read the config default as the session's
+  // truth. The error shape comes from the host's errorShape helper.
+  assert.equal(responded.okFlag, false);
+  assert.equal(responded.payload, undefined);
+  assert.equal(responded.err?.code, "UNAVAILABLE");
+  assert.match(responded.err?.message ?? "", /store down/);
+});
+
+test("recall toggle: history is untouched — the event objects survive both hooks", async () => {
+  const rows = new Map([["sess-1", { enabled: false, updatedAt: Date.now() }]]);
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = toggleHitFetch();
+  try {
+    const { hooks } = toggleApi({ enabled: true, namespace_per_agent: false }, rows);
+    const messages = [{ role: "user", content: "q" }, { role: "assistant", content: "a" }];
+    const messagesBefore = JSON.parse(JSON.stringify(messages));
+    await hooks.agent_end({ success: true, messages }, { sessionId: "sess-1" });
+    assert.deepEqual(messages, messagesBefore, "the transcript handed to agent_end must be unchanged");
+    const event = { prompt: "q" };
+    const eventBefore = JSON.parse(JSON.stringify(event));
+    await hooks.before_prompt_build(event, { sessionKey: "sess-1" });
+    assert.deepEqual(event, eventBefore, "the event handed to before_prompt_build must be unchanged");
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test("recall toggle: a store lookup failure fails open to the config default with a warn", async () => {
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = toggleHitFetch();
+  const warnings = [];
+  try {
+    const hooks = {};
+    plugin.register({
+      pluginConfig: { enabled: true, namespace_per_agent: false },
+      registerMemoryCapability() {}, registerHook() {},
+      on(name, handler) { hooks[name] = handler; },
+      logger: { warn(msg) { warnings.push(String(msg)); }, debug() {} },
+      registerTool() {},
+      runtime: {
+        state: {
+          openKeyedStoreV2() {
+            return {
+              async lookup() { throw new Error("store down"); },
+              async register() {},
+              async delete() {},
+            };
+          },
+        },
+      },
+    });
+    const result = await hooks.before_prompt_build({ prompt: "q" }, { sessionKey: "k1" });
+    assert.ok(result, "fail-open: recall proceeds on the config default");
+    assert.match(result.prependContext, /prior fact/);
+    assert.ok(warnings.some((w) => w.includes("recall toggle lookup failed")), "the failure must be logged");
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test("register wires the recallToggle.set session action and the recallToggle.get gateway method", async () => {
+  const rows = new Map();
+  const actions = [];
+  const methods = [];
+  toggleApi({ enabled: true, namespace_per_agent: false }, rows, {
+    session: { controls: { registerSessionAction(def) { actions.push(def); } } },
+    registerGatewayMethod(method, handler, opts) { methods.push({ method, handler, opts }); },
+  });
+  assert.equal(actions.length, 1, "exactly one session action");
+  assert.equal(actions[0].id, "recallToggle.set");
+  assert.equal(actions[0].schema.properties.action.enum.join(","), "on,off,default");
+  assert.deepEqual(actions[0].schema.required, ["action"]);
+  assert.equal(actions[0].schema.additionalProperties, false);
+  assert.equal(methods.length, 1, "exactly one gateway method");
+  assert.equal(methods[0].method, "memini.recallToggle.get");
+  assert.equal(methods[0].opts.scope, "operator.sessions.read");
+
+  // The action handler writes through the shared store.
+  const ok = await actions[0].handler({ sessionKey: "k1", payload: { action: "off" } });
+  assert.equal(ok.ok, true);
+  assert.equal(rows.get("k1").enabled, false);
+  assert.equal(ok.result.sessionKey, "k1");
+  // "on" writes an enabled record and echoes it back in the result.
+  const onRes = await actions[0].handler({ sessionKey: "k2", payload: { action: "on" } });
+  assert.equal(onRes.ok, true);
+  assert.equal(rows.get("k2").enabled, true);
+  assert.equal(onRes.result.sessionKey, "k2");
+  assert.equal(onRes.result.override.enabled, true);
+  assert.ok(Number.isFinite(onRes.result.override.updatedAt));
+  // "default" deletes the row and reports a null override.
+  const defRes = await actions[0].handler({ sessionKey: "k2", payload: { action: "default" } });
+  assert.equal(defRes.ok, true);
+  assert.equal(rows.has("k2"), false);
+  assert.equal(defRes.result.sessionKey, "k2");
+  assert.equal(defRes.result.override, null);
+  const bad = await actions[0].handler({ sessionKey: "k1", payload: { action: "maybe" } });
+  assert.equal(bad.ok, false);
+  assert.match(bad.error, /unknown recall toggle argument/);
+  const noSession = await actions[0].handler({ payload: { action: "on" } });
+  assert.equal(noSession.ok, false);
+  assert.match(noSession.error, /no session context/);
+
+  // The get method answers with all four legs.
+  let responded = null;
+  await methods[0].handler({
+    params: { sessionKey: "k1" },
+    respond(okFlag, payload) { responded = { okFlag, payload }; },
+  });
+  assert.equal(responded.okFlag, true);
+  assert.equal(responded.payload.sessionKey, "k1");
+  assert.equal(responded.payload.explicit, true);
+  assert.equal(responded.payload.effective, false);
+  assert.equal(responded.payload.configDefault, true);
+  assert.equal(responded.payload.override.enabled, false);
+
+  // Bad params are refused through respond, never thrown.
+  let errResponded = null;
+  await methods[0].handler({
+    params: {},
+    respond(okFlag, _payload, err) { errResponded = { okFlag, err }; },
+  });
+  assert.equal(errResponded.okFlag, false);
 });

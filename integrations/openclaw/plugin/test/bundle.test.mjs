@@ -58,3 +58,146 @@ test("dist bundle inlines workspace packages (no bare @memini/* import)", (t) =>
     "dist/index.js still imports an @memini/* package; the build must bundle it",
   );
 });
+
+// --- Control UI browser entry -------------------------------------------------
+//
+// The manifest declares a full-runtime Control UI contribution at
+// controlUi.entry; the host serves it as a bare ESM import, so the bundle must
+// be self-contained (no bare openclaw// @memini/ runtime specifiers) and its
+// default export must satisfy the loader contract (module.default.id === the
+// plugin id and a function activate). activate() is DOM-free by contract, so
+// it is driven here with a fake host under node --test.
+const manifestUrl = new URL("../openclaw.plugin.json", import.meta.url);
+const browserDistUrl = new URL("../dist/control-ui/index.js", import.meta.url);
+// The host built-entry validation regex (src/plugins/manifest-control-ui.ts).
+const HOST_ENTRY_REGEX = /^dist\/(?:[\w-][\w.-]*\/)+[\w-][\w.-]*\.m?js$/u;
+
+test("manifest declares a host-valid Control UI entry (full runtime, not settings-only)", () => {
+  const manifest = JSON.parse(readFileSync(manifestUrl, "utf8"));
+  const entry = manifest.controlUi?.entry;
+  assert.equal(typeof entry, "string", "controlUi.entry must be declared");
+  assert.ok(HOST_ENTRY_REGEX.test(entry), `controlUi.entry "${entry}" must match the host built-entry regex`);
+  assert.equal(
+    manifest.controlUi.activation,
+    undefined,
+    "omitting activation is what makes this a full runtime UI (settings-only is memory-core's mode)",
+  );
+  if (!existsSync(browserDistUrl)) {
+    // CI always builds before testing; a source-only local run skips the
+    // on-disk leg rather than failing (same pattern as the dist guard above).
+    return;
+  }
+  assert.ok(existsSync(browserDistUrl), "controlUi.entry must point at a built file");
+});
+
+test("browser bundle is self-contained (no bare openclaw/ or @memini/ runtime specifiers)", (t) => {
+  if (!existsSync(browserDistUrl)) {
+    t.skip("dist/control-ui/index.js not built");
+    return;
+  }
+  const code = readFileSync(browserDistUrl, "utf8");
+  assert.ok(
+    !/["']openclaw\//.test(code),
+    "dist/control-ui/index.js still imports a bare openclaw/* specifier; the build must bundle it",
+  );
+  assert.ok(
+    !/["']@memini\//.test(code),
+    "dist/control-ui/index.js still imports a bare @memini/* specifier; the build must bundle it",
+  );
+});
+
+test("browser entry activates under node with a fake host (DOM-free contract)", async (t) => {
+  if (!existsSync(browserDistUrl)) {
+    t.skip("dist/control-ui/index.js not built");
+    return;
+  }
+  const mod = await import(browserDistUrl.href);
+  // The host loader contract (control-ui-loader.ts): default.id must match the
+  // plugin id and default.activate must be a function.
+  assert.equal(mod.default?.id, "memini");
+  assert.equal(typeof mod.default?.activate, "function");
+
+  const actions = [];
+  const requests = [];
+  const toasts = [];
+  let invalidated = 0;
+  const host = {
+    sessions: { rows: [{ key: "agent:alice:s1", agentId: "alice" }], selectedKey: "agent:alice:s1", normalizeKey: (k) => k },
+    connection: { connected: true, canRead: true, canWrite: true, canGrant: false, canAdmin: false },
+    async request(method, params) {
+      requests.push({ method, params });
+      if (method === "memini.recallToggle.get") {
+        return { sessionKey: params.sessionKey, override: null, explicit: false, effective: true, configDefault: true };
+      }
+      return { ok: true };
+    },
+    subscribe: () => () => {},
+    ui: {
+      invalidate() { invalidated++; },
+      registerAction(action) { actions.push(action); return () => {}; },
+      showToast(toast) { toasts.push(toast); },
+    },
+  };
+  const dispose = mod.default.activate(host);
+
+  // One composer action (next to the permission picker) + one session-menu reset.
+  assert.equal(actions.length, 2);
+  const composer = actions.find((a) => a.id === "recall-toggle");
+  const reset = actions.find((a) => a.id === "recall-reset");
+  assert.ok(composer, "composer toggle action registered");
+  assert.equal(composer.placement, "composer");
+  assert.equal(composer.icon, "brain", "the toolbar slot only renders icon actions");
+  assert.equal(typeof composer.resolve, "function");
+  assert.equal(typeof composer.run, "function");
+  assert.ok(reset, "session-menu reset action registered");
+  assert.equal(reset.placement, "session");
+
+  // Activation refreshes the selected session (the request is async).
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  assert.ok(
+    requests.some((r) => r.method === "memini.recallToggle.get" && r.params.sessionKey === "agent:alice:s1"),
+    "activation must fetch the selected session's state",
+  );
+  assert.ok(invalidated > 0, "the UI must invalidate after a refresh");
+
+  // resolve() is synchronous and reflects the cached state (icon-only button:
+  // the label carries it). No explicit override => the "(default)" leg.
+  const composerState = composer.resolve({ sessionKey: "agent:alice:s1" });
+  assert.match(composerState.label, /memini recall: on \(default\)/);
+  assert.equal(composerState.disabled, false);
+  // The reset action stays hidden until an explicit override is known.
+  assert.equal(reset.resolve({ sessionKey: "agent:alice:s1" }).hidden, true);
+
+  // A composer click flips the effective state through the session action and
+  // toasts; it never throws.
+  await composer.run({ sessionKey: "agent:alice:s1", agentId: "alice" });
+  const write = requests.find((r) => r.method === "plugins.sessionAction");
+  assert.ok(write, "run must invoke the plugins.sessionAction RPC");
+  assert.equal(write.params.pluginId, "memini");
+  assert.equal(write.params.actionId, "recallToggle.set");
+  assert.equal(write.params.sessionKey, "agent:alice:s1");
+  assert.deepEqual(write.params.payload, { action: "off" }, "effective on => flip to explicit off");
+  assert.ok(toasts.some((toast) => toast.severity === "info"), "success must toast");
+
+  // A write failure surfaces as an error toast, never a throw.
+  const failingHost = {
+    ...host,
+    async request(method, params) {
+      if (method === "plugins.sessionAction") throw new Error("gateway said no");
+      return host.request(method, params);
+    },
+  };
+  const actions2 = [];
+  failingHost.ui = { ...host.ui, registerAction(a) { actions2.push(a); return () => {}; } };
+  const dispose2 = mod.default.activate(failingHost);
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  const composer2 = actions2.find((a) => a.id === "recall-toggle");
+  await composer2.run({ sessionKey: "agent:alice:s1" });
+  assert.ok(
+    toasts.some((toast) => toast.severity === "error" && /could not change recall/.test(toast.message)),
+    "a failed write must surface an error toast",
+  );
+
+  if (typeof dispose === "function") dispose();
+  if (typeof dispose2 === "function") dispose2();
+});
