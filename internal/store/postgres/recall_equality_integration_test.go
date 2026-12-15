@@ -57,13 +57,13 @@ func TestRecallEqualityFixedCorpus(t *testing.T) {
 	want := map[string]string{
 		"deploy":       "m16 m01 m17 m22 m02 m04 m11 m10 m06 m12",
 		"deploy-k3":    "m17 m22 m04",
-		"postgres":     "m17 m06 m19 m15 m24 m05 m23 m12 m10 m04",
-		"keyword-ties": "m16 m12 m06 m23 m05 m11 m15 m04 m01 m10",
+		"postgres":     "m17 m06 m19 m15 m24 m05 m23 m12 m04 m01",
+		"keyword-ties": "m16 m12 m06 m23 m05 m04 m01 m15 m10 m11",
 		"durable-only": "m04 m17 m01 m06 m13 m23 m16 m19",
-		"subtree":      "m18 m22 m21 m17 m24 m04 m15 m11 m01 m07",
-		"explicit-ns":  "m20 m10 m22 m04 m06 m12 m05 m23 m01 m02",
-		"superseded":   "m17 m01 m09 m22 m04 m11 m10 m02 m05 m12",
-		"prompt":       "m17 m22 m04 m11 m01 m07 m10 m02 m15 m12",
+		"subtree":      "m18 m22 m21 m17 m24 m04 m15 m11 m01 m06",
+		"explicit-ns":  "m20 m22 m04 m01 m06 m12 m05 m15 m10 m11",
+		"superseded":   "m17 m01 m09 m22 m04 m11 m10 m02 m06 m12",
+		"prompt":       "m17 m22 m04 m11 m01 m06 m10 m02 m15 m12",
 	}
 	st := recallScratchStore(t, "memini_test_recall_eq")
 	recalltest.SeedFixed(t, st)

@@ -80,7 +80,7 @@ func (s *Store) ChunkVectorSearch(ctx context.Context, namespace string, vec []f
 	where := filterClauseOn(b, f, "m")
 	q := fmt.Sprintf(`
 		WITH cand AS (
-			SELECT c.memory_id, c.text, c.embedding <-> %s AS distance
+			SELECT c.memory_id, c.text, %s AS distance
 			FROM memory_chunks c
 			WHERE c.namespace = %s
 			ORDER BY c.embedding <-> %s
@@ -95,9 +95,9 @@ func (s *Store) ChunkVectorSearch(ctx context.Context, namespace string, vec []f
 		SELECT %s, p.distance, p.text
 		FROM pooled p JOIN memories m ON m.id = p.memory_id
 		WHERE m.namespace = %s%s
-		ORDER BY p.distance
+		ORDER BY p.distance, m.id
 		LIMIT %s`,
-		qv, ns, qv, poolK,
+		exactL2("c.embedding", qv), ns, qv, poolK,
 		prefixed(memoryColumns, "m"), ns, where, b.add(k))
 
 	// Identical to VectorSearch's conversion, deliberately: the two legs are

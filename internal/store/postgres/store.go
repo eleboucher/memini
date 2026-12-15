@@ -876,14 +876,31 @@ func (s *Store) VectorSearch(ctx context.Context, namespace string, vec []float3
 	qv := b.add(pgvector.NewVector(vec))
 	ns := b.add(namespace)
 	where := filterClause(b, f)
+	// The index picks the k candidates; their order comes from exactL2 and id,
+	// so it is the same on every CPU architecture.
 	q := fmt.Sprintf(`
-		SELECT %s, embedding <-> %s AS distance
-		FROM memories
-		WHERE namespace = %s AND embedding IS NOT NULL%s
-		ORDER BY embedding <-> %s
-		LIMIT %s`,
-		memoryColumns, qv, ns, where, qv, b.add(k))
+		WITH cand AS (
+			SELECT %s, embedding
+			FROM memories
+			WHERE namespace = %s AND embedding IS NOT NULL%s
+			ORDER BY embedding <-> %s
+			LIMIT %s
+		)
+		SELECT %s, %s AS distance
+		FROM cand
+		ORDER BY distance, id`,
+		memoryColumns, ns, where, qv, b.add(k), memoryColumns, exactL2("embedding", qv))
 	return s.queryScored(ctx, q, b.vals, func(d float64) float64 { return 1 / (1 + d) })
+}
+
+// exactL2 is the L2 distance between col and the query vector qv, computed in
+// float8 with a fixed summation order. The <-> operator works in float32 with
+// architecture-specific SIMD, so near-equal distances can order differently on
+// amd64 and arm64; recomputing the few returned rows this way makes ranking
+// reproducible across machines.
+func exactL2(col, qv string) string {
+	return fmt.Sprintf(`(SELECT sqrt(sum((t.a::float8 - t.b::float8)^2 ORDER BY t.i))
+		FROM unnest(%s::real[], %s::vector::real[]) WITH ORDINALITY AS t(a, b, i))`, col, qv)
 }
 
 // KeywordSearch returns the k best full-text matches in the namespace.
@@ -902,7 +919,7 @@ func (s *Store) KeywordSearch(ctx context.Context, namespace, query string, f st
 		SELECT %s, %s AS rank
 		FROM memories
 		WHERE fts @@ to_tsquery('english', %s) AND namespace = %s%s
-		ORDER BY rank DESC
+		ORDER BY rank DESC, id
 		LIMIT %s`,
 		memoryColumns, fmt.Sprintf(s.keywordRank, qq), qq, ns, where, b.add(k))
 	return s.queryScored(ctx, q, b.vals, func(r float64) float64 { return r })
