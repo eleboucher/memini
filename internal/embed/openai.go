@@ -8,8 +8,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/openai/openai-go/v3"
-	"github.com/openai/openai-go/v3/option"
+	"github.com/openai/openai-go/v4"
+	"github.com/openai/openai-go/v4/option"
 
 	"github.com/eleboucher/memini/internal/httputil"
 )
@@ -65,7 +65,7 @@ func NewOpenAI(cfg OpenAIConfig) (*OpenAIClient, error) {
 	}
 	opts := []option.RequestOption{
 		option.WithBaseURL(strings.TrimRight(cfg.BaseURL, "/")),
-		option.WithAPIKey(apiKeyOr(cfg.APIKey)),
+		option.WithAPIKey(cfg.APIKey),
 		option.WithMaxRetries(maxRetries),
 		option.WithHTTPClient(httpClient),
 		option.WithMiddleware(failFastOnRateLimit),
@@ -121,12 +121,12 @@ func (c *OpenAIClient) Embed(ctx context.Context, texts []string) ([][]float32, 
 			m.Error("openai")
 			return nil, fmt.Errorf("embed: vector index %d out of range", d.Index)
 		}
-		if len(d.Embedding) != c.dims {
+		if len(d.Embedding.OfFloatArray) != c.dims {
 			m.Error("openai")
-			return nil, &DimensionMismatchError{Index: d.Index, Got: len(d.Embedding), Want: c.dims}
+			return nil, &DimensionMismatchError{Index: d.Index, Got: len(d.Embedding.OfFloatArray), Want: c.dims}
 		}
-		v := make([]float32, len(d.Embedding))
-		for j, f := range d.Embedding {
+		v := make([]float32, len(d.Embedding.OfFloatArray))
+		for j, f := range d.Embedding.OfFloatArray {
 			v[j] = float32(f)
 		}
 		vecs[d.Index] = v
@@ -137,15 +137,6 @@ func (c *OpenAIClient) Embed(ctx context.Context, texts []string) ([][]float32, 
 	}
 	m.Observe("openai", len(texts), tokens, time.Since(start))
 	return vecs, nil
-}
-
-// apiKeyOr substitutes a placeholder so the SDK (which requires a key) works
-// against local/compatible endpoints that ignore auth.
-func apiKeyOr(k string) string {
-	if k == "" {
-		return "noauth"
-	}
-	return k
 }
 
 // DimensionMismatchError reports that the endpoint returned a vector whose

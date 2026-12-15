@@ -7,8 +7,8 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/openai/openai-go/v3"
-	"github.com/openai/openai-go/v3/option"
+	"github.com/openai/openai-go/v4"
+	"github.com/openai/openai-go/v4/option"
 )
 
 // RateLimitError reports that the endpoint asked the caller to back off: a 429,

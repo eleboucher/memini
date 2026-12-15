@@ -16,7 +16,7 @@ func TestDistillModelRouting(t *testing.T) {
 		for _, override := range []string{"", "small-model"} {
 			t.Run(fmt.Sprintf("%s/override=%s", api, override), func(t *testing.T) {
 				wantModel := "large-model"
-				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 					var body map[string]any
 					if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
 						t.Error(err)
@@ -33,7 +33,7 @@ func TestDistillModelRouting(t *testing.T) {
 					if api == llm.APIOpenAI && r.Header.Get("Authorization") != "Bearer secret" {
 						t.Error("missing API key")
 					}
-					if api == llm.APIAnthropic && r.Header.Get("X-Api-Key") != "secret" {
+					if api == llm.APIAnthropic && r.Header.Get("Authorization") != "Bearer secret" {
 						t.Error("missing API key")
 					}
 					w.Header().Set("Content-Type", "application/json")
@@ -45,7 +45,7 @@ func TestDistillModelRouting(t *testing.T) {
 					}
 				}))
 				defer srv.Close()
-				c, err := llm.New(api, llm.Config{BaseURL: srv.URL, APIKey: "secret", Model: "large-model", DistillModel: override, MaxTokens: 1234,
+				c, err := llm.New(api, llm.Config{BaseURL: srv.URL, HTTPClient: srv.Client(), APIKey: "secret", Model: "large-model", DistillModel: override, MaxTokens: 1234,
 					ExtraHeaders: map[string]string{"X-Routing": "shared"}, ExtraBody: map[string]json.RawMessage{"custom": json.RawMessage(`"shared"`)}})
 				if err != nil {
 					t.Fatal(err)

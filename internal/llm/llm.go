@@ -513,8 +513,8 @@ func maxTokensOr(n int) int64 {
 	return int64(n)
 }
 
-// apiKeyOr substitutes a placeholder so the SDKs (which require a key) work
-// against local/compatible endpoints that ignore auth.
+// apiKeyOr substitutes a placeholder so the Anthropic SDK (which requires a
+// key) works against local/compatible endpoints that ignore auth.
 func apiKeyOr(k string) string {
 	if k == "" {
 		return "noauth"

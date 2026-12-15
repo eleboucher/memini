@@ -7,9 +7,9 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/openai/openai-go/v3"
-	"github.com/openai/openai-go/v3/option"
-	"github.com/openai/openai-go/v3/shared"
+	"github.com/openai/openai-go/v4"
+	"github.com/openai/openai-go/v4/option"
+	"github.com/openai/openai-go/v4/shared"
 )
 
 // OpenAIClient is a Client backed by an OpenAI-compatible /chat/completions
@@ -32,7 +32,7 @@ func NewOpenAI(cfg Config) (*OpenAIClient, error) {
 	}
 	opts := []option.RequestOption{
 		option.WithBaseURL(strings.TrimRight(cfg.BaseURL, "/")),
-		option.WithAPIKey(apiKeyOr(cfg.APIKey)),
+		option.WithAPIKey(cfg.APIKey),
 		option.WithMaxRetries(maxRetries),
 		option.WithHTTPClient(httpClientOr(cfg.HTTPClient, cfg.Timeout)),
 	}

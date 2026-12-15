@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/anthropics/anthropic-sdk-go"
-	"github.com/anthropics/anthropic-sdk-go/option"
+	"github.com/anthropics/anthropic-sdk-go/v2"
+	"github.com/anthropics/anthropic-sdk-go/v2/option"
 )
 
 // AnthropicClient is a Client backed by an Anthropic Messages endpoint. It
@@ -175,9 +175,8 @@ func (c *AnthropicClient) ChatTools(
 	}
 
 	params := anthropic.MessageNewParams{
-		Model:       c.model,
-		MaxTokens:   c.maxTokens,
-		Temperature: anthropic.Float(0),
+		Model:     c.model,
+		MaxTokens: c.maxTokens,
 		System: []anthropic.TextBlockParam{{
 			Text:         system,
 			CacheControl: anthropic.NewCacheControlEphemeralParam(),
@@ -228,9 +227,8 @@ func (c *AnthropicClient) ChatTools(
 // be decoded as JSON: one cut off at the token budget is then ErrTruncated.
 func (c *AnthropicClient) chat(ctx context.Context, system, user string, jsonMode bool) (string, error) {
 	msg, err := c.client.Messages.New(ctx, anthropic.MessageNewParams{
-		Model:       c.model,
-		MaxTokens:   c.maxTokens,
-		Temperature: anthropic.Float(0),
+		Model:     c.model,
+		MaxTokens: c.maxTokens,
 		System: []anthropic.TextBlockParam{{
 			Text:         system,
 			CacheControl: anthropic.NewCacheControlEphemeralParam(),
