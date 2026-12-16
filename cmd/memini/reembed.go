@@ -64,6 +64,13 @@ func runReembed(cmd *cobra.Command, _ []string) error {
 	log := logging.New(cfg.LogLevel, cfg.LogFormat)
 	out := cmd.OutOrStdout()
 
+	// The re-embed runs SQLite transactions that need the temporary directory
+	// to be writable; sqlite-vec masks a failure there as a generic
+	// SQLITE_ERROR, so check before anything touches the store.
+	if err := checkTempDirWritable(cfg); err != nil {
+		return err
+	}
+
 	plan, done, err := prepareReembedDims(cmd, cfg, log)
 	if err != nil || done {
 		return err

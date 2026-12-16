@@ -387,6 +387,15 @@ vectors for long memories (`MEMINI_CHUNK_EMBED`) are rebuilt by the server's
 chunk-backfill worker on `MEMINI_BACKFILL_INTERVAL` rather than during the
 migration.
 
+Re-embedding on SQLite needs a writable temporary directory: the SQLite
+driver puts its temporary files in `os.TempDir()` (which honours `TMPDIR`),
+and a migration that cannot create them fails inside sqlite-vec as a generic
+`SQLITE_ERROR`. So neither re-embed path — `memini reembed` nor the startup
+migration — starts a transaction before checking it: a dead-end `TMPDIR`
+fails immediately with an error naming the directory, and the store is left
+untouched. Point `TMPDIR` at a writable directory (or fix the permissions on
+it) and re-run.
+
 The export/import path remains for moving a store between machines or
 backends:
 
