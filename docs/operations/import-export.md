@@ -387,6 +387,10 @@ vectors for long memories (`MEMINI_CHUNK_EMBED`) are rebuilt by the server's
 chunk-backfill worker on `MEMINI_BACKFILL_INTERVAL` rather than during the
 migration.
 
+On SQLite, re-embedding needs a writable `TMPDIR` (default `/tmp`;
+`SQLITE_TMPDIR` is ignored). memini checks it before re-embedding and exits
+with an error if it is not writable.
+
 The export/import path remains for moving a store between machines or
 backends:
 

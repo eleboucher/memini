@@ -825,6 +825,11 @@ func startDimsMigration(ctx context.Context, cfg *config.Config, log *slog.Logge
 	if err := guardEmbedDims(dims, cfg, cfg.ReembedOnDimsChange); err != nil {
 		return dims, err
 	}
+	if dims.Migrate || dims.Resume {
+		if err := checkTempDirWritable(cfg); err != nil {
+			return dims, err
+		}
+	}
 	if !dims.Migrate {
 		return dims, nil
 	}
@@ -1131,6 +1136,9 @@ func reconcileEmbedModel(
 		return fmt.Errorf("MEMINI_REEMBED_ON_MODEL_CHANGE is set and the model changed from %q to %q, "+
 			"but no embeddings endpoint is configured; set MEMINI_EMBED_BASE_URL", recorded, cfg.EmbedModel)
 	}
+	if err := checkTempDirWritable(cfg); err != nil {
+		return err
+	}
 	log.Warn("embedding model changed; re-embedding every memory at startup "+
 		"(MEMINI_REEMBED_ON_MODEL_CHANGE is set) — this blocks startup and calls the embeddings endpoint once per memory",
 		"from", recorded, "to", cfg.EmbedModel)
@@ -1174,6 +1182,9 @@ func reconcileKeptVectors(
 	if cfg.EmbedBaseURL == "" {
 		return fmt.Errorf("MEMINI_REEMBED_ON_MODEL_CHANGE is set and the vectors must switch from %s to %s/%d, "+
 			"but no embeddings endpoint is configured; set MEMINI_EMBED_BASE_URL", live, cfg.EmbedModel, cfg.EmbedDims)
+	}
+	if err := checkTempDirWritable(cfg); err != nil {
+		return err
 	}
 	log.Warn("embedding model or width changed; switching vector sets at startup, keeping the current ones "+
 		"(MEMINI_EMBED_KEEP_RETIRED) — this blocks startup and embeds every memory without a kept vector",
