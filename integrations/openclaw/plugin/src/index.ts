@@ -64,6 +64,7 @@ import {
   HANDSHAKE_TTL_MS,
   normalizeNamespace,
   validateNamespace,
+  MAX_NAMESPACE_BYTES,
   redactValue,
   assertBearerTransportSafe,
   isPlaintextBearerUnsafe,
@@ -124,9 +125,9 @@ const typeboxConfigSchema = Type.Object(
     namespace_per_agent: Type.Optional(Type.Boolean()),
     // Per-user/per-sender namespace leg (<parent>/<agent>/<sender>): when
     // true, the sender identity detected on the turn becomes a third
-    // namespace leg. CONSUMED BY THE PER-SENDER WIRING (a later task) — this
-    // commit only normalizes and exposes the flag; default off keeps every
-    // existing install byte-identical.
+    // namespace leg. CONSUMED BY THE PER-SENDER WIRING below (perSenderGate
+    // and its handler/tool consumers); default off keeps every existing
+    // install byte-identical.
     namespace_per_user_or_sender: Type.Optional(Type.Boolean()),
     namespace_template: Type.Optional(Type.String()),
     skip_without_agent: Type.Optional(Type.Boolean()),
@@ -153,11 +154,11 @@ const typeboxConfigSchema = Type.Object(
     // Record<identityName, { profile_id?, channel_accounts?: [{channel,
     // account_id?, sender_id}] }>. Normalized ONCE in resolveConfig into an
     // OpenClawIdentityRegistry (drop-don't-coerce, first-wins on collisions).
-    // CONSUMED BY THE PER-SENDER WIRING (a later task); this commit only
-    // normalizes it. The registry — not a host lookup — is the only way an
-    // external plugin can learn that a raw channel sender IS an OpenClaw
-    // person: OpenClaw's channel-identity-link gateway methods require
-    // operator.admin and reject external plugins.
+    // CONSUMED BY THE PER-SENDER WIRING below: resolvePerSenderScope routes
+    // every detected sender through it. The registry — not a host lookup — is
+    // the only way an external plugin can learn that a raw channel sender IS
+    // an OpenClaw person: OpenClaw's channel-identity-link gateway methods
+    // require operator.admin and reject external plugins.
     openclaw_identities: Type.Optional(
       Type.Record(
         Type.String(),
@@ -363,8 +364,8 @@ export function resolveConfig(
     degraded: true,
     namespace_per_agent: c.namespace_per_agent !== false,
     // Per-sender namespace leg: default OFF. Normalized here (strict === true,
-    // like the other opt-in booleans) so the later wiring reads one flag from
-    // one place; nothing consults it yet, so behavior is unchanged.
+    // like the other opt-in booleans) so perSenderGate and every consumer read
+    // one flag from one place.
     namespace_per_user_or_sender: c.namespace_per_user_or_sender === true,
     namespace_template: c.namespace_template || DEFAULT_NAMESPACE_TEMPLATE,
     skip_without_agent: c.skip_without_agent === true,
@@ -386,8 +387,8 @@ export function resolveConfig(
     // var, no server setting — only this plugin knows the agent ids.
     agents: normalizeAgentOverrides(c.agents),
     // The identity registry, normalized ONCE here (drop-don't-coerce,
-    // first-wins collisions) so every later consumer reads the same
-    // OpenClawIdentityRegistry shape. No handler consults it yet.
+    // first-wins collisions) so every consumer reads the same
+    // OpenClawIdentityRegistry shape; resolvePerSenderScope consults it.
     openclaw_identities: normalizeOpenClawIdentities(c.openclaw_identities),
     fallback_on_error: c.fallback_on_error !== false,
     timeout_ms: Number(c.timeout_ms || process.env.MEMINI_TIMEOUT_MS || DEFAULT_TIMEOUT_MS),
@@ -617,10 +618,10 @@ export function agentPolicy(cfg: ResolvedConfig, ctx: any): { capture: boolean; 
 // recall, no write, no fallback namespace). Useful for gateways where
 // unattributable sessions (cron, heartbeat) should not pollute memory.
 export function effectiveNamespace(cfg: ResolvedConfig, ctx: any) {
-  // Apply namespace_prefix to the base namespace if set
-  const baseNs = cfg.namespace_prefix
-    ? cfg.namespace_prefix.replace(/\/+$/, "") + "/" + cfg.namespace
-    : cfg.namespace;
+  // Apply namespace_prefix to the base namespace if set — shared with the
+  // per-sender path via baseNamespaceFor so both compose the parent the same
+  // way (output unchanged by the extraction).
+  const baseNs = baseNamespaceFor(cfg);
 
   if (!cfg.namespace_per_agent) return baseNs;
   const id = sanitizeNsSegment(agentIdentity(ctx));
@@ -672,9 +673,9 @@ export function sessionIdentity(ctx: any) {
 // (PluginHookAgentContext) and tool-factory contexts
 // (OpenClawPluginToolContext) carry the same facts under DIFFERENT field
 // names. Everything below is duck-typed across both shapes, pure, and
-// exported for testing. Nothing calls it yet — the recall/capture/tool
-// handlers stay byte-identical until the per-sender wiring lands; this
-// section only compiles config into the detection/resolution/seam functions.
+// exported for testing. resolvePerSenderScope below is the sole consumer:
+// it compiles detection + registry resolution into the fail-closed decision
+// the recall/capture/tool handlers gate on (perSenderGate).
 
 // SenderIdentity is the canonical model. `id` is ALWAYS the raw identity —
 // never sanitized, never lowercased: sanitization happens only at namespace
@@ -860,6 +861,122 @@ export function senderNamespaceSegment(sender: SenderIdentity): string {
   // defense in depth says we never emit one. Empty or dot-only => no leg.
   if (!segment || /^\.+$/.test(segment)) return "";
   return segment;
+}
+
+// --- per-sender namespace resolution ------------------------------------------
+//
+// The decision layer that turns a detected sender into the third leg of the
+// namespace (<parent>/<agent>/<sender>). Pure and exported: recallHandler,
+// captureHandler, and the tool factory all gate through perSenderGate, so the
+// off path is provably untouched ({ mode: "off" }) and every fail-closed reason
+// is testable without a server.
+
+// baseNamespaceFor extracts the namespace_prefix + namespace composition that
+// effectiveNamespace used to do inline, so the per-agent and per-sender paths
+// share ONE definition of the parent namespace. Regression: effectiveNamespace's
+// output is unchanged — this is the exact expression it already ran.
+export function baseNamespaceFor(cfg: ResolvedConfig): string {
+  return cfg.namespace_prefix
+    ? cfg.namespace_prefix.replace(/\/+$/, "") + "/" + cfg.namespace
+    : cfg.namespace;
+}
+
+// resolvePerSenderScope is the fail-closed decision for ONE turn / tool call.
+//
+// Detection first: sender = senderIdentityFromCtx(ctx), then
+// resolveOpenClawIdentity (the registry seam). A null sender is not yet an
+// error — whether it is one depends on whether the turn LOOKS like external
+// channel traffic.
+//
+// Fail-closed decision table (feature key ON):
+//
+//   no_sender             no sender signal AND no channel context at all
+//                         -> { ok:false, reason:"no_sender" }. CALLERS MAY FALL
+//                         BACK to effectiveNamespace for THIS reason only.
+//   no_channel_sender_id  channel context present but the host labeled no
+//                         sender on it -> { ok:false }. NEVER falls back: this
+//                         is unattributable external traffic, and pooling it
+//                         into shared memory is exactly the leak the feature
+//                         prevents.
+//   sender_without_channel  channel-kind identity with no channel leg (anomalous
+//                         — the detector never produces one; defense in depth).
+//                         NEVER falls back.
+//   no_agent_id           sender resolved but the turn carries no agent id: the
+//                         mandated <parent>/<agent>/<sender> is unbuildable
+//                         (skip_without_agent is legacy-path only). NEVER falls back.
+//   invalid_segment       the sender id sanitizes to an empty segment. NEVER falls back.
+//   invalid_namespace     the composed namespace fails header validation (empty,
+//                         CR/LF, control, non-ASCII). NEVER falls back.
+//   namespace_too_long    the composed namespace exceeds MAX_NAMESPACE_BYTES.
+//                         NEVER falls back.
+//
+// WHY no_sender alone may fall back: the surfaces that carry NO sender signal
+// at all are the operator's own — Control UI hooks, the CLI, system turns —
+// and host admission already gates them. They are not external-sender turns,
+// so agent-level memory is the right pool for them. A channel context WITHOUT
+// a sender is the opposite case: external traffic the host failed to label.
+// Guessing a pool for it would silently pool strangers together, so it is
+// skipped, never fallen back onto.
+//
+// IMPORTANT: this function returns ok:false for no_sender too — the FALLBACK
+// decision lives in the CALLERS (perSenderGate consumers), which may consult
+// effectiveNamespace for reason "no_sender" only. Every other reason means the
+// turn makes NO memini call at all.
+export function resolvePerSenderScope(
+  cfg: ResolvedConfig,
+  ctx: any,
+): { ok: true; ns: string } | { ok: false; reason: string } {
+  const sender = senderIdentityFromCtx(ctx);
+  const resolved = sender ? resolveOpenClawIdentity(cfg.openclaw_identities, sender) : null;
+
+  // "Channel context present": any of the hook/tool channel fields set, or a
+  // channelContext object at all. This is what separates "external turn the
+  // host failed to label" (no_channel_sender_id) from "operator surface with
+  // no sender signal" (no_sender).
+  const channelContextPresent =
+    String(ctx?.channel ?? "").trim() !== "" ||
+    String(ctx?.messageProvider ?? "").trim() !== "" ||
+    String(ctx?.messageChannel ?? "").trim() !== "" ||
+    ctx?.channelContext != null;
+
+  if (!resolved) {
+    return channelContextPresent
+      ? { ok: false, reason: "no_channel_sender_id" }
+      : { ok: false, reason: "no_sender" };
+  }
+  // Defense in depth: the detector requires both legs, so it never produces a
+  // channel identity without a channel — but a future resolution seam might.
+  if (resolved.kind === "channel" && !resolved.channel) {
+    return { ok: false, reason: "sender_without_channel" };
+  }
+  const agent = sanitizeNsSegment(agentIdentity(ctx));
+  if (!agent) return { ok: false, reason: "no_agent_id" };
+  const seg = senderNamespaceSegment(resolved);
+  if (!seg) return { ok: false, reason: "invalid_segment" };
+
+  const ns = normalizeNamespace(baseNamespaceFor(cfg) + "/" + agent + "/" + seg);
+  // Length is checked BEFORE validateNamespace so the two reasons stay
+  // distinguishable: validateNamespace also rejects >256-byte values, and
+  // folding that into invalid_namespace would hide the one failure an operator
+  // can act on (shorten the base/ids).
+  if (Buffer.byteLength(ns, "utf8") > MAX_NAMESPACE_BYTES) {
+    return { ok: false, reason: "namespace_too_long" };
+  }
+  if (validateNamespace(ns)) return { ok: false, reason: "invalid_namespace" };
+  return { ok: true, ns };
+}
+
+// perSenderGate is the SINGLE entry point the handlers and tools call, so the
+// off path is provably untouched: namespace_per_user_or_sender !== true returns
+// { mode: "off" } without consulting ctx at all, and callers keep their exact
+// pre-feature behavior. When on, the result is resolvePerSenderScope's verbatim
+// — including ok:false for no_sender; the fallback decision is the caller's.
+export function perSenderGate(
+  cfg: ResolvedConfig,
+  ctx: any,
+): { mode: "off" } | { ok: true; ns: string } | { ok: false; reason: string } {
+  if (cfg.namespace_per_user_or_sender !== true) return { mode: "off" };
+  return resolvePerSenderScope(cfg, ctx);
 }
 
 // --- per-session recall toggle (/memini-recall + Control UI) --------------------
@@ -1669,6 +1786,30 @@ export function buildWarnings(boot: Bootstrap, live: ResolvedConfig, hs: Handsha
     });
   }
 
+  // Per-sender notes: ONLY when the feature is on, so an off install's warning
+  // list (and /memini-status output) stays byte-identical.
+  if (live.home && live.namespace_per_user_or_sender) {
+    // home is the one shared leg per-sender isolation cannot split: its contents
+    // merge into EVERY sender's read set.
+    warnings.push({
+      level: "note",
+      code: "per-sender-home-merge",
+      message: "home is set: its contents merge into every sender's read set — unset home for strict per-sender isolation",
+      fix: "Unset the `home` config value (or MEMINI_HOME) to keep sender namespaces strictly isolated.",
+    });
+  }
+
+  if (live.namespace_per_user_or_sender && live.openclaw_identities.identityNames.length === 0) {
+    // Without registry rows a channel sender can only land on the raw
+    // <channel>-<senderId> leg — functional isolation, but not human-meaningful.
+    warnings.push({
+      level: "note",
+      code: "per-sender-registry-empty",
+      message: "namespace_per_user_or_sender is on but openclaw_identities is empty: channel senders get raw <channel>-<senderId> namespaces; register identities for human-meaningful legs",
+      fix: "Add openclaw_identities rows mapping each channel account (channel/account_id/sender_id) to an identity name.",
+    });
+  }
+
   if (isPlaintextBearerUnsafe(boot.baseUrl, boot.apiKey)) {
     warnings.push({
       level: "warn",
@@ -1692,6 +1833,12 @@ export function renderStatus(
   hs: HandshakeResult | undefined,
   effective: string,
   server: ServerReport,
+  // OPTIONAL per-sender block: when the feature is off (or the argument is
+  // absent) NOTHING is printed — existing 5-arg callers and their output stay
+  // byte-identical. exampleNs is the gate's resolved child ns for the status
+  // surface's own ctx when the gate is ok; registryIdentities is the compiled
+  // identity count for the note.
+  perSender?: { enabled: boolean; exampleNs?: string; registryIdentities?: number },
 ): string {
   const L: string[] = [];
 
@@ -1705,6 +1852,16 @@ export function renderStatus(
     L.push(`  ${pad("pin", 28)} key ${hs.pin.key}${hs.pin.created_by ? `, set by ${hs.pin.created_by}` : ""}`);
   }
   L.push(`  ${pad("per-agent", 28)} ${live.namespace_per_agent ? live.namespace_template : "off"}`);
+  // Only when the feature is ON: an off install's NAMESPACE block stays
+  // byte-identical. The template note matters because namespace_template is
+  // SUPERSEDED when per-sender is on — the agent is a mandated segment, not a
+  // template substitution.
+  if (perSender?.enabled) {
+    const identities =
+      perSender.registryIdentities != null ? ` — ${perSender.registryIdentities} registered identities` : "";
+    L.push(`  ${pad("per-user-or-sender", 28)} on  <parent>/<agent>/<sender>${identities} (namespace_template not applied)`);
+    if (perSender.exampleNs) L.push(`  ${pad("example child ns", 28)} ${perSender.exampleNs}`);
+  }
   if (live.namespace_prefix) L.push(`  ${pad("prefix", 28)} ${live.namespace_prefix}`);
   L.push(`  ${pad("home (personal)", 28)} ${live.home || "(unset)"}`);
   L.push("");
@@ -1819,7 +1976,19 @@ export function registerMeminiCommands(api: any, ctx: SessionContext) {
         // agent-keyed conversation resolves its own namespace here.
         const effective = effectiveNamespace(live, cmdCtx) ?? live.namespace;
         const server = await fetchServer(ctx.boot, effective);
-        return { text: renderStatus(ctx.boot, live, hs, effective, server) };
+        // Per-sender status object: built ONLY when the feature is on, so an off
+        // install's status output stays byte-identical. exampleNs is the resolved
+        // child ns for THIS command context when the gate is ok, else omitted.
+        let perSender: { enabled: boolean; exampleNs?: string; registryIdentities?: number } | undefined;
+        if (live.namespace_per_user_or_sender) {
+          const gate = perSenderGate(live, cmdCtx);
+          perSender = {
+            enabled: true,
+            exampleNs: !("mode" in gate) && gate.ok ? gate.ns : undefined,
+            registryIdentities: live.openclaw_identities.identityNames.length,
+          };
+        }
+        return { text: renderStatus(ctx.boot, live, hs, effective, server, perSender) };
       } catch (error) {
         // A command must never throw into the host.
         return { text: `memini: status failed: ${String(error)}` };
@@ -2096,6 +2265,22 @@ export function registerMeminiTools(api: any, client: MeminiClient, ctx: Session
     return ns;
   };
 
+  // Namespace resolution for the feature-on path, layered on top of nsForCtx
+  // (which stays EXACTLY as-is for the off path). perSenderGate returns
+  // mode:"off" when the key is absent/false — the pre-feature resolution. When
+  // on: ok -> the per-sender child ns (the legacy warnedMissingAgent warning is
+  // deliberately out of this path — it describes per-agent fallback, which the
+  // mandated <parent>/<agent>/<sender> never takes); fail-closed -> the calling
+  // tool returns its EXISTING error shape with the reason code and makes NO
+  // server call: a deliberate model action must never silently write into a
+  // shared pool.
+  const resolveToolNamespace = (live: ResolvedConfig, toolCtx: any): { ns: string } | { reason: string } => {
+    const gate = perSenderGate(live, toolCtx);
+    if ("mode" in gate) return { ns: nsForCtx(live, toolCtx) };
+    if (!gate.ok) return { reason: gate.reason };
+    return { ns: gate.ns };
+  };
+
   const buildTools = (toolCtx: any) => [
     {
       name: "memory_recall",
@@ -2120,7 +2305,11 @@ export function registerMeminiTools(api: any, client: MeminiClient, ctx: Session
       }),
       async execute(_id: any, params: any) {
         const live = await sessionLive(ctx);
-        const ns = nsForCtx(live, toolCtx);
+        const scope = resolveToolNamespace(live, toolCtx);
+        if ("reason" in scope) {
+          return text({ results: [], note: `memini: per-sender memory unavailable for this turn (${scope.reason})` });
+        }
+        const ns = scope.ns;
         const body: any = { query: params.query, limit: params.limit || live.recall_limit || 3 };
         if (params.tags?.length) body.tags = params.tags;
         if (params.metadata && Object.keys(params.metadata).length) body.metadata = params.metadata;
@@ -2182,7 +2371,11 @@ export function registerMeminiTools(api: any, client: MeminiClient, ctx: Session
       parameters: Type.Object({ scope: Scope }),
       async execute(_id: any, params: any) {
         const live = await sessionLive(ctx);
-        const ns = nsForCtx(live, toolCtx);
+        const scope = resolveToolNamespace(live, toolCtx);
+        if ("reason" in scope) {
+          return text({ briefing: null, error: `memini: per-sender memory unavailable for this turn (${scope.reason})` });
+        }
+        const ns = scope.ns;
         const res = await client.getJson(meminiBriefingPath(params), ns);
         if (!res) return text({ briefing: null, error: "memini unavailable" });
         const section = (items: any[]) =>
@@ -2236,7 +2429,11 @@ export function registerMeminiTools(api: any, client: MeminiClient, ctx: Session
       }),
       async execute(_id: any, params: any) {
         const live = await sessionLive(ctx);
-        const ns = nsForCtx(live, toolCtx);
+        const scope = resolveToolNamespace(live, toolCtx);
+        if ("reason" in scope) {
+          return text({ memories: [], note: `memini: per-sender memory unavailable for this turn (${scope.reason})` });
+        }
+        const ns = scope.ns;
         const args = { ...params, limit: params.limit ?? 20 };
         const res = await client.getJson(meminiListPath(args), ns);
         const memories = (res?.memories || []).map((m: any) => ({
@@ -2310,7 +2507,11 @@ export function registerMeminiTools(api: any, client: MeminiClient, ctx: Session
       }),
       async execute(_id: any, params: any) {
         const live = await sessionLive(ctx);
-        const ns = nsForCtx(live, toolCtx);
+        const scope = resolveToolNamespace(live, toolCtx);
+        if ("reason" in scope) {
+          return text({ id: null, success: false, error: `memini: per-sender memory unavailable for this turn (${scope.reason})` });
+        }
+        const ns = scope.ns;
         // No client-side tier default: an omitted (or invalid) tier lets the
         // server classify the content and apply its own default.
         const body: any = { content: params.content };
@@ -2323,8 +2524,22 @@ export function registerMeminiTools(api: any, client: MeminiClient, ctx: Session
         // namespace, which only the server can resolve — and its error enumerates
         // the valid chain, which is how the model learns the topology. Swallowing
         // an unknown name here would silently write to the wrong place instead.
+        //
+        // PER-SENDER EXCEPTION: when namespace_per_user_or_sender is on, the write
+        // lands in the sender's OWN <parent>/<agent>/<sender> namespace, where an
+        // ancestor/personal chain does not exist — forwarding 'personal' or an
+        // ancestor name would either 400 (unknown ancestor of the child) or widen
+        // the write beyond the sender's leg. Non-'project' visibility is therefore
+        // NOT forwarded; the result carries visibility_note so the model is not
+        // told the fact was shared when it was not. 'project' is the default and
+        // stays forwardable. Off path: forwarded verbatim, exactly as before.
         const visibility = String(params.visibility || "").trim();
-        if (visibility) body.visibility = visibility;
+        let visibilityStripped = false;
+        if (visibility && visibility !== "project" && live.namespace_per_user_or_sender) {
+          visibilityStripped = true;
+        } else if (visibility) {
+          body.visibility = visibility;
+        }
         const res = await client.postJsonResult("/v1/memories", body, ns);
         if (!res.ok) return text({ id: null, success: false, error: res.error });
         const out: any = { id: res.data?.id || null, success: true };
@@ -2332,6 +2547,14 @@ export function registerMeminiTools(api: any, client: MeminiClient, ctx: Session
         // names the pre-existing memory. Dropping the flag here would let the
         // model report a no-op as a fresh save.
         if (res.data?.reinforced) out.reinforced = true;
+        // The stripped visibility is surfaced, never silently dropped: the model
+        // asked to share the fact somewhere, and the write landed in the sender's
+        // own namespace instead. Saying so is the difference between an isolated
+        // memory and a leaked one.
+        if (visibilityStripped) {
+          out.visibility_note =
+            "per-sender isolation keeps this memory in the sender's own namespace; ancestor/personal visibility is not applied";
+        }
         return text(out);
       },
     },
@@ -2347,7 +2570,11 @@ export function registerMeminiTools(api: any, client: MeminiClient, ctx: Session
       }),
       async execute(_id: any, params: any) {
         const live = await sessionLive(ctx);
-        const ns = nsForCtx(live, toolCtx);
+        const scope = resolveToolNamespace(live, toolCtx);
+        if ("reason" in scope) {
+          return text({ forgotten: false, error: `memini: per-sender memory unavailable for this turn (${scope.reason})` });
+        }
+        const ns = scope.ns;
         if (!params.id) return text({ forgotten: false, error: "id is required" });
         const res = await client.deleteJson(`/v1/memories/${encodeURIComponent(params.id)}`, ns);
         return text({ forgotten: res != null });
@@ -2605,6 +2832,39 @@ const plugin: {
       return { data: retry, rankFloorStripped: rankFloorInBody };
     };
 
+    // Bounded warn-once for per-sender fail-closed skips. Keyed by the recall
+    // toggle's session key (fallback: the capture session id, then "global"),
+    // capped at MAX_TRACKED_SESSIONS with the same delete-oldest pattern as the
+    // counters above. REASON CODES ONLY: raw sender ids are untrusted,
+    // provider-scoped input, and logging them would spam a log nobody can act on.
+    const perSenderSkipWhy: Record<string, string> = {
+      no_channel_sender_id: "this turn has a channel context without a sender id",
+      sender_without_channel: "this turn's sender resolved to a channel identity with no channel leg",
+      no_agent_id: "this turn carries no agent id, so the <parent>/<agent>/<sender> namespace cannot be built",
+      invalid_segment: "this turn's sender id sanitizes to an empty namespace segment",
+      invalid_namespace: "the composed per-sender namespace failed header validation",
+      namespace_too_long: "the composed per-sender namespace exceeds 256 bytes",
+    };
+    const perSenderWarned = new Map<string, true>();
+    const warnPerSenderOnce = (reason: string, ctx: any) => {
+      const key = recallToggleKey(ctx) || sessionIdentity(ctx) || "global";
+      if (perSenderWarned.has(key)) return;
+      perSenderWarned.set(key, true);
+      while (perSenderWarned.size > MAX_TRACKED_SESSIONS) {
+        const oldest = perSenderWarned.keys().next().value;
+        if (oldest === undefined) break;
+        perSenderWarned.delete(oldest);
+      }
+      const why = perSenderSkipWhy[reason] || "this turn's sender could not be resolved";
+      const fix =
+        reason === "no_agent_id"
+          ? "the host must report an agent id on the turn"
+          : "check the host's sender labeling or the openclaw_identities registry";
+      api.logger.warn?.(
+        `memini: per-sender namespace is on but ${why} (reason ${reason}); recall/capture skipped — ${fix}`,
+      );
+    };
+
     const recallHandler = async (event: any, hookCtx: any) => {
       const deadline =
         sessionCtx.cfg.recall_budget_ms > 0 ? Date.now() + sessionCtx.cfg.recall_budget_ms : undefined;
@@ -2615,7 +2875,24 @@ const plugin: {
       const prompt = typeof event?.prompt === "string" ? stripPrivate(stripInjectedContext(event.prompt)).trim() : "";
       if (!prompt) return;
       if (shouldSkipSystemTurn(live, hookCtx)) return;
+      // Per-sender namespace gate (namespace_per_user_or_sender): decided ONCE
+      // per turn, before the toggle lookup. mode:"off" keeps the exact pre-feature
+      // path; ok uses the child namespace below; a fail-closed reason skips the
+      // turn with a bounded warning — EXCEPT no_sender, the documented fallback
+      // to effectiveNamespace (operator's own surfaces — Control UI hooks, CLI,
+      // system turns; see resolvePerSenderScope's doctrine). The spec's
+      // `gate.mode !== "off"` is written with `in` so the discriminated union
+      // narrows without a cast — same semantics.
+      const gate = perSenderGate(live, hookCtx);
+      if (!("mode" in gate) && !gate.ok && gate.reason !== "no_sender") {
+        warnPerSenderOnce(gate.reason, hookCtx);
+        return;
+      }
       // Per-session override; a store failure falls back to the config default.
+      // Documented nuance: the toggle is keyed by SESSION, so a group chat that
+      // shares one session key toggles recall for ALL its senders at once —
+      // per-sender isolation does not split the toggle. Capture is never gated
+      // by the toggle (agent_end still writes).
       let overrideEnabled: boolean | undefined;
       const toggleKey = recallToggleKey(hookCtx);
       if (toggleKey) {
@@ -2630,7 +2907,9 @@ const plugin: {
       }
       // Per-agent recall override; the explicit tools are unaffected.
       if (!resolveRecallGate(overrideEnabled, agentPolicy(live, hookCtx).recall)) return;
-      const ns = effectiveNamespace(live, hookCtx);
+      // Off path (and the documented no_sender fallback): the pre-feature
+      // expression, unchanged. Feature-on ok path: the per-sender child ns.
+      const ns = !("mode" in gate) && gate.ok ? gate.ns : effectiveNamespace(live, hookCtx);
       if (ns == null) return;
       const body: any = { query: prompt, limit: live.recall_limit, reinforce: false };
       // inject_recall_min_score floors the FINAL composite score server-side via
@@ -2730,6 +3009,17 @@ const plugin: {
       // Bumped before the capture-quality gates below — a turn too short or
       // too noisy to capture is still a turn the conversation moved through.
       bumpPromptCounter(session);
+      // Per-sender namespace gate (namespace_per_user_or_sender): AFTER the
+      // counter bump — a skipped turn still advanced the conversation (existing
+      // doctrine: the counter stays unconditional) — and BEFORE the capture-
+      // quality gates below. Same doctrine as recallHandler: no_sender falls
+      // back to effectiveNamespace; every other fail-closed reason skips with
+      // a bounded warning. `in` narrows the discriminated union without a cast.
+      const gate = perSenderGate(live, hookCtx);
+      if (!("mode" in gate) && !gate.ok && gate.reason !== "no_sender") {
+        warnPerSenderOnce(gate.reason, hookCtx);
+        return;
+      }
       // Per-agent capture override, after the bump: a capture-off agent that
       // still recalls needs its turns counted for the cooldown prompt window.
       // Drop OpenClaw runtime plumbing from the captured turn: untrusted-metadata
@@ -2749,7 +3039,9 @@ const plugin: {
       // Operator noise markers can appear in either side of the turn (e.g. a
       // tool-invocation block in the assistant reply), so match the combined text.
       if (matchesSkipPattern(`${captureUser}\n${captureAssistant}`, live.capture_skip_patterns)) return;
-      const ns = effectiveNamespace(live, hookCtx);
+      // Off path (and the documented no_sender fallback): the pre-feature
+      // expression, unchanged. Feature-on ok path: the per-sender child ns.
+      const ns = !("mode" in gate) && gate.ok ? gate.ns : effectiveNamespace(live, hookCtx);
       if (ns == null) return;
       // A capture without a session_id can never be excluded by the pre-turn
       // recall guard (the server's exclude_metadata is exact key=value), so it

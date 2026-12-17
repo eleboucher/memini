@@ -2641,3 +2641,125 @@ test("recall toggle: the get method reports effective off when config hard-disab
   assert.equal(responded.payload.effective, false, "skip_without_agent with no agent never recalls");
   assert.equal(responded.payload.configDefault, false);
 });
+
+// --- per-sender namespaces (namespace_per_user_or_sender) hook wiring -----------
+//
+// Driven through plugin.register + the fake fetch, exactly like the hook tests
+// above: the child namespace is asserted on the X-Memini-Namespace header the
+// client actually sends, and fail-closed turns are asserted by the ABSENCE of
+// /v1/search and /v1/memories calls.
+
+test("per-sender namespaces: recall and capture hit the <parent>/<agent>/<sender> child ns when on", async () => {
+  const hooks = {};
+  const requests = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = withHandshakeFailure(async (url, init) => {
+    requests.push({ url: String(url), init });
+    const body = String(url).endsWith("/v1/search")
+      ? { results: [{ memory: { summary: "prior fact", tier: "semantic" }, score: 0.9 }] }
+      : { id: "m1" };
+    return { ok: true, async json() { return body; }, async text() { return ""; } };
+  });
+  try {
+    await plugin.register({
+      pluginConfig: { enabled: true, namespace_per_user_or_sender: true },
+      registerMemoryCapability() {}, registerHook() {},
+      on(name, handler) { hooks[name] = handler; },
+      logger: { warn() {} },
+      registerTool() {},
+    });
+
+    const turnCtx = { agentId: "main", channel: "discord", senderId: "100000000000000001", sessionId: "sess-1" };
+    const expectedNs = "openclaw/main/discord-100000000000000001";
+
+    const recall = await hooks.before_prompt_build({ prompt: "how did we fix auth?" }, turnCtx);
+    assert.match(recall.prependContext, /prior fact/);
+    const search = requests.find((r) => r.url.endsWith("/v1/search"));
+    assert.ok(search, "recall should POST /v1/search");
+    assert.equal(search.init.headers["X-Memini-Namespace"], expectedNs);
+
+    await hooks.agent_end(
+      { success: true, messages: [{ role: "user", content: "q" }, { role: "assistant", content: "a" }] },
+      turnCtx,
+    );
+    const write = requests.find((r) => r.url.endsWith("/v1/memories"));
+    assert.ok(write, "capture should POST /v1/memories");
+    assert.equal(write.init.headers["X-Memini-Namespace"], expectedNs);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test("per-sender namespaces: a channel context without a sender id makes NO memini call", async () => {
+  const hooks = {};
+  const requests = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = withHandshakeFailure(async (url, init) => {
+    requests.push({ url: String(url), init });
+    return { ok: true, async json() { return { results: [], id: "m1" }; }, async text() { return ""; } };
+  });
+  try {
+    await plugin.register({
+      pluginConfig: { enabled: true, namespace_per_user_or_sender: true },
+      registerMemoryCapability() {}, registerHook() {},
+      on(name, handler) { hooks[name] = handler; },
+      logger: { warn() {} },
+      registerTool() {},
+    });
+
+    // Channel context, no sender id: unattributable external traffic — recall
+    // and capture are both skipped (reason no_channel_sender_id), never fallen
+    // back onto a shared pool.
+    const turnCtx = { agentId: "main", channel: "discord", sessionId: "sess-1" };
+    const recall = await hooks.before_prompt_build({ prompt: "how did we fix auth?" }, turnCtx);
+    assert.equal(recall, undefined, "fail-closed recall skips the turn");
+    await hooks.agent_end(
+      { success: true, messages: [{ role: "user", content: "q" }, { role: "assistant", content: "a" }] },
+      turnCtx,
+    );
+    assert.equal(requests.filter((r) => r.url.endsWith("/v1/search")).length, 0, "fail-closed turns must not hit /v1/search");
+    assert.equal(requests.filter((r) => r.url.endsWith("/v1/memories")).length, 0, "fail-closed turns must not hit /v1/memories");
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test("per-sender namespaces: with the key absent, sender fields are ignored and the base ns is used", async () => {
+  // Default-off proof: the SAME channel/sender ctx that fail-closes when the
+  // feature is on resolves to the pre-feature namespace when it is absent —
+  // the off path never consults the sender at all.
+  const hooks = {};
+  const requests = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = withHandshakeFailure(async (url, init) => {
+    requests.push({ url: String(url), init });
+    const body = String(url).endsWith("/v1/search")
+      ? { results: [{ memory: { summary: "prior fact", tier: "semantic" }, score: 0.9 }] }
+      : { id: "m1" };
+    return { ok: true, async json() { return body; }, async text() { return ""; } };
+  });
+  try {
+    await plugin.register({
+      pluginConfig: { enabled: true, namespace_per_agent: false },
+      registerMemoryCapability() {}, registerHook() {},
+      on(name, handler) { hooks[name] = handler; },
+      logger: { warn() {} },
+      registerTool() {},
+    });
+
+    const turnCtx = { agentId: "main", channel: "discord", senderId: "100000000000000001", sessionId: "sess-1" };
+    const recall = await hooks.before_prompt_build({ prompt: "how did we fix auth?" }, turnCtx);
+    assert.match(recall.prependContext, /prior fact/);
+    const search = requests.find((r) => r.url.endsWith("/v1/search"));
+    assert.equal(search.init.headers["X-Memini-Namespace"], "openclaw", "no sender leg without the feature");
+    await hooks.agent_end(
+      { success: true, messages: [{ role: "user", content: "q" }, { role: "assistant", content: "a" }] },
+      turnCtx,
+    );
+    const write = requests.find((r) => r.url.endsWith("/v1/memories"));
+    assert.ok(write, "capture should POST /v1/memories");
+    assert.equal(write.init.headers["X-Memini-Namespace"], "openclaw");
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});

@@ -315,12 +315,28 @@ its repeat-injection cooldown stays correct.
 
 ### Per-sender namespaces (`namespace_per_user_or_sender`, `openclaw_identities`)
 
-Both keys are **off/empty by default** and are consumed by the per-sender
-namespace wiring; they change nothing until that wiring is enabled. They come
-as a pair because a raw channel sender id (`100000000000000001` on Discord)
-is not human-meaningful — the `openclaw_identities` registry lets the
-operator attest which OpenClaw person that id belongs to, so memory can be
-scoped per person instead of per channel account:
+Both keys are **off/empty by default**. When `namespace_per_user_or_sender`
+is true, the sender detected on each turn becomes a third namespace leg:
+
+```
+<parent>/<agent>/<sender>
+```
+
+e.g. with `namespace: "acme"` (plus an optional `namespace_prefix`), agent
+`main`, and a Discord sender the registry knows as `alice`, recall and capture
+land on `acme/main/alice`; a channel sender the registry does NOT know keeps
+its raw leg: `acme/main/discord-100000000000000001`. `/memini-status` shows
+the feature, the resolved child namespace for the status surface, and the
+registry size.
+
+**`namespace_template` is superseded while the feature is on**: the agent is a
+mandated segment of `<parent>/<agent>/<sender>`, not a template substitution —
+`namespace_per_agent`/`namespace_template` keep configuring the off path only.
+
+The keys come as a pair because a raw channel sender id (`100000000000000001`
+on Discord) is not human-meaningful — the `openclaw_identities` registry lets
+the operator attest which OpenClaw person that id belongs to, so memory can
+be scoped per person instead of per channel account:
 
 ```json
 "config": {
@@ -357,6 +373,61 @@ plugin cannot ask the host whether a channel sender is a known person. The
 registry is the operator's attestation instead — the same trust model as the
 `agents` map above. Treat it as an access-control-relevant declaration: only
 list links you have verified.
+
+#### Fail-closed turns
+
+Automatic recall and capture fail **closed**: when a sender cannot be
+attributed, the turn makes no memini call at all instead of pooling into
+shared memory — that pooling is exactly the leak this feature prevents. Every
+skip is logged once per session at warn level, with the reason code only (raw
+sender ids are untrusted, provider-scoped input and are never logged):
+
+| Situation | Result |
+| --------- | ------ |
+| channel context present, host labeled no sender (`no_channel_sender_id`) | recall + capture skipped |
+| no agent id on the turn (`no_agent_id`) — `<parent>/<agent>/<sender>` cannot be built | skipped |
+| sender id sanitizes to an empty segment (`invalid_segment`) | skipped |
+| composed namespace fails validation or exceeds 256 bytes (`invalid_namespace`, `namespace_too_long`) | skipped |
+| no sender signal AND no channel context (`no_sender`) | **falls back** to agent-level memory |
+
+The `no_sender` fallback is deliberate: the surfaces that carry no sender
+signal at all are the operator's own — Control UI hooks, the CLI, system
+turns — and host admission already gates them; they are not external-sender
+turns. A channel context WITHOUT a sender is the opposite case — external
+traffic the host failed to label — and is never fallen back onto.
+
+**Control UI hooks vs tools**: a Control UI turn carries the host-verified
+`requesterProfile`, so its leg converges on the person's identity when the
+registry maps that profile id. The AUTOMATIC path additionally has the
+`no_sender` fallback above; the explicit `memory_*` tools have **no fallback**
+— a fail-closed tool call returns its existing empty/error result carrying the
+reason (`memini: per-sender memory unavailable for this turn (<reason>)`) and
+makes no server call, because a deliberate model action must never silently
+write into a shared pool.
+
+#### What per-sender isolation does NOT cover
+
+- **`scope: "full"` ancestor inheritance** — a recall still reads the
+  ancestors of the child namespace; the feature scopes the project leg, not
+  the read width.
+- **The `home` leg** — `home`/`MEMINI_HOME` contents merge into EVERY sender's
+  read set. Unset `home` for strict isolation (`/memini-status` notes this
+  when the feature is on).
+- **Group sessions** — the recall toggle is keyed by session, so a group chat
+  sharing one session key toggles recall for all its senders. Sender legs
+  still separate what each sender writes and recalls.
+- **`memory_remember` `visibility`** — when the feature is on, a non-`project`
+  `visibility` is not forwarded: the write lands in the sender's own namespace,
+  where an ancestor/personal chain does not exist, and the result carries a
+  `visibility_note` saying so. With the feature off, visibility is forwarded
+  verbatim as before.
+
+#### Migration
+
+Flipping the key on relocates memory: existing turns live under the old
+`<parent>-<agent>` (or base) namespaces and are not recalled from the new
+child namespaces. Split them first with `memini namespace split --from <base>`
+(the same migration the per-agent flip above uses), or keep the key off.
 
 ### Explicit tools (`expose_tools`)
 

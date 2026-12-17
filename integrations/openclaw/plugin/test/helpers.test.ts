@@ -5,6 +5,7 @@ import {
   applyRecallToggleChange,
   applyTemplate,
   approxTokens,
+  baseNamespaceFor,
   configDefaultRecall,
   createSessionContext,
   detectSystemKind,
@@ -16,6 +17,7 @@ import {
   meminiListPath,
   openRecallToggleStore,
   parseRecallToggleArgs,
+  perSenderGate,
   pinKeyFacts,
   recallToggleKey,
   registerMeminiCommands,
@@ -24,6 +26,7 @@ import {
   renderRecallToggleStatus,
   resolveBaseNamespace,
   resolveConfig,
+  resolvePerSenderScope,
   resolveRecallGate,
   sessionIdentity,
   sessionLive,
@@ -1309,7 +1312,7 @@ test("renderRecallToggleStatus: shows the three legs, the override timestamp, an
   assert.match(hardOff, /override has no effect/);
 });
 // --- sender identity detection (per-sender namespaces; detection/resolution
-// only — nothing in the recall/capture/tool handlers calls these yet) --------
+// primitives — the wiring they feed is covered in the section below) --------
 
 test("senderIdentityFromCtx: hook ctx channel fields yield a channel identity", () => {
   // The documented hook shape: channel + accountId + senderId.
@@ -1520,4 +1523,188 @@ test("resolveConfig: the per-sender keys normalize once, defaulting off/empty", 
   assert.equal(cfg.openclaw_identities.byTriple.get(JSON.stringify(["discord", "default", "1"])), "alice");
   // Normalized once here: the same function the registry tests exercise.
   assert.deepEqual(cfg.openclaw_identities, normalizeOpenClawIdentities(raw));
+});
+
+// --- per-sender namespace resolution (namespace_per_user_or_sender wiring) ----
+
+test("baseNamespaceFor: the parent namespace is the prefix+namespace composition effectiveNamespace already used", () => {
+  // Prefix set: trailing slashes collapse — the exact expression effectiveNamespace
+  // ran inline before the extraction.
+  assert.equal(baseNamespaceFor(resolveConfig({ namespace_per_agent: false, namespace: "acme", namespace_prefix: "team///" })), "team/acme");
+  // Prefix unset: the namespace verbatim.
+  assert.equal(baseNamespaceFor(resolveConfig({ namespace_per_agent: false, namespace: "acme" })), "acme");
+  // Equivalence with effectiveNamespace's base across configs: with
+  // namespace_per_agent off, effectiveNamespace returns exactly baseNamespaceFor.
+  for (const pluginConfig of [
+    { namespace_per_agent: false }, // default namespace ("openclaw")
+    { namespace_per_agent: false, namespace: "team/eu" }, // config namespace
+    { namespace_per_agent: false, namespace_prefix: "team" }, // prefix + default
+    { namespace_per_agent: false, namespace: "team/eu", namespace_prefix: "org/" }, // prefix + config
+  ]) {
+    const cfg = resolveConfig(pluginConfig);
+    assert.equal(baseNamespaceFor(cfg), effectiveNamespace(cfg, {}));
+  }
+  // The env-sourced namespace flows through resolveConfig into the base.
+  const envCfg = resolveConfig({ namespace_per_agent: false }, { MEMINI_NAMESPACE: "env/ns" });
+  assert.equal(baseNamespaceFor(envCfg), "env/ns");
+});
+
+test("resolvePerSenderScope: fail-closed vectors for every reachable reason code", () => {
+  const cfgOn = resolveConfig({ namespace_per_user_or_sender: true });
+
+  // no_sender: no sender signal AND no channel context at all (operator
+  // surface). CALLERS may fall back to effectiveNamespace for this reason only.
+  assert.deepEqual(resolvePerSenderScope(cfgOn, {}), { ok: false, reason: "no_sender" });
+
+  // no_channel_sender_id: channel context present, host labeled no sender.
+  // NEVER falls back — unattributable external traffic.
+  assert.deepEqual(resolvePerSenderScope(cfgOn, { channel: "discord" }), { ok: false, reason: "no_channel_sender_id" });
+  // ...and via the other channel-field shapes.
+  assert.deepEqual(resolvePerSenderScope(cfgOn, { messageProvider: "signal" }), { ok: false, reason: "no_channel_sender_id" });
+  assert.deepEqual(resolvePerSenderScope(cfgOn, { channelContext: { sender: {} } }), { ok: false, reason: "no_channel_sender_id" });
+
+  // sender_without_channel: defense in depth — the detector requires both the
+  // channel and sender legs, so no public-API ctx can produce a channel-kind
+  // identity without a channel; the branch is unreachable from outside and is
+  // not vector-tested here (resolveOpenClawIdentity passes such input through).
+
+  // no_agent_id: sender resolved, no agent identity — the mandated
+  // <parent>/<agent>/<sender> is unbuildable.
+  assert.deepEqual(
+    resolvePerSenderScope(cfgOn, { channel: "discord", senderId: "1" }),
+    { ok: false, reason: "no_agent_id" },
+  );
+
+  // invalid_segment: the openclaw-kind sender id ".." sanitizes to a dot-only
+  // segment, which senderNamespaceSegment rejects. (A CHANNEL sender with
+  // senderId ".." does NOT reach this branch: the segment concatenates the
+  // channel leg — "discord-.." — which stays non-empty.)
+  assert.deepEqual(
+    resolvePerSenderScope(cfgOn, { requesterProfile: { id: ".." }, agentId: "main" }),
+    { ok: false, reason: "invalid_segment" },
+  );
+
+  // invalid_namespace: a base namespace with a CR survives resolveBaseNamespace's
+  // trim (mid-string) and fails header validation.
+  const crCfg = resolveConfig({ namespace_per_user_or_sender: true, namespace: "acme\rwidget" });
+  assert.deepEqual(
+    resolvePerSenderScope(crCfg, { requesterProfile: { id: "alice" }, agentId: "main" }),
+    { ok: false, reason: "invalid_namespace" },
+  );
+
+  // namespace_too_long: long base + long sender id > 256 bytes.
+  const longCfg = resolveConfig({ namespace_per_user_or_sender: true, namespace: "x".repeat(200) });
+  assert.deepEqual(
+    resolvePerSenderScope(longCfg, { requesterProfile: { id: "y".repeat(100) }, agentId: "main" }),
+    { ok: false, reason: "namespace_too_long" },
+  );
+
+  // ok paths.
+  // Control UI / profile sender: requesterProfile + agentId -> <parent>/<agent>/<sender>.
+  assert.deepEqual(
+    resolvePerSenderScope(
+      resolveConfig({ namespace_per_user_or_sender: true, namespace_prefix: "team", namespace: "acme" }),
+      { requesterProfile: { id: "alice" }, agentId: "main" },
+    ),
+    { ok: true, ns: "team/acme/main/alice" },
+  );
+  // Channel sender: the raw <channel>-<senderId> leg.
+  assert.deepEqual(
+    resolvePerSenderScope(cfgOn, { channel: "discord", senderId: "1000", agentId: "main" }),
+    { ok: true, ns: "openclaw/main/discord-1000" },
+  );
+});
+
+test("resolvePerSenderScope: a registry-matched channel sender lands on the identity name", () => {
+  const cfg = resolveConfig({
+    namespace_per_user_or_sender: true,
+    namespace_prefix: "team",
+    namespace: "acme",
+    openclaw_identities: {
+      alice: { channel_accounts: [{ channel: "discord", sender_id: "100000000000000001" }] },
+    },
+  });
+  assert.deepEqual(
+    resolvePerSenderScope(cfg, { channel: "discord", senderId: "100000000000000001", agentId: "main" }),
+    { ok: true, ns: "team/acme/main/alice" },
+  );
+  // An UNregistered channel sender keeps the raw <channel>-<senderId> leg.
+  assert.deepEqual(
+    resolvePerSenderScope(cfg, { channel: "discord", senderId: "999", agentId: "main" }),
+    { ok: true, ns: "team/acme/main/discord-999" },
+  );
+});
+
+test("perSenderGate: off when the key is absent or false; delegates when true", () => {
+  // Off path: { mode:"off" } without consulting ctx — even with a channel ctx.
+  assert.deepEqual(perSenderGate(resolveConfig({}), {}), { mode: "off" });
+  assert.deepEqual(
+    perSenderGate(resolveConfig({ namespace_per_user_or_sender: false }), { channel: "discord", senderId: "1" }),
+    { mode: "off" },
+  );
+  // On path: resolvePerSenderScope's result verbatim.
+  const on = resolveConfig({ namespace_per_user_or_sender: true });
+  assert.deepEqual(perSenderGate(on, {}), { ok: false, reason: "no_sender" });
+  assert.deepEqual(perSenderGate(on, { requesterProfile: { id: "alice" }, agentId: "main" }), {
+    ok: true,
+    ns: "openclaw/main/alice",
+  });
+});
+
+test("registerMeminiTools: feature on resolves the per-sender child ns from the factory ctx", async () => {
+  // The handshake namespace stands in for the resolved base; the per-sender
+  // path composes <base>/<agent>/<sender> — namespace_template is NOT applied.
+  const { byName, client } = collectTools(
+    fakeHandshake({ namespace: "openclaw" }),
+    { namespace_per_user_or_sender: true },
+    { agentId: "main", requesterProfile: { id: "alice" } },
+  );
+  await byName.memory_list.execute("id", {});
+  assert.equal(client.calls.at(-1)?.ns, "openclaw/main/alice");
+});
+
+test("registerMeminiTools: feature on fail-closed returns the existing error shape with the reason and ZERO client calls", async () => {
+  const closedCtx = { channel: "discord" }; // channel context, no sender id
+  const list = collectTools(fakeHandshake({ namespace: "openclaw" }), { namespace_per_user_or_sender: true }, closedCtx);
+  const listOut = await list.byName.memory_list.execute("id", {});
+  assert.equal(list.client.calls.length, 0, "a fail-closed turn must make NO server call");
+  const listRes = JSON.parse(listOut.content[0].text);
+  assert.deepEqual(listRes.memories, []);
+  assert.match(listRes.note, /no_channel_sender_id/);
+
+  const remember = collectTools(fakeHandshake({ namespace: "openclaw" }), { namespace_per_user_or_sender: true }, closedCtx);
+  const rememberOut = await remember.byName.memory_remember.execute("id", { content: "fact" });
+  assert.equal(remember.client.calls.length, 0);
+  const rememberRes = JSON.parse(rememberOut.content[0].text);
+  assert.equal(rememberRes.success, false);
+  assert.match(rememberRes.error, /no_channel_sender_id/);
+});
+
+test("registerMeminiTools: feature on strips non-project visibility and notes it; off forwards verbatim", async () => {
+  // Feature OFF: visibility forwarded verbatim (the existing test above pins
+  // this; re-asserted so the strip branch cannot regress it silently).
+  const off = collectTools();
+  await off.byName.memory_remember.execute("id", { content: "fact", visibility: "acme" });
+  assert.equal((off.client.calls.at(-1)?.body as any).visibility, "acme");
+  const offOut = JSON.parse(
+    (await off.byName.memory_remember.execute("id", { content: "f", visibility: "acme" })).content[0].text,
+  );
+  assert.equal(offOut.visibility_note, undefined);
+
+  // Feature ON: non-"project" visibility is NOT forwarded; the result carries
+  // visibility_note.
+  const on = collectTools(
+    fakeHandshake({ namespace: "openclaw" }),
+    { namespace_per_user_or_sender: true },
+    { agentId: "main", requesterProfile: { id: "alice" } },
+  );
+  const out = await on.byName.memory_remember.execute("id", { content: "fact", visibility: "acme" });
+  assert.equal("visibility" in ((on.client.calls.at(-1)?.body ?? {}) as any), false);
+  const res = JSON.parse(out.content[0].text);
+  assert.equal(res.success, true);
+  assert.match(res.visibility_note, /per-sender isolation/);
+
+  // "project" is the default and stays forwardable even when on.
+  await on.byName.memory_remember.execute("id", { content: "fact", visibility: "project" });
+  assert.equal((on.client.calls.at(-1)?.body as any).visibility, "project");
 });
