@@ -313,6 +313,51 @@ on, unlisted agents keep full behavior. A capture-off agent that still recalls
 keeps its completed turns counted for the `inject_cooldown_prompts` window, so
 its repeat-injection cooldown stays correct.
 
+### Per-sender namespaces (`namespace_per_user_or_sender`, `openclaw_identities`)
+
+Both keys are **off/empty by default** and are consumed by the per-sender
+namespace wiring; they change nothing until that wiring is enabled. They come
+as a pair because a raw channel sender id (`100000000000000001` on Discord)
+is not human-meaningful — the `openclaw_identities` registry lets the
+operator attest which OpenClaw person that id belongs to, so memory can be
+scoped per person instead of per channel account:
+
+```json
+"config": {
+  "namespace_per_user_or_sender": true,
+  "openclaw_identities": {
+    "alice": {
+      "profile_id": "prof_8f2c…",
+      "channel_accounts": [
+        { "channel": "discord", "account_id": "team-bot", "sender_id": "100000000000000001" }
+      ]
+    },
+    "bob": {
+      "channel_accounts": [ { "channel": "telegram", "sender_id": "777" } ]
+    }
+  }
+}
+```
+
+- `namespace_per_user_or_sender` — when true, the sender detected on the turn
+  becomes a third namespace leg: `<parent>/<agent>/<sender>`. Off by default.
+- `openclaw_identities` — a Record<identity name, row>. Each row may carry a
+  `profile_id` (the person's OpenClaw profile id, so their Control UI turns
+  converge on the same identity) and `channel_accounts` (the channel accounts
+  that sender was seen on).
+
+Matching is **exact and case-sensitive** on the raw `(channel, account_id,
+sender_id)` triple — no normalization, no fuzzy matching. An omitted
+`account_id` means OpenClaw's `default` account. If two identities claim the
+same triple, the first wins and the collision is reported.
+
+Resolution is **config-declared on purpose**: OpenClaw's channel-identity-link
+gateway methods require `operator.admin` and reject external plugins, so this
+plugin cannot ask the host whether a channel sender is a known person. The
+registry is the operator's attestation instead — the same trust model as the
+`agents` map above. Treat it as an access-control-relevant declaration: only
+list links you have verified.
+
 ### Explicit tools (`expose_tools`)
 
 **On by default as of 0.6.9** (it was opt-in before). The plugin fills the memory

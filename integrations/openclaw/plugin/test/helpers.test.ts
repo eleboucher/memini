@@ -30,10 +30,17 @@ import {
   shouldSkipSystemTurn,
   startsWithNoisePrefix,
   matchesSkipPattern,
+  normalizeChannelAccountId,
+  normalizeOpenClawIdentities,
+  resolveOpenClawIdentity,
+  senderIdentityFromCtx,
+  senderNamespaceSegment,
   stripRuntimePreambles,
+  type OpenClawIdentityRegistry,
   type RecallToggleRecord,
   type RecallToggleStore,
   type ResolvedConfig,
+  type SenderIdentity,
 } from "../src/index.ts";
 import { execSync } from "node:child_process";
 import { mkdtempSync } from "node:fs";
@@ -1300,4 +1307,217 @@ test("renderRecallToggleStatus: shows the three legs, the override timestamp, an
   });
   assert.match(hardOff, /effective:  off/);
   assert.match(hardOff, /override has no effect/);
+});
+// --- sender identity detection (per-sender namespaces; detection/resolution
+// only — nothing in the recall/capture/tool handlers calls these yet) --------
+
+test("senderIdentityFromCtx: hook ctx channel fields yield a channel identity", () => {
+  // The documented hook shape: channel + accountId + senderId.
+  assert.deepEqual(
+    senderIdentityFromCtx({ channel: "discord", accountId: "team-bot", senderId: "100000000000000001" }),
+    { kind: "channel", id: "100000000000000001", channel: "discord", accountId: "team-bot" },
+  );
+  // channelContext.sender.id when senderId is absent.
+  assert.deepEqual(
+    senderIdentityFromCtx({ channel: "discord", channelContext: { sender: { id: "42" } } }),
+    { kind: "channel", id: "42", channel: "discord", accountId: "default" },
+  );
+  // senderExternalId is the deprecated last resort (core no longer populates it).
+  assert.deepEqual(
+    senderIdentityFromCtx({ channel: "telegram", senderExternalId: "legacy-77" }),
+    { kind: "channel", id: "legacy-77", channel: "telegram", accountId: "default" },
+  );
+  // messageProvider is the hook-shape fallback for the channel leg.
+  assert.deepEqual(
+    senderIdentityFromCtx({ messageProvider: "signal", senderId: "sig-1" }),
+    { kind: "channel", id: "sig-1", channel: "signal", accountId: "default" },
+  );
+});
+
+test("senderIdentityFromCtx: requesterProfile is the host-verified person and wins", () => {
+  // Tool-factory ctx: the Control UI profile is the trusted identity.
+  assert.deepEqual(
+    senderIdentityFromCtx({ requesterProfile: { id: "alice" } }),
+    { kind: "openclaw", id: "alice" },
+  );
+  // It wins even when untrusted channel fields are also present.
+  assert.deepEqual(
+    senderIdentityFromCtx({
+      requesterProfile: { id: "alice" },
+      channel: "discord",
+      senderId: "100000000000000001",
+    }),
+    { kind: "openclaw", id: "alice" },
+  );
+  // A blank profile id is not an identity — the detector falls through to the
+  // channel fields instead of fabricating an empty openclaw identity.
+  assert.deepEqual(
+    senderIdentityFromCtx({ requesterProfile: { id: "  " }, channel: "discord", senderId: "123" }),
+    { kind: "channel", id: "123", channel: "discord", accountId: "default" },
+  );
+});
+
+test("senderIdentityFromCtx: tool-factory ctx channel fields yield a channel identity", () => {
+  // messageChannel/requesterSenderId with no agentAccountId -> the default account.
+  assert.deepEqual(
+    senderIdentityFromCtx({ messageChannel: "discord", requesterSenderId: "123" }),
+    { kind: "channel", id: "123", channel: "discord", accountId: "default" },
+  );
+  // agentAccountId is the tool-shape name for the account leg.
+  assert.deepEqual(
+    senderIdentityFromCtx({ messageChannel: "discord", agentAccountId: "team-bot", requesterSenderId: "123" }),
+    { kind: "channel", id: "123", channel: "discord", accountId: "team-bot" },
+  );
+});
+
+test("senderIdentityFromCtx: missing legs yield null, never a half-built identity", () => {
+  // A channel without a sender (or a sender without a channel) cannot be
+  // matched against the registry's triples — null, not a partial identity.
+  assert.equal(senderIdentityFromCtx({ channel: "discord", accountId: "team-bot" }), null);
+  assert.equal(senderIdentityFromCtx({ senderId: "100000000000000001" }), null);
+  // No signal at all.
+  assert.equal(senderIdentityFromCtx({}), null);
+  assert.equal(senderIdentityFromCtx(undefined), null);
+});
+
+test("normalizeChannelAccountId: blank/absent is the default account; values are trimmed", () => {
+  assert.equal(normalizeChannelAccountId(undefined), "default");
+  assert.equal(normalizeChannelAccountId(null), "default");
+  assert.equal(normalizeChannelAccountId(""), "default");
+  assert.equal(normalizeChannelAccountId("  "), "default");
+  assert.equal(normalizeChannelAccountId(" team-bot "), "team-bot");
+});
+
+test("normalizeOpenClawIdentities: a valid map compiles triples and profile ids", () => {
+  const reg = normalizeOpenClawIdentities({
+    alice: {
+      profile_id: "prof-alice",
+      channel_accounts: [
+        { channel: "discord", account_id: "team-bot", sender_id: "100000000000000001" },
+        // account_id omitted -> the default account in the triple key.
+        { channel: "discord", sender_id: "100000000000000001" },
+      ],
+    },
+    bob: { channel_accounts: [{ channel: "telegram", sender_id: "777" }] },
+  });
+  assert.deepEqual(reg.identityNames, ["alice", "bob"]);
+  assert.equal(reg.byTriple.get(JSON.stringify(["discord", "team-bot", "100000000000000001"])), "alice");
+  assert.equal(reg.byTriple.get(JSON.stringify(["discord", "default", "100000000000000001"])), "alice");
+  assert.equal(reg.byTriple.get(JSON.stringify(["telegram", "default", "777"])), "bob");
+  assert.equal(reg.byProfileId.get("prof-alice"), "alice");
+  assert.deepEqual(reg.collisions, []);
+});
+
+test("normalizeOpenClawIdentities: malformed rows and reserved names are dropped", () => {
+  const reg = normalizeOpenClawIdentities({
+    // Reserved wildcard: it would silently claim every unlisted sender.
+    "*": { channel_accounts: [{ channel: "discord", sender_id: "1" }] },
+    // Empty name: cannot be resolved back to a config row.
+    "": { profile_id: "prof-x" },
+    // Non-object row.
+    carol: "alice",
+    // Non-array channel_accounts is treated as empty (no links); the row stays.
+    dave: { profile_id: "prof-dave", channel_accounts: "oops" },
+    // Malformed account rows inside an otherwise valid row are dropped.
+    erin: { channel_accounts: [{ channel: "discord" }, { sender_id: "9" }, "nope", { channel: "telegram", sender_id: "5" }] },
+  });
+  assert.deepEqual(reg.identityNames, ["dave", "erin"]);
+  assert.equal(reg.byTriple.size, 1, "only the well-formed telegram link survives");
+  assert.equal(reg.byTriple.get(JSON.stringify(["telegram", "default", "5"])), "erin");
+  assert.equal(reg.byProfileId.get("prof-dave"), "dave");
+  assert.equal(reg.byProfileId.has("prof-x"), false, "the empty-name row was dropped whole");
+  assert.deepEqual(reg.collisions, []);
+});
+
+test("normalizeOpenClawIdentities: duplicate claims are first-wins and recorded as collisions", () => {
+  const reg = normalizeOpenClawIdentities({
+    alice: { channel_accounts: [{ channel: "discord", sender_id: "dup" }] },
+    bob: { channel_accounts: [{ channel: "discord", sender_id: "dup" }] },
+    // A profile_id claimed by two identities: first wins, collision recorded.
+    carol: { profile_id: "shared-prof" },
+    dave: { profile_id: "shared-prof" },
+  });
+  assert.equal(reg.byTriple.get(JSON.stringify(["discord", "default", "dup"])), "alice", "first identity wins");
+  assert.equal(reg.byProfileId.get("shared-prof"), "carol", "first identity wins");
+  assert.equal(reg.collisions.length, 2);
+  assert.match(reg.collisions[0], /triple/);
+  assert.match(reg.collisions[0], /alice/);
+  assert.match(reg.collisions[0], /bob/);
+  assert.match(reg.collisions[1], /shared-prof/);
+  assert.match(reg.collisions[1], /carol/);
+  assert.match(reg.collisions[1], /dave/);
+});
+
+test("resolveOpenClawIdentity: channel triple hits rewrite to the identity name with resolvedFrom", () => {
+  const reg = normalizeOpenClawIdentities({
+    alice: { channel_accounts: [{ channel: "discord", account_id: "team-bot", sender_id: "100000000000000001" }] },
+  });
+  const sender: SenderIdentity = { kind: "channel", id: "100000000000000001", channel: "discord", accountId: "team-bot" };
+  const resolved = resolveOpenClawIdentity(reg, sender);
+  assert.deepEqual(resolved, {
+    kind: "openclaw",
+    id: "alice",
+    resolvedFrom: { channel: "discord", accountId: "team-bot", id: "100000000000000001" },
+  });
+  // The input is never mutated.
+  assert.deepEqual(sender, { kind: "channel", id: "100000000000000001", channel: "discord", accountId: "team-bot" });
+  // A miss returns the sender unchanged (the same object).
+  const miss: SenderIdentity = { kind: "channel", id: "someone-else", channel: "discord", accountId: "team-bot" };
+  assert.equal(resolveOpenClawIdentity(reg, miss), miss);
+  // An omitted accountId matches the "default" account triple.
+  const regDefault = normalizeOpenClawIdentities({
+    bob: { channel_accounts: [{ channel: "telegram", sender_id: "777" }] },
+  });
+  const senderNoAccount: SenderIdentity = { kind: "channel", id: "777", channel: "telegram" };
+  assert.deepEqual(resolveOpenClawIdentity(regDefault, senderNoAccount), {
+    kind: "openclaw",
+    id: "bob",
+    resolvedFrom: { channel: "telegram", accountId: "default", id: "777" },
+  });
+});
+
+test("resolveOpenClawIdentity: openclaw senders converge on their registry label only when registered", () => {
+  const reg = normalizeOpenClawIdentities({ alice: { profile_id: "prof-alice" } });
+  // Registered profile id -> the operator's label replaces the raw id.
+  assert.deepEqual(
+    resolveOpenClawIdentity(reg, { kind: "openclaw", id: "prof-alice" }),
+    { kind: "openclaw", id: "alice" },
+  );
+  // Unregistered profile id -> unchanged (the same object).
+  const stranger: SenderIdentity = { kind: "openclaw", id: "prof-unknown" };
+  assert.equal(resolveOpenClawIdentity(reg, stranger), stranger);
+  // An empty registry never rewrites anything.
+  const empty = normalizeOpenClawIdentities(undefined);
+  const alice: SenderIdentity = { kind: "openclaw", id: "alice" };
+  assert.equal(resolveOpenClawIdentity(empty, alice), alice);
+});
+
+test("senderNamespaceSegment: the third leg sanitizes, and fails closed on empty/dot-only", () => {
+  assert.equal(senderNamespaceSegment({ kind: "openclaw", id: "alice" }), "alice");
+  assert.equal(
+    senderNamespaceSegment({ kind: "channel", channel: "discord", id: "100000000000000001" }),
+    "discord-100000000000000001",
+  );
+  // Unsafe characters collapse to dashes, exactly like the other namespace legs.
+  assert.equal(senderNamespaceSegment({ kind: "openclaw", id: "a b/c!" }), "a-b-c");
+  // sanitizeNsSegment allows dots, so ".." must be rejected explicitly —
+  // fail-closed rather than shipping a path-traversal-shaped segment.
+  assert.equal(senderNamespaceSegment({ kind: "openclaw", id: ".." }), "");
+  assert.equal(senderNamespaceSegment({ kind: "openclaw", id: "." }), "");
+  assert.equal(senderNamespaceSegment({ kind: "openclaw", id: "" }), "");
+});
+
+test("resolveConfig: the per-sender keys normalize once, defaulting off/empty", () => {
+  assert.equal(resolveConfig({}).namespace_per_user_or_sender, false);
+  assert.equal(resolveConfig({ namespace_per_user_or_sender: true }).namespace_per_user_or_sender, true);
+  // A truthy non-boolean is not the flag (strict === true, like skip_without_agent).
+  assert.equal(resolveConfig({ namespace_per_user_or_sender: "yes" }).namespace_per_user_or_sender, false);
+
+  const empty = resolveConfig({}).openclaw_identities;
+  assert.deepEqual(empty, { byTriple: new Map(), byProfileId: new Map(), identityNames: [], collisions: [] });
+  const raw = { alice: { channel_accounts: [{ channel: "discord", sender_id: "1" }] } };
+  const cfg = resolveConfig({ openclaw_identities: raw });
+  assert.equal(cfg.openclaw_identities.byTriple.get(JSON.stringify(["discord", "default", "1"])), "alice");
+  // Normalized once here: the same function the registry tests exercise.
+  assert.deepEqual(cfg.openclaw_identities, normalizeOpenClawIdentities(raw));
 });

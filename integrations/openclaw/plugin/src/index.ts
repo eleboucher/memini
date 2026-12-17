@@ -122,6 +122,12 @@ const typeboxConfigSchema = Type.Object(
     base_url: Type.Optional(Type.String()),
     namespace: Type.Optional(Type.String()),
     namespace_per_agent: Type.Optional(Type.Boolean()),
+    // Per-user/per-sender namespace leg (<parent>/<agent>/<sender>): when
+    // true, the sender identity detected on the turn becomes a third
+    // namespace leg. CONSUMED BY THE PER-SENDER WIRING (a later task) — this
+    // commit only normalizes and exposes the flag; default off keeps every
+    // existing install byte-identical.
+    namespace_per_user_or_sender: Type.Optional(Type.Boolean()),
     namespace_template: Type.Optional(Type.String()),
     skip_without_agent: Type.Optional(Type.Boolean()),
     skip_system_turns: Type.Optional(Type.Boolean()),
@@ -138,6 +144,38 @@ const typeboxConfigSchema = Type.Object(
           {
             capture: Type.Optional(Type.Boolean()),
             recall: Type.Optional(Type.Boolean()),
+          },
+          { additionalProperties: false },
+        ),
+      ),
+    ),
+    // The operator's attestation of identity <-> channel-account links:
+    // Record<identityName, { profile_id?, channel_accounts?: [{channel,
+    // account_id?, sender_id}] }>. Normalized ONCE in resolveConfig into an
+    // OpenClawIdentityRegistry (drop-don't-coerce, first-wins on collisions).
+    // CONSUMED BY THE PER-SENDER WIRING (a later task); this commit only
+    // normalizes it. The registry — not a host lookup — is the only way an
+    // external plugin can learn that a raw channel sender IS an OpenClaw
+    // person: OpenClaw's channel-identity-link gateway methods require
+    // operator.admin and reject external plugins.
+    openclaw_identities: Type.Optional(
+      Type.Record(
+        Type.String(),
+        Type.Object(
+          {
+            profile_id: Type.Optional(Type.String()),
+            channel_accounts: Type.Optional(
+              Type.Array(
+                Type.Object(
+                  {
+                    channel: Type.String(),
+                    account_id: Type.Optional(Type.String()),
+                    sender_id: Type.String(),
+                  },
+                  { additionalProperties: false },
+                ),
+              ),
+            ),
           },
           { additionalProperties: false },
         ),
@@ -324,6 +362,10 @@ export function resolveConfig(
     namespace_source: base.source as NamespaceSource,
     degraded: true,
     namespace_per_agent: c.namespace_per_agent !== false,
+    // Per-sender namespace leg: default OFF. Normalized here (strict === true,
+    // like the other opt-in booleans) so the later wiring reads one flag from
+    // one place; nothing consults it yet, so behavior is unchanged.
+    namespace_per_user_or_sender: c.namespace_per_user_or_sender === true,
     namespace_template: c.namespace_template || DEFAULT_NAMESPACE_TEMPLATE,
     skip_without_agent: c.skip_without_agent === true,
     // On by default: system-initiated turns (cron/heartbeat/scheduled polls) are
@@ -343,6 +385,10 @@ export function resolveConfig(
     // Per-agent capture/recall overrides. Plugin-config-only layer: no env
     // var, no server setting — only this plugin knows the agent ids.
     agents: normalizeAgentOverrides(c.agents),
+    // The identity registry, normalized ONCE here (drop-don't-coerce,
+    // first-wins collisions) so every later consumer reads the same
+    // OpenClawIdentityRegistry shape. No handler consults it yet.
+    openclaw_identities: normalizeOpenClawIdentities(c.openclaw_identities),
     fallback_on_error: c.fallback_on_error !== false,
     timeout_ms: Number(c.timeout_ms || process.env.MEMINI_TIMEOUT_MS || DEFAULT_TIMEOUT_MS),
     // How long per-prompt recall may hold up a turn; 0 = only timeout_ms
@@ -617,6 +663,203 @@ export function sessionIdentity(ctx: any) {
     if (typeof c === "string" && c.trim()) return sanitizeNsSegment(c);
   }
   return "";
+}
+
+// --- sender identity detection -------------------------------------------------
+//
+// The third leg of the per-sender namespace (<parent>/<agent>/<sender>) needs
+// ONE canonical model of "who sent this turn", because hook contexts
+// (PluginHookAgentContext) and tool-factory contexts
+// (OpenClawPluginToolContext) carry the same facts under DIFFERENT field
+// names. Everything below is duck-typed across both shapes, pure, and
+// exported for testing. Nothing calls it yet — the recall/capture/tool
+// handlers stay byte-identical until the per-sender wiring lands; this
+// section only compiles config into the detection/resolution/seam functions.
+
+// SenderIdentity is the canonical model. `id` is ALWAYS the raw identity —
+// never sanitized, never lowercased: sanitization happens only at namespace
+// PLACEMENT (senderNamespaceSegment), so the same raw value stays matchable
+// against the operator's registry and against what the host reports on the
+// next turn. A null return from the detection functions means "no sender
+// signal on this surface" — not an error, and never a fabricated identity.
+export interface SenderIdentity {
+  kind: "openclaw" | "channel";
+  id: string;
+  channel?: string;
+  accountId?: string;
+  resolvedFrom?: { channel: string; accountId: string; id: string };
+}
+
+// normalizeChannelAccountId mirrors the OpenClaw SDK's normalizeAccountId /
+// DEFAULT_ACCOUNT_ID: trim, and the empty result means the "default"
+// account. Reimplemented here (not imported) so the bundle stays on the
+// plugin-sdk surface instead of reaching into SDK internals.
+export function normalizeChannelAccountId(raw: any): string {
+  const trimmed = String(raw ?? "").trim();
+  return trimmed || "default";
+}
+
+// senderIdentityFromCtx duck-types BOTH context shapes:
+//   - hook ctx (PluginHookAgentContext): channel / messageProvider, accountId,
+//     senderId / channelContext.sender.id / deprecated senderExternalId.
+//   - tool-factory ctx (OpenClawPluginToolContext): messageChannel,
+//     agentAccountId, requesterSenderId, requesterProfile.
+// Priority: requesterProfile is the host-verified PERSON (a Control UI
+// profile the host admitted this turn) and wins over raw channel fields — a
+// channel sender id is untrusted, provider-scoped input that any account on
+// that channel can claim, while a profile id only appears after the host
+// verified the requester. Hook contexts never carry requesterProfile.
+export function senderIdentityFromCtx(ctx: any): SenderIdentity | null {
+  const profileId = ctx?.requesterProfile?.id;
+  if (typeof profileId === "string" && profileId.trim()) {
+    return { kind: "openclaw", id: profileId.trim() };
+  }
+
+  // Channel kind: both shapes' channel fields, then the sender-id chain. The
+  // deprecated senderExternalId is the last resort — core no longer populates
+  // it (the host docs say to use channelContext.sender), but an older host
+  // might still set it, and it is no less untrusted than the other channel
+  // fields.
+  const channel =
+    String(ctx?.channel ?? "").trim() ||
+    String(ctx?.messageProvider ?? "").trim() ||
+    String(ctx?.messageChannel ?? "").trim();
+  const senderId =
+    String(ctx?.senderId ?? "").trim() ||
+    String(ctx?.channelContext?.sender?.id ?? "").trim() ||
+    String(ctx?.requesterSenderId ?? "").trim() ||
+    String(ctx?.senderExternalId ?? "").trim();
+  // accountId (hook) / agentAccountId (tool ctx) — same fact, different name.
+  const accountId = normalizeChannelAccountId(ctx?.accountId ?? ctx?.agentAccountId);
+
+  // Both legs required: a channel without a sender (or a sender without a
+  // channel) cannot be matched against the registry's triples, so there is
+  // no identity — null, never a half-built one.
+  if (!channel || !senderId) return null;
+  return { kind: "channel", id: senderId, channel, accountId };
+}
+
+// OpenClawIdentityRegistry is the compiled form of the config `openclaw_identities`
+// map: the operator's attestation of which channel accounts belong to which
+// identity. byTriple is keyed by JSON.stringify([channel, accountId,
+// senderId]) — a JSON array key is delimiter-injection-proof (a sender id
+// containing "/" or ":" cannot forge another account's key the way a joined
+// string could). byProfileId maps an OpenClaw profile id to its identity
+// name. collisions lists duplicate-claim descriptions for a startup warning;
+// identityNames carries every compiled name for diagnostics.
+export interface OpenClawIdentityRegistry {
+  byTriple: Map<string, string>;
+  byProfileId: Map<string, string>;
+  identityNames: string[];
+  collisions: string[];
+}
+
+// normalizeOpenClawIdentities compiles config `openclaw_identities` into the
+// registry. Same drop-don't-coerce doctrine as normalizeAgentOverrides:
+// malformed rows are dropped, never coerced — a truthy non-string channel or
+// sender_id must not silently become a link the operator never declared.
+// Duplicate claims are first-wins (config order), and every collision is
+// recorded so the startup warning can surface it instead of silently
+// shadowing one identity with another.
+export function normalizeOpenClawIdentities(raw: any): OpenClawIdentityRegistry {
+  const byTriple = new Map<string, string>();
+  const byProfileId = new Map<string, string>();
+  const identityNames: string[] = [];
+  const collisions: string[] = [];
+  if (raw == null || typeof raw !== "object" || Array.isArray(raw)) {
+    return { byTriple, byProfileId, identityNames, collisions };
+  }
+  for (const [rawName, row] of Object.entries(raw)) {
+    const name = String(rawName).trim();
+    // "*" is reserved: a wildcard identity would silently claim every sender
+    // the registry does not list. An empty name cannot be resolved back to a
+    // config row. Both are dropped, not coerced.
+    if (!name || name === "*") continue;
+    if (!row || typeof row !== "object" || Array.isArray(row)) continue;
+    const entry = row as any;
+    identityNames.push(name);
+    // A non-string profile_id is ignored as a field (the identity itself is
+    // still valid); a missing/non-array channel_accounts means "no links" —
+    // an identity may exist purely to label a profile id.
+    const profileId = typeof entry.profile_id === "string" && entry.profile_id.trim() ? entry.profile_id.trim() : "";
+    if (profileId) {
+      const existing = byProfileId.get(profileId);
+      if (existing === undefined) {
+        byProfileId.set(profileId, name);
+      } else if (existing !== name) {
+        collisions.push(`profile_id "${profileId}" claimed by both "${existing}" and "${name}"; first wins`);
+      }
+    }
+    const accounts = Array.isArray(entry.channel_accounts) ? entry.channel_accounts : [];
+    for (const account of accounts) {
+      if (!account || typeof account !== "object" || Array.isArray(account)) continue;
+      const a = account as any;
+      const channel = typeof a.channel === "string" ? a.channel.trim() : "";
+      const senderId = typeof a.sender_id === "string" ? a.sender_id.trim() : "";
+      if (!channel || !senderId) continue; // malformed row: dropped, not coerced
+      const accountId = normalizeChannelAccountId(a.account_id);
+      const key = JSON.stringify([channel, accountId, senderId]);
+      const existing = byTriple.get(key);
+      if (existing === undefined) {
+        byTriple.set(key, name);
+      } else if (existing !== name) {
+        collisions.push(`triple ${key} claimed by both "${existing}" and "${name}"; first wins`);
+      }
+    }
+  }
+  return { byTriple, byProfileId, identityNames, collisions };
+}
+
+// resolveOpenClawIdentity is the SINGLE resolution seam: detection produces a
+// raw SenderIdentity, placement consumes one, and everything in between goes
+// through here. Config-driven TODAY because OpenClaw's channel-identity-link
+// gateway methods require operator.admin and reject external plugins — an
+// external plugin cannot ask the host "is this channel sender that OpenClaw
+// profile?". A future scoped host surface slots in HERE without touching
+// detection or placement. Never mutates its input: unchanged senders are
+// returned as-is, changed ones as new objects.
+export function resolveOpenClawIdentity(reg: OpenClawIdentityRegistry, sender: SenderIdentity): SenderIdentity {
+  if (sender.kind === "channel") {
+    // Exact, case-sensitive triple match — the operator attests raw ids, and
+    // normalizing here would let two accounts collide under one name. A
+    // channel-kind identity without a channel is malformed input (the
+    // detector never produces one): there is nothing to match, pass it on.
+    const channel = sender.channel;
+    if (!channel) return sender;
+    const accountId = sender.accountId ?? "default";
+    const identityName = reg.byTriple.get(JSON.stringify([channel, accountId, sender.id]));
+    if (!identityName) return sender;
+    return {
+      kind: "openclaw",
+      id: identityName,
+      resolvedFrom: { channel, accountId, id: sender.id },
+    };
+  }
+  // openclaw kind: when the profile id is registered, the operator's label
+  // replaces the raw profile id (Control UI convergence — the raw id is a
+  // host-internal identifier; the registry name is the human-meaningful one).
+  const label = reg.byProfileId.get(sender.id);
+  if (!label || label === sender.id) return sender;
+  return { ...sender, id: label };
+}
+
+// senderNamespaceSegment builds the third leg of <parent>/<agent>/<sender>.
+// accountId is deliberately NOT part of the segment: it keeps segments short
+// (the goal's "channel provider ID"), and the same native sender id on two
+// bot accounts of one channel coalesces into one memory pool — acceptable,
+// because matching stays per-account via the raw triple in the registry and
+// two accounts of one channel rarely serve different people.
+export function senderNamespaceSegment(sender: SenderIdentity): string {
+  const segment =
+    sender.kind === "openclaw"
+      ? sanitizeNsSegment(sender.id)
+      : sanitizeNsSegment(sender.channel) + "-" + sanitizeNsSegment(sender.id);
+  // Fail-closed: sanitizeNsSegment allows dots, so an id like ".." survives
+  // it and would ship a path-traversal-shaped segment. The server treats ".."
+  // literally today (a namespace header is not a filesystem path), but
+  // defense in depth says we never emit one. Empty or dot-only => no leg.
+  if (!segment || /^\.+$/.test(segment)) return "";
+  return segment;
 }
 
 // --- per-session recall toggle (/memini-recall + Control UI) --------------------
