@@ -365,7 +365,9 @@ be scoped per person instead of per channel account:
 Matching is **exact and case-sensitive** on the raw `(channel, account_id,
 sender_id)` triple — no normalization, no fuzzy matching. An omitted
 `account_id` means OpenClaw's `default` account. If two identities claim the
-same triple, the first wins and the collision is reported.
+same triple, the first wins and the collision is reported — at gateway startup
+in the log, and under `/memini-status` WARNINGS
+(`openclaw-identity-collisions`).
 
 Resolution is **config-declared on purpose**: OpenClaw's channel-identity-link
 gateway methods require `operator.admin` and reject external plugins, so this
@@ -421,6 +423,10 @@ write into a shared pool.
   where an ancestor/personal chain does not exist, and the result carries a
   `visibility_note` saying so. With the feature off, visibility is forwarded
   verbatim as before.
+- **Sanitization placement collisions** — two distinct raw sender ids that
+  sanitize to the same leg (e.g. `a!b` and `a@b` → `a-b`) coalesce into ONE
+  namespace: matching and ACLs stay on the raw ids, so there is no access
+  impact, but their stored memory shares one pool.
 
 #### Migration
 
@@ -463,15 +469,21 @@ into structured specs:
 | `*` | the agent-wide fallback row (reserved: never a valid sender segment) |
 
 Malformed keys (not 1-3 slash-separated non-empty parts) are **dropped with a
-warning** — drop-don't-coerce, same as the `agents` and `openclaw_identities`
-maps. Matching is **raw, case-sensitive `===` on trimmed components — never
+warning** — surfaced under `/memini-status` WARNINGS
+(`sender-access-config-problems`) — drop-don't-coerce, same as the `agents`
+and `openclaw_identities` maps. Sender keys that collide after trimming (e.g.
+`alice` and ` alice `) are **first-wins**: the first row is kept, the duplicate
+is dropped with a warning — the same doctrine as the `openclaw_identities`
+registry. Matching is **raw, case-sensitive `===` on trimmed components — never
 sanitized forms**: a sanitized namespace segment could collide two distinct
 senders onto one row, which is how an allowlist would be spoofed (the
 anti-spoof invariant).
 
 **Matching order**: exact row for the resolved sender → the agent's `*` row →
-the global `default`. A matched row replaces the `*` row; rows are never
-merged.
+the global `default`. When a sender matches more than one exact row (a channel
+row `discord/123` AND a triple row `discord/acct/123`), the most specific kind
+wins regardless of config key order: **triple > channel > label**. A matched
+row replaces the `*` row; rows are never merged.
 
 **Precedence** (each layer AND-ed with the next; the matrix is the OUTER,
 STRICTER floor):
@@ -513,6 +525,28 @@ hooks, the CLI, system turns — never consult the matrix, so deny-by-default
 cannot self-lock-out the operator. A channel context WITHOUT a sender is the
 opposite case: external traffic the host failed to label — it falls to the
 `default` policy (a deny default denies it), closing the bypass hole.
+
+**Control UI TOOL turns are NOT a bypass**: a Control UI tool call carries the
+host-verified `requesterProfile` — a sender signal — so under `default: "deny"`
+it is subject to the matrix and DENIED unless allowlisted. Allowlist it with a
+label row keyed by the profile's registry label (when its `profile_id` is
+registered) or by its raw profile id:
+
+```jsonc
+"sender_access": {
+  "default": "deny",
+  "agents": {
+    "main": {
+      "alice": {},         // registry label: profile_id "prof_8f2c…" registered under "alice"
+      "prof_9d11abcd": {}  // or the raw profile id, when not registered
+    }
+  }
+}
+```
+
+The bypass applies only to senderless surfaces — Control UI HOOK turns, the
+CLI, system turns; anything carrying a `requesterProfile` or a channel sender
+runs the matrix.
 
 #### Tool gating
 

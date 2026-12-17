@@ -6,6 +6,7 @@ import {
   applyTemplate,
   approxTokens,
   baseNamespaceFor,
+  buildWarnings,
   configDefaultRecall,
   createSessionContext,
   detectSystemKind,
@@ -1516,6 +1517,53 @@ test("senderNamespaceSegment: the third leg sanitizes, and fails closed on empty
   assert.equal(senderNamespaceSegment({ kind: "openclaw", id: "" }), "");
 });
 
+test("senderNamespaceSegment + resolvePerSenderScope: CR/LF, slash, and unicode ids sanitize to dashes; raw values stay matchable", () => {
+  // PLACEMENT sanitizes: a run of header-unsafe bytes (CR/LF, "/") collapses
+  // to ONE dash, so the composed leg never carries a byte that could split
+  // the X-Memini-Namespace header.
+  assert.equal(senderNamespaceSegment({ kind: "channel", channel: "discord", id: "abc\r\ndef" }), "discord-abc-def");
+  assert.equal(senderNamespaceSegment({ kind: "channel", channel: "discord", id: "a/b" }), "discord-a-b");
+  // ASCII passes through verbatim ...
+  assert.equal(senderNamespaceSegment({ kind: "openclaw", id: "nicode-user" }), "nicode-user");
+  // ... while non-ASCII characters are NOT segment-safe: they collapse to
+  // dashes, which means "ünicode-user" and "nicode-user" COALESCE into one
+  // leg (the documented sanitization-collision gap — matching/ACLs stay raw,
+  // only storage coalesces). Behavior pinned as-is; see README isolation gaps.
+  assert.equal(senderNamespaceSegment({ kind: "openclaw", id: "ünicode-user" }), "nicode-user");
+
+  // Ok-path vectors: the sanitized (dashed) leg lands in the composed ns.
+  const cfgOn = resolveConfig({ namespace_per_user_or_sender: true });
+  const crLf = resolvePerSenderScope(cfgOn, { channel: "discord", senderId: "abc\r\ndef", agentId: "main" });
+  const slash = resolvePerSenderScope(cfgOn, { channel: "discord", senderId: "a/b", agentId: "main" });
+  const unicode = resolvePerSenderScope(cfgOn, { requesterProfile: { id: "ünicode-user" }, agentId: "main" });
+  assert.deepEqual(crLf, { ok: true, ns: "openclaw/main/discord-abc-def" });
+  assert.deepEqual(slash, { ok: true, ns: "openclaw/main/discord-a-b" });
+  assert.deepEqual(unicode, { ok: true, ns: "openclaw/main/nicode-user" });
+
+  // Raw values stay MATCHABLE: registry triples key on the RAW sender id
+  // (JSON-array key — delimiter-injection-proof), so a raw CR/LF id attested
+  // in config still resolves; sanitization happens only at placement.
+  const cfgRaw = resolveConfig({
+    namespace_per_user_or_sender: true,
+    openclaw_identities: {
+      alice: { channel_accounts: [{ channel: "discord", sender_id: "abc\r\ndef" }] },
+    },
+  });
+  const rawMatch = resolvePerSenderScope(cfgRaw, { channel: "discord", senderId: "abc\r\ndef", agentId: "main" });
+  assert.deepEqual(rawMatch, { ok: true, ns: "openclaw/main/alice" });
+
+  // Pin: NO composed namespace ever contains CR/LF. There is no UNSANITIZED
+  // sender path — both the agent leg and the sender leg sanitize before
+  // composition — so a raw CR/LF id cannot reach validateNamespace as a
+  // header-splitting byte; the only leg that CAN carry a raw CR into the
+  // composition is the base namespace itself (already pinned as
+  // invalid_namespace in the fail-closed vector test above).
+  for (const v of [crLf, slash, unicode, rawMatch]) {
+    if (!v.ok) assert.fail("expected an ok scope: " + JSON.stringify(v));
+    assert.equal(/[\r\n]/.test(v.ns), false, "no composed namespace ever contains CR/LF");
+  }
+});
+
 test("resolveConfig: the per-sender keys normalize once, defaulting off/empty", () => {
   assert.equal(resolveConfig({}).namespace_per_user_or_sender, false);
   assert.equal(resolveConfig({ namespace_per_user_or_sender: true }).namespace_per_user_or_sender, true);
@@ -1846,6 +1894,36 @@ test("normalizeSenderAccess: non-boolean flags drop; the row is kept with defaul
   });
 });
 
+test("normalizeSenderAccess: duplicate keys colliding after trim are first-wins with a warning", () => {
+  // "alice" and " alice " compile to ONE key after trim: the registry's
+  // first-wins doctrine applies — the first row is kept, the duplicate is
+  // dropped WITH a warning (a silent last-wins overwrite would let config
+  // order alone decide which flags apply).
+  const t = normalizeSenderAccess({
+    agents: {
+      main: {
+        alice: { recall: false },
+        " alice ": { capture: false },
+      },
+    },
+  });
+  assert.equal(t.enabled, true);
+  assert.equal(Object.keys(t.agents.main).length, 1, "the duplicate collapses to one row");
+  // The FIRST row wins: recall:false kept; the duplicate's capture:false never applies.
+  assert.equal(t.agents.main.alice.recall, false);
+  assert.equal(t.agents.main.alice.capture, undefined);
+  assert.equal(t.warnings.length, 1);
+  assert.match(t.warnings[0], /sender key "alice" duplicated for agent "main"; first wins/);
+  // The decision reflects the FIRST row — last-wins would give capture:false/recall:true.
+  assert.deepEqual(senderAccessDecision(t, "main", { kind: "openclaw", id: "alice" }, true), {
+    capture: true,
+    recall: false,
+  });
+  // Distinct keys never warn.
+  const distinct = normalizeSenderAccess({ agents: { main: { alice: {}, bob: {} } } });
+  assert.deepEqual(distinct.warnings, []);
+});
+
 test("normalizeSenderAccess: the nested agents/rows structure compiles per agent, once in resolveConfig", () => {
   const raw = {
     default: "deny",
@@ -1942,6 +2020,32 @@ test("senderAccessDecision: '*' row is the agent-wide fallback; exact rows beat 
   assert.deepEqual(senderAccessDecision(denyAll, "main", { kind: "openclaw", id: "bob" }, true), { capture: false, recall: false });
 });
 
+test("senderAccessDecision: exact-row specificity is deterministic — triple beats channel in either config order", () => {
+  // A sender on account "acctA" matches BOTH the 2-part channel row and the
+  // 3-part triple row; the winner must not ride on Record insertion order:
+  // the most specific kind (triple) wins regardless of which key the config
+  // listed first.
+  const sender: SenderIdentity = { kind: "channel", id: "123", channel: "discord", accountId: "acctA" };
+  const orderA = normalizeSenderAccess({
+    default: "deny",
+    agents: { main: { "discord/123": { recall: false }, "discord/acctA/123": { capture: false } } },
+  });
+  const orderB = normalizeSenderAccess({
+    default: "deny",
+    agents: { main: { "discord/acctA/123": { capture: false }, "discord/123": { recall: false } } },
+  });
+  // Triple row wins in BOTH orders: capture:false from the triple; recall
+  // unset -> ON. (Insertion-order matching would flip orderA to the channel
+  // row's recall:false — this test pins the fix.)
+  const expected = { capture: false, recall: true };
+  assert.deepEqual(senderAccessDecision(orderA, "main", sender, true), expected);
+  assert.deepEqual(senderAccessDecision(orderB, "main", sender, true), expected);
+  // A sender on a DIFFERENT account matches only the channel row (triple rows
+  // are account-exact) — and still gets it.
+  const otherAccount: SenderIdentity = { kind: "channel", id: "123", channel: "discord", accountId: "acctB" };
+  assert.deepEqual(senderAccessDecision(orderA, "main", otherAccount, true), { capture: true, recall: false });
+});
+
 test("senderAccessDecision: senderless bypass with/without channel context", () => {
   const deny = normalizeSenderAccess({ default: "deny" });
   // No sender AND no channel context: operator surface (Control UI/CLI/system)
@@ -2023,4 +2127,91 @@ test("resolveConfig: sender_access absent keeps the disabled table on every conf
   // ...and the decision seam agrees: null for every ctx shape.
   assert.equal(resolveSenderAccess(cfg, { agentId: "main", channel: "discord", senderId: "1" }), null);
   assert.equal(resolveSenderAccess(cfg, {}), null);
+});
+
+// --- buildWarnings: the operator-facing warning surfaces -------------------------
+//
+// buildWarnings feeds /memini-status' WARNINGS block. The two misconfiguration
+// surfaces (registry collisions, sender_access normalize damage) must fire
+// exactly when the compiled config carries the damage — and never on a
+// clean/off install (byte-identical output). register()'s startup twin of the
+// collision warning is pinned in regression.test.mjs.
+
+// Minimal transport bootstrap: the warnings under test never read the server,
+// only boot.baseUrl/apiKey (the plaintext-bearer probe) — defaults keep it safe.
+function fakeBoot() {
+  return {
+    baseUrl: "http://localhost:8080",
+    apiKey: "",
+    requireHttps: false,
+    debug: false,
+    agent: "",
+    namespaceEnv: "",
+    namespacePrefixEnv: "",
+    homeEnv: "",
+    timeoutMs: 30000,
+  };
+}
+
+test("buildWarnings: registry collisions surface as warn regardless of the feature keys", () => {
+  // Feature keys ABSENT on purpose: a colliding registry is misconfiguration,
+  // and the note fires even with namespace_per_user_or_sender off.
+  const live = resolveConfig({
+    namespace_per_agent: false,
+    openclaw_identities: {
+      alice: { channel_accounts: [{ channel: "discord", sender_id: "dup" }] },
+      bob: { channel_accounts: [{ channel: "discord", sender_id: "dup" }] },
+    },
+  });
+  const w = buildWarnings(fakeBoot(), live, undefined).find((x) => x.code === "openclaw-identity-collisions");
+  assert.ok(w, "the collision note must surface");
+  assert.equal(w.level, "warn");
+  assert.match(w.message, /1 collision\(s\)/);
+  assert.match(w.message, /alice/);
+  assert.match(w.message, /bob/);
+  assert.match(w.fix ?? "", /openclaw_identities/);
+  // Bounded: the first collision is named, the rest counted.
+  const many = resolveConfig({
+    namespace_per_agent: false,
+    openclaw_identities: {
+      alice: { channel_accounts: [{ channel: "discord", sender_id: "dup" }] },
+      bob: { channel_accounts: [{ channel: "discord", sender_id: "dup" }] },
+      carol: { channel_accounts: [{ channel: "discord", sender_id: "dup" }] },
+    },
+  });
+  const w2 = buildWarnings(fakeBoot(), many, undefined).find((x) => x.code === "openclaw-identity-collisions");
+  assert.ok(w2);
+  assert.match(w2.message, /2 collision\(s\)/);
+  assert.match(w2.message, /\(\+1 more\)/);
+  // A clean registry produces no such note.
+  const clean = resolveConfig({ namespace_per_agent: false, openclaw_identities: { alice: {} } });
+  assert.equal(buildWarnings(fakeBoot(), clean, undefined).some((x) => x.code === "openclaw-identity-collisions"), false);
+});
+
+test("buildWarnings: sender_access normalize problems surface as warn; clean/off configs produce none", () => {
+  // Off path: no sender_access key -> empty warnings list -> no note
+  // (byte-identical output for feature-off installs).
+  const off = resolveConfig({ namespace_per_agent: false });
+  assert.equal(buildWarnings(fakeBoot(), off, undefined).some((x) => x.code === "sender-access-config-problems"), false);
+  // Invalid default + two malformed keys: ONE warn naming the count and the
+  // first three problems.
+  const live = resolveConfig({
+    namespace_per_agent: false,
+    sender_access: {
+      default: "DENY",
+      agents: { main: { "a/b/c/d": {}, "discord//123": {} } },
+    },
+  });
+  const w = buildWarnings(fakeBoot(), live, undefined).find((x) => x.code === "sender-access-config-problems");
+  assert.ok(w);
+  assert.equal(w.level, "warn");
+  assert.match(w.message, /3 problem\(s\) dropped at normalize time/);
+  assert.match(w.message, /a\/b\/c\/d/);
+  assert.match(w.fix ?? "", /plugins\.entries\.memini\.config/);
+  // A well-formed enabled matrix produces no such note.
+  const clean = resolveConfig({
+    namespace_per_agent: false,
+    sender_access: { default: "deny", agents: { main: { alice: {} } } },
+  });
+  assert.equal(buildWarnings(fakeBoot(), clean, undefined).some((x) => x.code === "sender-access-config-problems"), false);
 });

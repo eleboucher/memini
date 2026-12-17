@@ -2956,3 +2956,68 @@ test("sender_access: absent key leaves every existing behavior untouched (explic
     globalThis.fetch = realFetch;
   }
 });
+
+// --- openclaw_identities collision warning at startup ----------------------------
+//
+// Registry collisions are a MISCONFIGURATION surface: the warning fires
+// regardless of the feature keys (namespace_per_user_or_sender stays off
+// here on purpose) and is bounded, so a large duplicate set cannot flood the
+// log. The operator-facing buildWarnings twin is unit-tested in
+// helpers.test.ts.
+
+test("openclaw_identities collisions warn at startup regardless of the feature keys", async () => {
+  const errors = [];
+  const realError = console.error;
+  console.error = (...args) => errors.push(args.map(String).join(" "));
+  try {
+    await plugin.register({
+      pluginConfig: {
+        enabled: true,
+        namespace_per_agent: false,
+        // Five identities claiming the same triple -> four collisions.
+        openclaw_identities: {
+          alice: { channel_accounts: [{ channel: "discord", sender_id: "dup" }] },
+          bob: { channel_accounts: [{ channel: "discord", sender_id: "dup" }] },
+          carol: { channel_accounts: [{ channel: "discord", sender_id: "dup" }] },
+          dave: { channel_accounts: [{ channel: "discord", sender_id: "dup" }] },
+          erin: { channel_accounts: [{ channel: "discord", sender_id: "dup" }] },
+        },
+      },
+      registerMemoryCapability() {}, registerHook() {},
+      on() {}, logger: { warn() {}, debug() {} }, registerTool() {},
+    });
+  } finally {
+    console.error = realError;
+  }
+  const collision = errors.find((e) => e.includes("openclaw_identities") && e.includes("collision"));
+  assert.ok(collision, "the startup warning must fire even with the feature keys off");
+  assert.match(collision, /4 collision\(s\)/);
+  // Bounded: the first three collision strings are shown, the rest counted —
+  // the fourth collision (erin) stays out of the shown list.
+  assert.match(collision, /alice/);
+  assert.match(collision, /bob/);
+  assert.match(collision, /carol/);
+  assert.match(collision, /dave/);
+  assert.match(collision, /and 1 more/);
+  assert.doesNotMatch(collision, /erin/);
+});
+
+test("openclaw_identities without collisions stay silent at startup", async () => {
+  const errors = [];
+  const realError = console.error;
+  console.error = (...args) => errors.push(args.map(String).join(" "));
+  try {
+    await plugin.register({
+      pluginConfig: {
+        enabled: true,
+        namespace_per_agent: false,
+        openclaw_identities: { alice: { channel_accounts: [{ channel: "discord", sender_id: "dup" }] } },
+      },
+      registerMemoryCapability() {}, registerHook() {},
+      on() {}, logger: { warn() {}, debug() {} }, registerTool() {},
+    });
+  } finally {
+    console.error = realError;
+  }
+  assert.equal(errors.some((e) => e.includes("collision")), false, "a clean registry must not warn");
+});

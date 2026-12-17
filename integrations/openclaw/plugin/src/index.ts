@@ -1174,6 +1174,15 @@ export function normalizeSenderAccess(raw: any): SenderAccessTable {
           const r = rawRow as any;
           if (typeof r.capture === "boolean") row.capture = r.capture;
           if (typeof r.recall === "boolean") row.recall = r.recall;
+          // First-wins on a post-trim key collision (e.g. "alice" and
+          // " alice " compile to ONE key): the first row is kept and the
+          // duplicate is dropped WITH a warning — the registry's doctrine.
+          // A silent last-wins overwrite would let config order alone decide
+          // which flags apply, and the operator could never see it happen.
+          if (rows[key] !== undefined) {
+            table.warnings.push(`sender key "${key}" duplicated for agent "${agent}"; first wins`);
+            continue;
+          }
           rows[key] = row;
           meaningfulRows++;
         }
@@ -1232,7 +1241,10 @@ function senderSpecMatches(spec: SenderKeySpec, sender: SenderIdentity): boolean
 //                                            (closes the bypass hole for
 //                                            external turns the host failed
 //                                            to label).
-//   else: exact row -> "*" row -> global defaultPolicy.
+//   else: exact row -> "*" row -> global defaultPolicy. Exact rows that ALL
+//        match resolve by KIND SPECIFICITY — triple (3-part) beats channel
+//        (2-part) beats label — regardless of config key order, so the
+//        outcome never rides on Record insertion order.
 export function senderAccessDecision(
   table: SenderAccessTable,
   agentId: string,
@@ -1244,10 +1256,19 @@ export function senderAccessDecision(
     return hasChannelContext ? senderAccessPolicyFromDefault(table.defaultPolicy) : null;
   }
   const rows = table.agents[agentId] ?? {};
-  // Two passes so the precedence is explicit regardless of Record iteration
-  // order: exact spec rows first, then the agent-wide "*" row, then default.
-  for (const row of Object.values(rows)) {
-    if (row.spec.kind !== "any" && senderSpecMatches(row.spec, sender)) return senderAccessRowDecision(row);
+  // Three passes so the precedence is explicit regardless of Record iteration
+  // order: exact spec rows first — IN KIND-SPECIFICITY ORDER (triple >
+  // channel > label), so a sender matching BOTH a "discord/123" channel row
+  // and a "discord/acct/123" triple row resolves to the TRIPLE row no matter
+  // which key the config listed first — then the agent-wide "*" row, then
+  // default. (Kinds are otherwise disjoint: label rows only match openclaw-
+  // kind senders, channel/triple rows only channel-kind ones, so the rank
+  // fully decides the winner — within a rank, compiled keys are unique after
+  // normalizeSenderAccess's first-wins dedupe.)
+  for (const kind of ["triple", "channel", "label"] as const) {
+    for (const row of Object.values(rows)) {
+      if (row.spec.kind === kind && senderSpecMatches(row.spec, sender)) return senderAccessRowDecision(row);
+    }
   }
   for (const row of Object.values(rows)) {
     if (row.spec.kind === "any") return senderAccessRowDecision(row);
@@ -2073,6 +2094,26 @@ export function buildWarnings(boot: Bootstrap, live: ResolvedConfig, hs: Handsha
     });
   }
 
+  // Registry collisions: normalizeOpenClawIdentities records every duplicate
+  // claim on the registry, and this is the operator-facing surface for them
+  // (/memini-status WARNINGS; register() also logs them at startup). Level
+  // "warn" — a colliding registry is misconfiguration, the same class as a
+  // dropped sender_access row below. Fires REGARDLESS of the feature keys:
+  // the off-path byte-identity guarantee covers behavior, not
+  // misconfiguration warnings (intentional — a malformed registry is worth
+  // surfacing even with namespace_per_user_or_sender off).
+  const registryCollisions = live.openclaw_identities.collisions;
+  if (registryCollisions.length > 0) {
+    warnings.push({
+      level: "warn",
+      code: "openclaw-identity-collisions",
+      message:
+        `openclaw_identities has ${registryCollisions.length} collision(s) — first wins; first reported: ${registryCollisions[0]}` +
+        (registryCollisions.length > 1 ? ` (+${registryCollisions.length - 1} more)` : ""),
+      fix: "Remove the duplicate claim in the openclaw_identities config so first-wins is unambiguous (the first identity in config order keeps the claim).",
+    });
+  }
+
   // Per-sender notes: ONLY when the feature is on, so an off install's warning
   // list (and /memini-status output) stays byte-identical.
   if (live.home && live.namespace_per_user_or_sender) {
@@ -2128,6 +2169,26 @@ export function buildWarnings(boot: Bootstrap, live: ResolvedConfig, hs: Handsha
         }
       }
     }
+  }
+
+  // Normalize-time damage to the sender_access config (malformed/duplicate/
+  // non-object keys dropped, invalid default) rode on the table for exactly
+  // this surface — before it, the operator's rows silently disappeared and
+  // the README's "dropped with a warning" was only half true. Level "warn",
+  // not "note": dropped config is the operator's rows NOT taking effect —
+  // actionable misconfiguration, the same class as a registry collision
+  // above. An off install with no sender_access key compiles to an empty
+  // warnings list, so its output stays byte-identical.
+  const accessWarnings = live.sender_access.warnings;
+  if (accessWarnings.length > 0) {
+    const shown = accessWarnings.slice(0, 3).join("; ");
+    const more = accessWarnings.length > 3 ? ` (+${accessWarnings.length - 3} more)` : "";
+    warnings.push({
+      level: "warn",
+      code: "sender-access-config-problems",
+      message: `sender_access config had ${accessWarnings.length} problem(s) dropped at normalize time: ${shown}${more}`,
+      fix: "check the sender_access keys in plugins.entries.memini.config",
+    });
   }
 
   if (isPlaintextBearerUnsafe(boot.baseUrl, boot.apiKey)) {
@@ -2979,6 +3040,24 @@ const plugin: {
         `[memini] per-agent namespaces are now on by default (template "${sessionCtx.cfg.namespace_template}"); ` +
           `existing memory under "${sessionCtx.cfg.namespace}" needs \`memini namespace split --from ${sessionCtx.cfg.namespace}\` ` +
           `to migrate, or set namespace_per_agent:false to keep the shared pool.`,
+      );
+    }
+
+    // Registry collisions: normalizeOpenClawIdentities records every duplicate
+    // claim, but nothing consumed them — the README's "first wins and the
+    // collision is reported" was only half true. This fires REGARDLESS of the
+    // feature keys (intentional: a colliding registry is a misconfiguration
+    // worth surfacing even with namespace_per_user_or_sender off — the
+    // off-path byte-identity guarantee covers behavior, not misconfiguration
+    // warnings). Bounded to the first few strings so a large duplicate set
+    // cannot flood the log.
+    const registryCollisions = sessionCtx.cfg.openclaw_identities.collisions;
+    if (registryCollisions.length > 0) {
+      const shown = registryCollisions.slice(0, 3).join("; ");
+      const more = registryCollisions.length > 3 ? ` ; and ${registryCollisions.length - 3} more` : "";
+      console.error(
+        `[memini] openclaw_identities has ${registryCollisions.length} collision(s) — first wins: ${shown}${more}. ` +
+          `Remove the duplicate claims so every sender resolves to exactly one identity.`,
       );
     }
 
