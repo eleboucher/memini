@@ -1,8 +1,8 @@
 /**
  * memini Control UI contribution: the per-session recall toggle.
  *
- *   - "recall-toggle" (composer toolbar): flips the effective state and stores
- *     it as an explicit session override.
+ *   - "recall-toggle" / "recall-toggle-off" (composer toolbar): flips the
+ *     effective state and stores it as an explicit session override.
  *   - "recall-reset" (session menu): removes the override, shown only when one
  *     exists.
  *
@@ -115,39 +115,54 @@ export default defineControlUiPlugin({
       });
     };
 
-    host.ui.registerAction({
-      id: "recall-toggle",
-      label: "memini recall",
-      icon: "brain",
-      placement: "composer",
-      resolve: (ctx) => ({
-        label: labelFor(cache.get(ctx.sessionKey)),
-        disabled: !host.connection.canWrite,
-      }),
-      run: async (ctx) => {
-        const sessionKey = ctx.sessionKey;
-        // Read first: another client may have changed the state since the
-        // cached label was rendered.
-        const state = await refresh(sessionKey);
-        if (!state || state === "unknown") {
-          toast("memini: recall state is unavailable right now; try again.", "error");
-          return;
-        }
-        const next = !state.effective;
-        try {
-          await setOverride(sessionKey, next ? "on" : "off");
-          await refresh(sessionKey);
-          toast(
-            next
-              ? "memini: automatic recall enabled for this session."
-              : "memini: automatic recall disabled for this session.",
-            "info",
-          );
-        } catch (error) {
-          toast(`memini: could not change recall (${errorMessage(error)})`, "error");
-        }
-      },
-    });
+    const runToggle = async (ctx: { sessionKey: string }): Promise<void> => {
+      const sessionKey = ctx.sessionKey;
+      // Read first: another client may have changed the state since the
+      // cached label was rendered.
+      const state = await refresh(sessionKey);
+      if (!state || state === "unknown") {
+        toast("memini: recall state is unavailable right now; try again.", "error");
+        return;
+      }
+      const next = !state.effective;
+      try {
+        await setOverride(sessionKey, next ? "on" : "off");
+        await refresh(sessionKey);
+        toast(
+          next
+            ? "memini: automatic recall enabled for this session."
+            : "memini: automatic recall disabled for this session.",
+          "info",
+        );
+      } catch (error) {
+        toast(`memini: could not change recall (${errorMessage(error)})`, "error");
+      }
+    };
+
+    const isOff = (state: CachedState | undefined): boolean =>
+      state !== undefined && state !== "unknown" && !state.effective;
+
+    // Icons are fixed per registration, so each state gets its own action.
+    for (const [id, icon, showWhenOff] of [
+      ["recall-toggle", "brain", false],
+      ["recall-toggle-off", "circleX", true],
+    ] as const) {
+      host.ui.registerAction({
+        id,
+        label: "memini recall",
+        icon,
+        placement: "composer",
+        resolve: (ctx) => {
+          const state = cache.get(ctx.sessionKey);
+          return {
+            label: labelFor(state),
+            disabled: !host.connection.canWrite,
+            hidden: isOff(state) !== showWhenOff,
+          };
+        },
+        run: runToggle,
+      });
+    }
 
     host.ui.registerAction({
       id: "recall-reset",

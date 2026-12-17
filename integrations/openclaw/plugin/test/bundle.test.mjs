@@ -122,13 +122,24 @@ test("browser entry activates under node with a fake host (DOM-free contract)", 
   const toasts = [];
   let invalidated = 0;
   let listener = () => {};
+  let override = null;
   const host = {
     sessions: { rows: [{ key: "agent:alice:s1", agentId: "alice" }], selectedKey: "agent:alice:s1", normalizeKey: (k) => k },
     connection: { connected: true, canRead: true, canWrite: true, canGrant: false, canAdmin: false },
     async request(method, params) {
       requests.push({ method, params });
       if (method === "memini.recallToggle.get") {
-        return { sessionKey: params.sessionKey, override: null, explicit: false, effective: true, configDefault: true };
+        return {
+          sessionKey: params.sessionKey,
+          override,
+          explicit: override !== null,
+          effective: override ? override.enabled : true,
+          configDefault: true,
+        };
+      }
+      if (method === "plugins.sessionAction") {
+        const action = params.payload.action;
+        override = action === "default" ? null : { enabled: action === "on", updatedAt: Date.now() };
       }
       return { ok: true };
     },
@@ -141,15 +152,18 @@ test("browser entry activates under node with a fake host (DOM-free contract)", 
   };
   const dispose = mod.default.activate(host);
 
-  // One composer action (next to the permission picker) + one session-menu reset.
-  assert.equal(actions.length, 2);
+  // Two composer actions (on/off icons) + one session-menu reset.
+  assert.equal(actions.length, 3);
   const composer = actions.find((a) => a.id === "recall-toggle");
+  const composerOff = actions.find((a) => a.id === "recall-toggle-off");
   const reset = actions.find((a) => a.id === "recall-reset");
   assert.ok(composer, "composer toggle action registered");
   assert.equal(composer.placement, "composer");
   assert.equal(composer.icon, "brain", "the toolbar slot only renders icon actions");
   assert.equal(typeof composer.resolve, "function");
   assert.equal(typeof composer.run, "function");
+  assert.equal(composerOff.placement, "composer");
+  assert.equal(composerOff.icon, "circleX");
   assert.ok(reset, "session-menu reset action registered");
   assert.equal(reset.placement, "session");
 
@@ -166,6 +180,11 @@ test("browser entry activates under node with a fake host (DOM-free contract)", 
   const composerState = composer.resolve({ sessionKey: "agent:alice:s1" });
   assert.match(composerState.label, /memini recall: on \(default\)/);
   assert.equal(composerState.disabled, false);
+  assert.equal(composerState.hidden, false);
+  assert.equal(composerOff.resolve({ sessionKey: "agent:alice:s1" }).hidden, true);
+  // Unread sessions keep the brain icon.
+  assert.equal(composer.resolve({ sessionKey: "agent:alice:unread" }).hidden, false);
+  assert.equal(composerOff.resolve({ sessionKey: "agent:alice:unread" }).hidden, true);
   // The reset action stays hidden until an explicit override is known.
   assert.equal(reset.resolve({ sessionKey: "agent:alice:s1" }).hidden, true);
 
@@ -179,6 +198,16 @@ test("browser entry activates under node with a fake host (DOM-free contract)", 
   assert.equal(write.params.sessionKey, "agent:alice:s1");
   assert.deepEqual(write.params.payload, { action: "off" }, "effective on => flip to explicit off");
   assert.ok(toasts.some((toast) => toast.severity === "info"), "success must toast");
+
+  const offState = composerOff.resolve({ sessionKey: "agent:alice:s1" });
+  assert.equal(offState.hidden, false);
+  assert.match(offState.label, /memini recall: off \(session\)/);
+  assert.equal(composer.resolve({ sessionKey: "agent:alice:s1" }).hidden, true);
+
+  await composerOff.run({ sessionKey: "agent:alice:s1", agentId: "alice" });
+  const writes = requests.filter((r) => r.method === "plugins.sessionAction");
+  assert.deepEqual(writes.at(-1).params.payload, { action: "on" }, "effective off => flip to explicit on");
+  assert.equal(composer.resolve({ sessionKey: "agent:alice:s1" }).hidden, false);
 
   // Host change notifications only trigger a read when the selected session
   // changes, not on every gateway/session update.
