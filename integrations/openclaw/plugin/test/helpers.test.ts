@@ -13,8 +13,10 @@ import {
   effectiveNamespace,
   fitByTokens,
   gatewayFacts,
+  hasChannelContext,
   memoizeAsync,
   meminiListPath,
+  normalizeSenderAccess,
   openRecallToggleStore,
   parseRecallToggleArgs,
   perSenderGate,
@@ -28,6 +30,8 @@ import {
   resolveConfig,
   resolvePerSenderScope,
   resolveRecallGate,
+  resolveSenderAccess,
+  senderAccessDecision,
   sessionIdentity,
   sessionLive,
   shouldSkipSystemTurn,
@@ -40,6 +44,8 @@ import {
   senderNamespaceSegment,
   stripRuntimePreambles,
   type OpenClawIdentityRegistry,
+  type SenderAccessDecision,
+  type SenderAccessTable,
   type RecallToggleRecord,
   type RecallToggleStore,
   type ResolvedConfig,
@@ -1707,4 +1713,314 @@ test("registerMeminiTools: feature on strips non-project visibility and notes it
   // "project" is the default and stays forwardable even when on.
   await on.byName.memory_remember.execute("id", { content: "fact", visibility: "project" });
   assert.equal((on.client.calls.at(-1)?.body as any).visibility, "project");
+});
+
+// --- sender access matrix (sender_access) --------------------------------------
+//
+// Pure-function coverage of the matrix: normalize (drop-don't-coerce), the
+// decision function (precedence + raw matching + the documented bypass), and
+// the resolveConfig/resolveSenderAccess seams the handlers and tools use.
+// Hook/tool wiring through plugin.register lives in regression.test.mjs.
+
+test("hasChannelContext: any channel leg or a channelContext object counts; blanks do not", () => {
+  assert.equal(hasChannelContext({}), false);
+  assert.equal(hasChannelContext({ sessionId: "s1", agentId: "main" }), false);
+  assert.equal(hasChannelContext({ channel: "discord" }), true);
+  assert.equal(hasChannelContext({ messageProvider: "discord" }), true);
+  assert.equal(hasChannelContext({ messageChannel: "discord" }), true);
+  assert.equal(hasChannelContext({ channelContext: {} }), true);
+  // Whitespace-only legs are not context — the matrix must not read them as
+  // external traffic.
+  assert.equal(hasChannelContext({ channel: "   " }), false);
+});
+
+test("normalizeSenderAccess: absent input is the documented disabled table", () => {
+  for (const raw of [undefined, null]) {
+    const t = normalizeSenderAccess(raw);
+    assert.equal(t.enabled, false);
+    assert.equal(t.defaultPolicy, "allow");
+    assert.deepEqual(t.agents, {});
+    assert.deepEqual(t.warnings, []);
+  }
+  // A non-object is dropped with a warning, never coerced.
+  const t = normalizeSenderAccess("deny");
+  assert.equal(t.enabled, false);
+  assert.equal(t.defaultPolicy, "allow");
+  assert.equal(t.warnings.length, 1);
+});
+
+test("normalizeSenderAccess: {default: deny} alone enables deny-by-default", () => {
+  const t = normalizeSenderAccess({ default: "deny" });
+  assert.equal(t.enabled, true, "a non-allow default enables the matrix with no rows");
+  assert.equal(t.defaultPolicy, "deny");
+  assert.deepEqual(t.agents, {});
+  // An invalid default is dropped back to "allow" with a warning — never
+  // coerced into a policy the operator did not write.
+  const bad = normalizeSenderAccess({ default: "DENY" });
+  assert.equal(bad.defaultPolicy, "allow");
+  assert.equal(bad.enabled, false);
+  assert.equal(bad.warnings.length, 1);
+  assert.match(bad.warnings[0], /DENY/);
+});
+
+test("normalizeSenderAccess: {default: allow} with no rows is the documented no-op", () => {
+  // Explicit allow + no rows: nothing for the matrix to enforce -> disabled,
+  // so every consumer short-circuits to the byte-identical off path.
+  const t = normalizeSenderAccess({ default: "allow" });
+  assert.equal(t.enabled, false);
+  assert.equal(t.defaultPolicy, "allow");
+  // The empty object is the same no-op.
+  assert.equal(normalizeSenderAccess({}).enabled, false);
+  // A non-object `agents` map is dropped with a warning.
+  const bad = normalizeSenderAccess({ agents: [] });
+  assert.equal(bad.enabled, false);
+  assert.equal(bad.warnings.length, 1);
+});
+
+test("normalizeSenderAccess: every grammar form compiles to its spec", () => {
+  const t = normalizeSenderAccess({
+    agents: {
+      main: {
+        alice: {},
+        "discord/100000000000000001": {},
+        "discord/team-bot/100000000000000001": {},
+        "*": { capture: false },
+      },
+    },
+  });
+  assert.equal(t.enabled, true);
+  const rows = t.agents.main;
+  assert.deepEqual(rows.alice.spec, { kind: "label", label: "alice" });
+  assert.deepEqual(rows["discord/100000000000000001"].spec, {
+    kind: "channel",
+    channel: "discord",
+    senderId: "100000000000000001",
+  });
+  assert.deepEqual(rows["discord/team-bot/100000000000000001"].spec, {
+    kind: "triple",
+    channel: "discord",
+    accountId: "team-bot",
+    senderId: "100000000000000001",
+  });
+  assert.deepEqual(rows["*"].spec, { kind: "any" });
+  // The raw original key is kept for warnings; flags keep the operator's shape.
+  assert.equal(rows.alice.key, "alice");
+  assert.equal(rows["*"].capture, false);
+  assert.equal(rows["*"].recall, undefined, "unset flags stay unset on the compiled row");
+  assert.deepEqual(t.warnings, []);
+});
+
+test("normalizeSenderAccess: malformed keys are dropped with warnings, never coerced", () => {
+  const t = normalizeSenderAccess({
+    agents: {
+      main: {
+        "a/b/c/d": {}, // 4 parts
+        "discord//123": {}, // empty component
+        "discord/*": {}, // reserved wildcard inside a multi-part key
+        "   ": {}, // whitespace-only key: skipped silently (nothing to act on)
+      },
+    },
+  });
+  assert.equal(t.enabled, false, "no meaningful rows and the allow default -> disabled");
+  assert.deepEqual(t.agents.main, {});
+  // 4-part, empty-component, and reserved-in-multpart each warn.
+  assert.equal(t.warnings.length, 3);
+  assert.ok(t.warnings.every((w) => /malformed/.test(w)));
+  // A non-object row is dropped with its own warning.
+  const bad = normalizeSenderAccess({ agents: { main: { alice: true } } });
+  assert.equal(bad.enabled, false);
+  assert.equal(bad.warnings.length, 1);
+  assert.match(bad.warnings[0], /not an object/);
+});
+
+test("normalizeSenderAccess: non-boolean flags drop; the row is kept with defaults", () => {
+  const t = normalizeSenderAccess({ agents: { main: { alice: { capture: "no", recall: 1 } } } });
+  assert.equal(t.enabled, true, "the row itself is meaningful even with dropped flags");
+  const row = t.agents.main.alice;
+  assert.equal(row.capture, undefined, "a truthy non-boolean must not read as an opt-in/opt-out");
+  assert.equal(row.recall, undefined);
+  // Unset flags read as ON at decision time (agents doctrine).
+  assert.deepEqual(senderAccessDecision(t, "main", { kind: "openclaw", id: "alice" }, true), {
+    capture: true,
+    recall: true,
+  });
+});
+
+test("normalizeSenderAccess: the nested agents/rows structure compiles per agent, once in resolveConfig", () => {
+  const raw = {
+    default: "deny",
+    agents: {
+      main: { alice: {} },
+      utils: { "telegram/777": { recall: false } },
+    },
+  };
+  const t = normalizeSenderAccess(raw);
+  assert.equal(t.enabled, true);
+  assert.equal(t.defaultPolicy, "deny");
+  assert.deepEqual(Object.keys(t.agents).sort(), ["main", "utils"]);
+  assert.deepEqual(t.agents.utils["telegram/777"].recall, false);
+  // resolveConfig normalizes the same table exactly once (drop-don't-coerce
+  // diagnostics ride on the table, not a second return value).
+  const cfg = resolveConfig({ sender_access: raw });
+  assert.deepEqual(cfg.sender_access, t);
+  // effectiveConfig spreads cfg through untouched: the matrix has no
+  // handshake/server layer.
+  assert.equal(effectiveConfig(cfg, fakeHandshake()).sender_access, cfg.sender_access);
+});
+
+test("senderAccessDecision: a disabled table returns null (off path)", () => {
+  const t = normalizeSenderAccess(undefined);
+  assert.equal(senderAccessDecision(t, "main", { kind: "openclaw", id: "alice" }, true), null);
+  assert.equal(senderAccessDecision(t, "main", null, false), null);
+  assert.equal(senderAccessDecision(t, "main", null, true), null);
+});
+
+test("senderAccessDecision: exact label hit via registry composition (resolved channel sender)", () => {
+  // The Task 1 registry resolves the channel sender onto the label "alice";
+  // the bare-label row then matches the RESOLVED identity — this is how
+  // "allowlist specific OpenClaw identities" works.
+  const cfg = resolveConfig({
+    openclaw_identities: { alice: { channel_accounts: [{ channel: "discord", sender_id: "123" }] } },
+    sender_access: { agents: { main: { alice: {} } } },
+  });
+  const sender = senderIdentityFromCtx({ channel: "discord", senderId: "123" });
+  const resolved = resolveOpenClawIdentity(cfg.openclaw_identities, sender!);
+  assert.equal(resolved!.kind, "openclaw");
+  assert.equal(resolved!.id, "alice");
+  assert.deepEqual(senderAccessDecision(cfg.sender_access, "main", resolved, true), { capture: true, recall: true });
+  // An UNRESOLVED channel sender never matches a label row (it stays channel
+  // kind; label rows only match openclaw-kind identities).
+  assert.deepEqual(
+    senderAccessDecision(cfg.sender_access, "main", { kind: "channel", id: "123", channel: "discord", accountId: "default" }, true),
+    { capture: true, recall: true }, // unmatched -> allow default
+  );
+  // The resolveSenderAccess seam composes detection + registry + decision.
+  assert.deepEqual(resolveSenderAccess(cfg, { agentId: "main", channel: "discord", senderId: "123" }), {
+    capture: true,
+    recall: true,
+  });
+});
+
+test("senderAccessDecision: channel rows match any account; triple rows are account-exact", () => {
+  const t = normalizeSenderAccess({ agents: { main: { "discord/123": {}, "telegram/acctA/456": {} } } });
+  const chan = (channel: string, senderId: string, accountId?: string): SenderIdentity => ({
+    kind: "channel",
+    id: senderId,
+    channel,
+    accountId,
+  });
+  // 2-part row: any account matches.
+  assert.deepEqual(senderAccessDecision(t, "main", chan("discord", "123", "acctX"), true), { capture: true, recall: true });
+  assert.deepEqual(senderAccessDecision(t, "main", chan("discord", "123"), true), { capture: true, recall: true });
+  // 3-part row: the same native id on a DIFFERENT account does NOT match
+  // (mirrors OpenClaw's binding model). Unmatched here falls to the allow
+  // default — and under a deny default the same miss denies.
+  assert.deepEqual(senderAccessDecision(t, "main", chan("telegram", "456", "acctA"), true), { capture: true, recall: true });
+  assert.deepEqual(senderAccessDecision(t, "main", chan("telegram", "456", "acctB"), true), { capture: true, recall: true });
+  const deny = normalizeSenderAccess({ default: "deny", agents: { main: { "telegram/acctA/456": {} } } });
+  assert.deepEqual(senderAccessDecision(deny, "main", chan("telegram", "456", "acctB"), true), { capture: false, recall: false });
+  assert.deepEqual(senderAccessDecision(deny, "main", chan("telegram", "456", "acctA"), true), { capture: true, recall: true });
+});
+
+test("senderAccessDecision: '*' row is the agent-wide fallback; exact rows beat it and replace it", () => {
+  const t = normalizeSenderAccess({
+    default: "deny",
+    agents: {
+      main: {
+        "*": { capture: false, recall: false },
+        alice: { recall: true },
+      },
+    },
+  });
+  // alice matches her exact row: capture unset -> ON (row defaults), recall
+  // from the row. The "*" row is NOT merged — an exact row replaces it.
+  assert.deepEqual(senderAccessDecision(t, "main", { kind: "openclaw", id: "alice" }, true), { capture: true, recall: true });
+  // bob falls to "*": both off.
+  assert.deepEqual(senderAccessDecision(t, "main", { kind: "openclaw", id: "bob" }, true), { capture: false, recall: false });
+  // No rows for the agent -> global default.
+  const denyAll = normalizeSenderAccess({ default: "deny", agents: { main: {} } });
+  assert.deepEqual(senderAccessDecision(denyAll, "main", { kind: "openclaw", id: "bob" }, true), { capture: false, recall: false });
+});
+
+test("senderAccessDecision: senderless bypass with/without channel context", () => {
+  const deny = normalizeSenderAccess({ default: "deny" });
+  // No sender AND no channel context: operator surface (Control UI/CLI/system)
+  // -> BYPASS; the matrix never speaks, so deny-by-default cannot self-lock-out.
+  assert.equal(senderAccessDecision(deny, "main", null, false), null);
+  // Channel context WITHOUT a sender: external traffic the host failed to
+  // label -> UNMATCHED -> defaultPolicy (deny closes the bypass hole).
+  assert.deepEqual(senderAccessDecision(deny, "main", null, true), { capture: false, recall: false });
+  // Allow default: the same unmatched turn keeps full memory.
+  const allow = normalizeSenderAccess({ default: "allow", agents: { main: { alice: {} } } });
+  assert.deepEqual(senderAccessDecision(allow, "main", null, true), { capture: true, recall: true });
+});
+
+test("senderAccessDecision: matching is case-sensitive on raw components", () => {
+  const t = normalizeSenderAccess({ default: "deny", agents: { main: { Alice: {} } } });
+  // "Alice" row does NOT match sender "alice": raw, case-sensitive ===.
+  assert.deepEqual(senderAccessDecision(t, "main", { kind: "openclaw", id: "alice" }, true), { capture: false, recall: false });
+  assert.deepEqual(senderAccessDecision(t, "main", { kind: "openclaw", id: "Alice" }, true), { capture: true, recall: true });
+  // Channel rows too: "Discord/123" does not match channel "discord".
+  const t2 = normalizeSenderAccess({ default: "deny", agents: { main: { "Discord/123": {} } } });
+  assert.deepEqual(
+    senderAccessDecision(t2, "main", { kind: "channel", id: "123", channel: "discord", accountId: "default" }, true),
+    { capture: false, recall: false },
+  );
+});
+
+test("senderAccessDecision: unset row flags default on; rows are scoped per agent", () => {
+  const t = normalizeSenderAccess({ default: "deny", agents: { main: { alice: { capture: false } } } });
+  const alice: SenderIdentity = { kind: "openclaw", id: "alice" };
+  // capture:false from the row; recall unset -> ON (agents doctrine).
+  assert.deepEqual(senderAccessDecision(t, "main", alice, true), { capture: false, recall: true });
+  // Agent scoping: the same sender under agent "utils" has NO rows -> default.
+  assert.deepEqual(senderAccessDecision(t, "utils", alice, true), { capture: false, recall: false });
+});
+
+test("registerMeminiTools: sender_access deny returns the existing error shape with ZERO client calls", async () => {
+  const { byName, client } = collectTools(
+    fakeHandshake(),
+    { sender_access: { default: "deny" } },
+    { agentId: "main", channel: "discord", senderId: "999" },
+  );
+  const note = "memini: memory access for this sender is disabled by policy";
+  const recall = await byName.memory_recall.execute("id", { query: "q" });
+  assert.deepEqual(JSON.parse(recall.content[0].text), { results: [], note });
+  const briefing = await byName.memory_briefing.execute("id", {});
+  assert.deepEqual(JSON.parse(briefing.content[0].text), { briefing: null, error: note });
+  const list = await byName.memory_list.execute("id", {});
+  assert.deepEqual(JSON.parse(list.content[0].text), { memories: [], note });
+  const remember = await byName.memory_remember.execute("id", { content: "fact" });
+  assert.deepEqual(JSON.parse(remember.content[0].text), { id: null, success: false, error: note });
+  const forget = await byName.memory_forget.execute("id", { id: "m1" });
+  assert.deepEqual(JSON.parse(forget.content[0].text), { forgotten: false, error: note });
+  assert.equal(client.calls.length, 0, "a denied sender must make NO server call");
+});
+
+test("registerMeminiTools: an allowlisted resolved sender flows normally through the tools", async () => {
+  const { byName, client } = collectTools(
+    fakeHandshake(),
+    {
+      openclaw_identities: { alice: { channel_accounts: [{ channel: "discord", sender_id: "123" }] } },
+      sender_access: { default: "deny", agents: { main: { alice: {} } } },
+    },
+    { agentId: "main", channel: "discord", senderId: "123" },
+  );
+  const recall = await byName.memory_recall.execute("id", { query: "q" });
+  assert.ok(JSON.parse(recall.content[0].text).results.length > 0);
+  const remember = await byName.memory_remember.execute("id", { content: "fact" });
+  assert.equal(JSON.parse(remember.content[0].text).success, true);
+  assert.ok(client.calls.length > 0, "the allowlisted sender reaches the server");
+});
+
+test("resolveConfig: sender_access absent keeps the disabled table on every config path", () => {
+  // The byte-identical off path starts here: no sender_access anywhere.
+  const cfg = resolveConfig({ namespace_per_agent: false });
+  assert.equal(cfg.sender_access.enabled, false);
+  assert.equal(cfg.sender_access.defaultPolicy, "allow");
+  assert.deepEqual(cfg.sender_access.agents, {});
+  assert.deepEqual(cfg.sender_access.warnings, []);
+  // ...and the decision seam agrees: null for every ctx shape.
+  assert.equal(resolveSenderAccess(cfg, { agentId: "main", channel: "discord", senderId: "1" }), null);
+  assert.equal(resolveSenderAccess(cfg, {}), null);
 });

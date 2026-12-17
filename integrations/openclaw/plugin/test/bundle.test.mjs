@@ -106,6 +106,24 @@ test("manifest configSchema mirrors the per-sender keys", () => {
   assert.deepEqual(row?.properties?.channel_accounts?.items?.required, ["channel", "sender_id"]);
 });
 
+test("manifest configSchema mirrors sender_access", () => {
+  // The access matrix must be declared in the manifest mirror too, or hosts
+  // reject the key. Nested shape mirrors the typebox schema: an object with
+  // default (allow|deny) and agents = Record<agentId, Record<senderKey, row>>
+  // — nested additionalProperties records, same pattern as the `agents` entry.
+  const manifest = JSON.parse(readFileSync(manifestUrl, "utf8"));
+  const props = manifest.configSchema?.properties ?? {};
+  const sa = props.sender_access;
+  assert.equal(sa?.type, "object", "sender_access must be mirrored in the manifest schema");
+  assert.equal(sa?.additionalProperties, false);
+  assert.deepEqual(sa?.properties?.default?.enum, ["allow", "deny"]);
+  const agentMap = sa?.properties?.agents?.additionalProperties;
+  const rowMap = agentMap?.additionalProperties;
+  assert.equal(rowMap?.additionalProperties, false);
+  assert.equal(rowMap?.properties?.capture?.type, "boolean");
+  assert.equal(rowMap?.properties?.recall?.type, "boolean");
+});
+
 test("browser bundle is self-contained (no bare openclaw/ or @memini/ runtime specifiers)", (t) => {
   if (!existsSync(browserDistUrl)) {
     t.skip("dist/control-ui/index.js not built");

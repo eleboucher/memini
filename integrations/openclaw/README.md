@@ -429,6 +429,109 @@ Flipping the key on relocates memory: existing turns live under the old
 child namespaces. Split them first with `memini namespace split --from <base>`
 (the same migration the per-agent flip above uses), or keep the key off.
 
+### Access matrix (`sender_access`)
+
+An **allow/deny floor** for recall and capture, keyed by `(agent, sender)`.
+Independent of `namespace_per_user_or_sender` — it works with shared
+namespaces too — and **absent/empty means off** (every path stays
+byte-identical; the two keys compose, see below).
+
+```jsonc
+"sender_access": {
+  "default": "allow",            // "allow" | "deny" — policy for UNLISTED pairs (default "allow")
+  "agents": {
+    "main": {
+      "alice": {},                                    // openclaw identity label
+      "discord/100000000000000001": {},               // channel + raw sender id (any account)
+      "discord/team-bot/100000000000000001": {},      // exact raw triple
+      "*": { "capture": false }                       // agent-wide fallback row
+    }
+  }
+}
+```
+
+Flags are `capture` (the save side) and `recall`, mirroring the
+[per-agent vocabulary](#per-agent-capturerecall-agents) above; **unset flags
+within a matched row default ON**. Sender keys are parsed at normalize time
+into structured specs:
+
+| Key form | Matches |
+| -------- | ------- |
+| `alice` | an openclaw-kind **resolved** identity with that exact raw id — a channel sender the `openclaw_identities` registry resolved to `alice` matches this row (this is how "allowlist specific OpenClaw identities" works) |
+| `channel/senderId` | channel equality AND raw senderId equality, any account |
+| `channel/accountId/senderId` | exact raw triple — the same native id on a **different account does NOT match** (mirrors OpenClaw's binding model) |
+| `*` | the agent-wide fallback row (reserved: never a valid sender segment) |
+
+Malformed keys (not 1-3 slash-separated non-empty parts) are **dropped with a
+warning** — drop-don't-coerce, same as the `agents` and `openclaw_identities`
+maps. Matching is **raw, case-sensitive `===` on trimmed components — never
+sanitized forms**: a sanitized namespace segment could collide two distinct
+senders onto one row, which is how an allowlist would be spoofed (the
+anti-spoof invariant).
+
+**Matching order**: exact row for the resolved sender → the agent's `*` row →
+the global `default`. A matched row replaces the `*` row; rows are never
+merged.
+
+**Precedence** (each layer AND-ed with the next; the matrix is the OUTER,
+STRICTER floor):
+
+```
+enabled kill switch > skip_system_turns > MATRIX DENY >
+per-sender namespaces > per-session toggle / agents policy > execution
+```
+
+The matrix deny **precedes the toggle** because the toggle is a SOFT layer: a
+`/memini-recall on` (or the Control UI toggle) can never re-grant a sender the
+matrix denied — the matrix check runs before the toggle store is even
+consulted. That is what makes the matrix a security boundary rather than
+another tuning knob.
+
+#### DENY-BY-DEFAULT recipe
+
+```jsonc
+"config": {
+  "sender_access": {
+    "default": "deny",
+    "agents": {
+      "main": {
+        "alice": {},   // only identities you have verified via openclaw_identities
+        "bob": {}
+      }
+    }
+  }
+}
+```
+
+Unlisted channel senders get **no recall and no capture**; the listed
+identities flow normally. `/memini-status` notes the deny default (and flags
+label rows that can likely never match because `openclaw_identities` is
+empty).
+
+**Documented bypasses** (by design): senderless operator surfaces — Control UI
+hooks, the CLI, system turns — never consult the matrix, so deny-by-default
+cannot self-lock-out the operator. A channel context WITHOUT a sender is the
+opposite case: external traffic the host failed to label — it falls to the
+`default` policy (a deny default denies it), closing the bypass hole.
+
+#### Tool gating
+
+The explicit `memory_*` tools are gated too — a **deliberate deviation** from
+the tuning doctrine ("tools follow `expose_tools`"): the matrix is a security
+boundary, not a preference. `memory_recall` / `memory_briefing` /
+`memory_list` gate on `recall`; `memory_remember` / `memory_forget` gate on
+`capture` (`forget` is a destructive write-side action). A denied call
+returns its existing empty/error tool shape with a generic note (no config
+details) and makes **no server call**; the check runs before namespace
+resolution. Slash commands and the Control UI recall toggle are NOT gated —
+operator/UX surfaces (the host gates command senders via
+`isAuthorizedSender`); the toggle they write is a soft layer the matrix can
+never re-grant through.
+
+**Interaction with `namespace_per_user_or_sender`**: independent keys that
+compose. The matrix decides WHETHER a sender gets memory at all; per-sender
+namespaces decide WHERE it lands. Either, both, or neither can be on.
+
 ### Explicit tools (`expose_tools`)
 
 **On by default as of 0.6.9** (it was opt-in before). The plugin fills the memory

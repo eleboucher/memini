@@ -182,6 +182,36 @@ const typeboxConfigSchema = Type.Object(
         ),
       ),
     ),
+    // Sender access matrix: per-(agent, sender) capture/recall allow-deny
+    // floor, INDEPENDENT of namespace_per_user_or_sender (absent/empty = off).
+    // WHY it exists: an allowlist that survives shared namespaces — the
+    // DENY-BY-DEFAULT recipe is { "default": "deny" } plus label rows for the
+    // identities you trust (README "Access matrix"). Plugin-config-only, like
+    // agents/openclaw_identities.
+    sender_access: Type.Optional(
+      Type.Object(
+        {
+          default: Type.Optional(Type.Union([Type.Literal("allow"), Type.Literal("deny")])),
+          agents: Type.Optional(
+            Type.Record(
+              Type.String(),
+              Type.Record(
+                Type.String(),
+                Type.Object(
+                  {
+                    capture: Type.Optional(Type.Boolean()),
+                    recall: Type.Optional(Type.Boolean()),
+                  },
+                  { additionalProperties: false },
+                ),
+                { additionalProperties: false },
+              ),
+            ),
+          ),
+        },
+        { additionalProperties: false },
+      ),
+    ),
     fallback_on_error: Type.Optional(Type.Boolean()),
     timeout_ms: Type.Optional(Type.Number()),
     recall_budget_ms: Type.Optional(Type.Number()),
@@ -390,6 +420,12 @@ export function resolveConfig(
     // first-wins collisions) so every consumer reads the same
     // OpenClawIdentityRegistry shape; resolvePerSenderScope consults it.
     openclaw_identities: normalizeOpenClawIdentities(c.openclaw_identities),
+    // The sender access matrix (sender_access): per-(agent, sender)
+    // capture/recall allow-deny floor. Plugin-config-only (like agents and
+    // openclaw_identities): no env var, no server setting. Normalized ONCE
+    // here so every consumer reads the same compiled table; absent/empty
+    // compiles to { enabled: false } and every gate below short-circuits.
+    sender_access: normalizeSenderAccess(c.sender_access),
     fallback_on_error: c.fallback_on_error !== false,
     timeout_ms: Number(c.timeout_ms || process.env.MEMINI_TIMEOUT_MS || DEFAULT_TIMEOUT_MS),
     // How long per-prompt recall may hold up a turn; 0 = only timeout_ms
@@ -881,6 +917,22 @@ export function baseNamespaceFor(cfg: ResolvedConfig): string {
     : cfg.namespace;
 }
 
+// hasChannelContext is the shared "does this turn look like external channel
+// traffic at all" probe: any of the hook/tool channel fields set, or a
+// channelContext object present. It is what separates "external turn the host
+// failed to label" from "operator surface with no sender signal" — and it is
+// deliberately shared (not duplicated) between resolvePerSenderScope below
+// and the sender access matrix, so BOTH features answer the same question the
+// same way. Pure; exported for testing.
+export function hasChannelContext(ctx: any): boolean {
+  return (
+    String(ctx?.channel ?? "").trim() !== "" ||
+    String(ctx?.messageProvider ?? "").trim() !== "" ||
+    String(ctx?.messageChannel ?? "").trim() !== "" ||
+    ctx?.channelContext != null
+  );
+}
+
 // resolvePerSenderScope is the fail-closed decision for ONE turn / tool call.
 //
 // Detection first: sender = senderIdentityFromCtx(ctx), then
@@ -929,15 +981,12 @@ export function resolvePerSenderScope(
   const sender = senderIdentityFromCtx(ctx);
   const resolved = sender ? resolveOpenClawIdentity(cfg.openclaw_identities, sender) : null;
 
-  // "Channel context present": any of the hook/tool channel fields set, or a
-  // channelContext object at all. This is what separates "external turn the
-  // host failed to label" (no_channel_sender_id) from "operator surface with
-  // no sender signal" (no_sender).
-  const channelContextPresent =
-    String(ctx?.channel ?? "").trim() !== "" ||
-    String(ctx?.messageProvider ?? "").trim() !== "" ||
-    String(ctx?.messageChannel ?? "").trim() !== "" ||
-    ctx?.channelContext != null;
+  // "Channel context present": the shared hasChannelContext probe (any of the
+  // hook/tool channel fields set, or a channelContext object at all). This is
+  // what separates "external turn the host failed to label"
+  // (no_channel_sender_id) from "operator surface with no sender signal"
+  // (no_sender).
+  const channelContextPresent = hasChannelContext(ctx);
 
   if (!resolved) {
     return channelContextPresent
@@ -977,6 +1026,244 @@ export function perSenderGate(
 ): { mode: "off" } | { ok: true; ns: string } | { ok: false; reason: string } {
   if (cfg.namespace_per_user_or_sender !== true) return { mode: "off" };
   return resolvePerSenderScope(cfg, ctx);
+}
+
+// --- sender access matrix ------------------------------------------------------
+//
+// Config `sender_access`: a per-(agent, sender) capture/recall allow-deny
+// matrix. INDEPENDENT of namespace_per_user_or_sender — it works with shared
+// namespaces too, and absent/empty means the feature is off (every gate
+// short-circuits, every path byte-identical).
+//
+// Precedence stack (each layer AND-ed with the next; the matrix is the
+// OUTER, STRICTER floor):
+//
+//   enabled kill switch > skip_system_turns > MATRIX DENY >
+//   per-sender namespace resolution > per-session toggle / agents policy >
+//   execution
+//
+// WHY the matrix deny precedes the per-session toggle and the agents policy:
+// those are SOFT layers — a session toggle (/memini-recall on) or an
+// agents.<id>.recall row can be flipped back ON by someone who should not be
+// able to. A soft layer must never be able to re-grant a sender the matrix
+// denied; that is what makes the matrix a security boundary rather than
+// another tuning knob. The kill switch and system-turn skips stay ABOVE it:
+// they stop the turn before any sender question arises.
+
+export type SenderAccessDecision = { capture: boolean; recall: boolean };
+
+// SenderKeySpec is the COMPILED form of one raw sender key. Components stay
+// RAW (trimmed, never namespace-sanitized) and are compared with === — the
+// anti-spoof invariant: a sanitized segment could collide two distinct
+// senders onto one row, which is how an allowlist would be spoofed.
+export type SenderKeySpec =
+  | { kind: "label"; label: string }
+  | { kind: "channel"; channel: string; senderId: string }
+  | { kind: "triple"; channel: string; accountId: string; senderId: string }
+  | { kind: "any" };
+
+export interface SenderAccessRow {
+  // The raw original key, kept for warnings/diagnostics ONLY — matching
+  // always uses the compiled spec's components.
+  key: string;
+  spec: SenderKeySpec;
+  // Unset flags mean ON (agents doctrine); senderAccessRowDecision applies
+  // the default at decision time so the compiled row keeps the operator's
+  // shape verbatim.
+  capture?: boolean;
+  recall?: boolean;
+}
+
+export interface SenderAccessTable {
+  // The key was present with at least one meaningful (compiled) row OR a
+  // non-"allow" default. An explicit {"default":"allow"} with no rows is a
+  // documented no-op -> enabled:false, so every consumer short-circuits.
+  enabled: boolean;
+  defaultPolicy: "allow" | "deny";
+  agents: Record<string, Record<string, SenderAccessRow>>;
+  // Normalize-time diagnostics (dropped malformed keys, invalid values).
+  // They RIDE ON THE TABLE rather than coming back as a second return value:
+  // resolveConfig stores one value (cfg.sender_access), every consumer reads
+  // one object, and buildWarnings can surface them without threading a
+  // second field through ResolvedConfig. Empty when nothing was dropped.
+  warnings: string[];
+}
+
+// parseSenderAccessKey compiles ONE raw sender key into its structured spec.
+// Grammar (components RAW — trimmed but never sanitized):
+//   "alice"                       -> label: an openclaw-kind RESOLVED
+//                                    identity with that exact raw id.
+//   "channel/senderId"            -> channel equality AND raw senderId
+//                                    equality, any account.
+//   "channel/accountId/senderId"  -> exact raw triple (the same native id on
+//                                    a DIFFERENT account does NOT match —
+//                                    mirrors OpenClaw's binding model).
+//   "*"                           -> the agent-wide row (reserved: never a
+//                                    valid sender segment —
+//                                    sanitizeNsSegment("*") is "").
+// Malformed keys (not 1-3 slash-separated non-empty trimmed parts, or a
+// reserved "*" sitting inside a multi-part key) come back null — the caller
+// drops them and records a warning (drop-don't-coerce).
+function parseSenderAccessKey(rawKey: string): SenderKeySpec | null {
+  const parts = rawKey.split("/").map((p) => p.trim());
+  if (parts.length === 0 || parts.length > 3) return null;
+  if (parts.some((p) => p === "")) return null;
+  if (parts.length === 1) {
+    return parts[0] === "*" ? { kind: "any" } : { kind: "label", label: parts[0] };
+  }
+  // A reserved "*" is only the agent-wide row; inside a multi-part key it is
+  // not a valid sender segment and would only ever match a sender literally
+  // named "*" — dropped, not guessed.
+  if (parts.includes("*")) return null;
+  return parts.length === 2
+    ? { kind: "channel", channel: parts[0], senderId: parts[1] }
+    : { kind: "triple", channel: parts[0], accountId: parts[1], senderId: parts[2] };
+}
+
+// normalizeSenderAccess compiles config `sender_access` into the table the
+// handlers, tools, and status surface read. Drop-don't-coerce doctrine, same
+// as normalizeAgentOverrides/normalizeOpenClawIdentities: malformed keys and
+// non-boolean flags are dropped (never coerced — a truthy non-boolean must
+// not silently read as an opt-out it never was) and recorded in `warnings`.
+// Unset flags within a matched row default ON (agents doctrine). Structural
+// malformations (a non-object `agents` map, a malformed agent row) are
+// dropped silently, mirroring normalizeAgentOverrides' treatment of its own
+// rows; only SENDER-KEY-level damage (the part an operator can act on) is
+// warned about.
+export function normalizeSenderAccess(raw: any): SenderAccessTable {
+  const table: SenderAccessTable = { enabled: false, defaultPolicy: "allow", agents: {}, warnings: [] };
+  if (raw == null) return table;
+  if (typeof raw !== "object" || Array.isArray(raw)) {
+    table.warnings.push("sender_access must be an object; ignored");
+    return table;
+  }
+  const src = raw as any;
+  // Default policy: only the two literal values are valid; anything else is
+  // dropped back to "allow" (the off-path value) with a warning, never
+  // coerced into a policy the operator did not write.
+  if (src.default !== undefined && src.default !== "allow" && src.default !== "deny") {
+    table.warnings.push(`sender_access.default "${String(src.default)}" is not "allow" or "deny"; using "allow"`);
+  } else if (src.default === "deny") {
+    table.defaultPolicy = "deny";
+  }
+  let meaningfulRows = 0;
+  if (src.agents !== undefined) {
+    if (src.agents == null || typeof src.agents !== "object" || Array.isArray(src.agents)) {
+      table.warnings.push("sender_access.agents must be an object; ignored");
+    } else {
+      for (const [rawAgent, rawRows] of Object.entries(src.agents)) {
+        const agent = rawAgent.trim();
+        if (!agent || !rawRows || typeof rawRows !== "object" || Array.isArray(rawRows)) continue;
+        const rows: Record<string, SenderAccessRow> = {};
+        for (const [rawKey, rawRow] of Object.entries(rawRows)) {
+          const key = rawKey.trim();
+          if (!key) continue;
+          if (!rawRow || typeof rawRow !== "object" || Array.isArray(rawRow)) {
+            table.warnings.push(`sender_access: row "${key}" for agent "${agent}" is not an object; dropped`);
+            continue;
+          }
+          const spec = parseSenderAccessKey(key);
+          if (!spec) {
+            table.warnings.push(
+              `sender_access: sender key "${rawKey}" for agent "${agent}" is malformed ` +
+                `(expected 1-3 non-empty slash-separated parts); dropped`,
+            );
+            continue;
+          }
+          const row: SenderAccessRow = { key, spec };
+          const r = rawRow as any;
+          if (typeof r.capture === "boolean") row.capture = r.capture;
+          if (typeof r.recall === "boolean") row.recall = r.recall;
+          rows[key] = row;
+          meaningfulRows++;
+        }
+        table.agents[agent] = rows;
+      }
+    }
+  }
+  table.enabled = meaningfulRows > 0 || table.defaultPolicy !== "allow";
+  return table;
+}
+
+// The default policy as a full decision: deny means BOTH sides off (the
+// matrix is one policy object; there is no capture-only deny default).
+function senderAccessPolicyFromDefault(defaultPolicy: "allow" | "deny"): SenderAccessDecision {
+  return defaultPolicy === "deny" ? { capture: false, recall: false } : { capture: true, recall: true };
+}
+
+// senderAccessRowDecision applies the agents doctrine to a matched row:
+// unset flags default ON.
+function senderAccessRowDecision(row: SenderAccessRow): SenderAccessDecision {
+  return { capture: row.capture !== false, recall: row.recall !== false };
+}
+
+// senderSpecMatches is exact, raw, case-sensitive === matching on trimmed
+// components against the RESOLVED identity's components — never sanitized
+// forms (the anti-spoof invariant). A channel sender the registry resolved to
+// label "alice" arrives as kind "openclaw" with id "alice", so it matches a
+// bare-label row; an unresolved channel sender keeps kind "channel" and only
+// channel/triple rows can match it.
+function senderSpecMatches(spec: SenderKeySpec, sender: SenderIdentity): boolean {
+  if (spec.kind === "any") return true;
+  if (sender.kind === "openclaw") {
+    return spec.kind === "label" && spec.label === sender.id;
+  }
+  if (spec.kind === "channel") return spec.channel === sender.channel && spec.senderId === sender.id;
+  if (spec.kind === "triple") {
+    return (
+      spec.channel === sender.channel &&
+      spec.accountId === (sender.accountId ?? "default") &&
+      spec.senderId === sender.id
+    );
+  }
+  return false;
+}
+
+// senderAccessDecision is the matrix's whole logic: ONE pure decision per
+// turn/tool call. `sender` is the RESOLVED identity (Task 1 registry seam) or
+// null; `hasChannelContext` is the shared probe (see hasChannelContext).
+//
+//   !table.enabled                        -> null (off; callers skip).
+//   senderless AND no channel context     -> null (BYPASS: operator surfaces —
+//                                            Control UI/CLI/system — must
+//                                            never self-lock-out under
+//                                            deny-by-default).
+//   senderless WITH channel context       -> UNMATCHED: defaultPolicy applies
+//                                            (closes the bypass hole for
+//                                            external turns the host failed
+//                                            to label).
+//   else: exact row -> "*" row -> global defaultPolicy.
+export function senderAccessDecision(
+  table: SenderAccessTable,
+  agentId: string,
+  sender: SenderIdentity | null,
+  hasChannelContext: boolean,
+): SenderAccessDecision | null {
+  if (!table.enabled) return null;
+  if (sender == null) {
+    return hasChannelContext ? senderAccessPolicyFromDefault(table.defaultPolicy) : null;
+  }
+  const rows = table.agents[agentId] ?? {};
+  // Two passes so the precedence is explicit regardless of Record iteration
+  // order: exact spec rows first, then the agent-wide "*" row, then default.
+  for (const row of Object.values(rows)) {
+    if (row.spec.kind !== "any" && senderSpecMatches(row.spec, sender)) return senderAccessRowDecision(row);
+  }
+  for (const row of Object.values(rows)) {
+    if (row.spec.kind === "any") return senderAccessRowDecision(row);
+  }
+  return senderAccessPolicyFromDefault(table.defaultPolicy);
+}
+
+// resolveSenderAccess is the ONE seam every surface (recall hook, capture
+// hook, tool factory) uses to ask the matrix about a turn/call: detection ->
+// registry resolution -> decision. Exported (not just a register()-local
+// closure) because registerMeminiTools lives outside that closure and must
+// reach the SAME logic — pure and testable at all three call sites.
+export function resolveSenderAccess(live: ResolvedConfig, ctx: any): SenderAccessDecision | null {
+  const sender = senderIdentityFromCtx(ctx);
+  const resolved = sender ? resolveOpenClawIdentity(live.openclaw_identities, sender) : null;
+  return senderAccessDecision(live.sender_access, agentIdentity(ctx), resolved, hasChannelContext(ctx));
 }
 
 // --- per-session recall toggle (/memini-recall + Control UI) --------------------
@@ -1810,6 +2097,39 @@ export function buildWarnings(boot: Bootstrap, live: ResolvedConfig, hs: Handsha
     });
   }
 
+  // Sender access matrix notes: ONLY when the matrix is enabled, so an off
+  // install's warning list (and /memini-status output) stays byte-identical.
+  if (live.sender_access.enabled) {
+    if (live.sender_access.defaultPolicy === "deny") {
+      warnings.push({
+        level: "note",
+        code: "sender-access-deny-default",
+        message:
+          "sender_access default is deny: unlisted channel senders are denied recall+capture; senderless operator surfaces (Control UI/CLI) bypass the matrix by design",
+      });
+    }
+    // Likely-unreachable label rows: a bare label can only ever match an
+    // openclaw-kind RESOLVED identity, and with an empty registry (no channel
+    // triples AND no profile_id mappings) NOTHING can resolve — every such
+    // row is dead. Heuristic by design: the note says "likely", never blocks
+    // anything, and a row under an agent whose turns carry requesterProfile
+    // ids could still match one of those raw ids.
+    const reg = live.openclaw_identities;
+    if (reg.byTriple.size === 0 && reg.byProfileId.size === 0) {
+      for (const [agentId, rows] of Object.entries(live.sender_access.agents)) {
+        for (const row of Object.values(rows)) {
+          if (row.spec.kind === "label") {
+            warnings.push({
+              level: "note",
+              code: "sender-access-label-unreachable",
+              message: `sender_access row "${row.key}" (agents.${agentId}) can likely never match: openclaw_identities is empty, so no sender resolves to a label`,
+            });
+          }
+        }
+      }
+    }
+  }
+
   if (isPlaintextBearerUnsafe(boot.baseUrl, boot.apiKey)) {
     warnings.push({
       level: "warn",
@@ -1885,6 +2205,16 @@ export function renderStatus(
   L.push(`  ${pad("bearer", 28)} ${secret ? redactValue(secret) : "(none)"}`);
   L.push(`  ${pad("expose_tools", 28)} ${live.expose_tools ? "on" : "off"}`);
   L.push(`  ${pad("skip_system_turns", 28)} ${live.skip_system_turns ? "on" : "off"}`);
+  // Only when the matrix is enabled: an off install's PLUGIN block stays
+  // byte-identical. Keep it to one line — the matrix is config, not runtime
+  // state; the per-sender detail above already covers the namespace side.
+  if (live.sender_access.enabled) {
+    const matrixAgents = Object.keys(live.sender_access.agents);
+    const matrixRows = matrixAgents.reduce((n, id) => n + Object.keys(live.sender_access.agents[id]).length, 0);
+    L.push(
+      `  ${pad("sender_access", 28)} default ${live.sender_access.defaultPolicy} — ${matrixAgents.length} agents, ${matrixRows} rows`,
+    );
+  }
   L.push("");
 
   L.push(`SERVER`);
@@ -2281,6 +2611,22 @@ export function registerMeminiTools(api: any, client: MeminiClient, ctx: Session
     return { ns: gate.ns };
   };
 
+  // Sender access matrix (sender_access) — HARD FLOOR for the explicit tools.
+  // A deliberate deviation from the tuning doctrine ("the explicit tools are
+  // deliberate model actions and follow expose_tools"): the matrix is a
+  // security boundary, so a denied sender gets the denial here too, including
+  // on the write side — memory_remember/memory_forget gate on `capture`
+  // (forget is a DESTRUCTIVE write-side action, so it belongs to the save
+  // side). Denied calls return their EXISTING tool error shape with a generic
+  // note: no server call, and no config details (the matrix is the
+  // operator's, not the model's). Off path: resolveSenderAccess returns null
+  // and every gate below is inert — byte-identical.
+  const accessDenied = "memini: memory access for this sender is disabled by policy";
+  // The decision is computed ONCE per execute from the factory ctx via the
+  // SAME resolveSenderAccess seam the hooks use (exported, not a closure here:
+  // this factory lives outside register()), BEFORE namespace resolution: a
+  // denied sender gets the denial even if the namespace would also fail.
+
   const buildTools = (toolCtx: any) => [
     {
       name: "memory_recall",
@@ -2305,6 +2651,8 @@ export function registerMeminiTools(api: any, client: MeminiClient, ctx: Session
       }),
       async execute(_id: any, params: any) {
         const live = await sessionLive(ctx);
+        const access = resolveSenderAccess(live, toolCtx);
+        if (access && !access.recall) return text({ results: [], note: accessDenied });
         const scope = resolveToolNamespace(live, toolCtx);
         if ("reason" in scope) {
           return text({ results: [], note: `memini: per-sender memory unavailable for this turn (${scope.reason})` });
@@ -2371,6 +2719,8 @@ export function registerMeminiTools(api: any, client: MeminiClient, ctx: Session
       parameters: Type.Object({ scope: Scope }),
       async execute(_id: any, params: any) {
         const live = await sessionLive(ctx);
+        const access = resolveSenderAccess(live, toolCtx);
+        if (access && !access.recall) return text({ briefing: null, error: accessDenied });
         const scope = resolveToolNamespace(live, toolCtx);
         if ("reason" in scope) {
           return text({ briefing: null, error: `memini: per-sender memory unavailable for this turn (${scope.reason})` });
@@ -2429,6 +2779,8 @@ export function registerMeminiTools(api: any, client: MeminiClient, ctx: Session
       }),
       async execute(_id: any, params: any) {
         const live = await sessionLive(ctx);
+        const access = resolveSenderAccess(live, toolCtx);
+        if (access && !access.recall) return text({ memories: [], note: accessDenied });
         const scope = resolveToolNamespace(live, toolCtx);
         if ("reason" in scope) {
           return text({ memories: [], note: `memini: per-sender memory unavailable for this turn (${scope.reason})` });
@@ -2507,6 +2859,11 @@ export function registerMeminiTools(api: any, client: MeminiClient, ctx: Session
       }),
       async execute(_id: any, params: any) {
         const live = await sessionLive(ctx);
+        // Capture side: a denied sender must not WRITE (remember), and
+        // memory_forget below is gated on capture too — deletion is a
+        // destructive write-side action.
+        const access = resolveSenderAccess(live, toolCtx);
+        if (access && !access.capture) return text({ id: null, success: false, error: accessDenied });
         const scope = resolveToolNamespace(live, toolCtx);
         if ("reason" in scope) {
           return text({ id: null, success: false, error: `memini: per-sender memory unavailable for this turn (${scope.reason})` });
@@ -2570,6 +2927,8 @@ export function registerMeminiTools(api: any, client: MeminiClient, ctx: Session
       }),
       async execute(_id: any, params: any) {
         const live = await sessionLive(ctx);
+        const access = resolveSenderAccess(live, toolCtx);
+        if (access && !access.capture) return text({ forgotten: false, error: accessDenied });
         const scope = resolveToolNamespace(live, toolCtx);
         if ("reason" in scope) {
           return text({ forgotten: false, error: `memini: per-sender memory unavailable for this turn (${scope.reason})` });
@@ -2888,6 +3247,18 @@ const plugin: {
         warnPerSenderOnce(gate.reason, hookCtx);
         return;
       }
+      // Sender access matrix (sender_access): the OUTER, STRICTER floor —
+      // decided BEFORE the per-session toggle lookup and the agents policy
+      // below, so no SOFT layer can re-grant a denied sender (see the matrix
+      // section's precedence stack). Debug-level only: a denial is the
+      // operator's configured policy, not an error, and per-turn warns would
+      // be spam. Off path: resolveSenderAccess returns null and this block is
+      // inert — byte-identical behavior.
+      const access = resolveSenderAccess(live, hookCtx);
+      if (access && !access.recall) {
+        api.logger?.debug?.("memini: sender_access denies automatic recall for this sender");
+        return;
+      }
       // Per-session override; a store failure falls back to the config default.
       // Documented nuance: the toggle is keyed by SESSION, so a group chat that
       // shares one session key toggles recall for ALL its senders at once —
@@ -3020,6 +3391,12 @@ const plugin: {
         warnPerSenderOnce(gate.reason, hookCtx);
         return;
       }
+      // Sender access matrix (sender_access), capture side: after the counter
+      // bump and the per-sender gate, before the quality gates. Same seam and
+      // precedence rationale as recallHandler — a matrix deny is a hard floor
+      // no later layer relaxes. Off path: null -> inert, byte-identical.
+      const access = resolveSenderAccess(live, hookCtx);
+      if (access && !access.capture) return;
       // Per-agent capture override, after the bump: a capture-off agent that
       // still recalls needs its turns counted for the cooldown prompt window.
       // Drop OpenClaw runtime plumbing from the captured turn: untrusted-metadata
@@ -3078,6 +3455,11 @@ const plugin: {
     // /memini-status, /memini-namespace, and /memini-recall. Best-effort for
     // the same reason: a host build without registerCommand must not cost the
     // plugin its memory slot.
+    // UNGATED by sender_access: these are operator/UX surfaces (the host
+    // gates command senders via isAuthorizedSender), and the recall toggle
+    // they write is a SOFT layer — recallHandler applies the matrix BEFORE
+    // consulting the toggle store, so an ungated surface can never re-enable
+    // a sender the matrix denied (see the matrix section's precedence stack).
     if (typeof api.registerCommand === "function") {
       try {
         registerMeminiCommands(api, sessionCtx);
@@ -3093,6 +3475,9 @@ const plugin: {
 
     // Control UI write surface, dispatched by the host over plugins.sessionAction
     // (operator.write by default, payload validated against the schema).
+    // UNGATED by sender_access (operator/UX surface): the toggle it writes is
+    // a soft layer the matrix can never re-grant THROUGH — recallHandler
+    // applies the matrix before the toggle takes effect.
     const recallToggleAction = {
       id: "recallToggle.set",
       description: "Enable, disable, or reset automatic memini recall for a session",

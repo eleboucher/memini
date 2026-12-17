@@ -62,6 +62,27 @@
           }
         }
       },
+      "sender_access": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "default": { "type": "string", "enum": ["allow", "deny"] },
+          "agents": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "capture": { "type": "boolean" },
+                  "recall": { "type": "boolean" }
+                }
+              }
+            }
+          }
+        }
+      },
       "fallback_on_error": { "type": "boolean" },
       "timeout_ms": { "type": "number" },
       "recall_budget_ms": { "type": "number" },
