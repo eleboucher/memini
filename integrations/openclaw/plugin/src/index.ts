@@ -611,16 +611,42 @@ export interface AgentPolicy {
   recall?: boolean;
 }
 
+// Reserved config keys (security audit F1/F2/F3). Every table in this file
+// keyed by an OPERATOR-CHOSEN STRING (agent ids in `agents`/`sender_access`,
+// sender keys inside a sender_access row) must never let these three through:
+// JSON-parsed config can carry "__proto__" as an OWN ENUMERABLE key (JSON.parse
+// defines it as an own property, bypassing the __proto__ setter), and
+// "constructor"/"prototype" name members inherited from Object.prototype.
+// Assigning such a key onto a plain object can replace that object's
+// PROTOTYPE (the __proto__ setter) or resolve lookups through inherited
+// members — a silent policy shift and/or an uncaught TypeError downstream.
+// Every config-keyed table is therefore built with Object.create(null) AND
+// rejects these keys at normalize time — the same doctrine as the reserved
+// "*" sender segment. They cannot name a real agent or sender, so dropping a
+// row loses nothing enforceable.
+const RESERVED_CONFIG_KEYS: Set<string> = new Set(["__proto__", "constructor", "prototype"]);
+
 // normalizeAgentOverrides compiles config `agents` into the lookup table the
 // hook handlers read. Malformed rows (and non-boolean flags, which the config
 // schema rejects anyway) are dropped, not coerced — a truthy non-boolean must
 // not silently read as an opt-out it never was. Keys match agentIdentity's
 // output verbatim (trimmed, case-sensitive, not namespace-sanitized).
 function normalizeAgentOverrides(raw: any): Record<string, AgentPolicy> {
+  // The empty early-return stays a plain {}: it never RECEIVES a key, so
+  // there is no prototype setter for it to hit.
   if (raw == null || typeof raw !== "object" || Array.isArray(raw)) return {};
-  const out: Record<string, AgentPolicy> = {};
+  // security (audit F3): the table that receives config keys is built with a
+  // null prototype — a row keyed "__proto__" would otherwise hit the __proto__
+  // setter and replace out's prototype with the policy object (and a lookup
+  // could then resolve inherited members). Reserved ids are skipped below for
+  // the same reason.
+  const out: Record<string, AgentPolicy> = Object.create(null);
   for (const [rawId, rawPolicy] of Object.entries(raw)) {
     const id = String(rawId).trim();
+    // security (audit F3): a reserved id cannot name a real agent — dropped
+    // SILENTLY, matching this normalizer's existing doctrine (it has no
+    // warnings channel; malformed rows drop without comment too).
+    if (RESERVED_CONFIG_KEYS.has(id)) continue;
     if (!id || !rawPolicy || typeof rawPolicy !== "object" || Array.isArray(rawPolicy)) continue;
     const p = rawPolicy as any;
     const policy: AgentPolicy = {};
@@ -953,8 +979,11 @@ export function hasChannelContext(ctx: any): boolean {
 //   sender_without_channel  channel-kind identity with no channel leg (anomalous
 //                         — the detector never produces one; defense in depth).
 //                         NEVER falls back.
-//   no_agent_id           sender resolved but the turn carries no agent id: the
-//                         mandated <parent>/<agent>/<sender> is unbuildable
+//   no_agent_id           sender resolved but the turn carries no usable agent
+//                         id — missing, or one that sanitizes to empty or
+//                         dot-only (the agent leg rejects dot-only segments
+//                         exactly like the sender leg, audit F4): the mandated
+//                         <parent>/<agent>/<sender> is unbuildable
 //                         (skip_without_agent is legacy-path only). NEVER falls back.
 //   invalid_segment       the sender id sanitizes to an empty segment. NEVER falls back.
 //   invalid_namespace     the composed namespace fails header validation (empty,
@@ -999,7 +1028,16 @@ export function resolvePerSenderScope(
     return { ok: false, reason: "sender_without_channel" };
   }
   const agent = sanitizeNsSegment(agentIdentity(ctx));
-  if (!agent) return { ok: false, reason: "no_agent_id" };
+  // security (audit F4): sanitizeNsSegment allows dots, so an agent id like
+  // ".." survives it and would compose a path-traversal-shaped namespace
+  // (openclaw/..) — ancestorsOf would then include the shared base, defeating
+  // isolation if an agent id were ever attacker-influenced. The sender leg
+  // already rejects dot-only segments (senderNamespaceSegment); apply the same
+  // rejection here, reusing the no_agent_id reason: an agent that yields no
+  // safe segment is as unbuildable as a missing agent id. The legacy
+  // effectiveNamespace path is deliberately left alone (pre-existing behavior;
+  // the audit scoped F4 to the per-sender path).
+  if (!agent || /^\.+$/.test(agent)) return { ok: false, reason: "no_agent_id" };
   const seg = senderNamespaceSegment(resolved);
   if (!seg) return { ok: false, reason: "invalid_segment" };
 
@@ -1131,7 +1169,24 @@ function parseSenderAccessKey(rawKey: string): SenderKeySpec | null {
 // rows; only SENDER-KEY-level damage (the part an operator can act on) is
 // warned about.
 export function normalizeSenderAccess(raw: any): SenderAccessTable {
-  const table: SenderAccessTable = { enabled: false, defaultPolicy: "allow", agents: {}, warnings: [] };
+  // security (audit F1/F2): null prototype for the agents table AND every rows
+  // map below. These maps are keyed by OPERATOR-CHOSEN STRINGS and JSON-parsed
+  // config can carry "__proto__" as an own enumerable key: assigning it onto a
+  // plain object replaces that object's PROTOTYPE with the value (the __proto__
+  // setter), after which a lookup for a REAL agent id can resolve through the
+  // polluted prototype to a row-shaped object whose Object.values iteration
+  // yields non-row values — row.spec.kind then throws an uncaught TypeError
+  // that propagates through resolveSenderAccess into every handler (an
+  // availability DoS), alongside a silent policy shift for other agents.
+  // Reserved keys are rejected at normalize time too (defense in depth); with
+  // a null prototype, assignment can never hit a setter and lookups can never
+  // resolve inherited members.
+  const table: SenderAccessTable = {
+    enabled: false,
+    defaultPolicy: "allow",
+    agents: Object.create(null),
+    warnings: [],
+  };
   if (raw == null) return table;
   if (typeof raw !== "object" || Array.isArray(raw)) {
     table.warnings.push("sender_access must be an object; ignored");
@@ -1153,11 +1208,30 @@ export function normalizeSenderAccess(raw: any): SenderAccessTable {
     } else {
       for (const [rawAgent, rawRows] of Object.entries(src.agents)) {
         const agent = rawAgent.trim();
+        // security (audit F1): reserved agent keys are rejected BEFORE any
+        // assignment could touch them — the same doctrine as the reserved "*"
+        // sender segment, warned like the other SENDER-KEY-level damage (the
+        // part an operator can act on).
+        if (RESERVED_CONFIG_KEYS.has(agent)) {
+          table.warnings.push(`reserved agent key "${agent}" rejected`);
+          continue;
+        }
         if (!agent || !rawRows || typeof rawRows !== "object" || Array.isArray(rawRows)) continue;
-        const rows: Record<string, SenderAccessRow> = {};
+        // Null prototype per agent (audit F1/F2) — see the table comment above.
+        const rows: Record<string, SenderAccessRow> = Object.create(null);
         for (const [rawKey, rawRow] of Object.entries(rawRows)) {
           const key = rawKey.trim();
           if (!key) continue;
+          // security (audit F1/F2): reserved SENDER keys are rejected here —
+          // BEFORE the duplicate check below. On a plain-object rows map the
+          // first-wins check (`rows[key] !== undefined`) would hit the
+          // inherited __proto__ GETTER (Object.prototype) for a first-time
+          // "__proto__" key and report a bogus "duplicated" warning; the
+          // null-prototype map plus this rejection make the check own-only.
+          if (RESERVED_CONFIG_KEYS.has(key)) {
+            table.warnings.push(`reserved sender key "${key}" for agent "${agent}" rejected`);
+            continue;
+          }
           if (!rawRow || typeof rawRow !== "object" || Array.isArray(rawRow)) {
             table.warnings.push(`sender_access: row "${key}" for agent "${agent}" is not an object; dropped`);
             continue;
@@ -1179,7 +1253,12 @@ export function normalizeSenderAccess(raw: any): SenderAccessTable {
           // duplicate is dropped WITH a warning — the registry's doctrine.
           // A silent last-wins overwrite would let config order alone decide
           // which flags apply, and the operator could never see it happen.
-          if (rows[key] !== undefined) {
+          // Own-property check (audit F2): rows has a null prototype, so this
+          // only ever sees OWN rows — the explicit hasOwnProperty keeps the
+          // own-property intent unmissable even if the map construction ever
+          // changes (the old `rows[key] !== undefined` read the inherited
+          // __proto__ GETTER on a plain-object map).
+          if (Object.prototype.hasOwnProperty.call(rows, key)) {
             table.warnings.push(`sender key "${key}" duplicated for agent "${agent}"; first wins`);
             continue;
           }
@@ -1255,6 +1334,10 @@ export function senderAccessDecision(
   if (sender == null) {
     return hasChannelContext ? senderAccessPolicyFromDefault(table.defaultPolicy) : null;
   }
+  // security (audit F1): table.agents has a NULL prototype (normalizeSenderAccess),
+  // so an operator-chosen agentId — even "__proto__" — resolves OWN rows only:
+  // it can never reach an inherited member, and the `?? {}` keeps an unlisted
+  // agent on an empty, safe map.
   const rows = table.agents[agentId] ?? {};
   // Three passes so the precedence is explicit regardless of Record iteration
   // order: exact spec rows first — IN KIND-SPECIFICITY ORDER (triple >

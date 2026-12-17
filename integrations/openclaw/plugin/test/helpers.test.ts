@@ -261,6 +261,28 @@ test("resolveConfig: agents drops malformed rows instead of coercing them", () =
   assert.deepEqual(agentPolicy(cfg, { agentId: "stringFalse" }), { capture: true, recall: true });
 });
 
+test("resolveConfig: agents rejects reserved keys silently; the compiled table is null-prototype (audit F3)", () => {
+  // A JS object literal would SET the prototype for "__proto__"; JSON.parse
+  // creates the OWN enumerable property — the shape JSON-parsed config
+  // actually carries. Reserved ids cannot name a real agent, so they are
+  // dropped (SILENTLY — this normalizer has no warnings channel, same doctrine
+  // as its malformed-row drops) and the table is built with a null prototype,
+  // so no assignment can ever hit a prototype setter.
+  const cfg = resolveConfig({
+    agents: JSON.parse(
+      '{"__proto__": {"capture": false}, "constructor": {"recall": false}, "prototype": {"recall": false}, "utils": {"capture": false}}',
+    ),
+  });
+  assert.equal(Object.getPrototypeOf(cfg.agents), null, "null-prototype: lookups never resolve inherited members");
+  assert.deepEqual(Object.keys(cfg.agents), ["utils"], "the reserved rows drop; the real row survives");
+  // The real agent's row is unaffected; reserved-shaped agent ids resolve
+  // nothing and keep the default (full automatic memory).
+  assert.deepEqual(agentPolicy(cfg, { agentId: "utils" }), { capture: false, recall: true });
+  assert.deepEqual(agentPolicy(cfg, { agentId: "__proto__" }), { capture: true, recall: true });
+  assert.deepEqual(agentPolicy(cfg, { agentId: "constructor" }), { capture: true, recall: true });
+  assert.deepEqual(agentPolicy(cfg, { agentId: "prototype" }), { capture: true, recall: true });
+});
+
 test("agentPolicy: unlisted agents and agentless turns keep the full automatic memory", () => {
   const cfg = baseCfg({ agents: { utils: { capture: false, recall: false } } });
   assert.deepEqual(agentPolicy(cfg, { agentId: "someone-else" }), { capture: true, recall: true });
@@ -1669,6 +1691,35 @@ test("resolvePerSenderScope: fail-closed vectors for every reachable reason code
   );
 });
 
+test("resolvePerSenderScope: dot-only agent ids fail closed like the sender leg (audit F4)", () => {
+  // sanitizeNsSegment allows dots, so ".." survives it; composing it would
+  // yield openclaw/.. — path-traversal-shaped, and ancestorsOf would then
+  // include the shared base, defeating isolation if an agent id were ever
+  // attacker-influenced. The agent leg rejects empty/dot-only segments exactly
+  // like senderNamespaceSegment does, reusing the no_agent_id reason.
+  const cfgOn = resolveConfig({ namespace_per_user_or_sender: true });
+  for (const agentId of ["..", ".", "..."]) {
+    assert.deepEqual(
+      resolvePerSenderScope(cfgOn, { agentId, requesterProfile: { id: "alice" } }),
+      { ok: false, reason: "no_agent_id" },
+    );
+  }
+  // Same via the sessionKey fallback (parseAgentFromSessionKey can carry "..").
+  assert.deepEqual(
+    resolvePerSenderScope(cfgOn, { sessionKey: "agent:..:main", requesterProfile: { id: "alice" } }),
+    { ok: false, reason: "no_agent_id" },
+  );
+  // Normal agent ids are unaffected — including ids that CONTAIN dots.
+  assert.deepEqual(
+    resolvePerSenderScope(cfgOn, { agentId: "main", requesterProfile: { id: "alice" } }),
+    { ok: true, ns: "openclaw/main/alice" },
+  );
+  assert.deepEqual(
+    resolvePerSenderScope(cfgOn, { agentId: "a.b", requesterProfile: { id: "alice" } }),
+    { ok: true, ns: "openclaw/a.b/alice" },
+  );
+});
+
 test("resolvePerSenderScope: a registry-matched channel sender lands on the identity name", () => {
   const cfg = resolveConfig({
     namespace_per_user_or_sender: true,
@@ -1787,7 +1838,9 @@ test("normalizeSenderAccess: absent input is the documented disabled table", () 
     const t = normalizeSenderAccess(raw);
     assert.equal(t.enabled, false);
     assert.equal(t.defaultPolicy, "allow");
-    assert.deepEqual(t.agents, {});
+    // The agents table is NULL-PROTOTYPE (audit F1): spread compares the own
+    // properties (strict deepEqual also compares prototypes).
+    assert.deepEqual({ ...t.agents }, {});
     assert.deepEqual(t.warnings, []);
   }
   // A non-object is dropped with a warning, never coerced.
@@ -1801,7 +1854,7 @@ test("normalizeSenderAccess: {default: deny} alone enables deny-by-default", () 
   const t = normalizeSenderAccess({ default: "deny" });
   assert.equal(t.enabled, true, "a non-allow default enables the matrix with no rows");
   assert.equal(t.defaultPolicy, "deny");
-  assert.deepEqual(t.agents, {});
+  assert.deepEqual({ ...t.agents }, {}); // null-prototype table (audit F1)
   // An invalid default is dropped back to "allow" with a warning — never
   // coerced into a policy the operator did not write.
   const bad = normalizeSenderAccess({ default: "DENY" });
@@ -1870,7 +1923,7 @@ test("normalizeSenderAccess: malformed keys are dropped with warnings, never coe
     },
   });
   assert.equal(t.enabled, false, "no meaningful rows and the allow default -> disabled");
-  assert.deepEqual(t.agents.main, {});
+  assert.deepEqual({ ...t.agents.main }, {}); // null-prototype rows map (audit F1)
   // 4-part, empty-component, and reserved-in-multpart each warn.
   assert.equal(t.warnings.length, 3);
   assert.ok(t.warnings.every((w) => /malformed/.test(w)));
@@ -1944,6 +1997,75 @@ test("normalizeSenderAccess: the nested agents/rows structure compiles per agent
   // effectiveConfig spreads cfg through untouched: the matrix has no
   // handshake/server layer.
   assert.equal(effectiveConfig(cfg, fakeHandshake()).sender_access, cfg.sender_access);
+});
+
+test("normalizeSenderAccess: reserved AGENT keys are rejected with warnings; real rows unaffected (audit F1)", () => {
+  // A JS object literal would SET the prototype for "__proto__"; JSON.parse
+  // creates the OWN enumerable property — the shape JSON-parsed config
+  // carries, and the one that used to hit table.agents's __proto__ setter and
+  // replace its prototype with the rows map.
+  const t = normalizeSenderAccess(
+    JSON.parse(
+      '{"default":"deny","agents":{"__proto__":{"alice":{"recall":false}},"constructor":{"alice":{"recall":false}},"prototype":{"alice":{"recall":false}},"main":{"alice":{"recall":false}}}}',
+    ),
+  );
+  assert.equal(
+    Object.getPrototypeOf(t.agents),
+    null,
+    "null-prototype table: no setter to hit, no inherited members to resolve",
+  );
+  assert.deepEqual(Object.keys(t.agents), ["main"], "only the real agent row survives");
+  // One warning per reserved key, naming the offending key.
+  assert.equal(t.warnings.length, 3);
+  assert.ok(t.warnings.every((w) => /reserved agent key/.test(w)));
+  assert.ok(t.warnings.some((w) => w.includes('"__proto__"')));
+  assert.ok(t.warnings.some((w) => w.includes('"constructor"')));
+  assert.ok(t.warnings.some((w) => w.includes('"prototype"')));
+  // Probe-style (the audit's crash vector): the decision for the real agent
+  // reflects ONLY the legitimate row ...
+  assert.deepEqual(senderAccessDecision(t, "main", { kind: "openclaw", id: "alice" }, true), {
+    capture: true,
+    recall: false,
+  });
+  // ... and an unlisted agent id — including one shaped like a polluted key —
+  // resolves NOTHING through the prototype chain and never throws (it fell
+  // through to a row-shaped object before the fix, and row.spec.kind threw).
+  assert.deepEqual(senderAccessDecision(t, "alice", { kind: "openclaw", id: "alice" }, true), {
+    capture: false,
+    recall: false,
+  });
+  assert.equal(t.agents["__proto__"], undefined, "a polluted-shaped lookup resolves no row");
+  assert.equal(t.agents["toString"], undefined, "inherited members are unreachable");
+  // The null-prototype rows map carries only the real row.
+  assert.deepEqual(Object.keys(t.agents.main), ["alice"]);
+});
+
+test("normalizeSenderAccess: reserved SENDER keys are rejected, not reported as duplicates (audit F2)", () => {
+  // On a plain-object rows map the first-wins duplicate check (`rows[key]
+  // !== undefined`) would hit the inherited __proto__ GETTER (Object.prototype)
+  // for a FIRST-TIME "__proto__" sender key and emit a bogus "duplicated"
+  // warning. The reserved-key check runs before it, and the rows map is
+  // null-prototype, so the duplicate check is own-only.
+  const t = normalizeSenderAccess(
+    JSON.parse('{"agents":{"main":{"__proto__":{"recall":false},"constructor":{},"alice":{}}}}'),
+  );
+  assert.equal(t.warnings.length, 2, "one reserved-key warning each; NO duplicate warning");
+  assert.ok(t.warnings.every((w) => /reserved sender key/.test(w)));
+  assert.ok(t.warnings.every((w) => !/duplicated/.test(w)));
+  assert.ok(t.warnings.some((w) => w.includes('"__proto__"')));
+  assert.ok(t.warnings.some((w) => w.includes('"constructor"')));
+  // The legit sender key still works: the row compiles and the decision
+  // reflects it (unset flags default on).
+  assert.deepEqual(Object.keys(t.agents.main), ["alice"]);
+  assert.deepEqual(senderAccessDecision(t, "main", { kind: "openclaw", id: "alice" }, true), {
+    capture: true,
+    recall: true,
+  });
+  // The duplicate check itself stays first-wins for REAL keys (the old
+  // undefined-check shape still collapses post-trim collisions).
+  const dup = normalizeSenderAccess({ agents: { main: { alice: { recall: false }, " alice ": {} } } });
+  assert.equal(dup.warnings.length, 1);
+  assert.match(dup.warnings[0], /duplicated for agent "main"; first wins/);
 });
 
 test("senderAccessDecision: a disabled table returns null (off path)", () => {
@@ -2122,7 +2244,7 @@ test("resolveConfig: sender_access absent keeps the disabled table on every conf
   const cfg = resolveConfig({ namespace_per_agent: false });
   assert.equal(cfg.sender_access.enabled, false);
   assert.equal(cfg.sender_access.defaultPolicy, "allow");
-  assert.deepEqual(cfg.sender_access.agents, {});
+  assert.deepEqual({ ...cfg.sender_access.agents }, {}); // null-prototype table (audit F1)
   assert.deepEqual(cfg.sender_access.warnings, []);
   // ...and the decision seam agrees: null for every ctx shape.
   assert.equal(resolveSenderAccess(cfg, { agentId: "main", channel: "discord", senderId: "1" }), null);
