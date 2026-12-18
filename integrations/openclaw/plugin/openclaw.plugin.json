@@ -22,6 +22,7 @@
       "base_url": { "type": "string" },
       "namespace": { "type": "string" },
       "namespace_per_agent": { "type": "boolean" },
+      "namespace_per_user_or_sender": { "type": "boolean" },
       "namespace_template": { "type": "string" },
       "skip_without_agent": { "type": "boolean" },
       "skip_system_turns": { "type": "boolean" },
@@ -35,6 +36,50 @@
           "properties": {
             "capture": { "type": "boolean" },
             "recall": { "type": "boolean" }
+          }
+        }
+      },
+      "openclaw_identities": {
+        "type": "object",
+        "additionalProperties": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "profile_id": { "type": "string" },
+            "channel_accounts": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "channel": { "type": "string" },
+                  "account_id": { "type": "string" },
+                  "sender_id": { "type": "string" }
+                },
+                "required": ["channel", "sender_id"]
+              }
+            }
+          }
+        }
+      },
+      "sender_access": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "default": { "type": "string", "enum": ["allow", "deny"] },
+          "agents": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "capture": { "type": "boolean" },
+                  "recall": { "type": "boolean" }
+                }
+              }
+            }
           }
         }
       },

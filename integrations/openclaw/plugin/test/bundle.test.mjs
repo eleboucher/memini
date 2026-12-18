@@ -90,6 +90,40 @@ test("manifest declares a host-valid Control UI entry (full runtime, not setting
   assert.ok(existsSync(browserDistUrl), "controlUi.entry must point at a built file");
 });
 
+test("manifest configSchema mirrors the per-sender keys", () => {
+  // The manifest is the host-facing mirror of the typebox schema in src/index.ts;
+  // the per-sender feature keys must be declared there or hosts reject them.
+  const manifest = JSON.parse(readFileSync(manifestUrl, "utf8"));
+  const props = manifest.configSchema?.properties ?? {};
+  assert.equal(props.namespace_per_user_or_sender?.type, "boolean");
+  assert.equal(props.openclaw_identities?.type, "object", "openclaw_identities must be mirrored in the manifest schema");
+  // The nested shape mirrors the typebox schema: identity rows with profile_id
+  // and channel_accounts entries (channel + sender_id required).
+  const row = props.openclaw_identities?.additionalProperties;
+  assert.equal(row?.properties?.profile_id?.type, "string");
+  assert.equal(row?.properties?.channel_accounts?.items?.properties?.channel?.type, "string");
+  assert.equal(row?.properties?.channel_accounts?.items?.properties?.sender_id?.type, "string");
+  assert.deepEqual(row?.properties?.channel_accounts?.items?.required, ["channel", "sender_id"]);
+});
+
+test("manifest configSchema mirrors sender_access", () => {
+  // The access matrix must be declared in the manifest mirror too, or hosts
+  // reject the key. Nested shape mirrors the typebox schema: an object with
+  // default (allow|deny) and agents = Record<agentId, Record<senderKey, row>>
+  // — nested additionalProperties records, same pattern as the `agents` entry.
+  const manifest = JSON.parse(readFileSync(manifestUrl, "utf8"));
+  const props = manifest.configSchema?.properties ?? {};
+  const sa = props.sender_access;
+  assert.equal(sa?.type, "object", "sender_access must be mirrored in the manifest schema");
+  assert.equal(sa?.additionalProperties, false);
+  assert.deepEqual(sa?.properties?.default?.enum, ["allow", "deny"]);
+  const agentMap = sa?.properties?.agents?.additionalProperties;
+  const rowMap = agentMap?.additionalProperties;
+  assert.equal(rowMap?.additionalProperties, false);
+  assert.equal(rowMap?.properties?.capture?.type, "boolean");
+  assert.equal(rowMap?.properties?.recall?.type, "boolean");
+});
+
 test("browser bundle is self-contained (no bare openclaw/ or @memini/ runtime specifiers)", (t) => {
   if (!existsSync(browserDistUrl)) {
     t.skip("dist/control-ui/index.js not built");

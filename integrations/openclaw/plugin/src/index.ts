@@ -64,6 +64,7 @@ import {
   HANDSHAKE_TTL_MS,
   normalizeNamespace,
   validateNamespace,
+  MAX_NAMESPACE_BYTES,
   redactValue,
   assertBearerTransportSafe,
   isPlaintextBearerUnsafe,
@@ -122,6 +123,12 @@ const typeboxConfigSchema = Type.Object(
     base_url: Type.Optional(Type.String()),
     namespace: Type.Optional(Type.String()),
     namespace_per_agent: Type.Optional(Type.Boolean()),
+    // Per-user/per-sender namespace leg (<parent>/<agent>/<sender>): when
+    // true, the sender identity detected on the turn becomes a third
+    // namespace leg. CONSUMED BY THE PER-SENDER WIRING below (perSenderGate
+    // and its handler/tool consumers); default off keeps every existing
+    // install byte-identical.
+    namespace_per_user_or_sender: Type.Optional(Type.Boolean()),
     namespace_template: Type.Optional(Type.String()),
     skip_without_agent: Type.Optional(Type.Boolean()),
     skip_system_turns: Type.Optional(Type.Boolean()),
@@ -141,6 +148,68 @@ const typeboxConfigSchema = Type.Object(
           },
           { additionalProperties: false },
         ),
+      ),
+    ),
+    // The operator's attestation of identity <-> channel-account links:
+    // Record<identityName, { profile_id?, channel_accounts?: [{channel,
+    // account_id?, sender_id}] }>. Normalized ONCE in resolveConfig into an
+    // OpenClawIdentityRegistry (drop-don't-coerce, first-wins on collisions).
+    // CONSUMED BY THE PER-SENDER WIRING below: resolvePerSenderScope routes
+    // every detected sender through it. The registry — not a host lookup — is
+    // the only way an external plugin can learn that a raw channel sender IS
+    // an OpenClaw person: OpenClaw's channel-identity-link gateway methods
+    // require operator.admin and reject external plugins.
+    openclaw_identities: Type.Optional(
+      Type.Record(
+        Type.String(),
+        Type.Object(
+          {
+            profile_id: Type.Optional(Type.String()),
+            channel_accounts: Type.Optional(
+              Type.Array(
+                Type.Object(
+                  {
+                    channel: Type.String(),
+                    account_id: Type.Optional(Type.String()),
+                    sender_id: Type.String(),
+                  },
+                  { additionalProperties: false },
+                ),
+              ),
+            ),
+          },
+          { additionalProperties: false },
+        ),
+      ),
+    ),
+    // Sender access matrix: per-(agent, sender) capture/recall allow-deny
+    // floor, INDEPENDENT of namespace_per_user_or_sender (absent/empty = off).
+    // WHY it exists: an allowlist that survives shared namespaces — the
+    // DENY-BY-DEFAULT recipe is { "default": "deny" } plus label rows for the
+    // identities you trust (README "Access matrix"). Plugin-config-only, like
+    // agents/openclaw_identities.
+    sender_access: Type.Optional(
+      Type.Object(
+        {
+          default: Type.Optional(Type.Union([Type.Literal("allow"), Type.Literal("deny")])),
+          agents: Type.Optional(
+            Type.Record(
+              Type.String(),
+              Type.Record(
+                Type.String(),
+                Type.Object(
+                  {
+                    capture: Type.Optional(Type.Boolean()),
+                    recall: Type.Optional(Type.Boolean()),
+                  },
+                  { additionalProperties: false },
+                ),
+                { additionalProperties: false },
+              ),
+            ),
+          ),
+        },
+        { additionalProperties: false },
       ),
     ),
     fallback_on_error: Type.Optional(Type.Boolean()),
@@ -324,6 +393,10 @@ export function resolveConfig(
     namespace_source: base.source as NamespaceSource,
     degraded: true,
     namespace_per_agent: c.namespace_per_agent !== false,
+    // Per-sender namespace leg: default OFF. Normalized here (strict === true,
+    // like the other opt-in booleans) so perSenderGate and every consumer read
+    // one flag from one place.
+    namespace_per_user_or_sender: c.namespace_per_user_or_sender === true,
     namespace_template: c.namespace_template || DEFAULT_NAMESPACE_TEMPLATE,
     skip_without_agent: c.skip_without_agent === true,
     // On by default: system-initiated turns (cron/heartbeat/scheduled polls) are
@@ -343,6 +416,16 @@ export function resolveConfig(
     // Per-agent capture/recall overrides. Plugin-config-only layer: no env
     // var, no server setting — only this plugin knows the agent ids.
     agents: normalizeAgentOverrides(c.agents),
+    // The identity registry, normalized ONCE here (drop-don't-coerce,
+    // first-wins collisions) so every consumer reads the same
+    // OpenClawIdentityRegistry shape; resolvePerSenderScope consults it.
+    openclaw_identities: normalizeOpenClawIdentities(c.openclaw_identities),
+    // The sender access matrix (sender_access): per-(agent, sender)
+    // capture/recall allow-deny floor. Plugin-config-only (like agents and
+    // openclaw_identities): no env var, no server setting. Normalized ONCE
+    // here so every consumer reads the same compiled table; absent/empty
+    // compiles to { enabled: false } and every gate below short-circuits.
+    sender_access: normalizeSenderAccess(c.sender_access),
     fallback_on_error: c.fallback_on_error !== false,
     timeout_ms: Number(c.timeout_ms || process.env.MEMINI_TIMEOUT_MS || DEFAULT_TIMEOUT_MS),
     // How long per-prompt recall may hold up a turn; 0 = only timeout_ms
@@ -528,16 +611,42 @@ export interface AgentPolicy {
   recall?: boolean;
 }
 
+// Reserved config keys (security audit F1/F2/F3). Every table in this file
+// keyed by an OPERATOR-CHOSEN STRING (agent ids in `agents`/`sender_access`,
+// sender keys inside a sender_access row) must never let these three through:
+// JSON-parsed config can carry "__proto__" as an OWN ENUMERABLE key (JSON.parse
+// defines it as an own property, bypassing the __proto__ setter), and
+// "constructor"/"prototype" name members inherited from Object.prototype.
+// Assigning such a key onto a plain object can replace that object's
+// PROTOTYPE (the __proto__ setter) or resolve lookups through inherited
+// members — a silent policy shift and/or an uncaught TypeError downstream.
+// Every config-keyed table is therefore built with Object.create(null) AND
+// rejects these keys at normalize time — the same doctrine as the reserved
+// "*" sender segment. They cannot name a real agent or sender, so dropping a
+// row loses nothing enforceable.
+const RESERVED_CONFIG_KEYS: Set<string> = new Set(["__proto__", "constructor", "prototype"]);
+
 // normalizeAgentOverrides compiles config `agents` into the lookup table the
 // hook handlers read. Malformed rows (and non-boolean flags, which the config
 // schema rejects anyway) are dropped, not coerced — a truthy non-boolean must
 // not silently read as an opt-out it never was. Keys match agentIdentity's
 // output verbatim (trimmed, case-sensitive, not namespace-sanitized).
 function normalizeAgentOverrides(raw: any): Record<string, AgentPolicy> {
+  // The empty early-return stays a plain {}: it never RECEIVES a key, so
+  // there is no prototype setter for it to hit.
   if (raw == null || typeof raw !== "object" || Array.isArray(raw)) return {};
-  const out: Record<string, AgentPolicy> = {};
+  // security (audit F3): the table that receives config keys is built with a
+  // null prototype — a row keyed "__proto__" would otherwise hit the __proto__
+  // setter and replace out's prototype with the policy object (and a lookup
+  // could then resolve inherited members). Reserved ids are skipped below for
+  // the same reason.
+  const out: Record<string, AgentPolicy> = Object.create(null);
   for (const [rawId, rawPolicy] of Object.entries(raw)) {
     const id = String(rawId).trim();
+    // security (audit F3): a reserved id cannot name a real agent — dropped
+    // SILENTLY, matching this normalizer's existing doctrine (it has no
+    // warnings channel; malformed rows drop without comment too).
+    if (RESERVED_CONFIG_KEYS.has(id)) continue;
     if (!id || !rawPolicy || typeof rawPolicy !== "object" || Array.isArray(rawPolicy)) continue;
     const p = rawPolicy as any;
     const policy: AgentPolicy = {};
@@ -571,10 +680,10 @@ export function agentPolicy(cfg: ResolvedConfig, ctx: any): { capture: boolean; 
 // recall, no write, no fallback namespace). Useful for gateways where
 // unattributable sessions (cron, heartbeat) should not pollute memory.
 export function effectiveNamespace(cfg: ResolvedConfig, ctx: any) {
-  // Apply namespace_prefix to the base namespace if set
-  const baseNs = cfg.namespace_prefix
-    ? cfg.namespace_prefix.replace(/\/+$/, "") + "/" + cfg.namespace
-    : cfg.namespace;
+  // Apply namespace_prefix to the base namespace if set — shared with the
+  // per-sender path via baseNamespaceFor so both compose the parent the same
+  // way (output unchanged by the extraction).
+  const baseNs = baseNamespaceFor(cfg);
 
   if (!cfg.namespace_per_agent) return baseNs;
   const id = sanitizeNsSegment(agentIdentity(ctx));
@@ -617,6 +726,648 @@ export function sessionIdentity(ctx: any) {
     if (typeof c === "string" && c.trim()) return sanitizeNsSegment(c);
   }
   return "";
+}
+
+// --- sender identity detection -------------------------------------------------
+//
+// The third leg of the per-sender namespace (<parent>/<agent>/<sender>) needs
+// ONE canonical model of "who sent this turn", because hook contexts
+// (PluginHookAgentContext) and tool-factory contexts
+// (OpenClawPluginToolContext) carry the same facts under DIFFERENT field
+// names. Everything below is duck-typed across both shapes, pure, and
+// exported for testing. resolvePerSenderScope below is the sole consumer:
+// it compiles detection + registry resolution into the fail-closed decision
+// the recall/capture/tool handlers gate on (perSenderGate).
+
+// SenderIdentity is the canonical model. `id` is ALWAYS the raw identity —
+// never sanitized, never lowercased: sanitization happens only at namespace
+// PLACEMENT (senderNamespaceSegment), so the same raw value stays matchable
+// against the operator's registry and against what the host reports on the
+// next turn. A null return from the detection functions means "no sender
+// signal on this surface" — not an error, and never a fabricated identity.
+export interface SenderIdentity {
+  kind: "openclaw" | "channel";
+  id: string;
+  channel?: string;
+  accountId?: string;
+  resolvedFrom?: { channel: string; accountId: string; id: string };
+}
+
+// normalizeChannelAccountId mirrors the OpenClaw SDK's normalizeAccountId /
+// DEFAULT_ACCOUNT_ID: trim, and the empty result means the "default"
+// account. Reimplemented here (not imported) so the bundle stays on the
+// plugin-sdk surface instead of reaching into SDK internals.
+export function normalizeChannelAccountId(raw: any): string {
+  const trimmed = String(raw ?? "").trim();
+  return trimmed || "default";
+}
+
+// senderIdentityFromCtx duck-types BOTH context shapes:
+//   - hook ctx (PluginHookAgentContext): channel / messageProvider, accountId,
+//     senderId / channelContext.sender.id / deprecated senderExternalId.
+//   - tool-factory ctx (OpenClawPluginToolContext): messageChannel,
+//     agentAccountId, requesterSenderId, requesterProfile.
+// Priority: requesterProfile is the host-verified PERSON (a Control UI
+// profile the host admitted this turn) and wins over raw channel fields — a
+// channel sender id is untrusted, provider-scoped input that any account on
+// that channel can claim, while a profile id only appears after the host
+// verified the requester. Hook contexts never carry requesterProfile.
+export function senderIdentityFromCtx(ctx: any): SenderIdentity | null {
+  const profileId = ctx?.requesterProfile?.id;
+  if (typeof profileId === "string" && profileId.trim()) {
+    return { kind: "openclaw", id: profileId.trim() };
+  }
+
+  // Channel kind: both shapes' channel fields, then the sender-id chain. The
+  // deprecated senderExternalId is the last resort — core no longer populates
+  // it (the host docs say to use channelContext.sender), but an older host
+  // might still set it, and it is no less untrusted than the other channel
+  // fields.
+  const channel =
+    String(ctx?.channel ?? "").trim() ||
+    String(ctx?.messageProvider ?? "").trim() ||
+    String(ctx?.messageChannel ?? "").trim();
+  const senderId =
+    String(ctx?.senderId ?? "").trim() ||
+    String(ctx?.channelContext?.sender?.id ?? "").trim() ||
+    String(ctx?.requesterSenderId ?? "").trim() ||
+    String(ctx?.senderExternalId ?? "").trim();
+  // accountId (hook) / agentAccountId (tool ctx) — same fact, different name.
+  const accountId = normalizeChannelAccountId(ctx?.accountId ?? ctx?.agentAccountId);
+
+  // Both legs required: a channel without a sender (or a sender without a
+  // channel) cannot be matched against the registry's triples, so there is
+  // no identity — null, never a half-built one.
+  if (!channel || !senderId) return null;
+  return { kind: "channel", id: senderId, channel, accountId };
+}
+
+// OpenClawIdentityRegistry is the compiled form of the config `openclaw_identities`
+// map: the operator's attestation of which channel accounts belong to which
+// identity. byTriple is keyed by JSON.stringify([channel, accountId,
+// senderId]) — a JSON array key is delimiter-injection-proof (a sender id
+// containing "/" or ":" cannot forge another account's key the way a joined
+// string could). byProfileId maps an OpenClaw profile id to its identity
+// name. collisions lists duplicate-claim descriptions for a startup warning;
+// identityNames carries every compiled name for diagnostics.
+export interface OpenClawIdentityRegistry {
+  byTriple: Map<string, string>;
+  byProfileId: Map<string, string>;
+  identityNames: string[];
+  collisions: string[];
+}
+
+// normalizeOpenClawIdentities compiles config `openclaw_identities` into the
+// registry. Same drop-don't-coerce doctrine as normalizeAgentOverrides:
+// malformed rows are dropped, never coerced — a truthy non-string channel or
+// sender_id must not silently become a link the operator never declared.
+// Duplicate claims are first-wins (config order), and every collision is
+// recorded so the startup warning can surface it instead of silently
+// shadowing one identity with another.
+export function normalizeOpenClawIdentities(raw: any): OpenClawIdentityRegistry {
+  const byTriple = new Map<string, string>();
+  const byProfileId = new Map<string, string>();
+  const identityNames: string[] = [];
+  const collisions: string[] = [];
+  if (raw == null || typeof raw !== "object" || Array.isArray(raw)) {
+    return { byTriple, byProfileId, identityNames, collisions };
+  }
+  for (const [rawName, row] of Object.entries(raw)) {
+    const name = String(rawName).trim();
+    // "*" is reserved: a wildcard identity would silently claim every sender
+    // the registry does not list. An empty name cannot be resolved back to a
+    // config row. Both are dropped, not coerced.
+    if (!name || name === "*") continue;
+    if (!row || typeof row !== "object" || Array.isArray(row)) continue;
+    const entry = row as any;
+    identityNames.push(name);
+    // A non-string profile_id is ignored as a field (the identity itself is
+    // still valid); a missing/non-array channel_accounts means "no links" —
+    // an identity may exist purely to label a profile id.
+    const profileId = typeof entry.profile_id === "string" && entry.profile_id.trim() ? entry.profile_id.trim() : "";
+    if (profileId) {
+      const existing = byProfileId.get(profileId);
+      if (existing === undefined) {
+        byProfileId.set(profileId, name);
+      } else if (existing !== name) {
+        collisions.push(`profile_id "${profileId}" claimed by both "${existing}" and "${name}"; first wins`);
+      }
+    }
+    const accounts = Array.isArray(entry.channel_accounts) ? entry.channel_accounts : [];
+    for (const account of accounts) {
+      if (!account || typeof account !== "object" || Array.isArray(account)) continue;
+      const a = account as any;
+      const channel = typeof a.channel === "string" ? a.channel.trim() : "";
+      const senderId = typeof a.sender_id === "string" ? a.sender_id.trim() : "";
+      if (!channel || !senderId) continue; // malformed row: dropped, not coerced
+      const accountId = normalizeChannelAccountId(a.account_id);
+      const key = JSON.stringify([channel, accountId, senderId]);
+      const existing = byTriple.get(key);
+      if (existing === undefined) {
+        byTriple.set(key, name);
+      } else if (existing !== name) {
+        collisions.push(`triple ${key} claimed by both "${existing}" and "${name}"; first wins`);
+      }
+    }
+  }
+  return { byTriple, byProfileId, identityNames, collisions };
+}
+
+// resolveOpenClawIdentity is the SINGLE resolution seam: detection produces a
+// raw SenderIdentity, placement consumes one, and everything in between goes
+// through here. Config-driven TODAY because OpenClaw's channel-identity-link
+// gateway methods require operator.admin and reject external plugins — an
+// external plugin cannot ask the host "is this channel sender that OpenClaw
+// profile?". A future scoped host surface slots in HERE without touching
+// detection or placement. Never mutates its input: unchanged senders are
+// returned as-is, changed ones as new objects.
+export function resolveOpenClawIdentity(reg: OpenClawIdentityRegistry, sender: SenderIdentity): SenderIdentity {
+  if (sender.kind === "channel") {
+    // Exact, case-sensitive triple match — the operator attests raw ids, and
+    // normalizing here would let two accounts collide under one name. A
+    // channel-kind identity without a channel is malformed input (the
+    // detector never produces one): there is nothing to match, pass it on.
+    const channel = sender.channel;
+    if (!channel) return sender;
+    const accountId = sender.accountId ?? "default";
+    const identityName = reg.byTriple.get(JSON.stringify([channel, accountId, sender.id]));
+    if (!identityName) return sender;
+    return {
+      kind: "openclaw",
+      id: identityName,
+      resolvedFrom: { channel, accountId, id: sender.id },
+    };
+  }
+  // openclaw kind: when the profile id is registered, the operator's label
+  // replaces the raw profile id (Control UI convergence — the raw id is a
+  // host-internal identifier; the registry name is the human-meaningful one).
+  const label = reg.byProfileId.get(sender.id);
+  if (!label || label === sender.id) return sender;
+  return { ...sender, id: label };
+}
+
+// senderNamespaceSegment builds the third leg of <parent>/<agent>/<sender>.
+// accountId is deliberately NOT part of the segment: it keeps segments short
+// (the goal's "channel provider ID"), and the same native sender id on two
+// bot accounts of one channel coalesces into one memory pool — acceptable,
+// because matching stays per-account via the raw triple in the registry and
+// two accounts of one channel rarely serve different people.
+export function senderNamespaceSegment(sender: SenderIdentity): string {
+  const segment =
+    sender.kind === "openclaw"
+      ? sanitizeNsSegment(sender.id)
+      : sanitizeNsSegment(sender.channel) + "-" + sanitizeNsSegment(sender.id);
+  // Fail-closed: sanitizeNsSegment allows dots, so an id like ".." survives
+  // it and would ship a path-traversal-shaped segment. The server treats ".."
+  // literally today (a namespace header is not a filesystem path), but
+  // defense in depth says we never emit one. Empty or dot-only => no leg.
+  if (!segment || /^\.+$/.test(segment)) return "";
+  return segment;
+}
+
+// --- per-sender namespace resolution ------------------------------------------
+//
+// The decision layer that turns a detected sender into the third leg of the
+// namespace (<parent>/<agent>/<sender>). Pure and exported: recallHandler,
+// captureHandler, and the tool factory all gate through perSenderGate, so the
+// off path is provably untouched ({ mode: "off" }) and every fail-closed reason
+// is testable without a server.
+
+// baseNamespaceFor extracts the namespace_prefix + namespace composition that
+// effectiveNamespace used to do inline, so the per-agent and per-sender paths
+// share ONE definition of the parent namespace. Regression: effectiveNamespace's
+// output is unchanged — this is the exact expression it already ran.
+export function baseNamespaceFor(cfg: ResolvedConfig): string {
+  return cfg.namespace_prefix
+    ? cfg.namespace_prefix.replace(/\/+$/, "") + "/" + cfg.namespace
+    : cfg.namespace;
+}
+
+// hasChannelContext is the shared "does this turn look like external channel
+// traffic at all" probe: any of the hook/tool channel fields set, or a
+// channelContext object present. It is what separates "external turn the host
+// failed to label" from "operator surface with no sender signal" — and it is
+// deliberately shared (not duplicated) between resolvePerSenderScope below
+// and the sender access matrix, so BOTH features answer the same question the
+// same way. Pure; exported for testing.
+export function hasChannelContext(ctx: any): boolean {
+  return (
+    String(ctx?.channel ?? "").trim() !== "" ||
+    String(ctx?.messageProvider ?? "").trim() !== "" ||
+    String(ctx?.messageChannel ?? "").trim() !== "" ||
+    ctx?.channelContext != null
+  );
+}
+
+// resolvePerSenderScope is the fail-closed decision for ONE turn / tool call.
+//
+// Detection first: sender = senderIdentityFromCtx(ctx), then
+// resolveOpenClawIdentity (the registry seam). A null sender is not yet an
+// error — whether it is one depends on whether the turn LOOKS like external
+// channel traffic.
+//
+// Fail-closed decision table (feature key ON):
+//
+//   no_sender             no sender signal AND no channel context at all
+//                         -> { ok:false, reason:"no_sender" }. CALLERS MAY FALL
+//                         BACK to effectiveNamespace for THIS reason only.
+//   no_channel_sender_id  channel context present but the host labeled no
+//                         sender on it -> { ok:false }. NEVER falls back: this
+//                         is unattributable external traffic, and pooling it
+//                         into shared memory is exactly the leak the feature
+//                         prevents.
+//   sender_without_channel  channel-kind identity with no channel leg (anomalous
+//                         — the detector never produces one; defense in depth).
+//                         NEVER falls back.
+//   no_agent_id           sender resolved but the turn carries no usable agent
+//                         id — missing, or one that sanitizes to empty or
+//                         dot-only (the agent leg rejects dot-only segments
+//                         exactly like the sender leg, audit F4): the mandated
+//                         <parent>/<agent>/<sender> is unbuildable
+//                         (skip_without_agent is legacy-path only). NEVER falls back.
+//   invalid_segment       the sender id sanitizes to an empty segment. NEVER falls back.
+//   invalid_namespace     the composed namespace fails header validation (empty,
+//                         CR/LF, control, non-ASCII). NEVER falls back.
+//   namespace_too_long    the composed namespace exceeds MAX_NAMESPACE_BYTES.
+//                         NEVER falls back.
+//
+// WHY no_sender alone may fall back: the surfaces that carry NO sender signal
+// at all are the operator's own — Control UI hooks, the CLI, system turns —
+// and host admission already gates them. They are not external-sender turns,
+// so agent-level memory is the right pool for them. A channel context WITHOUT
+// a sender is the opposite case: external traffic the host failed to label.
+// Guessing a pool for it would silently pool strangers together, so it is
+// skipped, never fallen back onto.
+//
+// IMPORTANT: this function returns ok:false for no_sender too — the FALLBACK
+// decision lives in the CALLERS (perSenderGate consumers), which may consult
+// effectiveNamespace for reason "no_sender" only. Every other reason means the
+// turn makes NO memini call at all.
+export function resolvePerSenderScope(
+  cfg: ResolvedConfig,
+  ctx: any,
+): { ok: true; ns: string } | { ok: false; reason: string } {
+  const sender = senderIdentityFromCtx(ctx);
+  const resolved = sender ? resolveOpenClawIdentity(cfg.openclaw_identities, sender) : null;
+
+  // "Channel context present": the shared hasChannelContext probe (any of the
+  // hook/tool channel fields set, or a channelContext object at all). This is
+  // what separates "external turn the host failed to label"
+  // (no_channel_sender_id) from "operator surface with no sender signal"
+  // (no_sender).
+  const channelContextPresent = hasChannelContext(ctx);
+
+  if (!resolved) {
+    return channelContextPresent
+      ? { ok: false, reason: "no_channel_sender_id" }
+      : { ok: false, reason: "no_sender" };
+  }
+  // Defense in depth: the detector requires both legs, so it never produces a
+  // channel identity without a channel — but a future resolution seam might.
+  if (resolved.kind === "channel" && !resolved.channel) {
+    return { ok: false, reason: "sender_without_channel" };
+  }
+  const agent = sanitizeNsSegment(agentIdentity(ctx));
+  // security (audit F4): sanitizeNsSegment allows dots, so an agent id like
+  // ".." survives it and would compose a path-traversal-shaped namespace
+  // (openclaw/..) — ancestorsOf would then include the shared base, defeating
+  // isolation if an agent id were ever attacker-influenced. The sender leg
+  // already rejects dot-only segments (senderNamespaceSegment); apply the same
+  // rejection here, reusing the no_agent_id reason: an agent that yields no
+  // safe segment is as unbuildable as a missing agent id. The legacy
+  // effectiveNamespace path is deliberately left alone (pre-existing behavior;
+  // the audit scoped F4 to the per-sender path).
+  if (!agent || /^\.+$/.test(agent)) return { ok: false, reason: "no_agent_id" };
+  const seg = senderNamespaceSegment(resolved);
+  if (!seg) return { ok: false, reason: "invalid_segment" };
+
+  const ns = normalizeNamespace(baseNamespaceFor(cfg) + "/" + agent + "/" + seg);
+  // Length is checked BEFORE validateNamespace so the two reasons stay
+  // distinguishable: validateNamespace also rejects >256-byte values, and
+  // folding that into invalid_namespace would hide the one failure an operator
+  // can act on (shorten the base/ids).
+  if (Buffer.byteLength(ns, "utf8") > MAX_NAMESPACE_BYTES) {
+    return { ok: false, reason: "namespace_too_long" };
+  }
+  if (validateNamespace(ns)) return { ok: false, reason: "invalid_namespace" };
+  return { ok: true, ns };
+}
+
+// perSenderGate is the SINGLE entry point the handlers and tools call, so the
+// off path is provably untouched: namespace_per_user_or_sender !== true returns
+// { mode: "off" } without consulting ctx at all, and callers keep their exact
+// pre-feature behavior. When on, the result is resolvePerSenderScope's verbatim
+// — including ok:false for no_sender; the fallback decision is the caller's.
+export function perSenderGate(
+  cfg: ResolvedConfig,
+  ctx: any,
+): { mode: "off" } | { ok: true; ns: string } | { ok: false; reason: string } {
+  if (cfg.namespace_per_user_or_sender !== true) return { mode: "off" };
+  return resolvePerSenderScope(cfg, ctx);
+}
+
+// --- sender access matrix ------------------------------------------------------
+//
+// Config `sender_access`: a per-(agent, sender) capture/recall allow-deny
+// matrix. INDEPENDENT of namespace_per_user_or_sender — it works with shared
+// namespaces too, and absent/empty means the feature is off (every gate
+// short-circuits, every path byte-identical).
+//
+// Precedence stack (each layer AND-ed with the next; the matrix is the
+// OUTER, STRICTER floor):
+//
+//   enabled kill switch > skip_system_turns > MATRIX DENY >
+//   per-sender namespace resolution > per-session toggle / agents policy >
+//   execution
+//
+// WHY the matrix deny precedes the per-session toggle and the agents policy:
+// those are SOFT layers — a session toggle (/memini-recall on) or an
+// agents.<id>.recall row can be flipped back ON by someone who should not be
+// able to. A soft layer must never be able to re-grant a sender the matrix
+// denied; that is what makes the matrix a security boundary rather than
+// another tuning knob. The kill switch and system-turn skips stay ABOVE it:
+// they stop the turn before any sender question arises.
+
+export type SenderAccessDecision = { capture: boolean; recall: boolean };
+
+// SenderKeySpec is the COMPILED form of one raw sender key. Components stay
+// RAW (trimmed, never namespace-sanitized) and are compared with === — the
+// anti-spoof invariant: a sanitized segment could collide two distinct
+// senders onto one row, which is how an allowlist would be spoofed.
+export type SenderKeySpec =
+  | { kind: "label"; label: string }
+  | { kind: "channel"; channel: string; senderId: string }
+  | { kind: "triple"; channel: string; accountId: string; senderId: string }
+  | { kind: "any" };
+
+export interface SenderAccessRow {
+  // The raw original key, kept for warnings/diagnostics ONLY — matching
+  // always uses the compiled spec's components.
+  key: string;
+  spec: SenderKeySpec;
+  // Unset flags mean ON (agents doctrine); senderAccessRowDecision applies
+  // the default at decision time so the compiled row keeps the operator's
+  // shape verbatim.
+  capture?: boolean;
+  recall?: boolean;
+}
+
+export interface SenderAccessTable {
+  // The key was present with at least one meaningful (compiled) row OR a
+  // non-"allow" default. An explicit {"default":"allow"} with no rows is a
+  // documented no-op -> enabled:false, so every consumer short-circuits.
+  enabled: boolean;
+  defaultPolicy: "allow" | "deny";
+  agents: Record<string, Record<string, SenderAccessRow>>;
+  // Normalize-time diagnostics (dropped malformed keys, invalid values).
+  // They RIDE ON THE TABLE rather than coming back as a second return value:
+  // resolveConfig stores one value (cfg.sender_access), every consumer reads
+  // one object, and buildWarnings can surface them without threading a
+  // second field through ResolvedConfig. Empty when nothing was dropped.
+  warnings: string[];
+}
+
+// parseSenderAccessKey compiles ONE raw sender key into its structured spec.
+// Grammar (components RAW — trimmed but never sanitized):
+//   "alice"                       -> label: an openclaw-kind RESOLVED
+//                                    identity with that exact raw id.
+//   "channel/senderId"            -> channel equality AND raw senderId
+//                                    equality, any account.
+//   "channel/accountId/senderId"  -> exact raw triple (the same native id on
+//                                    a DIFFERENT account does NOT match —
+//                                    mirrors OpenClaw's binding model).
+//   "*"                           -> the agent-wide row (reserved: never a
+//                                    valid sender segment —
+//                                    sanitizeNsSegment("*") is "").
+// Malformed keys (not 1-3 slash-separated non-empty trimmed parts, or a
+// reserved "*" sitting inside a multi-part key) come back null — the caller
+// drops them and records a warning (drop-don't-coerce).
+function parseSenderAccessKey(rawKey: string): SenderKeySpec | null {
+  const parts = rawKey.split("/").map((p) => p.trim());
+  if (parts.length === 0 || parts.length > 3) return null;
+  if (parts.some((p) => p === "")) return null;
+  if (parts.length === 1) {
+    return parts[0] === "*" ? { kind: "any" } : { kind: "label", label: parts[0] };
+  }
+  // A reserved "*" is only the agent-wide row; inside a multi-part key it is
+  // not a valid sender segment and would only ever match a sender literally
+  // named "*" — dropped, not guessed.
+  if (parts.includes("*")) return null;
+  return parts.length === 2
+    ? { kind: "channel", channel: parts[0], senderId: parts[1] }
+    : { kind: "triple", channel: parts[0], accountId: parts[1], senderId: parts[2] };
+}
+
+// normalizeSenderAccess compiles config `sender_access` into the table the
+// handlers, tools, and status surface read. Drop-don't-coerce doctrine, same
+// as normalizeAgentOverrides/normalizeOpenClawIdentities: malformed keys and
+// non-boolean flags are dropped (never coerced — a truthy non-boolean must
+// not silently read as an opt-out it never was) and recorded in `warnings`.
+// Unset flags within a matched row default ON (agents doctrine). Structural
+// malformations (a non-object `agents` map, a malformed agent row) are
+// dropped silently, mirroring normalizeAgentOverrides' treatment of its own
+// rows; only SENDER-KEY-level damage (the part an operator can act on) is
+// warned about.
+export function normalizeSenderAccess(raw: any): SenderAccessTable {
+  // security (audit F1/F2): null prototype for the agents table AND every rows
+  // map below. These maps are keyed by OPERATOR-CHOSEN STRINGS and JSON-parsed
+  // config can carry "__proto__" as an own enumerable key: assigning it onto a
+  // plain object replaces that object's PROTOTYPE with the value (the __proto__
+  // setter), after which a lookup for a REAL agent id can resolve through the
+  // polluted prototype to a row-shaped object whose Object.values iteration
+  // yields non-row values — row.spec.kind then throws an uncaught TypeError
+  // that propagates through resolveSenderAccess into every handler (an
+  // availability DoS), alongside a silent policy shift for other agents.
+  // Reserved keys are rejected at normalize time too (defense in depth); with
+  // a null prototype, assignment can never hit a setter and lookups can never
+  // resolve inherited members.
+  const table: SenderAccessTable = {
+    enabled: false,
+    defaultPolicy: "allow",
+    agents: Object.create(null),
+    warnings: [],
+  };
+  if (raw == null) return table;
+  if (typeof raw !== "object" || Array.isArray(raw)) {
+    table.warnings.push("sender_access must be an object; ignored");
+    return table;
+  }
+  const src = raw as any;
+  // Default policy: only the two literal values are valid; anything else is
+  // dropped back to "allow" (the off-path value) with a warning, never
+  // coerced into a policy the operator did not write.
+  if (src.default !== undefined && src.default !== "allow" && src.default !== "deny") {
+    table.warnings.push(`sender_access.default "${String(src.default)}" is not "allow" or "deny"; using "allow"`);
+  } else if (src.default === "deny") {
+    table.defaultPolicy = "deny";
+  }
+  let meaningfulRows = 0;
+  if (src.agents !== undefined) {
+    if (src.agents == null || typeof src.agents !== "object" || Array.isArray(src.agents)) {
+      table.warnings.push("sender_access.agents must be an object; ignored");
+    } else {
+      for (const [rawAgent, rawRows] of Object.entries(src.agents)) {
+        const agent = rawAgent.trim();
+        // security (audit F1): reserved agent keys are rejected BEFORE any
+        // assignment could touch them — the same doctrine as the reserved "*"
+        // sender segment, warned like the other SENDER-KEY-level damage (the
+        // part an operator can act on).
+        if (RESERVED_CONFIG_KEYS.has(agent)) {
+          table.warnings.push(`reserved agent key "${agent}" rejected`);
+          continue;
+        }
+        if (!agent || !rawRows || typeof rawRows !== "object" || Array.isArray(rawRows)) continue;
+        // Null prototype per agent (audit F1/F2) — see the table comment above.
+        const rows: Record<string, SenderAccessRow> = Object.create(null);
+        for (const [rawKey, rawRow] of Object.entries(rawRows)) {
+          const key = rawKey.trim();
+          if (!key) continue;
+          // security (audit F1/F2): reserved SENDER keys are rejected here —
+          // BEFORE the duplicate check below. On a plain-object rows map the
+          // first-wins check (`rows[key] !== undefined`) would hit the
+          // inherited __proto__ GETTER (Object.prototype) for a first-time
+          // "__proto__" key and report a bogus "duplicated" warning; the
+          // null-prototype map plus this rejection make the check own-only.
+          if (RESERVED_CONFIG_KEYS.has(key)) {
+            table.warnings.push(`reserved sender key "${key}" for agent "${agent}" rejected`);
+            continue;
+          }
+          if (!rawRow || typeof rawRow !== "object" || Array.isArray(rawRow)) {
+            table.warnings.push(`sender_access: row "${key}" for agent "${agent}" is not an object; dropped`);
+            continue;
+          }
+          const spec = parseSenderAccessKey(key);
+          if (!spec) {
+            table.warnings.push(
+              `sender_access: sender key "${rawKey}" for agent "${agent}" is malformed ` +
+                `(expected 1-3 non-empty slash-separated parts); dropped`,
+            );
+            continue;
+          }
+          const row: SenderAccessRow = { key, spec };
+          const r = rawRow as any;
+          if (typeof r.capture === "boolean") row.capture = r.capture;
+          if (typeof r.recall === "boolean") row.recall = r.recall;
+          // First-wins on a post-trim key collision (e.g. "alice" and
+          // " alice " compile to ONE key): the first row is kept and the
+          // duplicate is dropped WITH a warning — the registry's doctrine.
+          // A silent last-wins overwrite would let config order alone decide
+          // which flags apply, and the operator could never see it happen.
+          // Own-property check (audit F2): rows has a null prototype, so this
+          // only ever sees OWN rows — the explicit hasOwnProperty keeps the
+          // own-property intent unmissable even if the map construction ever
+          // changes (the old `rows[key] !== undefined` read the inherited
+          // __proto__ GETTER on a plain-object map).
+          if (Object.prototype.hasOwnProperty.call(rows, key)) {
+            table.warnings.push(`sender key "${key}" duplicated for agent "${agent}"; first wins`);
+            continue;
+          }
+          rows[key] = row;
+          meaningfulRows++;
+        }
+        table.agents[agent] = rows;
+      }
+    }
+  }
+  table.enabled = meaningfulRows > 0 || table.defaultPolicy !== "allow";
+  return table;
+}
+
+// The default policy as a full decision: deny means BOTH sides off (the
+// matrix is one policy object; there is no capture-only deny default).
+function senderAccessPolicyFromDefault(defaultPolicy: "allow" | "deny"): SenderAccessDecision {
+  return defaultPolicy === "deny" ? { capture: false, recall: false } : { capture: true, recall: true };
+}
+
+// senderAccessRowDecision applies the agents doctrine to a matched row:
+// unset flags default ON.
+function senderAccessRowDecision(row: SenderAccessRow): SenderAccessDecision {
+  return { capture: row.capture !== false, recall: row.recall !== false };
+}
+
+// senderSpecMatches is exact, raw, case-sensitive === matching on trimmed
+// components against the RESOLVED identity's components — never sanitized
+// forms (the anti-spoof invariant). A channel sender the registry resolved to
+// label "alice" arrives as kind "openclaw" with id "alice", so it matches a
+// bare-label row; an unresolved channel sender keeps kind "channel" and only
+// channel/triple rows can match it.
+function senderSpecMatches(spec: SenderKeySpec, sender: SenderIdentity): boolean {
+  if (spec.kind === "any") return true;
+  if (sender.kind === "openclaw") {
+    return spec.kind === "label" && spec.label === sender.id;
+  }
+  if (spec.kind === "channel") return spec.channel === sender.channel && spec.senderId === sender.id;
+  if (spec.kind === "triple") {
+    return (
+      spec.channel === sender.channel &&
+      spec.accountId === (sender.accountId ?? "default") &&
+      spec.senderId === sender.id
+    );
+  }
+  return false;
+}
+
+// senderAccessDecision is the matrix's whole logic: ONE pure decision per
+// turn/tool call. `sender` is the RESOLVED identity (Task 1 registry seam) or
+// null; `hasChannelContext` is the shared probe (see hasChannelContext).
+//
+//   !table.enabled                        -> null (off; callers skip).
+//   senderless AND no channel context     -> null (BYPASS: operator surfaces —
+//                                            Control UI/CLI/system — must
+//                                            never self-lock-out under
+//                                            deny-by-default).
+//   senderless WITH channel context       -> UNMATCHED: defaultPolicy applies
+//                                            (closes the bypass hole for
+//                                            external turns the host failed
+//                                            to label).
+//   else: exact row -> "*" row -> global defaultPolicy. Exact rows that ALL
+//        match resolve by KIND SPECIFICITY — triple (3-part) beats channel
+//        (2-part) beats label — regardless of config key order, so the
+//        outcome never rides on Record insertion order.
+export function senderAccessDecision(
+  table: SenderAccessTable,
+  agentId: string,
+  sender: SenderIdentity | null,
+  hasChannelContext: boolean,
+): SenderAccessDecision | null {
+  if (!table.enabled) return null;
+  if (sender == null) {
+    return hasChannelContext ? senderAccessPolicyFromDefault(table.defaultPolicy) : null;
+  }
+  // security (audit F1): table.agents has a NULL prototype (normalizeSenderAccess),
+  // so an operator-chosen agentId — even "__proto__" — resolves OWN rows only:
+  // it can never reach an inherited member, and the `?? {}` keeps an unlisted
+  // agent on an empty, safe map.
+  const rows = table.agents[agentId] ?? {};
+  // Three passes so the precedence is explicit regardless of Record iteration
+  // order: exact spec rows first — IN KIND-SPECIFICITY ORDER (triple >
+  // channel > label), so a sender matching BOTH a "discord/123" channel row
+  // and a "discord/acct/123" triple row resolves to the TRIPLE row no matter
+  // which key the config listed first — then the agent-wide "*" row, then
+  // default. (Kinds are otherwise disjoint: label rows only match openclaw-
+  // kind senders, channel/triple rows only channel-kind ones, so the rank
+  // fully decides the winner — within a rank, compiled keys are unique after
+  // normalizeSenderAccess's first-wins dedupe.)
+  for (const kind of ["triple", "channel", "label"] as const) {
+    for (const row of Object.values(rows)) {
+      if (row.spec.kind === kind && senderSpecMatches(row.spec, sender)) return senderAccessRowDecision(row);
+    }
+  }
+  for (const row of Object.values(rows)) {
+    if (row.spec.kind === "any") return senderAccessRowDecision(row);
+  }
+  return senderAccessPolicyFromDefault(table.defaultPolicy);
+}
+
+// resolveSenderAccess is the ONE seam every surface (recall hook, capture
+// hook, tool factory) uses to ask the matrix about a turn/call: detection ->
+// registry resolution -> decision. Exported (not just a register()-local
+// closure) because registerMeminiTools lives outside that closure and must
+// reach the SAME logic — pure and testable at all three call sites.
+export function resolveSenderAccess(live: ResolvedConfig, ctx: any): SenderAccessDecision | null {
+  const sender = senderIdentityFromCtx(ctx);
+  const resolved = sender ? resolveOpenClawIdentity(live.openclaw_identities, sender) : null;
+  return senderAccessDecision(live.sender_access, agentIdentity(ctx), resolved, hasChannelContext(ctx));
 }
 
 // --- per-session recall toggle (/memini-recall + Control UI) --------------------
@@ -1426,6 +2177,103 @@ export function buildWarnings(boot: Bootstrap, live: ResolvedConfig, hs: Handsha
     });
   }
 
+  // Registry collisions: normalizeOpenClawIdentities records every duplicate
+  // claim on the registry, and this is the operator-facing surface for them
+  // (/memini-status WARNINGS; register() also logs them at startup). Level
+  // "warn" — a colliding registry is misconfiguration, the same class as a
+  // dropped sender_access row below. Fires REGARDLESS of the feature keys:
+  // the off-path byte-identity guarantee covers behavior, not
+  // misconfiguration warnings (intentional — a malformed registry is worth
+  // surfacing even with namespace_per_user_or_sender off).
+  const registryCollisions = live.openclaw_identities.collisions;
+  if (registryCollisions.length > 0) {
+    warnings.push({
+      level: "warn",
+      code: "openclaw-identity-collisions",
+      message:
+        `openclaw_identities has ${registryCollisions.length} collision(s) — first wins; first reported: ${registryCollisions[0]}` +
+        (registryCollisions.length > 1 ? ` (+${registryCollisions.length - 1} more)` : ""),
+      fix: "Remove the duplicate claim in the openclaw_identities config so first-wins is unambiguous (the first identity in config order keeps the claim).",
+    });
+  }
+
+  // Per-sender notes: ONLY when the feature is on, so an off install's warning
+  // list (and /memini-status output) stays byte-identical.
+  if (live.home && live.namespace_per_user_or_sender) {
+    // home is the one shared leg per-sender isolation cannot split: its contents
+    // merge into EVERY sender's read set.
+    warnings.push({
+      level: "note",
+      code: "per-sender-home-merge",
+      message: "home is set: its contents merge into every sender's read set — unset home for strict per-sender isolation",
+      fix: "Unset the `home` config value (or MEMINI_HOME) to keep sender namespaces strictly isolated.",
+    });
+  }
+
+  if (live.namespace_per_user_or_sender && live.openclaw_identities.identityNames.length === 0) {
+    // Without registry rows a channel sender can only land on the raw
+    // <channel>-<senderId> leg — functional isolation, but not human-meaningful.
+    warnings.push({
+      level: "note",
+      code: "per-sender-registry-empty",
+      message: "namespace_per_user_or_sender is on but openclaw_identities is empty: channel senders get raw <channel>-<senderId> namespaces; register identities for human-meaningful legs",
+      fix: "Add openclaw_identities rows mapping each channel account (channel/account_id/sender_id) to an identity name.",
+    });
+  }
+
+  // Sender access matrix notes: ONLY when the matrix is enabled, so an off
+  // install's warning list (and /memini-status output) stays byte-identical.
+  if (live.sender_access.enabled) {
+    if (live.sender_access.defaultPolicy === "deny") {
+      warnings.push({
+        level: "note",
+        code: "sender-access-deny-default",
+        message:
+          "sender_access default is deny: unlisted channel senders are denied recall+capture; senderless operator surfaces (Control UI/CLI) bypass the matrix by design",
+      });
+    }
+    // Likely-unreachable label rows: a bare label can only ever match an
+    // openclaw-kind RESOLVED identity, and with an empty registry (no channel
+    // triples AND no profile_id mappings) NOTHING can resolve — every such
+    // row is dead. Heuristic by design: the note says "likely", never blocks
+    // anything, and a row under an agent whose turns carry requesterProfile
+    // ids could still match one of those raw ids.
+    const reg = live.openclaw_identities;
+    if (reg.byTriple.size === 0 && reg.byProfileId.size === 0) {
+      for (const [agentId, rows] of Object.entries(live.sender_access.agents)) {
+        for (const row of Object.values(rows)) {
+          if (row.spec.kind === "label") {
+            warnings.push({
+              level: "note",
+              code: "sender-access-label-unreachable",
+              message: `sender_access row "${row.key}" (agents.${agentId}) can likely never match: openclaw_identities is empty, so no sender resolves to a label`,
+            });
+          }
+        }
+      }
+    }
+  }
+
+  // Normalize-time damage to the sender_access config (malformed/duplicate/
+  // non-object keys dropped, invalid default) rode on the table for exactly
+  // this surface — before it, the operator's rows silently disappeared and
+  // the README's "dropped with a warning" was only half true. Level "warn",
+  // not "note": dropped config is the operator's rows NOT taking effect —
+  // actionable misconfiguration, the same class as a registry collision
+  // above. An off install with no sender_access key compiles to an empty
+  // warnings list, so its output stays byte-identical.
+  const accessWarnings = live.sender_access.warnings;
+  if (accessWarnings.length > 0) {
+    const shown = accessWarnings.slice(0, 3).join("; ");
+    const more = accessWarnings.length > 3 ? ` (+${accessWarnings.length - 3} more)` : "";
+    warnings.push({
+      level: "warn",
+      code: "sender-access-config-problems",
+      message: `sender_access config had ${accessWarnings.length} problem(s) dropped at normalize time: ${shown}${more}`,
+      fix: "check the sender_access keys in plugins.entries.memini.config",
+    });
+  }
+
   if (isPlaintextBearerUnsafe(boot.baseUrl, boot.apiKey)) {
     warnings.push({
       level: "warn",
@@ -1449,6 +2297,12 @@ export function renderStatus(
   hs: HandshakeResult | undefined,
   effective: string,
   server: ServerReport,
+  // OPTIONAL per-sender block: when the feature is off (or the argument is
+  // absent) NOTHING is printed — existing 5-arg callers and their output stay
+  // byte-identical. exampleNs is the gate's resolved child ns for the status
+  // surface's own ctx when the gate is ok; registryIdentities is the compiled
+  // identity count for the note.
+  perSender?: { enabled: boolean; exampleNs?: string; registryIdentities?: number },
 ): string {
   const L: string[] = [];
 
@@ -1462,6 +2316,16 @@ export function renderStatus(
     L.push(`  ${pad("pin", 28)} key ${hs.pin.key}${hs.pin.created_by ? `, set by ${hs.pin.created_by}` : ""}`);
   }
   L.push(`  ${pad("per-agent", 28)} ${live.namespace_per_agent ? live.namespace_template : "off"}`);
+  // Only when the feature is ON: an off install's NAMESPACE block stays
+  // byte-identical. The template note matters because namespace_template is
+  // SUPERSEDED when per-sender is on — the agent is a mandated segment, not a
+  // template substitution.
+  if (perSender?.enabled) {
+    const identities =
+      perSender.registryIdentities != null ? ` — ${perSender.registryIdentities} registered identities` : "";
+    L.push(`  ${pad("per-user-or-sender", 28)} on  <parent>/<agent>/<sender>${identities} (namespace_template not applied)`);
+    if (perSender.exampleNs) L.push(`  ${pad("example child ns", 28)} ${perSender.exampleNs}`);
+  }
   if (live.namespace_prefix) L.push(`  ${pad("prefix", 28)} ${live.namespace_prefix}`);
   L.push(`  ${pad("home (personal)", 28)} ${live.home || "(unset)"}`);
   L.push("");
@@ -1485,6 +2349,16 @@ export function renderStatus(
   L.push(`  ${pad("bearer", 28)} ${secret ? redactValue(secret) : "(none)"}`);
   L.push(`  ${pad("expose_tools", 28)} ${live.expose_tools ? "on" : "off"}`);
   L.push(`  ${pad("skip_system_turns", 28)} ${live.skip_system_turns ? "on" : "off"}`);
+  // Only when the matrix is enabled: an off install's PLUGIN block stays
+  // byte-identical. Keep it to one line — the matrix is config, not runtime
+  // state; the per-sender detail above already covers the namespace side.
+  if (live.sender_access.enabled) {
+    const matrixAgents = Object.keys(live.sender_access.agents);
+    const matrixRows = matrixAgents.reduce((n, id) => n + Object.keys(live.sender_access.agents[id]).length, 0);
+    L.push(
+      `  ${pad("sender_access", 28)} default ${live.sender_access.defaultPolicy} — ${matrixAgents.length} agents, ${matrixRows} rows`,
+    );
+  }
   L.push("");
 
   L.push(`SERVER`);
@@ -1576,7 +2450,19 @@ export function registerMeminiCommands(api: any, ctx: SessionContext) {
         // agent-keyed conversation resolves its own namespace here.
         const effective = effectiveNamespace(live, cmdCtx) ?? live.namespace;
         const server = await fetchServer(ctx.boot, effective);
-        return { text: renderStatus(ctx.boot, live, hs, effective, server) };
+        // Per-sender status object: built ONLY when the feature is on, so an off
+        // install's status output stays byte-identical. exampleNs is the resolved
+        // child ns for THIS command context when the gate is ok, else omitted.
+        let perSender: { enabled: boolean; exampleNs?: string; registryIdentities?: number } | undefined;
+        if (live.namespace_per_user_or_sender) {
+          const gate = perSenderGate(live, cmdCtx);
+          perSender = {
+            enabled: true,
+            exampleNs: !("mode" in gate) && gate.ok ? gate.ns : undefined,
+            registryIdentities: live.openclaw_identities.identityNames.length,
+          };
+        }
+        return { text: renderStatus(ctx.boot, live, hs, effective, server, perSender) };
       } catch (error) {
         // A command must never throw into the host.
         return { text: `memini: status failed: ${String(error)}` };
@@ -1853,6 +2739,38 @@ export function registerMeminiTools(api: any, client: MeminiClient, ctx: Session
     return ns;
   };
 
+  // Namespace resolution for the feature-on path, layered on top of nsForCtx
+  // (which stays EXACTLY as-is for the off path). perSenderGate returns
+  // mode:"off" when the key is absent/false — the pre-feature resolution. When
+  // on: ok -> the per-sender child ns (the legacy warnedMissingAgent warning is
+  // deliberately out of this path — it describes per-agent fallback, which the
+  // mandated <parent>/<agent>/<sender> never takes); fail-closed -> the calling
+  // tool returns its EXISTING error shape with the reason code and makes NO
+  // server call: a deliberate model action must never silently write into a
+  // shared pool.
+  const resolveToolNamespace = (live: ResolvedConfig, toolCtx: any): { ns: string } | { reason: string } => {
+    const gate = perSenderGate(live, toolCtx);
+    if ("mode" in gate) return { ns: nsForCtx(live, toolCtx) };
+    if (!gate.ok) return { reason: gate.reason };
+    return { ns: gate.ns };
+  };
+
+  // Sender access matrix (sender_access) — HARD FLOOR for the explicit tools.
+  // A deliberate deviation from the tuning doctrine ("the explicit tools are
+  // deliberate model actions and follow expose_tools"): the matrix is a
+  // security boundary, so a denied sender gets the denial here too, including
+  // on the write side — memory_remember/memory_forget gate on `capture`
+  // (forget is a DESTRUCTIVE write-side action, so it belongs to the save
+  // side). Denied calls return their EXISTING tool error shape with a generic
+  // note: no server call, and no config details (the matrix is the
+  // operator's, not the model's). Off path: resolveSenderAccess returns null
+  // and every gate below is inert — byte-identical.
+  const accessDenied = "memini: memory access for this sender is disabled by policy";
+  // The decision is computed ONCE per execute from the factory ctx via the
+  // SAME resolveSenderAccess seam the hooks use (exported, not a closure here:
+  // this factory lives outside register()), BEFORE namespace resolution: a
+  // denied sender gets the denial even if the namespace would also fail.
+
   const buildTools = (toolCtx: any) => [
     {
       name: "memory_recall",
@@ -1877,7 +2795,13 @@ export function registerMeminiTools(api: any, client: MeminiClient, ctx: Session
       }),
       async execute(_id: any, params: any) {
         const live = await sessionLive(ctx);
-        const ns = nsForCtx(live, toolCtx);
+        const access = resolveSenderAccess(live, toolCtx);
+        if (access && !access.recall) return text({ results: [], note: accessDenied });
+        const scope = resolveToolNamespace(live, toolCtx);
+        if ("reason" in scope) {
+          return text({ results: [], note: `memini: per-sender memory unavailable for this turn (${scope.reason})` });
+        }
+        const ns = scope.ns;
         const body: any = { query: params.query, limit: params.limit || live.recall_limit || 3 };
         if (params.tags?.length) body.tags = params.tags;
         if (params.metadata && Object.keys(params.metadata).length) body.metadata = params.metadata;
@@ -1939,7 +2863,13 @@ export function registerMeminiTools(api: any, client: MeminiClient, ctx: Session
       parameters: Type.Object({ scope: Scope }),
       async execute(_id: any, params: any) {
         const live = await sessionLive(ctx);
-        const ns = nsForCtx(live, toolCtx);
+        const access = resolveSenderAccess(live, toolCtx);
+        if (access && !access.recall) return text({ briefing: null, error: accessDenied });
+        const scope = resolveToolNamespace(live, toolCtx);
+        if ("reason" in scope) {
+          return text({ briefing: null, error: `memini: per-sender memory unavailable for this turn (${scope.reason})` });
+        }
+        const ns = scope.ns;
         const res = await client.getJson(meminiBriefingPath(params), ns);
         if (!res) return text({ briefing: null, error: "memini unavailable" });
         const section = (items: any[]) =>
@@ -1993,7 +2923,13 @@ export function registerMeminiTools(api: any, client: MeminiClient, ctx: Session
       }),
       async execute(_id: any, params: any) {
         const live = await sessionLive(ctx);
-        const ns = nsForCtx(live, toolCtx);
+        const access = resolveSenderAccess(live, toolCtx);
+        if (access && !access.recall) return text({ memories: [], note: accessDenied });
+        const scope = resolveToolNamespace(live, toolCtx);
+        if ("reason" in scope) {
+          return text({ memories: [], note: `memini: per-sender memory unavailable for this turn (${scope.reason})` });
+        }
+        const ns = scope.ns;
         const args = { ...params, limit: params.limit ?? 20 };
         const res = await client.getJson(meminiListPath(args), ns);
         const memories = (res?.memories || []).map((m: any) => ({
@@ -2067,7 +3003,16 @@ export function registerMeminiTools(api: any, client: MeminiClient, ctx: Session
       }),
       async execute(_id: any, params: any) {
         const live = await sessionLive(ctx);
-        const ns = nsForCtx(live, toolCtx);
+        // Capture side: a denied sender must not WRITE (remember), and
+        // memory_forget below is gated on capture too — deletion is a
+        // destructive write-side action.
+        const access = resolveSenderAccess(live, toolCtx);
+        if (access && !access.capture) return text({ id: null, success: false, error: accessDenied });
+        const scope = resolveToolNamespace(live, toolCtx);
+        if ("reason" in scope) {
+          return text({ id: null, success: false, error: `memini: per-sender memory unavailable for this turn (${scope.reason})` });
+        }
+        const ns = scope.ns;
         // No client-side tier default: an omitted (or invalid) tier lets the
         // server classify the content and apply its own default.
         const body: any = { content: params.content };
@@ -2080,8 +3025,22 @@ export function registerMeminiTools(api: any, client: MeminiClient, ctx: Session
         // namespace, which only the server can resolve — and its error enumerates
         // the valid chain, which is how the model learns the topology. Swallowing
         // an unknown name here would silently write to the wrong place instead.
+        //
+        // PER-SENDER EXCEPTION: when namespace_per_user_or_sender is on, the write
+        // lands in the sender's OWN <parent>/<agent>/<sender> namespace, where an
+        // ancestor/personal chain does not exist — forwarding 'personal' or an
+        // ancestor name would either 400 (unknown ancestor of the child) or widen
+        // the write beyond the sender's leg. Non-'project' visibility is therefore
+        // NOT forwarded; the result carries visibility_note so the model is not
+        // told the fact was shared when it was not. 'project' is the default and
+        // stays forwardable. Off path: forwarded verbatim, exactly as before.
         const visibility = String(params.visibility || "").trim();
-        if (visibility) body.visibility = visibility;
+        let visibilityStripped = false;
+        if (visibility && visibility !== "project" && live.namespace_per_user_or_sender) {
+          visibilityStripped = true;
+        } else if (visibility) {
+          body.visibility = visibility;
+        }
         const res = await client.postJsonResult("/v1/memories", body, ns);
         if (!res.ok) return text({ id: null, success: false, error: res.error });
         const out: any = { id: res.data?.id || null, success: true };
@@ -2089,6 +3048,14 @@ export function registerMeminiTools(api: any, client: MeminiClient, ctx: Session
         // names the pre-existing memory. Dropping the flag here would let the
         // model report a no-op as a fresh save.
         if (res.data?.reinforced) out.reinforced = true;
+        // The stripped visibility is surfaced, never silently dropped: the model
+        // asked to share the fact somewhere, and the write landed in the sender's
+        // own namespace instead. Saying so is the difference between an isolated
+        // memory and a leaked one.
+        if (visibilityStripped) {
+          out.visibility_note =
+            "per-sender isolation keeps this memory in the sender's own namespace; ancestor/personal visibility is not applied";
+        }
         return text(out);
       },
     },
@@ -2104,7 +3071,13 @@ export function registerMeminiTools(api: any, client: MeminiClient, ctx: Session
       }),
       async execute(_id: any, params: any) {
         const live = await sessionLive(ctx);
-        const ns = nsForCtx(live, toolCtx);
+        const access = resolveSenderAccess(live, toolCtx);
+        if (access && !access.capture) return text({ forgotten: false, error: accessDenied });
+        const scope = resolveToolNamespace(live, toolCtx);
+        if ("reason" in scope) {
+          return text({ forgotten: false, error: `memini: per-sender memory unavailable for this turn (${scope.reason})` });
+        }
+        const ns = scope.ns;
         if (!params.id) return text({ forgotten: false, error: "id is required" });
         const res = await client.deleteJson(`/v1/memories/${encodeURIComponent(params.id)}`, ns);
         return text({ forgotten: res != null });
@@ -2150,6 +3123,24 @@ const plugin: {
         `[memini] per-agent namespaces are now on by default (template "${sessionCtx.cfg.namespace_template}"); ` +
           `existing memory under "${sessionCtx.cfg.namespace}" needs \`memini namespace split --from ${sessionCtx.cfg.namespace}\` ` +
           `to migrate, or set namespace_per_agent:false to keep the shared pool.`,
+      );
+    }
+
+    // Registry collisions: normalizeOpenClawIdentities records every duplicate
+    // claim, but nothing consumed them — the README's "first wins and the
+    // collision is reported" was only half true. This fires REGARDLESS of the
+    // feature keys (intentional: a colliding registry is a misconfiguration
+    // worth surfacing even with namespace_per_user_or_sender off — the
+    // off-path byte-identity guarantee covers behavior, not misconfiguration
+    // warnings). Bounded to the first few strings so a large duplicate set
+    // cannot flood the log.
+    const registryCollisions = sessionCtx.cfg.openclaw_identities.collisions;
+    if (registryCollisions.length > 0) {
+      const shown = registryCollisions.slice(0, 3).join("; ");
+      const more = registryCollisions.length > 3 ? ` ; and ${registryCollisions.length - 3} more` : "";
+      console.error(
+        `[memini] openclaw_identities has ${registryCollisions.length} collision(s) — first wins: ${shown}${more}. ` +
+          `Remove the duplicate claims so every sender resolves to exactly one identity.`,
       );
     }
 
@@ -2362,6 +3353,39 @@ const plugin: {
       return { data: retry, rankFloorStripped: rankFloorInBody };
     };
 
+    // Bounded warn-once for per-sender fail-closed skips. Keyed by the recall
+    // toggle's session key (fallback: the capture session id, then "global"),
+    // capped at MAX_TRACKED_SESSIONS with the same delete-oldest pattern as the
+    // counters above. REASON CODES ONLY: raw sender ids are untrusted,
+    // provider-scoped input, and logging them would spam a log nobody can act on.
+    const perSenderSkipWhy: Record<string, string> = {
+      no_channel_sender_id: "this turn has a channel context without a sender id",
+      sender_without_channel: "this turn's sender resolved to a channel identity with no channel leg",
+      no_agent_id: "this turn carries no agent id, so the <parent>/<agent>/<sender> namespace cannot be built",
+      invalid_segment: "this turn's sender id sanitizes to an empty namespace segment",
+      invalid_namespace: "the composed per-sender namespace failed header validation",
+      namespace_too_long: "the composed per-sender namespace exceeds 256 bytes",
+    };
+    const perSenderWarned = new Map<string, true>();
+    const warnPerSenderOnce = (reason: string, ctx: any) => {
+      const key = recallToggleKey(ctx) || sessionIdentity(ctx) || "global";
+      if (perSenderWarned.has(key)) return;
+      perSenderWarned.set(key, true);
+      while (perSenderWarned.size > MAX_TRACKED_SESSIONS) {
+        const oldest = perSenderWarned.keys().next().value;
+        if (oldest === undefined) break;
+        perSenderWarned.delete(oldest);
+      }
+      const why = perSenderSkipWhy[reason] || "this turn's sender could not be resolved";
+      const fix =
+        reason === "no_agent_id"
+          ? "the host must report an agent id on the turn"
+          : "check the host's sender labeling or the openclaw_identities registry";
+      api.logger.warn?.(
+        `memini: per-sender namespace is on but ${why} (reason ${reason}); recall/capture skipped — ${fix}`,
+      );
+    };
+
     const recallHandler = async (event: any, hookCtx: any) => {
       const deadline =
         sessionCtx.cfg.recall_budget_ms > 0 ? Date.now() + sessionCtx.cfg.recall_budget_ms : undefined;
@@ -2372,7 +3396,36 @@ const plugin: {
       const prompt = typeof event?.prompt === "string" ? stripPrivate(stripInjectedContext(event.prompt)).trim() : "";
       if (!prompt) return;
       if (shouldSkipSystemTurn(live, hookCtx)) return;
+      // Per-sender namespace gate (namespace_per_user_or_sender): decided ONCE
+      // per turn, before the toggle lookup. mode:"off" keeps the exact pre-feature
+      // path; ok uses the child namespace below; a fail-closed reason skips the
+      // turn with a bounded warning — EXCEPT no_sender, the documented fallback
+      // to effectiveNamespace (operator's own surfaces — Control UI hooks, CLI,
+      // system turns; see resolvePerSenderScope's doctrine). The spec's
+      // `gate.mode !== "off"` is written with `in` so the discriminated union
+      // narrows without a cast — same semantics.
+      const gate = perSenderGate(live, hookCtx);
+      if (!("mode" in gate) && !gate.ok && gate.reason !== "no_sender") {
+        warnPerSenderOnce(gate.reason, hookCtx);
+        return;
+      }
+      // Sender access matrix (sender_access): the OUTER, STRICTER floor —
+      // decided BEFORE the per-session toggle lookup and the agents policy
+      // below, so no SOFT layer can re-grant a denied sender (see the matrix
+      // section's precedence stack). Debug-level only: a denial is the
+      // operator's configured policy, not an error, and per-turn warns would
+      // be spam. Off path: resolveSenderAccess returns null and this block is
+      // inert — byte-identical behavior.
+      const access = resolveSenderAccess(live, hookCtx);
+      if (access && !access.recall) {
+        api.logger?.debug?.("memini: sender_access denies automatic recall for this sender");
+        return;
+      }
       // Per-session override; a store failure falls back to the config default.
+      // Documented nuance: the toggle is keyed by SESSION, so a group chat that
+      // shares one session key toggles recall for ALL its senders at once —
+      // per-sender isolation does not split the toggle. Capture is never gated
+      // by the toggle (agent_end still writes).
       let overrideEnabled: boolean | undefined;
       const toggleKey = recallToggleKey(hookCtx);
       if (toggleKey) {
@@ -2387,7 +3440,9 @@ const plugin: {
       }
       // Per-agent recall override; the explicit tools are unaffected.
       if (!resolveRecallGate(overrideEnabled, agentPolicy(live, hookCtx).recall)) return;
-      const ns = effectiveNamespace(live, hookCtx);
+      // Off path (and the documented no_sender fallback): the pre-feature
+      // expression, unchanged. Feature-on ok path: the per-sender child ns.
+      const ns = !("mode" in gate) && gate.ok ? gate.ns : effectiveNamespace(live, hookCtx);
       if (ns == null) return;
       const body: any = { query: prompt, limit: live.recall_limit, reinforce: false };
       // inject_recall_min_score floors the FINAL composite score server-side via
@@ -2487,6 +3542,23 @@ const plugin: {
       // Bumped before the capture-quality gates below — a turn too short or
       // too noisy to capture is still a turn the conversation moved through.
       bumpPromptCounter(session);
+      // Per-sender namespace gate (namespace_per_user_or_sender): AFTER the
+      // counter bump — a skipped turn still advanced the conversation (existing
+      // doctrine: the counter stays unconditional) — and BEFORE the capture-
+      // quality gates below. Same doctrine as recallHandler: no_sender falls
+      // back to effectiveNamespace; every other fail-closed reason skips with
+      // a bounded warning. `in` narrows the discriminated union without a cast.
+      const gate = perSenderGate(live, hookCtx);
+      if (!("mode" in gate) && !gate.ok && gate.reason !== "no_sender") {
+        warnPerSenderOnce(gate.reason, hookCtx);
+        return;
+      }
+      // Sender access matrix (sender_access), capture side: after the counter
+      // bump and the per-sender gate, before the quality gates. Same seam and
+      // precedence rationale as recallHandler — a matrix deny is a hard floor
+      // no later layer relaxes. Off path: null -> inert, byte-identical.
+      const access = resolveSenderAccess(live, hookCtx);
+      if (access && !access.capture) return;
       // Per-agent capture override, after the bump: a capture-off agent that
       // still recalls needs its turns counted for the cooldown prompt window.
       // Drop OpenClaw runtime plumbing from the captured turn: untrusted-metadata
@@ -2506,7 +3578,9 @@ const plugin: {
       // Operator noise markers can appear in either side of the turn (e.g. a
       // tool-invocation block in the assistant reply), so match the combined text.
       if (matchesSkipPattern(`${captureUser}\n${captureAssistant}`, live.capture_skip_patterns)) return;
-      const ns = effectiveNamespace(live, hookCtx);
+      // Off path (and the documented no_sender fallback): the pre-feature
+      // expression, unchanged. Feature-on ok path: the per-sender child ns.
+      const ns = !("mode" in gate) && gate.ok ? gate.ns : effectiveNamespace(live, hookCtx);
       if (ns == null) return;
       // A capture without a session_id can never be excluded by the pre-turn
       // recall guard (the server's exclude_metadata is exact key=value), so it
@@ -2543,6 +3617,11 @@ const plugin: {
     // /memini-status, /memini-namespace, and /memini-recall. Best-effort for
     // the same reason: a host build without registerCommand must not cost the
     // plugin its memory slot.
+    // UNGATED by sender_access: these are operator/UX surfaces (the host
+    // gates command senders via isAuthorizedSender), and the recall toggle
+    // they write is a SOFT layer — recallHandler applies the matrix BEFORE
+    // consulting the toggle store, so an ungated surface can never re-enable
+    // a sender the matrix denied (see the matrix section's precedence stack).
     if (typeof api.registerCommand === "function") {
       try {
         registerMeminiCommands(api, sessionCtx);
@@ -2558,6 +3637,9 @@ const plugin: {
 
     // Control UI write surface, dispatched by the host over plugins.sessionAction
     // (operator.write by default, payload validated against the schema).
+    // UNGATED by sender_access (operator/UX surface): the toggle it writes is
+    // a soft layer the matrix can never re-grant THROUGH — recallHandler
+    // applies the matrix before the toggle takes effect.
     const recallToggleAction = {
       id: "recallToggle.set",
       description: "Enable, disable, or reset automatic memini recall for a session",

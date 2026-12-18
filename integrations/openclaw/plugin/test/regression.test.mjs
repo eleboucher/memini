@@ -2641,3 +2641,383 @@ test("recall toggle: the get method reports effective off when config hard-disab
   assert.equal(responded.payload.effective, false, "skip_without_agent with no agent never recalls");
   assert.equal(responded.payload.configDefault, false);
 });
+
+// --- per-sender namespaces (namespace_per_user_or_sender) hook wiring -----------
+//
+// Driven through plugin.register + the fake fetch, exactly like the hook tests
+// above: the child namespace is asserted on the X-Memini-Namespace header the
+// client actually sends, and fail-closed turns are asserted by the ABSENCE of
+// /v1/search and /v1/memories calls.
+
+test("per-sender namespaces: recall and capture hit the <parent>/<agent>/<sender> child ns when on", async () => {
+  const hooks = {};
+  const requests = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = withHandshakeFailure(async (url, init) => {
+    requests.push({ url: String(url), init });
+    const body = String(url).endsWith("/v1/search")
+      ? { results: [{ memory: { summary: "prior fact", tier: "semantic" }, score: 0.9 }] }
+      : { id: "m1" };
+    return { ok: true, async json() { return body; }, async text() { return ""; } };
+  });
+  try {
+    await plugin.register({
+      pluginConfig: { enabled: true, namespace_per_user_or_sender: true },
+      registerMemoryCapability() {}, registerHook() {},
+      on(name, handler) { hooks[name] = handler; },
+      logger: { warn() {} },
+      registerTool() {},
+    });
+
+    const turnCtx = { agentId: "main", channel: "discord", senderId: "100000000000000001", sessionId: "sess-1" };
+    const expectedNs = "openclaw/main/discord-100000000000000001";
+
+    const recall = await hooks.before_prompt_build({ prompt: "how did we fix auth?" }, turnCtx);
+    assert.match(recall.prependContext, /prior fact/);
+    const search = requests.find((r) => r.url.endsWith("/v1/search"));
+    assert.ok(search, "recall should POST /v1/search");
+    assert.equal(search.init.headers["X-Memini-Namespace"], expectedNs);
+
+    await hooks.agent_end(
+      { success: true, messages: [{ role: "user", content: "q" }, { role: "assistant", content: "a" }] },
+      turnCtx,
+    );
+    const write = requests.find((r) => r.url.endsWith("/v1/memories"));
+    assert.ok(write, "capture should POST /v1/memories");
+    assert.equal(write.init.headers["X-Memini-Namespace"], expectedNs);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test("per-sender namespaces: a channel context without a sender id makes NO memini call", async () => {
+  const hooks = {};
+  const requests = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = withHandshakeFailure(async (url, init) => {
+    requests.push({ url: String(url), init });
+    return { ok: true, async json() { return { results: [], id: "m1" }; }, async text() { return ""; } };
+  });
+  try {
+    await plugin.register({
+      pluginConfig: { enabled: true, namespace_per_user_or_sender: true },
+      registerMemoryCapability() {}, registerHook() {},
+      on(name, handler) { hooks[name] = handler; },
+      logger: { warn() {} },
+      registerTool() {},
+    });
+
+    // Channel context, no sender id: unattributable external traffic — recall
+    // and capture are both skipped (reason no_channel_sender_id), never fallen
+    // back onto a shared pool.
+    const turnCtx = { agentId: "main", channel: "discord", sessionId: "sess-1" };
+    const recall = await hooks.before_prompt_build({ prompt: "how did we fix auth?" }, turnCtx);
+    assert.equal(recall, undefined, "fail-closed recall skips the turn");
+    await hooks.agent_end(
+      { success: true, messages: [{ role: "user", content: "q" }, { role: "assistant", content: "a" }] },
+      turnCtx,
+    );
+    assert.equal(requests.filter((r) => r.url.endsWith("/v1/search")).length, 0, "fail-closed turns must not hit /v1/search");
+    assert.equal(requests.filter((r) => r.url.endsWith("/v1/memories")).length, 0, "fail-closed turns must not hit /v1/memories");
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test("per-sender namespaces: with the key absent, sender fields are ignored and the base ns is used", async () => {
+  // Default-off proof: the SAME channel/sender ctx that fail-closes when the
+  // feature is on resolves to the pre-feature namespace when it is absent —
+  // the off path never consults the sender at all.
+  const hooks = {};
+  const requests = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = withHandshakeFailure(async (url, init) => {
+    requests.push({ url: String(url), init });
+    const body = String(url).endsWith("/v1/search")
+      ? { results: [{ memory: { summary: "prior fact", tier: "semantic" }, score: 0.9 }] }
+      : { id: "m1" };
+    return { ok: true, async json() { return body; }, async text() { return ""; } };
+  });
+  try {
+    await plugin.register({
+      pluginConfig: { enabled: true, namespace_per_agent: false },
+      registerMemoryCapability() {}, registerHook() {},
+      on(name, handler) { hooks[name] = handler; },
+      logger: { warn() {} },
+      registerTool() {},
+    });
+
+    const turnCtx = { agentId: "main", channel: "discord", senderId: "100000000000000001", sessionId: "sess-1" };
+    const recall = await hooks.before_prompt_build({ prompt: "how did we fix auth?" }, turnCtx);
+    assert.match(recall.prependContext, /prior fact/);
+    const search = requests.find((r) => r.url.endsWith("/v1/search"));
+    assert.equal(search.init.headers["X-Memini-Namespace"], "openclaw", "no sender leg without the feature");
+    await hooks.agent_end(
+      { success: true, messages: [{ role: "user", content: "q" }, { role: "assistant", content: "a" }] },
+      turnCtx,
+    );
+    const write = requests.find((r) => r.url.endsWith("/v1/memories"));
+    assert.ok(write, "capture should POST /v1/memories");
+    assert.equal(write.init.headers["X-Memini-Namespace"], "openclaw");
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+// --- sender access matrix (sender_access) hook wiring -----------------------------
+//
+// Driven through plugin.register + the fake fetch, exactly like the per-sender
+// hook tests above: denials are asserted by the ABSENCE of /v1/search and
+// /v1/memories calls, allowances by their presence. The matrix is INDEPENDENT
+// of namespace_per_user_or_sender — these configs never turn the namespace
+// feature on except where composition is explicitly tested.
+
+const matrixMessages = { success: true, messages: [{ role: "user", content: "q" }, { role: "assistant", content: "a" }] };
+
+function matrixFetch(requests) {
+  return withHandshakeFailure(async (url, init) => {
+    requests.push({ url: String(url), init });
+    // No id on the search hit (deliberately, like the per-sender tests above):
+    // an id WOULD let the echo guard drop it when an earlier capture in the
+    // same test wrote id "m1" into the same namespace — this mock is about
+    // allow/deny, not the echo guard.
+    const body = String(url).endsWith("/v1/search")
+      ? { results: [{ memory: { summary: "prior fact", tier: "semantic" }, score: 0.9 }] }
+      : { id: "m1" };
+    return { ok: true, async json() { return body; }, async text() { return ""; } };
+  });
+}
+
+test("sender_access: deny-by-default denies unlisted senders; the allowlisted identity flows normally", async () => {
+  const hooks = {};
+  const requests = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = matrixFetch(requests);
+  try {
+    await plugin.register({
+      pluginConfig: {
+        enabled: true,
+        // The registry resolves the channel sender onto the label "alice";
+        // the matrix allowlists that label and denies everyone else.
+        openclaw_identities: {
+          alice: { channel_accounts: [{ channel: "discord", sender_id: "100000000000000001" }] },
+        },
+        sender_access: { default: "deny", agents: { main: { alice: {} } } },
+      },
+      registerMemoryCapability() {}, registerHook() {},
+      on(name, handler) { hooks[name] = handler; },
+      logger: { warn() {}, debug() {} },
+      registerTool() {},
+    });
+
+    // Denied sender: unlisted channel sender under deny-by-default -> no
+    // recall AND no capture (no /v1/search, no /v1/memories at all).
+    const deniedCtx = { agentId: "main", channel: "discord", senderId: "999", sessionId: "sess-deny" };
+    const deniedRecall = await hooks.before_prompt_build({ prompt: "how did we fix auth?" }, deniedCtx);
+    assert.equal(deniedRecall, undefined, "a denied sender gets no recall");
+    await hooks.agent_end(matrixMessages, deniedCtx);
+    assert.equal(requests.filter((r) => r.url.endsWith("/v1/search")).length, 0, "denied sender must not hit /v1/search");
+    assert.equal(requests.filter((r) => r.url.endsWith("/v1/memories")).length, 0, "denied sender must not hit /v1/memories");
+
+    // Allowed sender: the registry resolved it to "alice" -> normal flow.
+    const allowedCtx = { agentId: "main", channel: "discord", senderId: "100000000000000001", sessionId: "sess-allow" };
+    const recall = await hooks.before_prompt_build({ prompt: "how did we fix auth?" }, allowedCtx);
+    assert.match(recall.prependContext, /prior fact/);
+    assert.ok(requests.some((r) => r.url.endsWith("/v1/search")), "allowed sender recalls");
+    await hooks.agent_end(matrixMessages, allowedCtx);
+    assert.ok(requests.some((r) => r.url.endsWith("/v1/memories")), "allowed sender captures");
+
+    // Senderless operator surface (Control UI/CLI/system): BYPASS even under
+    // deny-by-default — the matrix never self-locks-out the operator.
+    const operatorCtx = { agentId: "main", sessionId: "sess-op" };
+    const opRecall = await hooks.before_prompt_build({ prompt: "how did we fix auth?" }, operatorCtx);
+    assert.match(opRecall.prependContext, /prior fact/, "senderless surfaces bypass the matrix");
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test("sender_access: a channel context without a sender id falls to the default (denied under deny-by-default)", async () => {
+  // The bypass hole closed at the wiring level: external traffic the host
+  // failed to label is UNMATCHED, so the default policy applies.
+  const hooks = {};
+  const requests = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = matrixFetch(requests);
+  try {
+    await plugin.register({
+      pluginConfig: { enabled: true, sender_access: { default: "deny" } },
+      registerMemoryCapability() {}, registerHook() {},
+      on(name, handler) { hooks[name] = handler; },
+      logger: { warn() {}, debug() {} },
+      registerTool() {},
+    });
+    const turnCtx = { agentId: "main", channel: "discord", sessionId: "sess-nolabel" };
+    const recall = await hooks.before_prompt_build({ prompt: "how did we fix auth?" }, turnCtx);
+    assert.equal(recall, undefined, "unlabeled external traffic is denied under deny-by-default");
+    await hooks.agent_end(matrixMessages, turnCtx);
+    assert.equal(requests.filter((r) => r.url.endsWith("/v1/search")).length, 0);
+    assert.equal(requests.filter((r) => r.url.endsWith("/v1/memories")).length, 0);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test("sender_access: an explicit toggle ON cannot re-enable a denied sender", async () => {
+  // Ordering pin: the session carries an EXPLICIT toggle ON in the store, and
+  // the sender is matrix-denied. The matrix is decided BEFORE the toggle
+  // lookup, so the soft toggle can never re-grant the denied sender.
+  const hooks = {};
+  const requests = [];
+  const rows = new Map([["sess-deny", { enabled: true, updatedAt: Date.now() }]]);
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = matrixFetch(requests);
+  try {
+    await plugin.register({
+      pluginConfig: { enabled: true, sender_access: { default: "deny", agents: { main: { alice: {} } } } },
+      registerMemoryCapability() {}, registerHook() {},
+      on(name, handler) { hooks[name] = handler; },
+      logger: { warn() {}, debug() {} },
+      registerTool() {},
+      runtime: { state: { openKeyedStoreV2() { return fakeKeyedStore(rows); } } },
+    });
+    const turnCtx = { agentId: "main", channel: "discord", senderId: "999", sessionId: "sess-deny" };
+    const recall = await hooks.before_prompt_build({ prompt: "how did we fix auth?" }, turnCtx);
+    assert.equal(recall, undefined, "the matrix deny outranks an explicit toggle ON");
+    assert.equal(requests.filter((r) => r.url.endsWith("/v1/search")).length, 0);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test("sender_access: composes with per-sender namespaces (allowed sender lands on the child ns)", async () => {
+  // Independent keys, composable: the matrix decides WHETHER a sender gets
+  // memory at all; per-sender namespaces decide WHERE it lands.
+  const hooks = {};
+  const requests = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = matrixFetch(requests);
+  try {
+    await plugin.register({
+      pluginConfig: {
+        enabled: true,
+        namespace_per_user_or_sender: true,
+        openclaw_identities: {
+          alice: { channel_accounts: [{ channel: "discord", sender_id: "100000000000000001" }] },
+        },
+        sender_access: { default: "deny", agents: { main: { alice: {} } } },
+      },
+      registerMemoryCapability() {}, registerHook() {},
+      on(name, handler) { hooks[name] = handler; },
+      logger: { warn() {}, debug() {} },
+      registerTool() {},
+    });
+    const allowedCtx = { agentId: "main", channel: "discord", senderId: "100000000000000001", sessionId: "sess-allow" };
+    const recall = await hooks.before_prompt_build({ prompt: "how did we fix auth?" }, allowedCtx);
+    assert.match(recall.prependContext, /prior fact/);
+    const search = requests.find((r) => r.url.endsWith("/v1/search"));
+    assert.equal(search.init.headers["X-Memini-Namespace"], "openclaw/main/alice");
+    // Denied sender: nothing, even with the namespace feature on.
+    const deniedCtx = { agentId: "main", channel: "discord", senderId: "999", sessionId: "sess-deny" };
+    assert.equal(await hooks.before_prompt_build({ prompt: "q" }, deniedCtx), undefined);
+    await hooks.agent_end(matrixMessages, deniedCtx);
+    assert.equal(requests.filter((r) => r.url.endsWith("/v1/memories")).length, 0);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test("sender_access: absent key leaves every existing behavior untouched (explicit pin)", async () => {
+  // The byte-identical off path: the SAME channel/sender ctx that the matrix
+  // denies above flows normally when sender_access is absent — recall and
+  // capture hit the default per-agent namespace, matrix never consulted.
+  const hooks = {};
+  const requests = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = matrixFetch(requests);
+  try {
+    await plugin.register({
+      pluginConfig: { enabled: true },
+      registerMemoryCapability() {}, registerHook() {},
+      on(name, handler) { hooks[name] = handler; },
+      logger: { warn() {}, debug() {} },
+      registerTool() {},
+    });
+    const turnCtx = { agentId: "main", channel: "discord", senderId: "100000000000000001", sessionId: "sess-1" };
+    const recall = await hooks.before_prompt_build({ prompt: "how did we fix auth?" }, turnCtx);
+    assert.match(recall.prependContext, /prior fact/);
+    const search = requests.find((r) => r.url.endsWith("/v1/search"));
+    assert.equal(search.init.headers["X-Memini-Namespace"], "openclaw-main");
+    await hooks.agent_end(matrixMessages, turnCtx);
+    const write = requests.find((r) => r.url.endsWith("/v1/memories"));
+    assert.ok(write, "capture should POST /v1/memories");
+    assert.equal(write.init.headers["X-Memini-Namespace"], "openclaw-main");
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+// --- openclaw_identities collision warning at startup ----------------------------
+//
+// Registry collisions are a MISCONFIGURATION surface: the warning fires
+// regardless of the feature keys (namespace_per_user_or_sender stays off
+// here on purpose) and is bounded, so a large duplicate set cannot flood the
+// log. The operator-facing buildWarnings twin is unit-tested in
+// helpers.test.ts.
+
+test("openclaw_identities collisions warn at startup regardless of the feature keys", async () => {
+  const errors = [];
+  const realError = console.error;
+  console.error = (...args) => errors.push(args.map(String).join(" "));
+  try {
+    await plugin.register({
+      pluginConfig: {
+        enabled: true,
+        namespace_per_agent: false,
+        // Five identities claiming the same triple -> four collisions.
+        openclaw_identities: {
+          alice: { channel_accounts: [{ channel: "discord", sender_id: "dup" }] },
+          bob: { channel_accounts: [{ channel: "discord", sender_id: "dup" }] },
+          carol: { channel_accounts: [{ channel: "discord", sender_id: "dup" }] },
+          dave: { channel_accounts: [{ channel: "discord", sender_id: "dup" }] },
+          erin: { channel_accounts: [{ channel: "discord", sender_id: "dup" }] },
+        },
+      },
+      registerMemoryCapability() {}, registerHook() {},
+      on() {}, logger: { warn() {}, debug() {} }, registerTool() {},
+    });
+  } finally {
+    console.error = realError;
+  }
+  const collision = errors.find((e) => e.includes("openclaw_identities") && e.includes("collision"));
+  assert.ok(collision, "the startup warning must fire even with the feature keys off");
+  assert.match(collision, /4 collision\(s\)/);
+  // Bounded: the first three collision strings are shown, the rest counted —
+  // the fourth collision (erin) stays out of the shown list.
+  assert.match(collision, /alice/);
+  assert.match(collision, /bob/);
+  assert.match(collision, /carol/);
+  assert.match(collision, /dave/);
+  assert.match(collision, /and 1 more/);
+  assert.doesNotMatch(collision, /erin/);
+});
+
+test("openclaw_identities without collisions stay silent at startup", async () => {
+  const errors = [];
+  const realError = console.error;
+  console.error = (...args) => errors.push(args.map(String).join(" "));
+  try {
+    await plugin.register({
+      pluginConfig: {
+        enabled: true,
+        namespace_per_agent: false,
+        openclaw_identities: { alice: { channel_accounts: [{ channel: "discord", sender_id: "dup" }] } },
+      },
+      registerMemoryCapability() {}, registerHook() {},
+      on() {}, logger: { warn() {}, debug() {} }, registerTool() {},
+    });
+  } finally {
+    console.error = realError;
+  }
+  assert.equal(errors.some((e) => e.includes("collision")), false, "a clean registry must not warn");
+});

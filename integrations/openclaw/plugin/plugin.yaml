@@ -19,6 +19,7 @@ config:
   base_url: http://localhost:8080
   namespace: openclaw
   namespace_per_agent: true
+  namespace_per_user_or_sender: false
   namespace_template: "{namespace}-{agent}"
   namespace_prefix: ""
   fallback_on_error: true
