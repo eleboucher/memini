@@ -367,7 +367,9 @@ sender_id)` triple — no normalization, no fuzzy matching. An omitted
 `account_id` means OpenClaw's `default` account. If two identities claim the
 same triple, the first wins and the collision is reported — at gateway startup
 in the log, and under `/memini-status` WARNINGS
-(`openclaw-identity-collisions`).
+(`openclaw-identity-collisions`). The same warning fires when two identity
+names sanitize to one namespace segment (`bob!` and `bob@` both place at
+`bob`, so their memory would merge), or when a name has no usable segment.
 
 Resolution is **config-declared on purpose**: OpenClaw's channel-identity-link
 gateway methods require `operator.admin` and reject external plugins, so this
@@ -384,13 +386,14 @@ shared memory — that pooling is exactly the leak this feature prevents. Every
 skip is logged once per session at warn level, with the reason code only (raw
 sender ids are untrusted, provider-scoped input and are never logged):
 
-| Situation | Result |
-| --------- | ------ |
-| channel context present, host labeled no sender (`no_channel_sender_id`) | recall + capture skipped |
-| no agent id on the turn (`no_agent_id`) — `<parent>/<agent>/<sender>` cannot be built | skipped |
-| sender id sanitizes to an empty segment (`invalid_segment`) | skipped |
-| composed namespace fails validation or exceeds 256 bytes (`invalid_namespace`, `namespace_too_long`) | skipped |
-| no sender signal AND no channel context (`no_sender`) | **falls back** to agent-level memory |
+| Situation                                                                                            | Result                               |
+| ---------------------------------------------------------------------------------------------------- | ------------------------------------ |
+| channel context present, host labeled no sender (`no_channel_sender_id`)                             | recall + capture skipped             |
+| sender id present, host labeled no channel (`sender_without_channel`)                                | recall + capture skipped             |
+| no agent id on the turn (`no_agent_id`) — `<parent>/<agent>/<sender>` cannot be built                | skipped                              |
+| sender id sanitizes to an empty segment (`invalid_segment`)                                          | skipped                              |
+| composed namespace fails validation or exceeds 256 bytes (`invalid_namespace`, `namespace_too_long`) | skipped                              |
+| no sender signal AND no channel context (`no_sender`)                                                | **falls back** to agent-level memory |
 
 The `no_sender` fallback is deliberate: the surfaces that carry no sender
 signal at all are the operator's own — Control UI hooks, the CLI, system
@@ -426,7 +429,11 @@ write into a shared pool.
 - **Sanitization placement collisions** — two distinct raw sender ids that
   sanitize to the same leg (e.g. `a!b` and `a@b` → `a-b`) coalesce into ONE
   namespace: matching and ACLs stay on the raw ids, so there is no access
-  impact, but their stored memory shares one pool.
+  impact, but their stored memory shares one pool. Registry identity names
+  that collide this way are warned about at startup (see above); raw ids are
+  not, since they are only known per turn. A registry name shaped like an
+  unresolved channel leg (e.g. `discord-123`) also shares the pool of the raw
+  Discord sender `123`; avoid `<channel>-<id>` shaped identity names.
 
 #### Migration
 
@@ -461,19 +468,20 @@ Flags are `capture` (the save side) and `recall`, mirroring the
 within a matched row default ON**. Sender keys are parsed at normalize time
 into structured specs:
 
-| Key form | Matches |
-| -------- | ------- |
-| `alice` | an openclaw-kind **resolved** identity with that exact raw id — a channel sender the `openclaw_identities` registry resolved to `alice` matches this row (this is how "allowlist specific OpenClaw identities" works) |
-| `channel/senderId` | channel equality AND raw senderId equality, any account |
-| `channel/accountId/senderId` | exact raw triple — the same native id on a **different account does NOT match** (mirrors OpenClaw's binding model) |
-| `*` | the agent-wide fallback row (reserved: never a valid sender segment) |
+| Key form                     | Matches                                                                                                                                                                                                               |
+| ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `alice`                      | an openclaw-kind **resolved** identity with that exact raw id — a channel sender the `openclaw_identities` registry resolved to `alice` matches this row (this is how "allowlist specific OpenClaw identities" works) |
+| `channel/senderId`           | channel equality AND raw senderId equality, any account — also when the registry resolved that sender to a label                                                                                                      |
+| `channel/accountId/senderId` | exact raw triple — the same native id on a **different account does NOT match** (mirrors OpenClaw's binding model); also when the registry resolved that sender to a label                                            |
+| `*`                          | the agent-wide fallback row (reserved: never a valid sender segment)                                                                                                                                                  |
 
 Malformed keys (not 1-3 slash-separated non-empty parts) are **dropped with a
 warning** — surfaced under `/memini-status` WARNINGS
 (`sender-access-config-problems`) — drop-don't-coerce, same as the `agents`
 and `openclaw_identities` maps. Sender keys that collide after trimming (e.g.
-`alice` and ` alice `) are **first-wins**: the first row is kept, the duplicate
-is dropped with a warning — the same doctrine as the `openclaw_identities`
+`"alice"` and `" alice "`) are **first-wins**: the first row is kept, the
+duplicate is dropped with a warning (agent keys such as `"main"` and
+`" main "` follow the same rule) — the same doctrine as the `openclaw_identities`
 registry. Matching is **raw, case-sensitive `===` on trimmed components — never
 sanitized forms**: a sanitized namespace segment could collide two distinct
 senders onto one row, which is how an allowlist would be spoofed (the
@@ -482,7 +490,10 @@ anti-spoof invariant).
 **Matching order**: exact row for the resolved sender → the agent's `*` row →
 the global `default`. When a sender matches more than one exact row (a channel
 row `discord/123` AND a triple row `discord/acct/123`), the most specific kind
-wins regardless of config key order: **triple > channel > label**. A matched
+wins regardless of config key order: **triple > channel > label**. A sender
+the registry resolved to `alice` still matches rows written for its raw
+account, so registering an account never silently disables its rows, and a
+`discord/123` row beats the `alice` row for that account. A matched
 row replaces the `*` row; rows are never merged.
 
 **Precedence** (each layer AND-ed with the next; the matrix is the OUTER,
@@ -522,9 +533,10 @@ empty).
 
 **Documented bypasses** (by design): senderless operator surfaces — Control UI
 hooks, the CLI, system turns — never consult the matrix, so deny-by-default
-cannot self-lock-out the operator. A channel context WITHOUT a sender is the
-opposite case: external traffic the host failed to label — it falls to the
-`default` policy (a deny default denies it), closing the bypass hole.
+cannot self-lock-out the operator. A channel context WITHOUT a sender, or a
+sender id WITHOUT a channel, is the opposite case: external traffic the host
+failed to fully label — it falls to the `default` policy (a deny default
+denies it), closing the bypass hole.
 
 **Control UI TOOL turns are NOT a bypass**: a Control UI tool call carries the
 host-verified `requesterProfile` — a sender signal — so under `default: "deny"`

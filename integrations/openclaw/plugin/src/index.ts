@@ -793,7 +793,9 @@ export function senderIdentityFromCtx(ctx: any): SenderIdentity | null {
     String(ctx?.requesterSenderId ?? "").trim() ||
     String(ctx?.senderExternalId ?? "").trim();
   // accountId (hook) / agentAccountId (tool ctx) — same fact, different name.
-  const accountId = normalizeChannelAccountId(ctx?.accountId ?? ctx?.agentAccountId);
+  const accountId = normalizeChannelAccountId(
+    String(ctx?.accountId ?? "").trim() || String(ctx?.agentAccountId ?? "").trim(),
+  );
 
   // Both legs required: a channel without a sender (or a sender without a
   // channel) cannot be matched against the registry's triples, so there is
@@ -829,6 +831,7 @@ export function normalizeOpenClawIdentities(raw: any): OpenClawIdentityRegistry 
   const byProfileId = new Map<string, string>();
   const identityNames: string[] = [];
   const collisions: string[] = [];
+  const segmentOwner = new Map<string, string>();
   if (raw == null || typeof raw !== "object" || Array.isArray(raw)) {
     return { byTriple, byProfileId, identityNames, collisions };
   }
@@ -841,6 +844,18 @@ export function normalizeOpenClawIdentities(raw: any): OpenClawIdentityRegistry 
     if (!row || typeof row !== "object" || Array.isArray(row)) continue;
     const entry = row as any;
     identityNames.push(name);
+    // Two names that sanitize to one namespace segment share one memory pool
+    // under per-sender namespaces (e.g. "bob!" and "bob@" both place at
+    // "bob"); a name with no usable segment can never place at all. Both are
+    // warned, not rejected: the matrix still matches the raw label.
+    const segment = senderNamespaceSegment({ kind: "openclaw", id: name });
+    if (!segment) {
+      collisions.push(`identity "${name}" has no usable namespace segment; per-sender memory skips it`);
+    } else {
+      const other = segmentOwner.get(segment);
+      if (other === undefined) segmentOwner.set(segment, name);
+      else if (other !== name) collisions.push(`identities "${other}" and "${name}" share namespace segment "${segment}"; their memory pools merge`);
+    }
     // A non-string profile_id is ignored as a field (the identity itself is
     // still valid); a missing/non-array channel_accounts means "no links" —
     // an identity may exist purely to label a profile id.
@@ -944,9 +959,12 @@ export function baseNamespaceFor(cfg: ResolvedConfig): string {
 }
 
 // hasChannelContext is the shared "does this turn look like external channel
-// traffic at all" probe: any of the hook/tool channel fields set, or a
-// channelContext object present. It is what separates "external turn the host
-// failed to label" from "operator surface with no sender signal" — and it is
+// traffic at all" probe: any of the hook/tool channel fields set, a
+// channelContext object present, or any channel sender-id field set (the host
+// only labels senders on channel-originated runs, so a sender id without a
+// channel is external traffic missing its channel, never an operator surface).
+// It is what separates "external turn the host failed to label" from
+// "operator surface with no sender signal" — and it is
 // deliberately shared (not duplicated) between resolvePerSenderScope below
 // and the sender access matrix, so BOTH features answer the same question the
 // same way. Pure; exported for testing.
@@ -955,7 +973,17 @@ export function hasChannelContext(ctx: any): boolean {
     String(ctx?.channel ?? "").trim() !== "" ||
     String(ctx?.messageProvider ?? "").trim() !== "" ||
     String(ctx?.messageChannel ?? "").trim() !== "" ||
-    ctx?.channelContext != null
+    ctx?.channelContext != null ||
+    hasChannelSenderId(ctx)
+  );
+}
+
+function hasChannelSenderId(ctx: any): boolean {
+  return (
+    String(ctx?.senderId ?? "").trim() !== "" ||
+    String(ctx?.channelContext?.sender?.id ?? "").trim() !== "" ||
+    String(ctx?.requesterSenderId ?? "").trim() !== "" ||
+    String(ctx?.senderExternalId ?? "").trim() !== ""
   );
 }
 
@@ -976,9 +1004,10 @@ export function hasChannelContext(ctx: any): boolean {
 //                         is unattributable external traffic, and pooling it
 //                         into shared memory is exactly the leak the feature
 //                         prevents.
-//   sender_without_channel  channel-kind identity with no channel leg (anomalous
-//                         — the detector never produces one; defense in depth).
-//                         NEVER falls back.
+//   sender_without_channel  the host labeled a sender id but no channel (it
+//                         only labels senders on channel runs, so this is
+//                         external traffic), or a channel-kind identity with
+//                         no channel leg (defense in depth). NEVER falls back.
 //   no_agent_id           sender resolved but the turn carries no usable agent
 //                         id — missing, or one that sanitizes to empty or
 //                         dot-only (the agent leg rejects dot-only segments
@@ -1018,6 +1047,9 @@ export function resolvePerSenderScope(
   const channelContextPresent = hasChannelContext(ctx);
 
   if (!resolved) {
+    // A sender id with no resolved identity means its channel leg is missing
+    // (the detector needs both): external traffic, never the no_sender fallback.
+    if (hasChannelSenderId(ctx)) return { ok: false, reason: "sender_without_channel" };
     return channelContextPresent
       ? { ok: false, reason: "no_channel_sender_id" }
       : { ok: false, reason: "no_sender" };
@@ -1217,6 +1249,12 @@ export function normalizeSenderAccess(raw: any): SenderAccessTable {
           continue;
         }
         if (!agent || !rawRows || typeof rawRows !== "object" || Array.isArray(rawRows)) continue;
+        // First-wins on a post-trim agent key collision ("main" and " main "),
+        // with a warning — the same doctrine as sender keys below.
+        if (Object.prototype.hasOwnProperty.call(table.agents, agent)) {
+          table.warnings.push(`agent key "${agent}" duplicated in sender_access.agents; first wins`);
+          continue;
+        }
         // Null prototype per agent (audit F1/F2) — see the table comment above.
         const rows: Record<string, SenderAccessRow> = Object.create(null);
         for (const [rawKey, rawRow] of Object.entries(rawRows)) {
@@ -1290,21 +1328,20 @@ function senderAccessRowDecision(row: SenderAccessRow): SenderAccessDecision {
 // forms (the anti-spoof invariant). A channel sender the registry resolved to
 // label "alice" arrives as kind "openclaw" with id "alice", so it matches a
 // bare-label row; an unresolved channel sender keeps kind "channel" and only
-// channel/triple rows can match it.
+// channel/triple rows can match it. A resolved sender ALSO matches
+// channel/triple rows against its raw `resolvedFrom` triple, so registering an
+// account in openclaw_identities never silently disables a row the operator
+// wrote for that account.
 function senderSpecMatches(spec: SenderKeySpec, sender: SenderIdentity): boolean {
   if (spec.kind === "any") return true;
-  if (sender.kind === "openclaw") {
-    return spec.kind === "label" && spec.label === sender.id;
-  }
-  if (spec.kind === "channel") return spec.channel === sender.channel && spec.senderId === sender.id;
-  if (spec.kind === "triple") {
-    return (
-      spec.channel === sender.channel &&
-      spec.accountId === (sender.accountId ?? "default") &&
-      spec.senderId === sender.id
-    );
-  }
-  return false;
+  if (spec.kind === "label") return sender.kind === "openclaw" && spec.label === sender.id;
+  const raw =
+    sender.kind === "channel"
+      ? { channel: sender.channel, accountId: sender.accountId ?? "default", id: sender.id }
+      : sender.resolvedFrom;
+  if (!raw) return false;
+  if (spec.kind === "channel") return spec.channel === raw.channel && spec.senderId === raw.id;
+  return spec.channel === raw.channel && spec.accountId === raw.accountId && spec.senderId === raw.id;
 }
 
 // senderAccessDecision is the matrix's whole logic: ONE pure decision per
@@ -1344,10 +1381,11 @@ export function senderAccessDecision(
   // channel > label), so a sender matching BOTH a "discord/123" channel row
   // and a "discord/acct/123" triple row resolves to the TRIPLE row no matter
   // which key the config listed first — then the agent-wide "*" row, then
-  // default. (Kinds are otherwise disjoint: label rows only match openclaw-
-  // kind senders, channel/triple rows only channel-kind ones, so the rank
-  // fully decides the winner — within a rank, compiled keys are unique after
-  // normalizeSenderAccess's first-wins dedupe.)
+  // default. (A registry-resolved sender can match a triple, a channel AND a
+  // label row at once — via resolvedFrom and its label; the rank decides, so
+  // the account-specific row beats the identity-wide label row. Within a
+  // rank, compiled keys are unique after normalizeSenderAccess's first-wins
+  // dedupe.)
   for (const kind of ["triple", "channel", "label"] as const) {
     for (const row of Object.values(rows)) {
       if (row.spec.kind === kind && senderSpecMatches(row.spec, sender)) return senderAccessRowDecision(row);
@@ -2191,9 +2229,9 @@ export function buildWarnings(boot: Bootstrap, live: ResolvedConfig, hs: Handsha
       level: "warn",
       code: "openclaw-identity-collisions",
       message:
-        `openclaw_identities has ${registryCollisions.length} collision(s) — first wins; first reported: ${registryCollisions[0]}` +
+        `openclaw_identities has ${registryCollisions.length} collision(s); first reported: ${registryCollisions[0]}` +
         (registryCollisions.length > 1 ? ` (+${registryCollisions.length - 1} more)` : ""),
-      fix: "Remove the duplicate claim in the openclaw_identities config so first-wins is unambiguous (the first identity in config order keeps the claim).",
+      fix: "Remove the duplicate claim in the openclaw_identities config so first-wins is unambiguous (the first identity in config order keeps the claim), and rename identities whose names share a namespace segment.",
     });
   }
 
@@ -3139,8 +3177,8 @@ const plugin: {
       const shown = registryCollisions.slice(0, 3).join("; ");
       const more = registryCollisions.length > 3 ? ` ; and ${registryCollisions.length - 3} more` : "";
       console.error(
-        `[memini] openclaw_identities has ${registryCollisions.length} collision(s) — first wins: ${shown}${more}. ` +
-          `Remove the duplicate claims so every sender resolves to exactly one identity.`,
+        `[memini] openclaw_identities has ${registryCollisions.length} collision(s): ${shown}${more}. ` +
+          `Remove the duplicate claims and rename identities that share a namespace segment.`,
       );
     }
 
@@ -3360,7 +3398,7 @@ const plugin: {
     // provider-scoped input, and logging them would spam a log nobody can act on.
     const perSenderSkipWhy: Record<string, string> = {
       no_channel_sender_id: "this turn has a channel context without a sender id",
-      sender_without_channel: "this turn's sender resolved to a channel identity with no channel leg",
+      sender_without_channel: "this turn has a sender id without a channel",
       no_agent_id: "this turn carries no agent id, so the <parent>/<agent>/<sender> namespace cannot be built",
       invalid_segment: "this turn's sender id sanitizes to an empty namespace segment",
       invalid_namespace: "the composed per-sender namespace failed header validation",

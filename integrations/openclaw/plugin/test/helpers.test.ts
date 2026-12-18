@@ -2337,3 +2337,104 @@ test("buildWarnings: sender_access normalize problems surface as warn; clean/off
   });
   assert.equal(buildWarnings(fakeBoot(), clean, undefined).some((x) => x.code === "sender-access-config-problems"), false);
 });
+
+// --- follow-ups to PR #115 review ------------------------------------------------
+
+test("sender id without a channel is external traffic, never the operator bypass", () => {
+  for (const ctx of [
+    { agentId: "main", senderId: "999" },
+    { agentId: "main", requesterSenderId: "999" },
+    { agentId: "main", senderExternalId: "999" },
+  ]) {
+    assert.equal(hasChannelContext(ctx), true);
+    // Matrix: a deny default applies instead of the senderless bypass.
+    const cfg = resolveConfig({ sender_access: { default: "deny" } });
+    assert.deepEqual(resolveSenderAccess(cfg, ctx), { capture: false, recall: false });
+    // Per-sender: fail closed, never the no_sender fallback.
+    const on = resolveConfig({ namespace_per_user_or_sender: true });
+    assert.deepEqual(resolvePerSenderScope(on, ctx), { ok: false, reason: "sender_without_channel" });
+  }
+  // channelContext.sender.id without a channel field: same reason.
+  const on = resolveConfig({ namespace_per_user_or_sender: true });
+  assert.deepEqual(
+    resolvePerSenderScope(on, { agentId: "main", channelContext: { sender: { id: "999" } } }),
+    { ok: false, reason: "sender_without_channel" },
+  );
+  // Operator surfaces with no sender signal keep the bypass.
+  assert.equal(resolveSenderAccess(resolveConfig({ sender_access: { default: "deny" } }), { agentId: "main" }), null);
+});
+
+test("sender_access: channel/triple rows still apply after the sender is registered", () => {
+  const identities = {
+    alice: { channel_accounts: [{ channel: "discord", account_id: "team-bot", sender_id: "123" }] },
+  };
+  const ctx = { agentId: "main", channel: "discord", accountId: "team-bot", senderId: "123" };
+  const deny = { recall: false, capture: false };
+  for (const key of ["discord/123", "discord/team-bot/123"]) {
+    const cfg = resolveConfig({
+      openclaw_identities: identities,
+      sender_access: { default: "allow", agents: { main: { [key]: deny } } },
+    });
+    assert.deepEqual(resolveSenderAccess(cfg, ctx), { capture: false, recall: false }, key);
+  }
+  // The account-specific row beats the identity-wide label row.
+  const both = resolveConfig({
+    openclaw_identities: identities,
+    sender_access: { default: "allow", agents: { main: { alice: {}, "discord/123": deny } } },
+  });
+  assert.deepEqual(resolveSenderAccess(both, ctx), { capture: false, recall: false });
+  // A label row alone still matches the resolved sender.
+  const label = resolveConfig({
+    openclaw_identities: identities,
+    sender_access: { default: "deny", agents: { main: { alice: {} } } },
+  });
+  assert.deepEqual(resolveSenderAccess(label, ctx), { capture: true, recall: true });
+  // A raw triple row on a different account does not match.
+  const other = resolveConfig({
+    openclaw_identities: identities,
+    sender_access: { default: "allow", agents: { main: { "discord/other-bot/123": deny } } },
+  });
+  assert.deepEqual(resolveSenderAccess(other, ctx), { capture: true, recall: true });
+});
+
+test("normalizeSenderAccess: agent keys colliding after trim are first-wins with a warning", () => {
+  const t = normalizeSenderAccess({
+    default: "deny",
+    agents: { main: { alice: {} }, " main ": { "*": {} } },
+  });
+  assert.deepEqual(Object.keys(t.agents.main), ["alice"]);
+  assert.equal(t.warnings.length, 1);
+  assert.match(t.warnings[0], /agent key "main" duplicated in sender_access.agents; first wins/);
+});
+
+test("registerMeminiTools: per-sender no_sender stays fail-closed for tools", async () => {
+  const { byName, client } = collectTools(fakeHandshake(), { namespace_per_user_or_sender: true }, { agentId: "main" });
+  const remember = await byName.memory_remember.execute("id", { content: "fact" });
+  assert.match(JSON.parse(remember.content[0].text).error, /no_sender/);
+  assert.equal(client.calls.length, 0);
+});
+
+test("registerMeminiTools: per-sender sender_without_channel still fails closed with no server call", async () => {
+  const { byName, client } = collectTools(
+    fakeHandshake(),
+    { namespace_per_user_or_sender: true },
+    { agentId: "main", requesterSenderId: "999" },
+  );
+  const remember = await byName.memory_remember.execute("id", { content: "fact" });
+  assert.match(JSON.parse(remember.content[0].text).error, /sender_without_channel/);
+  assert.equal(client.calls.length, 0);
+});
+
+test("normalizeOpenClawIdentities: names sharing a namespace segment are reported", () => {
+  const reg = normalizeOpenClawIdentities({ "bob!": {}, "bob@": {}, "...": {}, carol: {}, " carol ": {} });
+  assert.equal(reg.collisions.length, 2);
+  assert.match(reg.collisions[0], /"bob!" and "bob@" share namespace segment "bob"/);
+  assert.match(reg.collisions[1], /"\.\.\." has no usable namespace segment/);
+});
+
+test("senderIdentityFromCtx: a blank accountId falls through to agentAccountId", () => {
+  assert.deepEqual(
+    senderIdentityFromCtx({ channel: "discord", accountId: "  ", agentAccountId: "team-bot", senderId: "1" }),
+    { kind: "channel", id: "1", channel: "discord", accountId: "team-bot" },
+  );
+});
