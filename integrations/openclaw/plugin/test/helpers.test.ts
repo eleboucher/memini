@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import {
+import plugin, {
   agentPolicy,
   applyRecallToggleChange,
   applyTemplate,
@@ -17,6 +17,8 @@ import {
   hasChannelContext,
   memoizeAsync,
   meminiListPath,
+  modelRecallDecision,
+  normalizeModelRecallPolicy,
   normalizeSenderAccess,
   openRecallToggleStore,
   parseRecallToggleArgs,
@@ -29,6 +31,8 @@ import {
   renderRecallToggleStatus,
   resolveBaseNamespace,
   resolveConfig,
+  resolveModelRecallGate,
+  resolveModelRecallGateFromToolCtx,
   resolvePerSenderScope,
   resolveRecallGate,
   resolveSenderAccess,
@@ -44,6 +48,8 @@ import {
   senderIdentityFromCtx,
   senderNamespaceSegment,
   stripRuntimePreambles,
+  type ModelRecallDecision,
+  type ModelRecallTable,
   type OpenClawIdentityRegistry,
   type SenderAccessDecision,
   type SenderAccessTable,
@@ -2437,4 +2443,350 @@ test("senderIdentityFromCtx: a blank accountId falls through to agentAccountId",
     senderIdentityFromCtx({ channel: "discord", accountId: "  ", agentAccountId: "team-bot", senderId: "1" }),
     { kind: "channel", id: "1", channel: "discord", accountId: "team-bot" },
   );
+});
+
+// --- per-model / per-provider recall policy --------------------------------------
+//
+// Pure-function coverage of the model floor: normalize
+// (drop-don't-coerce, reserved keys), the tri-state specificity ladder, the
+// hook/tool context adapters, the buildWarnings surface, and the emitted
+// config schema. Hook/tool wiring through plugin.register lives in
+// regression.test.mjs.
+
+test("model recall: absent keys compile to the disabled table (off path)", () => {
+  // The byte-identical off path starts here: no model-recall keys anywhere.
+  for (const cfg of [resolveConfig(undefined), resolveConfig({})]) {
+    const t = cfg.model_recall;
+    assert.equal(t.enabled, false);
+    assert.equal(t.defaultPolicy, "allow");
+    // The map is NULL-PROTOTYPE (audit F1/F2 doctrine): spread compares
+    // the own properties (strict deepEqual also compares prototypes).
+    assert.deepEqual({ ...t.providers }, {});
+    assert.deepEqual(t.warnings, []);
+    // ...and every verdict is "unspecified" for every input shape: the
+    // deny-only floor in recallHandler and the read tools never fire.
+    assert.equal(modelRecallDecision(t, "local-model", "qwen"), "unspecified");
+    assert.equal(modelRecallDecision(t, undefined, undefined), "unspecified");
+    assert.equal(modelRecallDecision(t, "", "  "), "unspecified");
+    assert.equal(resolveModelRecallGate(cfg, { modelProviderId: "x", modelId: "y" }), "unspecified");
+    assert.equal(resolveModelRecallGateFromToolCtx(cfg, { activeModel: { provider: "x", modelId: "y" } }), "unspecified");
+  }
+  // Config-only layer: effectiveConfig spreads the table through untouched
+  // (no handshake/server layer, like sender_access).
+  const on = resolveConfig({ recall_per_model_provider: { "local-model": { enabled: true } } });
+  assert.equal(effectiveConfig(on, fakeHandshake()).model_recall, on.model_recall);
+});
+
+test("model recall: the goal's example config compiles exactly", () => {
+  const t = normalizeModelRecallPolicy({
+    "local-model": { enabled: true },
+    "openai-codex-subscription": { enabled: false },
+    "my-llm-gateway-proxy": {
+      "qwen-local-model-2": true,
+      "gpt-5.6-sol": false,
+      "claude-opus-5.5-zdr": true,
+    },
+  });
+  assert.equal(t.enabled, true);
+  assert.equal(t.defaultPolicy, "allow");
+  assert.deepEqual(Object.keys(t.providers).sort(), [
+    "local-model",
+    "my-llm-gateway-proxy",
+    "openai-codex-subscription",
+  ]);
+  assert.equal(t.providers["local-model"].enabled, true);
+  assert.deepEqual({ ...t.providers["local-model"].models }, {});
+  assert.equal(t.providers["openai-codex-subscription"].enabled, false);
+  assert.deepEqual({ ...t.providers["openai-codex-subscription"].models }, {});
+  assert.deepEqual({ ...t.providers["my-llm-gateway-proxy"].models }, {
+    "qwen-local-model-2": true,
+    "gpt-5.6-sol": false,
+    "claude-opus-5.5-zdr": true,
+  });
+  assert.deepEqual(t.warnings, [], "the verbatim example drops nothing");
+  // The ladder over the example: provider-level defaults, per-model entries,
+  // and the allow default for everything unlisted.
+  assert.equal(modelRecallDecision(t, "local-model", "any-model"), "allow");
+  assert.equal(modelRecallDecision(t, "openai-codex-subscription", "gpt-5.6-sol"), "deny");
+  assert.equal(modelRecallDecision(t, "my-llm-gateway-proxy", "qwen-local-model-2"), "allow");
+  assert.equal(modelRecallDecision(t, "my-llm-gateway-proxy", "gpt-5.6-sol"), "deny");
+  assert.equal(modelRecallDecision(t, "my-llm-gateway-proxy", "claude-opus-5.5-zdr"), "allow");
+  // Unlisted model under a listed provider (no provider-level enabled): falls
+  // through the row to the allow default.
+  assert.equal(modelRecallDecision(t, "my-llm-gateway-proxy", "unlisted-model"), "allow");
+  assert.equal(modelRecallDecision(t, "unlisted-provider", "any-model"), "allow");
+});
+
+test("model recall: the specificity ladder is first-match-wins", () => {
+  const t = normalizeModelRecallPolicy({
+    "p-deny": { enabled: false, "m-allow": true },
+    "p-allow": { enabled: true, "m-deny": false },
+  });
+  // Ladder 1 (exact provider+model) beats ladder 2 (the provider-level
+  // default), both directions: a per-model exception inside a row wins.
+  assert.equal(modelRecallDecision(t, "p-deny", "m-allow"), "allow");
+  assert.equal(modelRecallDecision(t, "p-allow", "m-deny"), "deny");
+  // Ladder 2 beats ladder 3 (the default policy) in BOTH directions: a
+  // listed provider row is the allowlist mechanism — default:"deny" with a
+  // row enabled:true admits exactly that provider, and a row enabled:false
+  // under default:"allow" is the denylist mechanism.
+  const allowlist = normalizeModelRecallPolicy({ default: "deny", trusted: { enabled: true } });
+  assert.equal(modelRecallDecision(allowlist, "trusted", "any-model"), "allow");
+  assert.equal(modelRecallDecision(allowlist, "unlisted", "any-model"), "deny");
+  assert.equal(modelRecallDecision(allowlist, undefined, undefined), "deny");
+  const denylist = normalizeModelRecallPolicy({ distrusted: { enabled: false } });
+  assert.equal(modelRecallDecision(denylist, "distrusted", "any-model"), "deny");
+  assert.equal(modelRecallDecision(denylist, "unlisted", "anything"), "allow");
+  // An invalid default is dropped back to "allow" (the off-path value) with a
+  // warning — never coerced into a policy the operator did not write.
+  const bad = normalizeModelRecallPolicy({ default: "DENY", p: { enabled: false } });
+  assert.equal(bad.defaultPolicy, "allow");
+  assert.equal(bad.warnings.length, 1);
+  assert.match(bad.warnings[0], /DENY/);
+  assert.equal(modelRecallDecision(bad, "unlisted", "x"), "allow");
+});
+
+test("model recall: absent identity legs fall to the default policy", () => {
+  const deny = normalizeModelRecallPolicy({ default: "deny" });
+  const allow = normalizeModelRecallPolicy({ p: { enabled: false } });
+  // undefined legs -> the default decides (denylist unaffected, allowlist closed).
+  assert.equal(modelRecallDecision(deny, undefined, undefined), "deny");
+  assert.equal(modelRecallDecision(allow, undefined, undefined), "allow");
+  // Empty/whitespace legs behave exactly like missing ones.
+  assert.equal(modelRecallDecision(deny, "", "  "), "deny");
+  assert.equal(modelRecallDecision(deny, "   ", ""), "deny");
+  // Non-string legs are never coerced (host metadata is untrusted input).
+  assert.equal(modelRecallDecision(deny, 42 as any, null as any), "deny");
+  // A listed provider+model still needs BOTH legs at ladder 1.
+  const t = normalizeModelRecallPolicy({ default: "deny", p: { m: true } });
+  assert.equal(modelRecallDecision(t, "p", "m"), "allow");
+  assert.equal(modelRecallDecision(t, "p", undefined), "deny");
+  assert.equal(modelRecallDecision(t, undefined, "m"), "deny");
+  // The hook adapter: empty/whitespace/non-string legs are absence.
+  const cfg = resolveConfig({ recall_per_model_provider: { default: "deny" } });
+  assert.equal(resolveModelRecallGate(cfg, {}), "deny");
+  assert.equal(resolveModelRecallGate(cfg, { modelProviderId: "  ", modelId: "  " }), "deny");
+  assert.equal(resolveModelRecallGate(cfg, { modelProviderId: 42, modelId: null }), "deny");
+  // Trimmed ids match the compiled (trimmed) rows.
+  const cfg2 = resolveConfig({ recall_per_model_provider: { "local-model": { enabled: false } } });
+  assert.equal(resolveModelRecallGate(cfg2, { modelProviderId: " local-model ", modelId: "m" }), "deny");
+});
+
+test("model recall: reserved keys are rejected, tables are null-prototype", () => {
+  // A JS object literal would SET the prototype for "__proto__"; JSON.parse
+  // creates the OWN enumerable property — the shape JSON-parsed config carries
+  // (the audit F1/F2 doctrine, same as sender_access).
+  const t = normalizeModelRecallPolicy(
+    JSON.parse(
+      '{"__proto__":{"enabled":false},"constructor":{"enabled":false},"prototype":{"enabled":false}," default ":{"enabled":false},"real":{"enabled":true,"__proto__":false}}',
+    ),
+  );
+  assert.equal(Object.getPrototypeOf(t.providers), null, "null-prototype providers table");
+  assert.equal(Object.getPrototypeOf(t.providers.real.models), null, "null-prototype row models map");
+  assert.deepEqual(Object.keys(t.providers), ["real"], "only the real provider row survives");
+  // One warning per reserved key: 3 provider keys + 1 post-trim " default "
+  // + 1 reserved model key inside the real row = 5.
+  assert.equal(t.warnings.length, 5);
+  assert.ok(t.warnings.every((w) => /reserved/.test(w)));
+  assert.ok(t.warnings.some((w) => w.includes('"__proto__"')));
+  assert.ok(t.warnings.some((w) => w.includes('"constructor"')));
+  assert.ok(t.warnings.some((w) => w.includes('"prototype"')));
+  assert.ok(t.warnings.some((w) => w.includes('"default"')));
+  assert.ok(t.warnings.some((w) => /reserved model key "__proto__" for provider "real" rejected/.test(w)));
+  // Probe-style lookups resolve NOTHING through the prototype chain.
+  assert.equal(t.providers["__proto__"], undefined);
+  assert.equal(t.providers["toString"], undefined, "inherited members are unreachable");
+  assert.equal(t.providers.real.models["toString"], undefined);
+  // The real row still works (the reserved model key dropped, enabled kept).
+  assert.equal(t.providers.real.enabled, true);
+  assert.deepEqual(Object.keys(t.providers.real.models), []);
+  assert.equal(modelRecallDecision(t, "real", "real-model"), "allow");
+  assert.equal(modelRecallDecision(t, "__proto__", "__proto__"), "allow", "polluted-shaped ids match no row -> allow default");
+});
+
+test("model recall: a literal 'default' provider is rejected; the policy slot is consumed", () => {
+  // The exact own "default" key IS the policy slot: {default:"deny"} sets the
+  // policy and never compiles a provider row (no warning — it is the legal
+  // use of the slot).
+  const policyOnly = normalizeModelRecallPolicy({ default: "deny" });
+  assert.equal(policyOnly.defaultPolicy, "deny");
+  assert.equal(policyOnly.enabled, true);
+  assert.deepEqual({ ...policyOnly.providers }, {});
+  assert.deepEqual(policyOnly.warnings, []);
+  assert.deepEqual(normalizeModelRecallPolicy({ default: "allow" }).warnings, []);
+  // A provider-row SHAPE under "default" cannot be a provider: the default
+  // handling warns (not a valid policy value) and no row compiles — the
+  // reserved-key doctrine for a provider literally named "default".
+  const rowShaped = normalizeModelRecallPolicy({ default: { enabled: true } });
+  assert.equal(rowShaped.defaultPolicy, "allow");
+  assert.deepEqual({ ...rowShaped.providers }, {});
+  assert.equal(rowShaped.warnings.length, 1);
+  assert.match(rowShaped.warnings[0], /not "allow" or "deny"/);
+  // A model literally named "enabled" is inexpressible: the row key always
+  // means the provider-level default (the canonical example uses exactly
+  // that shape — { "local-model": { enabled: true } } — and compiles clean).
+  const clean = normalizeModelRecallPolicy({ "local-model": { enabled: true } });
+  assert.deepEqual(clean.warnings, []);
+  assert.equal(clean.providers["local-model"].enabled, true);
+});
+
+test("model recall: non-boolean values drop, never coerce; malformed rows drop with warnings", () => {
+  const t = normalizeModelRecallPolicy({ p: { enabled: "yes", m1: 1, m2: true, m3: null } });
+  // enabled:"yes" drops — the row keeps only its compiled model entries.
+  assert.equal(t.providers.p.enabled, undefined, "a truthy non-boolean must not read as a permission it never was");
+  assert.deepEqual({ ...t.providers.p.models }, { m2: true });
+  assert.equal(t.enabled, true, "the compiled booleans enable the table");
+  // warnings: enabled + m1 + m3 (the provider row) = 3.
+  assert.equal(t.warnings.length, 3);
+  // A non-object row drops with its own warning.
+  const badRow = normalizeModelRecallPolicy({ p: true });
+  assert.equal(badRow.enabled, false);
+  assert.equal(badRow.warnings.length, 1);
+  assert.match(badRow.warnings[0], /row is not an object/);
+  // An EMPTY (vacuous) row is dropped SILENTLY — no warning, not in the table.
+  const vacuous = normalizeModelRecallPolicy({ p: {} });
+  assert.deepEqual({ ...vacuous.providers }, {});
+  assert.deepEqual(vacuous.warnings, []);
+  assert.equal(vacuous.enabled, false);
+  // Post-trim duplicates: FIRST-WINS with a warning (provider AND model keys).
+  const dup = normalizeModelRecallPolicy({ p: { enabled: false }, " p ": { enabled: true }, q: { m: true, " m ": false } });
+  assert.deepEqual(Object.keys(dup.providers), ["p", "q"]);
+  assert.equal(dup.providers.p.enabled, false, "the FIRST provider row wins");
+  assert.equal(dup.providers.q.models.m, true, "the FIRST model entry wins");
+  assert.equal(dup.warnings.length, 2);
+  assert.ok(dup.warnings.some((w) => /provider key "p" duplicated in recall_per_model_provider; first wins/.test(w)));
+  assert.ok(dup.warnings.some((w) => /model key "m" duplicated for provider "q"; first wins/.test(w)));
+  // A non-object top-level is a warning + a disabled table, never a coercion.
+  const badTop = normalizeModelRecallPolicy("nope");
+  assert.equal(badTop.enabled, false);
+  assert.equal(badTop.warnings.length, 1);
+  assert.match(badTop.warnings[0], /recall_per_model_provider must be an object/);
+  // Arrays are not objects for this doctrine either.
+  assert.equal(normalizeModelRecallPolicy([]).warnings.length, 1);
+});
+
+test("model recall: the hook and tool adapters read their context shapes", () => {
+  const cfg = resolveConfig({
+    recall_per_model_provider: {
+      "local-model": { enabled: true },
+      "openai-codex-subscription": { enabled: false },
+      "my-llm-gateway-proxy": { "gpt-5.6-sol": false },
+    },
+  });
+  // HOOK shape: PluginHookAgentContext carries modelProviderId / modelId.
+  assert.equal(resolveModelRecallGate(cfg, { modelProviderId: "local-model", modelId: "qwen" }), "allow");
+  assert.equal(resolveModelRecallGate(cfg, { modelProviderId: "openai-codex-subscription", modelId: "gpt-5" }), "deny");
+  assert.equal(resolveModelRecallGate(cfg, { modelProviderId: "my-llm-gateway-proxy", modelId: "gpt-5.6-sol" }), "deny");
+  // Listed provider without a provider-level rule: the row has no enabled, so
+  // the ladder falls through to the allow default.
+  assert.equal(resolveModelRecallGate(cfg, { modelProviderId: "my-llm-gateway-proxy", modelId: "other" }), "allow");
+  // TOOL shape: the factory ctx carries activeModel.provider / .modelId.
+  assert.equal(resolveModelRecallGateFromToolCtx(cfg, { activeModel: { provider: "local-model", modelId: "qwen" } }), "allow");
+  assert.equal(resolveModelRecallGateFromToolCtx(cfg, { activeModel: { provider: "openai-codex-subscription", modelId: "gpt-5" } }), "deny");
+  // Missing/odd activeModel is absence -> the default policy (allow here).
+  assert.equal(resolveModelRecallGateFromToolCtx(cfg, {}), "allow");
+  assert.equal(resolveModelRecallGateFromToolCtx(cfg, { activeModel: null }), "allow");
+  assert.equal(resolveModelRecallGateFromToolCtx(cfg, { activeModel: "weird" }), "allow");
+  // modelRef is deliberately NOT parsed: a ref shaped like a denied model on
+  // another provider changes nothing.
+  assert.equal(
+    resolveModelRecallGateFromToolCtx(cfg, {
+      activeModel: { provider: "local-model", modelId: "qwen", modelRef: "openai-codex-subscription/gpt-5" },
+    }),
+    "allow",
+  );
+  // Fail-closed under default deny when the host attributes nothing.
+  const denyAll = resolveConfig({ recall_per_model_provider: { default: "deny" } });
+  assert.equal(resolveModelRecallGate(denyAll, {}), "deny");
+  assert.equal(resolveModelRecallGateFromToolCtx(denyAll, {}), "deny");
+});
+
+test("buildWarnings: model-recall notes surface when enabled; normalize damage surfaces even when disabled", () => {
+  // Off path: no model-recall keys -> nothing with a model-recall code
+  // (byte-identical /memini-status output for feature-off installs).
+  const off = resolveConfig({ namespace_per_agent: false });
+  const offWarnings = buildWarnings(fakeBoot(), off, undefined);
+  assert.equal(offWarnings.some((x) => x.code.startsWith("model-recall")), false);
+  // Enabled + default deny -> the note; enabled + damaged config -> the warn.
+  const live = resolveConfig({
+    namespace_per_agent: false,
+    recall_per_model_provider: { default: "deny", "p": { enabled: true, "bad": "yes" }, "broken": true },
+  });
+  const w = buildWarnings(fakeBoot(), live, undefined);
+  const denyDefault = w.find((x) => x.code === "model-recall-deny-default");
+  assert.ok(denyDefault, "the deny-default note must surface");
+  assert.equal(denyDefault.level, "note");
+  const problems = w.find((x) => x.code === "model-recall-config-problems");
+  assert.ok(problems, "the normalize-damage warn must surface");
+  assert.equal(problems.level, "warn");
+  // Two problems (a bad model value, a non-object row): the first three are
+  // named, the rest counted — the sender-access format.
+  assert.match(problems.message, /2 problem\(s\) dropped at normalize time/);
+  assert.match(problems.message, /"bad"/);
+  assert.match(problems.message, /broken/);
+  assert.match(problems.fix ?? "", /plugins\.entries\.memini\.config/);
+  // MALFORMED-BUT-DISABLED: the damage warn surfaces even when the table is
+  // disabled — the sender_access precedent (its config-problems block sits
+  // outside its enabled gate too). A silent no-op with no feedback is the
+  // failure direction this feature exists to prevent: an operator who
+  // believes they configured a provider deny (here: a string typo on
+  // `enabled`) must see the dropped row.
+  const malformed = resolveConfig({
+    namespace_per_agent: false,
+    recall_per_model_provider: { "my-llm-gateway": { enabled: "false" } },
+  });
+  assert.equal(malformed.model_recall.enabled, false, "the typo leaves the table disabled");
+  const malformedWarnings = buildWarnings(fakeBoot(), malformed, undefined);
+  const malformedProblems = malformedWarnings.find((x) => x.code === "model-recall-config-problems");
+  assert.ok(malformedProblems, "a malformed-but-disabled config must still surface its damage");
+  assert.equal(malformedProblems.level, "warn");
+  assert.match(malformedProblems.message, /1 problem\(s\) dropped at normalize time/);
+  assert.match(malformedProblems.message, /my-llm-gateway/);
+  // The deny-default note stays gated on the enabled table: a disabled table
+  // never gets it (defaultPolicy "deny" implies enabled, so this is
+  // belt-and-braces).
+  assert.equal(malformedWarnings.some((x) => x.code === "model-recall-deny-default"), false);
+  // The first-3-plus-more format matches sender-access-config-problems
+  // exactly, '+' included (four damaged provider-row entries: first three
+  // named, +1 more).
+  const four = resolveConfig({
+    namespace_per_agent: false,
+    recall_per_model_provider: {
+      p1: { enabled: "no" }, // non-boolean enabled
+      p2: { m: 1 },          // non-boolean model value
+      p3: [1],               // non-object row
+      p4: { x: null },       // non-boolean model value
+    },
+  });
+  const fourProblems = buildWarnings(fakeBoot(), four, undefined).find((x) => x.code === "model-recall-config-problems");
+  assert.ok(fourProblems);
+  assert.match(fourProblems.message, /4 problem\(s\) dropped at normalize time/);
+  assert.match(fourProblems.message, /\(\+1 more\)/);
+  // A clean enabled table with an allow default produces neither code.
+  const clean = resolveConfig({ namespace_per_agent: false, recall_per_model_provider: { "p": { enabled: true } } });
+  const cleanWarnings = buildWarnings(fakeBoot(), clean, undefined);
+  assert.equal(cleanWarnings.some((x) => x.code.startsWith("model-recall")), false);
+});
+
+test("model recall: the emitted config schema carries the model-recall key", () => {
+  // The REAL emitted schema (buildJsonPluginConfigSchema over the typebox
+  // configSchema, read off the plugin entry) — the manifest mirror in
+  // openclaw.plugin.json follows the same shape.
+  const props = plugin.configSchema.jsonSchema.properties;
+  const rp = props.recall_per_model_provider;
+  assert.equal(rp.type, "object");
+  // The default policy slot: allow | deny.
+  const defaultSchema = rp.properties.default;
+  assert.ok(defaultSchema, "the default policy slot must be declared");
+  const values = (defaultSchema.anyOf ?? [defaultSchema]).map((s: any) => s.const);
+  assert.deepEqual(values.sort(), ["allow", "deny"]);
+  // Provider rows ARE the additional properties: an object with the optional
+  // boolean `enabled` plus boolean per-model entries.
+  const row = rp.additionalProperties;
+  assert.equal(row.type, "object");
+  assert.equal(row.properties.enabled.type, "boolean");
+  assert.equal(row.additionalProperties.type, "boolean");
+  // Per-model rules are scoped under their provider on purpose (the same
+  // model id can be served by different providers with different
+  // data-retention terms): no provider-agnostic key exists in this schema.
 });

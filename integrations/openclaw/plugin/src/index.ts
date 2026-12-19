@@ -212,6 +212,40 @@ const typeboxConfigSchema = Type.Object(
         { additionalProperties: false },
       ),
     ),
+    // Per-model / per-model-provider recall policy: which model providers /
+    // models may RECEIVE recalled memories at all (recall injection + the
+    // memory_* read tools). WHY it exists: both surfaces deliver content
+    // into prompts sent to whatever model provider the host resolved for the
+    // turn — a personal-subscription or free-tier provider without
+    // zero-data-retention (or that trains on inputs) is a leak risk for the
+    // user's personal memories. Opt-in, like sender_access: absent/empty
+    // means the feature is OFF. The reserved key `default` keys the policy
+    // for UNLISTED providers ("deny" = allowlist, fail-closed); each
+    // provider row is an object with the RESERVED boolean key `enabled`
+    // (provider-level default) plus flat `modelId: boolean` per-model
+    // entries (NOT a nested `models` object). Per-model rules live INSIDE
+    // their provider row on purpose: the same model id can be served by
+    // different providers with different data-retention terms (a personal
+    // Codex subscription and an enterprise subscription can both serve
+    // "gpt-5.6-sol", one without ZDR and one with), so a model id only
+    // ever means something under its parent provider.
+    recall_per_model_provider: Type.Optional(
+      Type.Object(
+        {
+          default: Type.Optional(Type.Union([Type.Literal("allow"), Type.Literal("deny")])),
+        },
+        {
+          // Provider rows ARE the additional properties: each is an object
+          // with the optional RESERVED boolean key `enabled` plus any number
+          // of `modelId: boolean` per-model entries (additionalProperties:
+          // a schema, not false — that IS the per-model vocabulary).
+          additionalProperties: Type.Object(
+            { enabled: Type.Optional(Type.Boolean()) },
+            { additionalProperties: Type.Boolean() },
+          ),
+        },
+      ),
+    ),
     fallback_on_error: Type.Optional(Type.Boolean()),
     timeout_ms: Type.Optional(Type.Number()),
     recall_budget_ms: Type.Optional(Type.Number()),
@@ -426,6 +460,15 @@ export function resolveConfig(
     // here so every consumer reads the same compiled table; absent/empty
     // compiles to { enabled: false } and every gate below short-circuits.
     sender_access: normalizeSenderAccess(c.sender_access),
+    // Per-model / per-model-provider recall policy (recall_per_model_provider):
+    // which model providers/models may RECEIVE recalled memories (injection +
+    // the memory_* read tools). Normalized ONCE here into the single compiled
+    // table every consumer reads (the modelRecallDecision ladder);
+    // absent/empty compiles to { enabled: false } and every gate
+    // short-circuits with "unspecified" — byte-identical.
+    // Plugin-config-only (like agents and sender_access): no env var, no
+    // server setting, so effectiveConfig needs no layer for it.
+    model_recall: normalizeModelRecallPolicy(c.recall_per_model_provider),
     fallback_on_error: c.fallback_on_error !== false,
     timeout_ms: Number(c.timeout_ms || process.env.MEMINI_TIMEOUT_MS || DEFAULT_TIMEOUT_MS),
     // How long per-prompt recall may hold up a turn; 0 = only timeout_ms
@@ -1106,9 +1149,10 @@ export function perSenderGate(
 // short-circuits, every path byte-identical).
 //
 // Precedence stack (each layer AND-ed with the next; the matrix is the
-// OUTER, STRICTER floor):
+// OUTER, STRICTER floor — and the per-model recall policy floor below, which
+// sits with it above the soft layers, joins it in the same position):
 //
-//   enabled kill switch > skip_system_turns > MATRIX DENY >
+//   enabled kill switch > skip_system_turns > MATRIX DENY > MODEL FLOOR DENY >
 //   per-sender namespace resolution > per-session toggle / agents policy >
 //   execution
 //
@@ -1406,6 +1450,293 @@ export function resolveSenderAccess(live: ResolvedConfig, ctx: any): SenderAcces
   const sender = senderIdentityFromCtx(ctx);
   const resolved = sender ? resolveOpenClawIdentity(live.openclaw_identities, sender) : null;
   return senderAccessDecision(live.sender_access, agentIdentity(ctx), resolved, hasChannelContext(ctx));
+}
+
+// --- per-model / per-model-provider recall policy --------------------------------
+//
+// Config `recall_per_model_provider`: which model providers / models may
+// RECEIVE recalled memories at all. Both recall injection
+// (before_prompt_build) and the memory_* read tools deliver content into
+// prompts sent to whatever model provider the host resolved for the turn — a
+// personal-subscription or free-tier provider that lacks zero-data-retention
+// (or trains on inputs by default) is a leak risk for the user's
+// personal/sensitive memories. This key is the operator's floor against that:
+// denylist style (deny the providers you distrust, default "allow") or
+// allowlist style (default "deny" = fail closed on everything unlisted,
+// including turns the host cannot attribute a model to).
+//
+// Per-model rules live INSIDE their provider row on purpose: the same model
+// id can be served by different providers with different data-retention terms
+// (a personal Codex subscription and an enterprise subscription can both
+// serve "gpt-5.6-sol", one without ZDR and one with), so a model id only
+// ever means something under its parent provider.
+//
+// Opt-in, compiled ONCE in resolveConfig into ONE normalized table
+// (cfg.model_recall), exactly like sender_access: absent/empty means the
+// feature is OFF — the table compiles to { enabled: false } and every gate
+// short-circuits with "unspecified", byte-identical.
+//
+// WHY the floor is deny-only and sits with the matrix ABOVE the soft layers:
+// the same doctrine as sender_access — a SOFT layer (/memini-recall on, the
+// Control UI toggle, agents.<id>.recall) must never be able to re-grant what
+// a floor denied. Only "deny" short-circuits; an "allow" verdict is a
+// per-turn PERMISSION, never a grant: it never overrides a recall the user
+// or operator turned OFF — the toggle/agents layers still decide within what
+// the table permits.
+//
+// HONEST TRUST BOUNDARY: the host-supplied model identity
+// (hook modelProviderId/modelId, tool activeModel) is advisory metadata, NOT
+// a security boundary against the local operator — this is a policy floor
+// against accidental disclosure, not an anti-tamper boundary.
+
+export type ModelRecallDecision = "allow" | "deny" | "unspecified";
+
+// One compiled provider row: the provider-level default (`enabled`, the
+// RESERVED row key — a per-model rule for a model literally named "enabled"
+// is inexpressible by design; the key always means the provider-level
+// default) plus per-model entries keyed by the raw, trimmed model id.
+// `models` is null-prototype. A row that compiles to no boolean at all is
+// vacuous and dropped SILENTLY at normalize time (nothing in it to enforce).
+export interface ModelRecallRow {
+  enabled?: boolean;
+  models: Record<string, boolean>;
+}
+
+export interface ModelRecallTable {
+  // At least one valid boolean compiled anywhere OR defaultPolicy !==
+  // "allow". An explicit {"default":"allow"} with no rows is the documented
+  // no-op -> enabled:false, so every consumer short-circuits (sender_access
+  // doctrine).
+  enabled: boolean;
+  defaultPolicy: "allow" | "deny";
+  // Keyed by the trimmed provider id; NULL prototype (audit F1/F2 doctrine).
+  providers: Record<string, ModelRecallRow>;
+  // Normalize-time diagnostics ride on the table (sender_access doctrine):
+  // resolveConfig stores one value, every consumer reads one object, and
+  // buildWarnings can surface them without threading a second field through
+  // ResolvedConfig. Empty when nothing was dropped.
+  warnings: string[];
+}
+
+// normalizeModelRecallPolicy compiles the config key into the ONE table
+// the handlers, tools, and status surfaces read. Drop-don't-coerce doctrine,
+// same as normalizeSenderAccess: non-boolean values are dropped (never
+// coerced — a truthy non-boolean must not silently read as a permission it
+// never was), keys are trimmed, collisions after trimming are first-wins,
+// and every drop lands in `warnings` for /memini-status.
+//
+// Reserved keys, twice over:
+//   - RESERVED_CONFIG_KEYS ("__proto__"/"constructor"/"prototype") are
+//     rejected in the providers table AND every row's models map:
+//     JSON-parsed config can carry "__proto__" as an own enumerable key,
+//     and these tables are built with a null prototype so assignment can
+//     never hit a setter and lookups can never resolve inherited members
+//     (the audit F1/F2 doctrine, same as sender_access).
+//   - "default" is the POLICY SLOT of recall_per_model_provider: the exact
+//     own key "default" is consumed by the default handling below and never
+//     compiles as a provider row — a provider literally named "default" is
+//     rejected with a warning (reserved-key doctrine). "enabled" is the
+//     RESERVED provider-level default inside a row.
+export function normalizeModelRecallPolicy(providerRaw: any): ModelRecallTable {
+  // security (audit F1/F2): null prototype for the providers table AND every
+  // row's models map — both keyed by OPERATOR-CHOSEN STRINGS that JSON-parsed
+  // config can carry as "__proto__" own keys (see the RESERVED_CONFIG_KEYS
+  // comment above).
+  const table: ModelRecallTable = {
+    enabled: false,
+    defaultPolicy: "allow",
+    providers: Object.create(null),
+    warnings: [],
+  };
+  // Count every boolean that compiles: the enabled test below is "at least
+  // one valid boolean anywhere OR a non-allow default" — a vacuous row
+  // contributes nothing and is dropped silently.
+  let compiledBooleans = 0;
+
+  if (providerRaw != null) {
+    if (typeof providerRaw !== "object" || Array.isArray(providerRaw)) {
+      table.warnings.push("recall_per_model_provider must be an object; ignored");
+    } else {
+      const src = providerRaw as any;
+      // Default policy: only the two literal values are valid; anything
+      // else is dropped back to "allow" (the off-path value) with a warning,
+      // never coerced into a policy the operator did not write (same as
+      // sender_access.default).
+      if (src.default !== undefined && src.default !== "allow" && src.default !== "deny") {
+        table.warnings.push(
+          `recall_per_model_provider.default "${String(src.default)}" is not "allow" or "deny"; using "allow"`,
+        );
+      } else if (src.default === "deny") {
+        table.defaultPolicy = "deny";
+      }
+      for (const [rawProvider, rawRow] of Object.entries(src)) {
+        const provider = String(rawProvider).trim();
+        // The exact own "default" key IS the policy slot — consumed above,
+        // never a provider row (any damage in its value already rode on the
+        // default handling's warning). A post-trim spelling (" default ")
+        // that lands on the reserved slot name is rejected like the others.
+        if (rawProvider === "default") continue;
+        if (RESERVED_CONFIG_KEYS.has(provider) || provider === "default") {
+          table.warnings.push(`reserved provider key "${provider}" rejected`);
+          continue;
+        }
+        // An empty provider key carries nothing to act on (sender keys'
+        // doctrine: dropped silently); a non-object row is damage the
+        // operator can act on -> warned (the sender-row doctrine).
+        if (!provider) continue;
+        if (!rawRow || typeof rawRow !== "object" || Array.isArray(rawRow)) {
+          table.warnings.push(`recall_per_model_provider: provider "${provider}" row is not an object; dropped`);
+          continue;
+        }
+        // First-wins on a post-trim provider key collision ("foo" and
+        // " foo "), with a warning — the sender_access doctrine. Own-property
+        // check: providers has a null prototype, so this only ever sees OWN
+        // keys (audit F2's own-only intent).
+        if (Object.prototype.hasOwnProperty.call(table.providers, provider)) {
+          table.warnings.push(`provider key "${provider}" duplicated in recall_per_model_provider; first wins`);
+          continue;
+        }
+        const row: ModelRecallRow = { models: Object.create(null) };
+        const r = rawRow as any;
+        for (const [rawKey, rawValue] of Object.entries(r)) {
+          const key = String(rawKey).trim();
+          if (!key) continue; // whitespace-only: nothing to act on
+          if (key === "enabled") {
+            // The RESERVED provider-level default. A boolean is the row's
+            // provider-level rule; anything else drops with a warning
+            // (drop-don't-coerce). Note the flip side of the reservation:
+            // a model literally named "enabled" is inexpressible — this key
+            // always means the row.
+            if (typeof rawValue === "boolean") {
+              row.enabled = rawValue;
+              compiledBooleans++;
+            } else {
+              table.warnings.push(
+                `recall_per_model_provider: provider "${provider}" enabled value is not a boolean; dropped`,
+              );
+            }
+            continue;
+          }
+          if (RESERVED_CONFIG_KEYS.has(key)) {
+            table.warnings.push(`reserved model key "${key}" for provider "${provider}" rejected`);
+            continue;
+          }
+          if (typeof rawValue !== "boolean") {
+            table.warnings.push(
+              `recall_per_model_provider: model "${key}" for provider "${provider}" value is not a boolean; dropped`,
+            );
+            continue;
+          }
+          // First-wins on a post-trim model key collision, own-property check
+          // on the null-prototype map (audit F2 doctrine).
+          if (Object.prototype.hasOwnProperty.call(row.models, key)) {
+            table.warnings.push(`model key "${key}" duplicated for provider "${provider}"; first wins`);
+            continue;
+          }
+          row.models[key] = rawValue;
+          compiledBooleans++;
+        }
+        // A row that compiled to no boolean at all is vacuous: dropped
+        // SILENTLY (not damage — there is simply nothing in it to enforce),
+        // so the status counts list only providers with at least one rule.
+        if (row.enabled === undefined && Object.keys(row.models).length === 0) continue;
+        table.providers[provider] = row;
+      }
+    }
+  }
+
+  table.enabled = compiledBooleans > 0 || table.defaultPolicy !== "allow";
+  return table;
+}
+
+// modelRecallDecision is the table's whole logic: ONE pure tri-state decision
+// per turn/tool call, following the specificity ladder (FIRST MATCH WINS):
+//
+//   1. exact provider+model entry (inside the provider row);
+//   2. the provider row's provider-level `enabled`;
+//   3. the `default` policy.
+//
+// The ordering is deliberate: a per-model exception goes INSIDE the provider
+// row (ladder 1) and beats that provider's own default (ladder 2), and a
+// listed provider row beats the default policy (ladder 3) — that is the
+// allowlist mechanism: default:"deny" with a provider row enabled:true
+// admits exactly that provider. Per-model rules are scoped under their
+// provider precisely because the same model id can be served by different
+// providers with different data-retention terms (a personal Codex
+// subscription and an enterprise subscription can both serve
+// "gpt-5.6-sol", one without ZDR and one with) — a model id only ever means
+// something under its parent provider. An off table returns "unspecified"
+// for every input: callers gate on === "deny" only, so the off path is inert.
+//
+// Inputs are host-supplied metadata: exact, trimmed, case-sensitive matching
+// (the anti-spoof invariant — no case folding, prefix, or wildcard in v1).
+// An absent leg (undefined/empty/whitespace/non-string) falls through the
+// ladder to the default policy: denylist users are unaffected, allowlist
+// users (default:"deny") fail closed by explicit opt-in.
+export function modelRecallDecision(
+  table: ModelRecallTable,
+  providerId: string | undefined,
+  modelId: string | undefined,
+): ModelRecallDecision {
+  if (!table.enabled) return "unspecified";
+  // Defensive trim: the adapters already trim, but the table is compiled
+  // from trimmed keys, so an untrimmed input would otherwise miss the
+  // operator's row. A polluted key shape can never resolve: providers and
+  // every models map are null-prototype (audit F1/F2 doctrine).
+  const provider = typeof providerId === "string" ? providerId.trim() : "";
+  const model = typeof modelId === "string" ? modelId.trim() : "";
+  if (provider) {
+    const row = Object.prototype.hasOwnProperty.call(table.providers, provider)
+      ? table.providers[provider]
+      : undefined;
+    if (row) {
+      // Ladder 1: exact provider+model entry (own-only check — the row's
+      // models map is null-prototype, so "__proto__" resolves nothing).
+      if (model && Object.prototype.hasOwnProperty.call(row.models, model)) {
+        return row.models[model] ? "allow" : "deny";
+      }
+      // Ladder 2: the provider-level default — ahead of the default policy,
+      // so a listed provider row is the allowlist mechanism.
+      if (row.enabled !== undefined) return row.enabled ? "allow" : "deny";
+    }
+  }
+  // Ladder 3: the default policy — including every absent-identity turn.
+  return table.defaultPolicy;
+}
+
+// modelIdentityLeg trims ONE host-reported model-identity leg: a non-string
+// or empty/whitespace value means "the host did not attribute this turn to
+// one" — undefined, never "", so the ladder falls through to the default
+// policy exactly like a missing leg.
+function modelIdentityLeg(raw: any): string | undefined {
+  if (typeof raw !== "string") return undefined;
+  const trimmed = raw.trim();
+  return trimmed || undefined;
+}
+
+// resolveModelRecallGate is the HOOK-shape adapter: PluginHookAgentContext
+// carries the host-resolved modelProviderId / modelId. The
+// ONLY verdict recallHandler's floor acts on is "deny"; "allow" is not a
+// re-grant (see the section header).
+export function resolveModelRecallGate(live: ResolvedConfig, ctx: any): ModelRecallDecision {
+  return modelRecallDecision(live.model_recall, modelIdentityLeg(ctx?.modelProviderId), modelIdentityLeg(ctx?.modelId));
+}
+
+// resolveModelRecallGateFromToolCtx is the TOOL-shape adapter: the tool
+// factory's OpenClawPluginToolContext carries activeModel: { provider?,
+// modelId?, modelRef? }. Duck-typed and null-safe: a missing or odd
+// activeModel is an absent identity (the default policy decides), never a
+// crash. modelRef is deliberately NOT parsed — it is a display/reference
+// string, not the host's resolved identity pair, and parsing it would invent
+// a matching surface the host never guaranteed.
+export function resolveModelRecallGateFromToolCtx(live: ResolvedConfig, toolCtx: any): ModelRecallDecision {
+  const activeModel = toolCtx?.activeModel;
+  const shaped = activeModel != null && typeof activeModel === "object";
+  return modelRecallDecision(
+    live.model_recall,
+    shaped ? modelIdentityLeg((activeModel as any).provider) : undefined,
+    shaped ? modelIdentityLeg((activeModel as any).modelId) : undefined,
+  );
 }
 
 // --- per-session recall toggle (/memini-recall + Control UI) --------------------
@@ -2312,6 +2643,43 @@ export function buildWarnings(boot: Bootstrap, live: ResolvedConfig, hs: Handsha
     });
   }
 
+  // Per-model / per-model-provider recall policy note: ONLY when the table
+  // is enabled, so an off install's warning list (and /memini-status output)
+  // stays byte-identical. Same shape as the sender_access note above.
+  if (live.model_recall.enabled) {
+    if (live.model_recall.defaultPolicy === "deny") {
+      warnings.push({
+        level: "note",
+        code: "model-recall-deny-default",
+        message:
+          "recall_per_model_provider default is deny: unlisted model providers/models are denied recall injection and memory_* reads; turns the host cannot attribute a model to fail closed",
+      });
+    }
+  }
+
+  // Normalize-time damage to the model-recall config key (malformed/duplicate/
+  // non-object entries dropped, invalid default) rode on the table for exactly
+  // this surface — before it, the operator's rows silently disappeared. Level
+  // "warn", not "note": dropped config is the operator's rows NOT taking
+  // effect — actionable misconfiguration, the same class as
+  // sender-access-config-problems above, and the failure direction that
+  // matters here: an operator who believes they configured a deny gets a
+  // silent no-op with no feedback otherwise. Deliberately OUTSIDE the enabled
+  // gate, same as accessWarnings: a malformed-but-disabled config still
+  // surfaces its damage. An off install with the key absent compiles to an
+  // empty warnings list, so its output stays byte-identical.
+  const recallWarnings = live.model_recall.warnings;
+  if (recallWarnings.length > 0) {
+    const shown = recallWarnings.slice(0, 3).join("; ");
+    const more = recallWarnings.length > 3 ? ` (+${recallWarnings.length - 3} more)` : "";
+    warnings.push({
+      level: "warn",
+      code: "model-recall-config-problems",
+      message: `recall_per_model_provider config had ${recallWarnings.length} problem(s) dropped at normalize time: ${shown}${more}`,
+      fix: "check the recall_per_model_provider keys in plugins.entries.memini.config",
+    });
+  }
+
   if (isPlaintextBearerUnsafe(boot.baseUrl, boot.apiKey)) {
     warnings.push({
       level: "warn",
@@ -2395,6 +2763,21 @@ export function renderStatus(
     const matrixRows = matrixAgents.reduce((n, id) => n + Object.keys(live.sender_access.agents[id]).length, 0);
     L.push(
       `  ${pad("sender_access", 28)} default ${live.sender_access.defaultPolicy} — ${matrixAgents.length} agents, ${matrixRows} rows`,
+    );
+  }
+  // Only when the model recall table is enabled: an off install's PLUGIN
+  // block stays byte-identical. One line, same voice as the sender_access
+  // line above — the compiled policy shape, not runtime state: a per-turn
+  // live verdict is unknowable here, because command contexts carry no model
+  // identity.
+  if (live.model_recall.enabled) {
+    const recallProviders = Object.keys(live.model_recall.providers).length;
+    const recallProviderRules = Object.values(live.model_recall.providers).reduce(
+      (n, row) => n + Object.keys(row.models).length,
+      0,
+    );
+    L.push(
+      `  ${pad("model recall policy", 28)} default ${live.model_recall.defaultPolicy} — ${recallProviders} providers, ${recallProviderRules} provider-model rules`,
     );
   }
   L.push("");
@@ -2637,10 +3020,23 @@ export function registerMeminiRecallCommand(api: any, ctx: SessionContext, store
         const agentId = agentIdentity(cmdCtx);
         const configDefault = configDefaultRecall(ctx.cfg, agentId);
         const hardOff = recallHardOff(ctx.cfg, agentId);
+        // Model recall policy note (config-only layer — the synchronous
+        // baseline IS the whole truth): the toggle is a SOFT layer. A denied
+        // model/provider gets no automatic recall and this toggle cannot
+        // re-grant it (recallHandler's floor runs before the toggle store is
+        // consulted). Only when the table is enabled: an off install's
+        // output stays byte-identical. configDefaultRecall/recallHardOff stay
+        // model-agnostic — the policy is a floor, not a config-default leg.
+        const modelRecallNote = ctx.cfg.model_recall.enabled
+          ? "a per-model / per-provider recall policy is configured: a model the policy denies gets no automatic recall, and this toggle cannot re-grant it"
+          : undefined;
         const arg = String(cmdCtx?.args || "").trim();
 
         if (!arg) {
           const { record, error } = await readOverride(key);
+          const notes: string[] = [];
+          if (error) notes.push(`override lookup failed (${error}); showing the config default`);
+          if (modelRecallNote) notes.push(modelRecallNote);
           return {
             text: renderRecallToggleStatus({
               sessionKey: key,
@@ -2648,7 +3044,7 @@ export function registerMeminiRecallCommand(api: any, ctx: SessionContext, store
               configDefault,
               hardOff,
               storeAvailable: store.available,
-              notes: error ? [`override lookup failed (${error}); showing the config default`] : undefined,
+              notes: notes.length ? notes : undefined,
             }),
           };
         }
@@ -2675,6 +3071,7 @@ export function registerMeminiRecallCommand(api: any, ctx: SessionContext, store
           configDefault,
           hardOff,
           storeAvailable: store.available,
+          notes: modelRecallNote ? [modelRecallNote] : undefined,
         });
         if (parsed.change === "default") {
           const head = before?.record !== undefined
@@ -2804,6 +3201,15 @@ export function registerMeminiTools(api: any, client: MeminiClient, ctx: Session
   // operator's, not the model's). Off path: resolveSenderAccess returns null
   // and every gate below is inert — byte-identical.
   const accessDenied = "memini: memory access for this sender is disabled by policy";
+  // Model recall policy (recall_per_model_provider): the
+  // model-shaped twin of the floor above — a denied model/provider gets the
+  // READ tools' existing empty/error shape with this generic note (no config
+  // details) and NO server call. The floor is deny-only and READ-side only:
+  // capture (agent_end) and the write tools (memory_remember/memory_forget)
+  // are deliberately UNGATED — they write to the memini server (the user's
+  // own store), not to the model provider, so gating them would not reduce
+  // provider exposure and would silently stop memory accumulation.
+  const modelAccessDenied = "memini: memory access for this model is disabled by policy";
   // The decision is computed ONCE per execute from the factory ctx via the
   // SAME resolveSenderAccess seam the hooks use (exported, not a closure here:
   // this factory lives outside register()), BEFORE namespace resolution: a
@@ -2835,6 +3241,13 @@ export function registerMeminiTools(api: any, client: MeminiClient, ctx: Session
         const live = await sessionLive(ctx);
         const access = resolveSenderAccess(live, toolCtx);
         if (access && !access.recall) return text({ results: [], note: accessDenied });
+        // Model recall floor (recall_per_model_provider):
+        // a denied model/provider reads nothing from this tool — the existing
+        // empty shape with the generic note, NO server call. "allow" is not a
+        // re-grant; the normal path below still runs.
+        if (resolveModelRecallGateFromToolCtx(live, toolCtx) === "deny") {
+          return text({ results: [], note: modelAccessDenied });
+        }
         const scope = resolveToolNamespace(live, toolCtx);
         if ("reason" in scope) {
           return text({ results: [], note: `memini: per-sender memory unavailable for this turn (${scope.reason})` });
@@ -2903,6 +3316,11 @@ export function registerMeminiTools(api: any, client: MeminiClient, ctx: Session
         const live = await sessionLive(ctx);
         const access = resolveSenderAccess(live, toolCtx);
         if (access && !access.recall) return text({ briefing: null, error: accessDenied });
+        // Model recall floor: a denied model/provider gets the briefing's
+        // existing error shape, NO server call (see memory_recall above).
+        if (resolveModelRecallGateFromToolCtx(live, toolCtx) === "deny") {
+          return text({ briefing: null, error: modelAccessDenied });
+        }
         const scope = resolveToolNamespace(live, toolCtx);
         if ("reason" in scope) {
           return text({ briefing: null, error: `memini: per-sender memory unavailable for this turn (${scope.reason})` });
@@ -2963,6 +3381,11 @@ export function registerMeminiTools(api: any, client: MeminiClient, ctx: Session
         const live = await sessionLive(ctx);
         const access = resolveSenderAccess(live, toolCtx);
         if (access && !access.recall) return text({ memories: [], note: accessDenied });
+        // Model recall floor: a denied model/provider gets the existing empty
+        // shape, NO server call (see memory_recall above).
+        if (resolveModelRecallGateFromToolCtx(live, toolCtx) === "deny") {
+          return text({ memories: [], note: modelAccessDenied });
+        }
         const scope = resolveToolNamespace(live, toolCtx);
         if ("reason" in scope) {
           return text({ memories: [], note: `memini: per-sender memory unavailable for this turn (${scope.reason})` });
@@ -3457,6 +3880,21 @@ const plugin: {
       const access = resolveSenderAccess(live, hookCtx);
       if (access && !access.recall) {
         api.logger?.debug?.("memini: sender_access denies automatic recall for this sender");
+        return;
+      }
+      // Per-model / per-model-provider recall policy (recall_per_model_provider):
+      // the DENY-ONLY hard floor, same placement and
+      // doctrine as the matrix above — decided BEFORE the per-session toggle
+      // lookup and the agents policy below, so no SOFT layer can re-grant a
+      // denied model/provider. Only "deny" short-circuits: an "allow"
+      // verdict is a per-turn permission, never a grant (it must not override
+      // a recall the user or operator turned OFF — the layers below still
+      // decide within what the table permits). Debug-level only, same
+      // reasoning as the matrix denial: the policy is the operator's, not an
+      // error, and per-turn warns would be spam. Off path: the table is
+      // disabled and every verdict is "unspecified" — byte-identical.
+      if (resolveModelRecallGate(live, hookCtx) === "deny") {
+        api.logger?.debug?.("memini: model recall policy denies automatic recall for this model/provider");
         return;
       }
       // Per-session override; a store failure falls back to the config default.

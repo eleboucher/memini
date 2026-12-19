@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execSync } from "node:child_process";
 import plugin, {
+  buildWarnings,
   createSessionContext,
   detectSystemKind,
   effectiveNamespace,
@@ -2957,6 +2958,309 @@ test("sender_access: absent key leaves every existing behavior untouched (explic
   }
 });
 
+// --- per-model / per-model-provider recall policy (model floor) -------------------
+//
+// Driven through plugin.register + the fake fetch, exactly like the sender_access
+// tests above: denials are asserted by the ABSENCE of /v1/search calls, allowances
+// by their presence. The floor is deny-only and READ-side only: capture (agent_end)
+// and the write tools are OUT of scope (they write to the memini server — the
+// user's own store — not the model provider), and that is pinned below too.
+
+test("model recall: the deny floor stops injection for denied models; allowed models flow", async () => {
+  const hooks = {};
+  const requests = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = matrixFetch(requests);
+  try {
+    await plugin.register({
+      pluginConfig: {
+        enabled: true,
+        // The goal's example config, verbatim.
+        recall_per_model_provider: {
+          "local-model": { enabled: true },
+          "openai-codex-subscription": { enabled: false },
+          "my-llm-gateway-proxy": {
+            "qwen-local-model-2": true,
+            "gpt-5.6-sol": false,
+            "claude-opus-5.5-zdr": true,
+          },
+        },
+      },
+      registerMemoryCapability() {}, registerHook() {},
+      on(name, handler) { hooks[name] = handler; },
+      logger: { warn() {}, debug() {} },
+      registerTool() {},
+    });
+
+    // Denied provider: no recall, no /v1/search call at all.
+    const deniedCtx = {
+      agentId: "main", sessionId: "sess-deny",
+      modelProviderId: "openai-codex-subscription", modelId: "gpt-5.6-sol",
+    };
+    assert.equal(await hooks.before_prompt_build({ prompt: "how did we fix auth?" }, deniedCtx), undefined);
+    assert.equal(requests.filter((r) => r.url.endsWith("/v1/search")).length, 0, "a denied provider must not hit /v1/search");
+
+    // Denied per-model entry inside an otherwise-unlisted provider.
+    const deniedModelCtx = {
+      agentId: "main", sessionId: "sess-deny2",
+      modelProviderId: "my-llm-gateway-proxy", modelId: "gpt-5.6-sol",
+    };
+    assert.equal(await hooks.before_prompt_build({ prompt: "q" }, deniedModelCtx), undefined);
+    assert.equal(requests.filter((r) => r.url.endsWith("/v1/search")).length, 0);
+
+    // ALLOWED provider: the normal flow (prependContext).
+    const allowedCtx = {
+      agentId: "main", sessionId: "sess-allow",
+      modelProviderId: "local-model", modelId: "qwen-local-model-2",
+    };
+    const recall = await hooks.before_prompt_build({ prompt: "how did we fix auth?" }, allowedCtx);
+    assert.match(recall.prependContext, /prior fact/);
+    assert.ok(requests.some((r) => r.url.endsWith("/v1/search")), "an allowed provider recalls");
+
+    // CAPTURE is NOT gated: the denied model's turn still writes (out of scope
+    // by design — capture writes to the user's own store, not the provider).
+    await hooks.agent_end(matrixMessages, deniedCtx);
+    assert.ok(requests.some((r) => r.url.endsWith("/v1/memories")), "capture writes regardless of the model floor");
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test("model recall: soft layers cannot re-grant a denied model", async () => {
+  // (1) The session carries an EXPLICIT toggle ON in the store and
+  // agents.<id>.recall is true, and the model is policy-denied. The floor is
+  // decided BEFORE the toggle lookup, so no SOFT layer can re-grant it
+  // (the same ordering pin as the sender_access toggle test above).
+  const hooks = {};
+  const requests = [];
+  const rows = new Map([["sess-deny", { enabled: true, updatedAt: Date.now() }]]);
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = matrixFetch(requests);
+  try {
+    await plugin.register({
+      pluginConfig: {
+        enabled: true,
+        agents: { main: { recall: true } },
+        recall_per_model_provider: { "openai-codex-subscription": { enabled: false } },
+      },
+      registerMemoryCapability() {}, registerHook() {},
+      on(name, handler) { hooks[name] = handler; },
+      logger: { warn() {}, debug() {} },
+      registerTool() {},
+      runtime: { state: { openKeyedStoreV2() { return fakeKeyedStore(rows); } } },
+    });
+    const turnCtx = {
+      agentId: "main", sessionId: "sess-deny",
+      modelProviderId: "openai-codex-subscription", modelId: "gpt-5",
+    };
+    assert.equal(
+      await hooks.before_prompt_build({ prompt: "q" }, turnCtx),
+      undefined,
+      "the model floor outranks an explicit toggle ON and agents recall:true",
+    );
+    assert.equal(requests.filter((r) => r.url.endsWith("/v1/search")).length, 0);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+
+  // (2) An ALLOWED model with the session toggle OFF still gets no injection:
+  // "allow" is a per-turn permission, never a re-grant of a recall turned off.
+  const hooks2 = {};
+  const requests2 = [];
+  const rows2 = new Map([["sess-off", { enabled: false, updatedAt: Date.now() }]]);
+  const realFetch2 = globalThis.fetch;
+  globalThis.fetch = matrixFetch(requests2);
+  try {
+    await plugin.register({
+      pluginConfig: {
+        enabled: true,
+        recall_per_model_provider: { "local-model": { enabled: true } },
+      },
+      registerMemoryCapability() {}, registerHook() {},
+      on(name, handler) { hooks2[name] = handler; },
+      logger: { warn() {}, debug() {} },
+      registerTool() {},
+      runtime: { state: { openKeyedStoreV2() { return fakeKeyedStore(rows2); } } },
+    });
+    const turnCtx = {
+      agentId: "main", sessionId: "sess-off",
+      modelProviderId: "local-model", modelId: "qwen",
+    };
+    assert.equal(
+      await hooks2.before_prompt_build({ prompt: "q" }, turnCtx),
+      undefined,
+      "an allow signal never overrides a session toggle OFF",
+    );
+    assert.equal(requests2.filter((r) => r.url.endsWith("/v1/search")).length, 0);
+  } finally {
+    globalThis.fetch = realFetch2;
+  }
+});
+
+test("model recall: read tools deny a denied model with no server call; writes are unaffected", async () => {
+  const modelConfig = {
+    recall_per_model_provider: {
+      "openai-codex-subscription": { enabled: false },
+      "local-model": { enabled: true },
+    },
+  };
+  const note = "memini: memory access for this model is disabled by policy";
+
+  // Denied model: the three READ tools return their existing empty/error shapes
+  // with the generic note and make NO server call.
+  const client = fakeClient();
+  const deniedCtx = { agentId: "main", activeModel: { provider: "openai-codex-subscription", modelId: "gpt-5" } };
+  const denied = await collectTools(client, modelConfig, deniedCtx);
+  const recall = await denied.byName.memory_recall.execute("id", { query: "q" });
+  assert.deepEqual(JSON.parse(recall.content[0].text), { results: [], note });
+  const briefing = await denied.byName.memory_briefing.execute("id", {});
+  assert.deepEqual(JSON.parse(briefing.content[0].text), { briefing: null, error: note });
+  const list = await denied.byName.memory_list.execute("id", {});
+  assert.deepEqual(JSON.parse(list.content[0].text), { memories: [], note });
+  assert.equal(client.calls.length, 0, "a denied model must make NO server call on the read tools");
+
+  // Writes are NOT gated (they write to the memini server, not the provider).
+  const remember = await denied.byName.memory_remember.execute("id", { content: "fact" });
+  assert.equal(JSON.parse(remember.content[0].text).success, true);
+  const forget = await denied.byName.memory_forget.execute("id", { id: "m1" });
+  assert.equal(JSON.parse(forget.content[0].text).forgotten, true);
+  assert.ok(client.calls.length > 0, "the write tools still reach the server for a denied model");
+
+  // Allowed model: the read tools flow normally.
+  const client2 = fakeClient();
+  const allowedCtx = { agentId: "main", activeModel: { provider: "local-model", modelId: "qwen" } };
+  const allowed = await collectTools(client2, modelConfig, allowedCtx);
+  const r = await allowed.byName.memory_recall.execute("id", { query: "q" });
+  assert.ok(JSON.parse(r.content[0].text).results.length > 0);
+  assert.ok(client2.calls.length > 0);
+
+  // Absent model identity on the tool ctx: the table still decides (allow here).
+  const client3 = fakeClient();
+  const absent = await collectTools(client3, modelConfig, { agentId: "main" });
+  const r3 = await absent.byName.memory_recall.execute("id", { query: "q" });
+  assert.ok(JSON.parse(r3.content[0].text).results.length > 0);
+});
+
+test("model recall: absent keys leave every existing behavior untouched (explicit pin)", async () => {
+  // The byte-identical off path: a ctx carrying model identity flows normally
+  // when the feature keys are absent — the policy is never consulted.
+  const hooks = {};
+  const requests = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = matrixFetch(requests);
+  try {
+    await plugin.register({
+      pluginConfig: { enabled: true },
+      registerMemoryCapability() {}, registerHook() {},
+      on(name, handler) { hooks[name] = handler; },
+      logger: { warn() {}, debug() {} },
+      registerTool() {},
+    });
+    const turnCtx = {
+      agentId: "main", sessionId: "sess-1",
+      modelProviderId: "openai-codex-subscription", modelId: "gpt-5.6-sol",
+    };
+    const recall = await hooks.before_prompt_build({ prompt: "how did we fix auth?" }, turnCtx);
+    assert.match(recall.prependContext, /prior fact/, "the off path ignores model identity entirely");
+    await hooks.agent_end(matrixMessages, turnCtx);
+    assert.ok(requests.some((r) => r.url.endsWith("/v1/memories")));
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+  // buildWarnings agrees: an off install's warning list carries nothing
+  // model-recall-shaped (byte-identical /memini-status output).
+  const offCfg = resolveConfig({});
+  const boot = { baseUrl: "http://localhost:8080", apiKey: "", namespaceEnv: "" };
+  assert.equal(buildWarnings(boot, offCfg, undefined).some((w) => w.code.startsWith("model-recall")), false);
+});
+
+test("model recall: /memini-status surfaces the policy and warnings; byte-identical when absent", async () => {
+  const realFetch = globalThis.fetch;
+  // Handshake + probes all fail fast: the status renders the degraded report,
+  // which is all the policy surface needs.
+  globalThis.fetch = withHandshakeFailure(async () => ({
+    ok: false, status: 500, async json() { return {}; }, async text() { return ""; },
+  }));
+  try {
+    // Enabled: the PLUGIN block gains the policy line, and WARNINGS gains the
+    // deny-default note + the normalize-damage warn.
+    const defs = {};
+    registerMeminiCommands(
+      { logger: { warn() {} }, registerCommand(def) { defs[def.name] = def.handler; } },
+      createSessionContext(
+        {
+          recall_per_model_provider: {
+            default: "deny",
+            "local-model": { enabled: true, "qwen-local": true },
+            broken: true, // non-object row -> normalize warning
+          },
+        },
+        process.env,
+        tmpdir(),
+      ),
+    );
+    const { text } = await defs["memini-status"]({});
+    assert.match(text, /model recall policy\s+default deny — 1 providers, 1 provider-model rules/);
+    assert.match(text, /model-recall-deny-default/);
+    assert.match(text, /model-recall-config-problems/);
+    assert.match(text, /1 problem\(s\) dropped at normalize time/);
+
+    // Absent: no policy line, no model-recall warnings — byte-identical output.
+    const defs2 = {};
+    registerMeminiCommands(
+      { logger: { warn() {} }, registerCommand(def) { defs2[def.name] = def.handler; } },
+      createSessionContext({ enabled: true }, process.env, tmpdir()),
+    );
+    const { text: offText } = await defs2["memini-status"]({});
+    assert.doesNotMatch(offText, /model recall policy/);
+    assert.doesNotMatch(offText, /model-recall-/);
+
+    // Malformed-but-disabled: the damage warn surfaces even though the table
+    // is disabled (no policy line, no deny-default note) — a silent no-op with
+    // no feedback is the failure direction this feature exists to prevent
+    // (sender_access precedent: its config-problems block sits outside its
+    // enabled gate too). Here: a string typo on `enabled` leaves the table
+    // disabled, and the operator still sees the dropped row.
+    const defs3 = {};
+    registerMeminiCommands(
+      { logger: { warn() {} }, registerCommand(def) { defs3[def.name] = def.handler; } },
+      createSessionContext(
+        { recall_per_model_provider: { "my-llm-gateway": { enabled: "false" } } },
+        process.env,
+        tmpdir(),
+      ),
+    );
+    const { text: malformedText } = await defs3["memini-status"]({});
+    assert.match(malformedText, /model-recall-config-problems/);
+    assert.match(malformedText, /1 problem\(s\) dropped at normalize time/);
+    assert.match(malformedText, /my-llm-gateway/);
+    assert.doesNotMatch(malformedText, /model recall policy/, "a disabled table reports no policy line");
+    assert.doesNotMatch(malformedText, /model-recall-deny-default/);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test("model recall: /memini-recall notes the policy when enabled; silent when absent", async () => {
+  // Enabled: BOTH renderRecallToggleStatus call sites carry the note — the
+  // status path (no args) and the post-change path.
+  const def = await recallCommand(
+    { recall_per_model_provider: { "local-model": { enabled: true } } },
+    fakeToggleStore(),
+  );
+  const status = await def.handler({ sessionKey: "agent:main:s1", args: "", isAuthorizedSender: true });
+  assert.match(status.text, /per-model \/ per-provider recall policy is configured/);
+  assert.match(status.text, /a model the policy denies gets no automatic recall, and this toggle cannot re-grant it/);
+  const changed = await def.handler({ sessionKey: "agent:main:s1", args: "off", isAuthorizedSender: true });
+  assert.match(changed.text, /per-model \/ per-provider recall policy is configured/);
+
+  // Absent: no note anywhere (byte-identical output).
+  const defOff = await recallCommand({ enabled: true }, fakeToggleStore());
+  const offStatus = await defOff.handler({ sessionKey: "agent:main:s1", args: "", isAuthorizedSender: true });
+  assert.doesNotMatch(offStatus.text, /per-model/);
+  const offChanged = await defOff.handler({ sessionKey: "agent:main:s1", args: "off", isAuthorizedSender: true });
+  assert.doesNotMatch(offChanged.text, /per-model/);
+});
 // --- openclaw_identities collision warning at startup ----------------------------
 //
 // Registry collisions are a MISCONFIGURATION surface: the warning fires

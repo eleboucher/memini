@@ -124,6 +124,23 @@ test("manifest configSchema mirrors sender_access", () => {
   assert.equal(rowMap?.properties?.recall?.type, "boolean");
 });
 
+test("manifest configSchema mirrors the model-recall key", () => {
+  // The per-model / per-provider recall key must be declared in the manifest
+  // mirror too, or hosts reject them. Nested shape mirrors the typebox schema:
+  // recall_per_model_provider = { default?: allow|deny, [providerId]: { enabled?:
+  // boolean, [modelId]: boolean } } (provider rows are the additionalProperties;
+  // the per-model entries are the row's additionalProperties). Per-model rules
+  // are scoped under their provider on purpose (the same model id can be
+  // served by different providers with different data-retention terms), so no
+  // provider-agnostic key exists in this schema at all.
+  const manifest = JSON.parse(readFileSync(manifestUrl, "utf8"));
+  const props = manifest.configSchema?.properties ?? {};
+  const rp = props.recall_per_model_provider;
+  assert.equal(rp?.type, "object", "recall_per_model_provider must be mirrored in the manifest schema");
+  assert.deepEqual(rp?.properties?.default?.enum, ["allow", "deny"]);
+  assert.equal(rp?.additionalProperties?.properties?.enabled?.type, "boolean");
+  assert.equal(rp?.additionalProperties?.additionalProperties?.type, "boolean");
+});
 test("browser bundle is self-contained (no bare openclaw/ or @memini/ runtime specifiers)", (t) => {
   if (!existsSync(browserDistUrl)) {
     t.skip("dist/control-ui/index.js not built");
