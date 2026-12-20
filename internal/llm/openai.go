@@ -10,6 +10,8 @@ import (
 	"github.com/openai/openai-go/v4"
 	"github.com/openai/openai-go/v4/option"
 	"github.com/openai/openai-go/v4/shared"
+
+	"github.com/eleboucher/memini/internal/httputil"
 )
 
 // OpenAIClient is a Client backed by an OpenAI-compatible /chat/completions
@@ -30,11 +32,17 @@ func NewOpenAI(cfg Config) (*OpenAIClient, error) {
 	if cfg.Model == "" {
 		return nil, errors.New("llm: Model is required")
 	}
+	httpClient := httpClientOr(cfg.HTTPClient, cfg.Timeout)
+	apiKey := cfg.APIKey
+	if httputil.PlainHTTPBearer(cfg.BaseURL, apiKey) {
+		httpClient = httputil.WithBearer(httpClient, apiKey)
+		apiKey = ""
+	}
 	opts := []option.RequestOption{
 		option.WithBaseURL(strings.TrimRight(cfg.BaseURL, "/")),
-		option.WithAPIKey(cfg.APIKey),
+		option.WithAPIKey(apiKey),
 		option.WithMaxRetries(maxRetries),
-		option.WithHTTPClient(httpClientOr(cfg.HTTPClient, cfg.Timeout)),
+		option.WithHTTPClient(httpClient),
 	}
 	var extra []option.RequestOption
 	for key, raw := range cfg.ExtraBody {

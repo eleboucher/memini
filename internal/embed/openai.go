@@ -63,9 +63,14 @@ func NewOpenAI(cfg OpenAIConfig) (*OpenAIClient, error) {
 	if httpClient == nil {
 		httpClient = &http.Client{Timeout: defaultHTTPTimeout, Transport: httputil.ReplayablePOST(httputil.NewBackendTransport())}
 	}
+	apiKey := cfg.APIKey
+	if httputil.PlainHTTPBearer(cfg.BaseURL, apiKey) {
+		httpClient = httputil.WithBearer(httpClient, apiKey)
+		apiKey = ""
+	}
 	opts := []option.RequestOption{
 		option.WithBaseURL(strings.TrimRight(cfg.BaseURL, "/")),
-		option.WithAPIKey(cfg.APIKey),
+		option.WithAPIKey(apiKey),
 		option.WithMaxRetries(maxRetries),
 		option.WithHTTPClient(httpClient),
 		option.WithMiddleware(failFastOnRateLimit),
