@@ -1,6 +1,6 @@
 {
   "name": "@eleboucher/memini",
-  "version": "0.7.47",
+  "version": "0.7.48",
   "private": true,
   "files": [
     "dist",
