@@ -291,7 +291,7 @@ description = "Regenerate the Python client in clients/python from api/openapi.y
 # renovate: datasource=pypi depName=openapi-python-client
 env.OPENAPI_PYTHON_CLIENT_VERSION = "0.30.0"
 # renovate: datasource=pypi depName=ruff
-env.RUFF_VERSION = "0.17.7"
+env.RUFF_VERSION = "0.17.8"
 # The directory is removed first because the generator's --overwrite leaves
 # files the spec no longer produces. --fail-on-warning: otherwise an operation
 # or schema the generator cannot handle is skipped with only a warning.
