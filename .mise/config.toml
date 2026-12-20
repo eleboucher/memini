@@ -74,7 +74,7 @@ description = "Validate the Claude Code plugin manifest, hooks and skills (CI ga
 # Runs a pinned Claude Code through npx so the gate does not depend on, or
 # shadow, whatever `claude` the contributor has installed. Needs no login.
 # renovate: datasource=npm depName=@anthropic-ai/claude-code
-env.CLAUDE_CODE_VERSION = "2.1.346"
+env.CLAUDE_CODE_VERSION = "2.1.353"
 run = 'npx --yes "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" plugin validate --strict plugin'
 
 [tasks.test-integration]
