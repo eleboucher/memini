@@ -572,11 +572,96 @@ details) and makes **no server call**; the check runs before namespace
 resolution. Slash commands and the Control UI recall toggle are NOT gated —
 operator/UX surfaces (the host gates command senders via
 `isAuthorizedSender`); the toggle they write is a soft layer the matrix can
-never re-grant through.
+never re-grant through. The same tool-gating pattern applies to the
+[per-model / per-provider recall policy](#per-model--per-provider-recall-recall_per_model_provider)
+below — with one difference: there only the three READ tools are gated,
+because capture and the write tools write to the user's own store, not to
+the model provider.
 
 **Interaction with `namespace_per_user_or_sender`**: independent keys that
 compose. The matrix decides WHETHER a sender gets memory at all; per-sender
 namespaces decide WHERE it lands. Either, both, or neither can be on.
+
+### Per-model / per-provider recall (`recall_per_model_provider`)
+
+A **model-keyed recall floor**: which model providers / models may RECEIVE
+recalled memories at all. Recall injection and the `memory_recall` /
+`memory_briefing` / `memory_list` results are delivered into prompts sent
+to whatever model provider the host resolved for the turn — a
+personal-subscription or free-tier cloud provider that lacks
+zero-data-retention (ZDR) or trains on inputs by default is a leak risk for
+your personal/sensitive memories. This key keeps recall for local models
+and ZDR-certified cloud models while shutting it off for the rest.
+**Opt-in**: absent, the feature is off and every path stays byte-identical.
+
+```jsonc
+"recall_per_model_provider": {
+  "default": "allow",             // "allow" | "deny" — policy for UNLISTED providers/models (default "allow")
+  "local-model": { "enabled": true },                 // provider-level default for this provider
+  "openai-codex-subscription": { "enabled": false },  // deny every model on this provider
+  "my-llm-gateway-proxy": {                            // per-model entries inside a provider row
+    "qwen-local-model-2": true,
+    "gpt-5.6-sol": false,
+    "claude-opus-5.5-zdr": true
+  }
+}
+```
+
+Semantics:
+
+- `default: "allow"` (the default) is **denylist** behavior: unlisted
+  providers/models keep full recall. `default: "deny"` is **allowlist**
+  behavior and **fails closed** — including on turns the host cannot
+  attribute a model to (no provider/model identity reported).
+- Each provider row carries the reserved boolean key `enabled` (the
+  provider-level default) plus any number of `modelId: boolean` per-model
+  entries. Reserved names: `default` (the policy slot) and `enabled` (the
+  row key) cannot be used as literal provider/model ids inside these keys;
+  a provider literally named `default` is dropped with a warning.
+- The **specificity ladder** resolves each turn (first match wins):
+  1. exact provider+model entry (inside the provider row);
+  2. the provider row's `enabled`;
+  3. the `default` policy.
+- Per-model rules live INSIDE their provider row on purpose: the same model
+  id can be served by different providers with different data-retention
+  terms — you may have BOTH a personal Codex subscription providing
+  `gpt-5.6-sol` with no ZDR AND a work enterprise subscription providing a
+  ZDR `gpt-5.6-sol`. A model id only ever means something under its parent
+  provider, so a per-model exception goes inside the provider row (ladder 1)
+  and beats that provider's own default (ladder 2).
+- **Hard floor**: a denied model/provider cannot be re-granted by
+  `/memini-recall on`, the Control UI toggle, or `agents.<id>.recall` — the
+  policy check runs before the toggle store is even consulted (same doctrine
+  as the [access matrix](#access-matrix-sender_access)). An **allowed**
+  model is NOT a re-grant either: the soft layers still decide within what
+  the table permits (a `/memini-recall off` session stays off).
+- **Scope**: the floor gates automatic recall injection and the three READ
+  tools (`memory_recall`, `memory_briefing`, `memory_list` — a denied call
+  returns its existing empty/error shape with a generic note and makes no
+  server call). Capture (`agent_end`) and the write tools (`memory_remember`,
+  `memory_forget`) are NOT gated: they write to the memini server — the
+  user's own store — not to the model provider.
+- **Matching** is exact, trimmed, and case-sensitive (no case folding,
+  prefix, or wildcard in v1): copy provider/model ids verbatim from your
+  host's actual catalog — drift is visible as a rule that simply never
+  matches, never as a silent ambiguity.
+- **Absent identity / older hosts**: a turn that carries no model identity
+  falls through to the `default` policy — denylist users are unaffected;
+  allowlist users (`default: "deny"`) fail closed by explicit opt-in. Hosts
+  that do not report model identity at all behave as if every turn were
+  unattributed.
+- Normalize-time damage (non-boolean values, malformed rows, reserved keys)
+  is **dropped with a warning** — drop-don't-coerce, same doctrine as the
+  matrix above — and surfaces under `/memini-status` WARNINGS
+  (`model-recall-config-problems`); a `default: "deny"` install also gets
+  the `model-recall-deny-default` note. `/memini-status` reports the
+  compiled policy and the counts, not a per-turn live verdict (command
+  contexts carry no model identity).
+
+Honest trust boundary: the host-supplied model identity (`modelProviderId`/
+`modelId` on hook contexts, `activeModel` on tool-factory contexts) is
+advisory metadata, not a security boundary against the local operator — this
+policy is a floor against accidental disclosure, not an anti-tamper boundary.
 
 ### Explicit tools (`expose_tools`)
 

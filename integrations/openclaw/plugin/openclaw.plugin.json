@@ -83,6 +83,19 @@
           }
         }
       },
+      "recall_per_model_provider": {
+        "type": "object",
+        "properties": {
+          "default": { "type": "string", "enum": ["allow", "deny"] }
+        },
+        "additionalProperties": {
+          "type": "object",
+          "properties": {
+            "enabled": { "type": "boolean" }
+          },
+          "additionalProperties": { "type": "boolean" }
+        }
+      },
       "fallback_on_error": { "type": "boolean" },
       "timeout_ms": { "type": "number" },
       "recall_budget_ms": { "type": "number" },
