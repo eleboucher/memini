@@ -15,7 +15,7 @@ env:
   # .mise/config.toml pins the tools and defines the tasks; every gate below
   # is `mise run <task>`, the same command a contributor runs locally.
   # renovate: datasource=github-releases depName=jdx/mise
-  MISE_VERSION: "2026.12.7"
+  MISE_VERSION: "2026.12.14"
   # Each job installs only the tools it needs; without this `mise run` would
   # install the whole dev toolchain (kind, kubectl, ...) on first use.
   MISE_AUTO_INSTALL: "false"
