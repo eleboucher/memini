@@ -640,11 +640,17 @@ Semantics:
   returns its existing empty/error shape with a generic note and makes no
   server call). Capture (`agent_end`) and the write tools (`memory_remember`,
   `memory_forget`) are NOT gated: they write to the memini server — the
-  user's own store — not to the model provider.
+  user's own store — not to the model provider. The floor gates new
+  retrieval only: recall results already in the session transcript are not
+  withdrawn, so after switching (or failing over) to a denied model, start a
+  new session.
 - **Matching** is exact, trimmed, and case-sensitive (no case folding,
   prefix, or wildcard in v1): copy provider/model ids verbatim from your
-  host's actual catalog — drift is visible as a rule that simply never
-  matches, never as a silent ambiguity.
+  host's catalog, and use the bare model id, not `provider/model`. A rule
+  that does not match is silently ignored, so under `default: "allow"` a
+  mistyped id fails open and recall still reaches that provider. For
+  privacy-critical setups prefer `default: "deny"`, where a mistyped id
+  fails closed instead.
 - **Absent identity / older hosts**: a turn that carries no model identity
   falls through to the `default` policy — denylist users are unaffected;
   allowlist users (`default: "deny"`) fail closed by explicit opt-in. Hosts

@@ -223,12 +223,7 @@ const typeboxConfigSchema = Type.Object(
     // for UNLISTED providers ("deny" = allowlist, fail-closed); each
     // provider row is an object with the RESERVED boolean key `enabled`
     // (provider-level default) plus flat `modelId: boolean` per-model
-    // entries (NOT a nested `models` object). Per-model rules live INSIDE
-    // their provider row on purpose: the same model id can be served by
-    // different providers with different data-retention terms (a personal
-    // Codex subscription and an enterprise subscription can both serve
-    // "gpt-5.6-sol", one without ZDR and one with), so a model id only
-    // ever means something under its parent provider.
+    // entries (NOT a nested `models` object); see normalizeModelRecallPolicy.
     recall_per_model_provider: Type.Optional(
       Type.Object(
         {
@@ -1633,6 +1628,13 @@ export function normalizeModelRecallPolicy(providerRaw: any): ModelRecallTable {
             table.warnings.push(`model key "${key}" duplicated for provider "${provider}"; first wins`);
             continue;
           }
+          // Kept, but a "provider/model" ref never matches the bare model id
+          // the host reports, so under default "allow" it would fail open.
+          if (key.startsWith(`${provider}/`)) {
+            table.warnings.push(
+              `recall_per_model_provider: model "${key}" for provider "${provider}" looks like a provider/model ref; use the bare model id`,
+            );
+          }
           row.models[key] = rawValue;
           compiledBooleans++;
         }
@@ -1660,12 +1662,7 @@ export function normalizeModelRecallPolicy(providerRaw: any): ModelRecallTable {
 // row (ladder 1) and beats that provider's own default (ladder 2), and a
 // listed provider row beats the default policy (ladder 3) — that is the
 // allowlist mechanism: default:"deny" with a provider row enabled:true
-// admits exactly that provider. Per-model rules are scoped under their
-// provider precisely because the same model id can be served by different
-// providers with different data-retention terms (a personal Codex
-// subscription and an enterprise subscription can both serve
-// "gpt-5.6-sol", one without ZDR and one with) — a model id only ever means
-// something under its parent provider. An off table returns "unspecified"
+// admits exactly that provider. An off table returns "unspecified"
 // for every input: callers gate on === "deny" only, so the off path is inert.
 //
 // Inputs are host-supplied metadata: exact, trimmed, case-sensitive matching

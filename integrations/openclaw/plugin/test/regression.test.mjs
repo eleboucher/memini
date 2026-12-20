@@ -2975,7 +2975,7 @@ test("model recall: the deny floor stops injection for denied models; allowed mo
     await plugin.register({
       pluginConfig: {
         enabled: true,
-        // The goal's example config, verbatim.
+        // The README example config, verbatim.
         recall_per_model_provider: {
           "local-model": { enabled: true },
           "openai-codex-subscription": { enabled: false },

@@ -2477,7 +2477,7 @@ test("model recall: absent keys compile to the disabled table (off path)", () =>
   assert.equal(effectiveConfig(on, fakeHandshake()).model_recall, on.model_recall);
 });
 
-test("model recall: the goal's example config compiles exactly", () => {
+test("model recall: the README example config compiles exactly", () => {
   const t = normalizeModelRecallPolicy({
     "local-model": { enabled: true },
     "openai-codex-subscription": { enabled: false },
@@ -2515,6 +2515,15 @@ test("model recall: the goal's example config compiles exactly", () => {
   // through the row to the allow default.
   assert.equal(modelRecallDecision(t, "my-llm-gateway-proxy", "unlisted-model"), "allow");
   assert.equal(modelRecallDecision(t, "unlisted-provider", "any-model"), "allow");
+});
+
+test("model recall: a provider/model ref as a model key is kept but warned", () => {
+  const t = normalizeModelRecallPolicy({
+    openrouter: { "openrouter/gpt-x": false, "meta-llama/llama-4": false },
+  });
+  assert.equal(t.warnings.length, 1);
+  assert.match(t.warnings[0], /openrouter\/gpt-x.*bare model id/);
+  assert.equal(modelRecallDecision(t, "openrouter", "meta-llama/llama-4"), "deny");
 });
 
 test("model recall: the specificity ladder is first-match-wins", () => {
