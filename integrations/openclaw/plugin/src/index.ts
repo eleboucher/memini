@@ -3271,7 +3271,7 @@ export function registerMeminiTools(api: any, client: MeminiClient, ctx: Session
           return text({ results: [], note: `memini: per-sender memory unavailable for this turn (${scope.reason})` });
         }
         const ns = scope.ns;
-        const body: any = { query: params.query, limit: params.limit || live.recall_limit || 3 };
+        const body: any = { query: params.query, limit: params.limit || live.recall_limit || 5 };
         if (params.tags?.length) body.tags = params.tags;
         if (params.metadata && Object.keys(params.metadata).length) body.metadata = params.metadata;
         // An unrecognized scope is dropped rather than forwarded: /v1/search
@@ -3672,8 +3672,8 @@ const plugin: {
     // doesn't collapse the dedupe window: recall_limit=50 with 5 steps/turn
     // injects 250 ids/turn, evicting 200 of them from a fixed cap=50 — the
     // guard degrades to "this step" instead of "this turn." At the default
-    // recall_limit=3, 10 turns × 3 = 30 ids, well under 200.
-    const MAX_INJECTED_PER_SESSION = Math.max(200, (sessionCtx.cfg.recall_limit || 3) * 10);
+    // recall_limit=5, 10 turns × 5 = 50 ids, well under 200.
+    const MAX_INJECTED_PER_SESSION = Math.max(200, (sessionCtx.cfg.recall_limit || 5) * 10);
     const rememberInjected = (session: string, ids: string[]) => {
       let seen = injectedBySession.get(session);
       if (!seen) {

@@ -27,7 +27,7 @@ Environment:
     MEMINI_HOME                     caller's personal namespace, sent as X-Memini-Home (unset = no home leg)
     MEMINI_API_KEY                  bearer token, if memini requires auth
     MEMINI_REQUIRE_HTTPS            1 (or true, yes, on) to refuse sending a token over plaintext HTTP
-    MEMINI_RECALL_LIMIT             max memories recalled per turn (default 3; beneath the server's setting)
+    MEMINI_RECALL_LIMIT             max memories recalled per turn (default 5; beneath the server's setting)
     MEMINI_INJECT_RECALL_MIN_SCORE  floor (>=) on the final ranked (composite) score for auto-recall (default 0; beneath the server's setting)
     MEMINI_INJECT_RECALL_MAX_TOK    hard token ceiling on the recall block (0 = unbounded; beneath the server's setting)
     MEMINI_INJECT_LABELS            comma/pipe bullet labels: tier, confidence, age
@@ -38,7 +38,7 @@ Environment:
                                     Hermes drops a provider's prefetch after 8s.
 
 Each env var above beats the server's handshake-resolved settings, which beat
-the built-in default (recall_limit=3, no score floor, unbounded tokens).
+the built-in default (recall_limit=5, no score floor, unbounded tokens).
 recall/capture (on by default) have no local env toggle here — only the
 server's settings can turn them off — so as not to invent a knob this
 provider has never exposed.
@@ -824,7 +824,7 @@ CLIENT_KNOBS: tuple[tuple[str, str], ...] = (
     ("MEMINI_REQUIRE_HTTPS", "0"),
     ("MEMINI_NAMESPACE", "(auto: handshake/git/cwd)"),
     ("MEMINI_HOME", ""),
-    ("MEMINI_RECALL_LIMIT", "3"),
+    ("MEMINI_RECALL_LIMIT", "5"),
     ("MEMINI_INJECT_RECALL_MIN_SCORE", "0"),
     ("MEMINI_INJECT_RECALL_MAX_TOK", "uncapped"),
     ("MEMINI_INJECT_LABELS", ""),
@@ -1052,7 +1052,7 @@ class MeminiMemoryProvider(MemoryProvider):
 
         env_limit = _int_env("MEMINI_RECALL_LIMIT", None)
         if env_limit is not None:
-            self._recall_limit = env_limit if env_limit > 0 else 3
+            self._recall_limit = env_limit if env_limit > 0 else 5
         else:
             server_limit = settings.get("recall_limit")
             self._recall_limit = (

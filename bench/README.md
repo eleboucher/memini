@@ -803,7 +803,7 @@ Reading it against the baseline:
 ### The production window (k=3) and the rerank demotion
 
 Every shipped turn-injection integration (hermes, openclaw, opencode, pi,
-openwebui) requests `limit = recall_limit` (default 3) and injects the entire
+openwebui) requests `limit = recall_limit` (3 when this was measured, 5 since) and injects the entire
 response; the MCP tool defaults to k=10, delivered whole. Nobody truncates
 below k, so the cross-encoder demoting a promoted fact within the window
 reorders delivered memories rather than dropping any — a rerank pin/blend was

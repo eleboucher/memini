@@ -5061,7 +5061,7 @@ test("user-prompt-submit.mjs: cache hit → recalls with the prompt as query und
     assert.equal(calls[0].ns, "srv/app", "recall must target the cached-handshake namespace");
     const body = JSON.parse(calls[0].body);
     assert.equal(body.query, "what did we decide about auth tokens", "the prompt is the query");
-    assert.equal(body.limit, 3, "recall_limit default");
+    assert.equal(body.limit, 5, "recall_limit default");
     assert.equal(body.source, "prompt", "prompt recall must declare source=prompt");
     assert.deepEqual(body.exclude_metadata, { session_id: "p1" }, "own session's captures excluded");
     const parsed = JSON.parse(stdout);

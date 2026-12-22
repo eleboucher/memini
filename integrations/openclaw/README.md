@@ -154,7 +154,7 @@ temporary big hammer.
 | `memini-namespace` | Show, set, or clear the server-side namespace pin for this install   |
 
 Recall shaping (both optional, matching the opencode/Claude Code plugins):
-`recall_limit` (max memories per turn, default **3**) and `recall_max_tokens`
+`recall_limit` (max memories per turn, default **5**) and `recall_max_tokens`
 (hard token ceiling on the recall block, default **250** — an explicit `0` is
 treated as unset and falls back to that shared default, so the cap cannot be
 disabled from config; set a higher value to fit a raised `recall_limit`, the

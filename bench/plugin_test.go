@@ -58,7 +58,7 @@ func TestRunPluginCountsHarm(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := bench.PluginResult{
-		Request:   bench.PluginRequest{Limit: 3, MaxTokens: 250, MinRankScore: 0.5},
+		Request:   bench.PluginRequest{Limit: 5, MaxTokens: 250, MinRankScore: 0.5},
 		Questions: 4, RecallAtLimit: 0.5, TokensInjectedMean: 21.25, HitsReturned: 5,
 		EmptyAnswerable: 1, StaleQuestions: 1,
 		AbstentionQuestions: 1, AbstentionReturned: 1, AbstentionHits: 2,
@@ -113,8 +113,8 @@ func TestRankFloorKeepsResultsOffline(t *testing.T) {
 	if with.HitsReturned >= without.HitsReturned || with.TokensInjectedMean >= without.TokensInjectedMean {
 		t.Fatalf("the floor no longer changes the result set: with %+v without %+v", with, without)
 	}
-	if with.RecallAtLimit != 116.0/166 || without.RecallAtLimit != 120.0/166 {
-		t.Fatalf("recall at limit: with %.4f without %.4f, want 116/166 and 120/166 as last measured", with.RecallAtLimit, without.RecallAtLimit)
+	if with.RecallAtLimit != 128.0/166 || without.RecallAtLimit != 132.0/166 {
+		t.Fatalf("recall at limit: with %.4f without %.4f, want 128/166 and 132/166 as last measured", with.RecallAtLimit, without.RecallAtLimit)
 	}
 	if with.AbstentionReturned != 15 {
 		t.Fatalf("abstention returned %d, want 15 (saturated) as first measured", with.AbstentionReturned)

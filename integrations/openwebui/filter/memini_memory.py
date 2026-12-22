@@ -358,7 +358,7 @@ class Filter:
             default=True, description="Capture the completed turn after each response"
         )
         recall_limit: int = Field(
-            default=3, description="Max memories injected per turn"
+            default=5, description="Max memories injected per turn"
         )
         timeout_ms: int = Field(
             default=30000,

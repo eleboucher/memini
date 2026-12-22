@@ -158,7 +158,7 @@ test("resolveConfig: defaults match the documented contract", () => {
   // nothing at all, so a cross-encoder presented as "memory is broken".
   assert.equal(cfg.timeout_ms, 30000);
   assert.equal(cfg.expose_tools, true);
-  assert.equal(cfg.recall_limit, 3);
+  assert.equal(cfg.recall_limit, 5);
 });
 
 test("resolveConfig: base_url falls back to MEMINI_BASE_URL, config wins, retired aliases are IGNORED", () => {
@@ -179,8 +179,8 @@ test("resolveConfig: base_url falls back to MEMINI_BASE_URL, config wins, retire
 
 test("resolveConfig: explicit recall_limit survives, zero/negative/non-finite fall back", () => {
   assert.equal(resolveConfig({ recall_limit: 12 }).recall_limit, 12);
-  assert.equal(resolveConfig({ recall_limit: 0 }).recall_limit, 3);
-  assert.equal(resolveConfig({ recall_limit: Number.NaN }).recall_limit, 3);
+  assert.equal(resolveConfig({ recall_limit: 0 }).recall_limit, 5);
+  assert.equal(resolveConfig({ recall_limit: Number.NaN }).recall_limit, 5);
 });
 
 test("effectiveNamespace: return type is `string | null`", () => {
@@ -593,7 +593,7 @@ test("registerMeminiTools: memory_recall shapes the request body from typed para
   assert.equal(call.path, "/v1/search");
   assert.deepEqual(call.body, {
     query: "auth race",
-    limit: 3,
+    limit: 5,
     tags: ["auth"],
     metadata: { category: "bug_fixes" },
   });

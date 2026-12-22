@@ -148,7 +148,7 @@ headers.
 
 The native plugins (opencode, Pi, Hermes, OpenClaw, Open WebUI, and the
 Claude Code plugin) share the same recall defaults: **recall and capture
-on, `recall_limit=3`, recall token budget uncapped**, plain bullet
+on, `recall_limit=5`, recall token budget uncapped**, plain bullet
 formatting (set `MEMINI_INJECT_LABELS=tier` to add a tier prefix — supported
 by opencode, Pi, Hermes, and OpenClaw; the Open WebUI filter always emits
 plain bullets). Each

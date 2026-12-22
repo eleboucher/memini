@@ -430,19 +430,19 @@
   ],
   "plugin": {
     "request": {
-      "limit": 3,
+      "limit": 5,
       "max_tokens": 250,
       "min_rank_score": 0.5
     },
     "questions": 166,
-    "recall_at_limit": 0.6626506024096386,
-    "tokens_injected_mean": 106.23493975903614,
-    "hits_returned": 392,
+    "recall_at_limit": 0.7289156626506024,
+    "tokens_injected_mean": 138.36746987951807,
+    "hits_returned": 509,
     "empty_answerable": 0,
-    "stale_questions": 35,
+    "stale_questions": 39,
     "abstention_questions": 15,
     "abstention_returned": 15,
-    "abstention_hits": 44
+    "abstention_hits": 67
   },
   "stored": {
     "procedural": 2,
@@ -501,11 +501,12 @@
         "ids": [
           "n-entity-stop",
           "n-entity-why",
-          "n-entity-kept"
+          "n-entity-kept",
+          "ct-hermes-turn-scaffold"
         ],
-        "tokens": 151,
+        "tokens": 189,
         "hit": true,
-        "stale": false
+        "stale": true
       }
     },
     {
@@ -749,10 +750,12 @@
         "ids": [
           "n-contra-validto",
           "n-contra-shrink",
-          "ca-consolidation-embed-first-why"
+          "ca-consolidation-embed-first-why",
+          "n-contra-why",
+          "cb-rerank-failfast-why"
         ],
-        "tokens": 135,
-        "hit": false,
+        "tokens": 232,
+        "hit": true,
         "stale": true
       }
     },
@@ -846,9 +849,10 @@
         "ids": [
           "n-cool-createdat",
           "n-interact-shield",
-          "ce-corrob-noresolve"
+          "ce-corrob-noresolve",
+          "n-subtree"
         ],
-        "tokens": 147,
+        "tokens": 181,
         "hit": true,
         "stale": false
       }
@@ -866,9 +870,11 @@
         "ids": [
           "n-writededup-off",
           "cb-dedup-collapse",
-          "ct-openclaw-skipsystem-off"
+          "ct-openclaw-skipsystem-off",
+          "cb-dedup-collapse-why",
+          "n-mergehint-default"
         ],
-        "tokens": 120,
+        "tokens": 208,
         "hit": true,
         "stale": true
       }
@@ -904,11 +910,13 @@
         "ids": [
           "cb-gate-dontknow",
           "n-tier-clientdefault",
-          "n-reserve-why"
+          "n-reserve-why",
+          "n-reserve-0",
+          "n-temporal-default"
         ],
-        "tokens": 147,
+        "tokens": 233,
         "hit": false,
-        "stale": false
+        "stale": true
       }
     },
     {
@@ -924,10 +932,12 @@
         "ids": [
           "n-distill-dates",
           "ct-doctor-demote-configured",
-          "cb-gate-dontknow"
+          "cb-gate-dontknow",
+          "n-temporal-default",
+          "n-demote-168"
         ],
-        "tokens": 143,
-        "hit": false,
+        "tokens": 233,
+        "hit": true,
         "stale": false
       }
     },
@@ -962,9 +972,10 @@
         "ids": [
           "n-tier-episodic",
           "ct-hermes-tier-omit",
-          "ct-hermes-tier-semantic"
+          "ct-hermes-tier-semantic",
+          "n-tier-classify"
         ],
-        "tokens": 142,
+        "tokens": 180,
         "hit": true,
         "stale": true
       }
@@ -982,9 +993,11 @@
         "ids": [
           "n-rerank-timeout-3",
           "n-recall-limit-clamp",
-          "n-tier-clientdefault"
+          "n-tier-clientdefault",
+          "cb-gate-dontknow",
+          "cd-br-locomo-rrf"
         ],
-        "tokens": 87,
+        "tokens": 199,
         "hit": false,
         "stale": true
       }
@@ -1020,9 +1033,11 @@
         "ids": [
           "n-cool-updatedat",
           "n-interact-bench",
-          "n-tier-clientdefault"
+          "n-tier-clientdefault",
+          "cb-gate-strengthen",
+          "n-recall-limit-clamp"
         ],
-        "tokens": 97,
+        "tokens": 180,
         "hit": false,
         "stale": true
       }
@@ -1040,9 +1055,11 @@
         "ids": [
           "n-reserve-2",
           "n-reserve-0",
-          "ca-consolidation-embed-first-why"
+          "ca-consolidation-embed-first-why",
+          "n-reserve-bench",
+          "n-tier-clientdefault"
         ],
-        "tokens": 145,
+        "tokens": 232,
         "hit": true,
         "stale": true
       }
@@ -1060,9 +1077,10 @@
         "ids": [
           "n-reserve-bench",
           "n-qa-benches-bypass",
-          "cb-gate-strengthen"
+          "cb-gate-strengthen",
+          "cb-pilot-headroom-gate"
         ],
-        "tokens": 149,
+        "tokens": 207,
         "hit": true,
         "stale": false
       }
@@ -1080,9 +1098,11 @@
         "ids": [
           "cb-pilot-next-experiment",
           "cd-env-writededupaction",
-          "n-semgate-qwen3"
+          "n-semgate-qwen3",
+          "cb-config-canonical",
+          "n-reserve-quality"
         ],
-        "tokens": 159,
+        "tokens": 240,
         "hit": false,
         "stale": false
       }
@@ -1139,9 +1159,11 @@
         "ids": [
           "n-tier-clientdefault",
           "n-reserve-0",
-          "n-semgate-add"
+          "n-semgate-add",
+          "n-distill-dates",
+          "cb-pilot-next-experiment"
         ],
-        "tokens": 129,
+        "tokens": 219,
         "hit": false,
         "stale": true
       }
@@ -1177,9 +1199,11 @@
         "ids": [
           "n-tier-clientdefault",
           "ca-consolidation-tombstone-source",
-          "n-demote-off"
+          "n-demote-off",
+          "n-recall-forget",
+          "n-cool-createdat"
         ],
-        "tokens": 122,
+        "tokens": 208,
         "hit": false,
         "stale": true
       }
@@ -1197,10 +1221,12 @@
         "ids": [
           "n-rerank-timeout-3",
           "ca-rerank-maxbatchchars",
-          "n-tier-clientdefault"
+          "n-tier-clientdefault",
+          "n-rerank-timeout-10",
+          "n-rerank-timeout-why"
         ],
-        "tokens": 107,
-        "hit": false,
+        "tokens": 202,
+        "hit": true,
         "stale": true
       }
     },
@@ -1276,11 +1302,13 @@
         "ids": [
           "cd-env-writededupaction",
           "cb-tier-omit-classify",
-          "n-tier-clientdefault"
+          "n-tier-clientdefault",
+          "n-reserve-0",
+          "cb-gate-dontknow"
         ],
-        "tokens": 146,
+        "tokens": 244,
         "hit": false,
-        "stale": false
+        "stale": true
       }
     },
     {
@@ -1296,9 +1324,11 @@
         "ids": [
           "ca-hermes-provider-singleselect",
           "cd-hermespath",
-          "n-inline-extract"
+          "n-inline-extract",
+          "cd-hermes-activate",
+          "ca-embed-model-guard-why"
         ],
-        "tokens": 114,
+        "tokens": 208,
         "hit": false,
         "stale": false
       }
@@ -1316,9 +1346,11 @@
         "ids": [
           "ca-embed-model-guard",
           "ca-embed-model-guard-why",
-          "n-contra-wiring"
+          "n-contra-wiring",
+          "n-tier-clientdefault",
+          "ct-hermes-action-replace"
         ],
-        "tokens": 151,
+        "tokens": 232,
         "hit": false,
         "stale": false
       }
@@ -1336,9 +1368,10 @@
         "ids": [
           "ca-temporal-rerank",
           "ca-sqlitevec-txlock",
-          "ca-dedup-daily-default"
+          "ca-dedup-daily-default",
+          "cd-mcpfix"
         ],
-        "tokens": 166,
+        "tokens": 210,
         "hit": true,
         "stale": false
       }
@@ -1356,9 +1389,11 @@
         "ids": [
           "cd-tiers-bulkimport",
           "ca-recallminscore-01",
-          "n-briefing-durable"
+          "n-briefing-durable",
+          "cd-gateway-why",
+          "cd-env-consolidate"
         ],
-        "tokens": 126,
+        "tokens": 222,
         "hit": true,
         "stale": false
       }
@@ -1376,9 +1411,11 @@
         "ids": [
           "ca-rerank-topn-removed",
           "ct-rerank-topn-20",
-          "ca-dedup-daily-default"
+          "ca-dedup-daily-default",
+          "ct-rerank-topn-removed",
+          "cb-env-shrink"
         ],
-        "tokens": 140,
+        "tokens": 238,
         "hit": true,
         "stale": true
       }
@@ -1545,9 +1582,10 @@
         "ids": [
           "n-mergehint-default",
           "ca-tombstonettl-offdefault",
-          "n-recall-split"
+          "n-recall-split",
+          "n-defaults-policy"
         ],
-        "tokens": 125,
+        "tokens": 173,
         "hit": true,
         "stale": true
       }
@@ -1620,9 +1658,10 @@
         "ids": [
           "cd-br-locomo-rrf",
           "n-semgate-qwen3",
-          "n-semgate-add"
+          "n-semgate-add",
+          "cb-gate-dontknow"
         ],
-        "tokens": 158,
+        "tokens": 216,
         "hit": false,
         "stale": false
       }
@@ -1640,9 +1679,11 @@
         "ids": [
           "ca-rerank-topn-removed",
           "ce-promote-interval",
-          "n-bench-writemode"
+          "n-bench-writemode",
+          "ca-dedup-bestforteffort",
+          "n-contra-store"
         ],
-        "tokens": 134,
+        "tokens": 232,
         "hit": true,
         "stale": false
       }
@@ -1716,10 +1757,12 @@
         "ids": [
           "cb-dedup-collapse-why",
           "cb-env-shrink",
-          "n-dedup-source"
+          "n-dedup-source",
+          "cb-env-deprecation",
+          "cb-dedup-collapse"
         ],
-        "tokens": 125,
-        "hit": false,
+        "tokens": 211,
+        "hit": true,
         "stale": false
       }
     },
@@ -1756,9 +1799,10 @@
         "ids": [
           "cb-pilot-next-experiment",
           "cb-gate-rationale",
-          "cb-gate-mechanism"
+          "cb-gate-mechanism",
+          "ca-confidence-decay-continuous"
         ],
-        "tokens": 160,
+        "tokens": 222,
         "hit": true,
         "stale": false
       }
@@ -1776,9 +1820,11 @@
         "ids": [
           "n-answer-loop",
           "cb-gate-strengthen",
-          "n-deploy-noop"
+          "n-deploy-noop",
+          "n-answer-abstain",
+          "cb-pilot-next-experiment"
         ],
-        "tokens": 140,
+        "tokens": 222,
         "hit": false,
         "stale": false
       }
@@ -1833,9 +1879,11 @@
         "ids": [
           "cb-level-types",
           "n-recall-limit-clamp",
-          "n-rank-weights"
+          "n-rank-weights",
+          "n-contra-why",
+          "cb-tier-omit-classify"
         ],
-        "tokens": 113,
+        "tokens": 225,
         "hit": true,
         "stale": false
       }
@@ -2038,9 +2086,10 @@
         "ids": [
           "cb-pilot-headroom-observed",
           "cb-pilot-headroom-gate",
-          "cd-cg-headroomresult"
+          "cd-cg-headroomresult",
+          "cd-cg-headroomgate"
         ],
-        "tokens": 137,
+        "tokens": 191,
         "hit": true,
         "stale": false
       }
@@ -2095,10 +2144,11 @@
         "ids": [
           "cb-pilot-next-experiment",
           "cb-pilot-rationale-regression",
-          "cb-pilot-headroom-gate"
+          "cb-pilot-headroom-gate",
+          "cb-pilot-recommendation"
         ],
-        "tokens": 150,
-        "hit": false,
+        "tokens": 202,
+        "hit": true,
         "stale": false
       }
     },
@@ -2115,9 +2165,10 @@
         "ids": [
           "ct-doctor-demote-hardcoded",
           "ct-doctor-demote-configured",
-          "n-namespace-move"
+          "n-namespace-move",
+          "n-entity-kept"
         ],
-        "tokens": 119,
+        "tokens": 163,
         "hit": true,
         "stale": true
       }
@@ -2192,9 +2243,11 @@
         "ids": [
           "ct-openclaw-systemkinds-trigger",
           "ct-openclaw-skipsystem-on",
-          "ct-openclaw-skipsystem-off"
+          "ct-openclaw-skipsystem-off",
+          "cb-env-shrink",
+          "ct-openclaw-systemkinds-strings"
         ],
-        "tokens": 117,
+        "tokens": 203,
         "hit": true,
         "stale": true
       }
@@ -2250,9 +2303,11 @@
         "ids": [
           "ct-server-idletimeout",
           "n-rerank-doccap",
-          "ct-server-writetimeout"
+          "ct-server-writetimeout",
+          "n-tier-clientdefault",
+          "n-semgate-add"
         ],
-        "tokens": 124,
+        "tokens": 213,
         "hit": true,
         "stale": true
       }
@@ -2270,9 +2325,10 @@
         "ids": [
           "ct-rerank-topn-removed",
           "ca-rerank-topn-removed",
-          "ca-dedup-bestforteffort"
+          "ca-dedup-bestforteffort",
+          "ce-promote-interval"
         ],
-        "tokens": 155,
+        "tokens": 196,
         "hit": true,
         "stale": false
       }
@@ -2290,9 +2346,10 @@
         "ids": [
           "n-rerank-timeout-3",
           "ct-rerank-topn-removed",
-          "cb-dedup-collapse-why"
+          "cb-dedup-collapse-why",
+          "n-cool-updatedat"
         ],
-        "tokens": 121,
+        "tokens": 147,
         "hit": false,
         "stale": true
       }
@@ -2328,10 +2385,12 @@
         "ids": [
           "n-tier-clientdefault",
           "cb-dedup-collapse-why",
-          "ct-openclaw-nsagent-false"
+          "ct-openclaw-nsagent-false",
+          "ca-embed-model-guard",
+          "ct-openclaw-nsagent-true"
         ],
-        "tokens": 127,
-        "hit": false,
+        "tokens": 219,
+        "hit": true,
         "stale": true
       }
     },
@@ -2368,10 +2427,12 @@
         "ids": [
           "cb-tier-omit-classify",
           "ct-hermes-tier-semantic",
-          "n-tier-clientdefault"
+          "n-tier-clientdefault",
+          "ct-hermes-tier-omit",
+          "n-hermes-token"
         ],
-        "tokens": 137,
-        "hit": false,
+        "tokens": 221,
+        "hit": true,
         "stale": true
       }
     },
@@ -2544,10 +2605,12 @@
         "ids": [
           "cb-pilot-headroom-observed",
           "cd-cg-headroomresult",
-          "cb-pilot-headroom-gate"
+          "cb-pilot-headroom-gate",
+          "cb-pilot-rationale-regression",
+          "cd-cg-headroomgate"
         ],
-        "tokens": 137,
-        "hit": false,
+        "tokens": 229,
+        "hit": true,
         "stale": false
       }
     },
@@ -2564,9 +2627,11 @@
         "ids": [
           "cb-dedup-collapse",
           "cb-dedup-collapse-why",
-          "n-rank-weights"
+          "n-rank-weights",
+          "n-dedup-bands",
+          "n-extract-vs-distill"
         ],
-        "tokens": 129,
+        "tokens": 227,
         "hit": false,
         "stale": false
       }
@@ -2696,9 +2761,11 @@
         "ids": [
           "cd-cg-motivation",
           "cb-pilot-motivation",
-          "cb-pilot-rationale-regression"
+          "cb-pilot-rationale-regression",
+          "cd-cg-distillinert",
+          "cb-pilot-next-experiment"
         ],
-        "tokens": 138,
+        "tokens": 250,
         "hit": true,
         "stale": false
       }
@@ -2716,9 +2783,10 @@
         "ids": [
           "cd-cg-distillinert",
           "cb-pilot-distill-inert",
-          "cb-pilot-motivation"
+          "cb-pilot-motivation",
+          "cb-pilot-next-experiment"
         ],
-        "tokens": 168,
+        "tokens": 222,
         "hit": true,
         "stale": false
       }
@@ -2792,9 +2860,11 @@
         "ids": [
           "cb-pilot-next-experiment",
           "cd-cg-corpus",
-          "n-recall-3"
+          "n-recall-3",
+          "cb-pilot-headroom-gate",
+          "cb-pilot-rationale-regression"
         ],
-        "tokens": 140,
+        "tokens": 236,
         "hit": true,
         "stale": false
       }
@@ -2812,9 +2882,11 @@
         "ids": [
           "cd-cg-headroomresult",
           "cb-pilot-headroom-observed",
-          "cb-pilot-rationale-regression"
+          "cb-pilot-rationale-regression",
+          "cd-cg-motivation",
+          "cb-pilot-headroom-gate"
         ],
-        "tokens": 117,
+        "tokens": 225,
         "hit": true,
         "stale": false
       }
@@ -2850,9 +2922,11 @@
         "ids": [
           "cd-env-consolidate",
           "n-validto-recall",
-          "n-contra-store"
+          "n-contra-store",
+          "cb-dedup-collapse",
+          "n-semgate-add"
         ],
-        "tokens": 124,
+        "tokens": 216,
         "hit": true,
         "stale": false
       }
@@ -2944,9 +3018,11 @@
         "ids": [
           "n-recall-split",
           "n-capture-default",
-          "ca-mcp-headershelper"
+          "ca-mcp-headershelper",
+          "n-dedup-bands",
+          "cd-cg-distillinert"
         ],
-        "tokens": 130,
+        "tokens": 232,
         "hit": false,
         "stale": true
       }
@@ -2983,9 +3059,11 @@
         "ids": [
           "n-rank-durable-decay-why",
           "n-defaults-policy",
-          "ct-openclaw-skipsystem-off"
+          "ct-openclaw-skipsystem-off",
+          "n-briefing",
+          "cd-tiers-shortcap"
         ],
-        "tokens": 142,
+        "tokens": 209,
         "hit": false,
         "stale": true
       }
@@ -3003,11 +3081,13 @@
         "ids": [
           "ca-embed-model-guard-why",
           "n-bench-writemode",
-          "n-entity-kept"
+          "n-entity-kept",
+          "n-recall-split",
+          "n-validto-recall"
         ],
-        "tokens": 137,
+        "tokens": 209,
         "hit": false,
-        "stale": false
+        "stale": true
       }
     },
     {
@@ -3023,9 +3103,11 @@
         "ids": [
           "cd-env-dedupsim",
           "ca-embeddims-guard",
-          "n-namespace-move"
+          "n-namespace-move",
+          "cd-mcpdiagnose",
+          "cb-env-shrink"
         ],
-        "tokens": 117,
+        "tokens": 196,
         "hit": false,
         "stale": false
       }
@@ -3043,9 +3125,11 @@
         "ids": [
           "ct-server-idletimeout",
           "ca-reembed-cmd",
-          "n-inline-extract"
+          "n-inline-extract",
+          "cd-hermespath",
+          "ca-embed-model-guard-why"
         ],
-        "tokens": 140,
+        "tokens": 238,
         "hit": false,
         "stale": false
       }
@@ -3083,9 +3167,11 @@
         "ids": [
           "ca-embeddims-guard-why",
           "n-interact-k3",
-          "ca-sqlitevec-txlock"
+          "ca-sqlitevec-txlock",
+          "n-recall-3",
+          "n-capture-default"
         ],
-        "tokens": 154,
+        "tokens": 230,
         "hit": false,
         "stale": false
       }
@@ -3103,9 +3189,11 @@
         "ids": [
           "ca-embed-model-guard-why",
           "ce-promote-minaccess",
-          "n-semgate-add"
+          "n-semgate-add",
+          "n-reserve-reexpose",
+          "ca-recallminscore-01"
         ],
-        "tokens": 152,
+        "tokens": 221,
         "hit": false,
         "stale": false
       }
@@ -3123,9 +3211,11 @@
         "ids": [
           "n-temporal-default",
           "cd-cg-motivation",
-          "n-distill-dates"
+          "n-distill-dates",
+          "n-temporal-anchor",
+          "n-ci-forgejo"
         ],
-        "tokens": 132,
+        "tokens": 178,
         "hit": false,
         "stale": false
       }
@@ -3143,9 +3233,10 @@
         "ids": [
           "cd-env-dedupsim",
           "ca-confidence-decay-continuous",
-          "ca-dedup-daily-default"
+          "ca-dedup-daily-default",
+          "n-deploy-noop"
         ],
-        "tokens": 153,
+        "tokens": 199,
         "hit": false,
         "stale": false
       }
@@ -3182,10 +3273,11 @@
         "ids": [
           "n-writededup-off",
           "n-mergehint-default",
-          "cb-env-shrink"
+          "cb-env-shrink",
+          "n-defaults-policy"
         ],
-        "tokens": 129,
-        "hit": false,
+        "tokens": 177,
+        "hit": true,
         "stale": false
       }
     },
@@ -3202,9 +3294,11 @@
         "ids": [
           "cd-env-writededupaction",
           "n-reserve-quality",
-          "cb-dedup-collapse"
+          "cb-dedup-collapse",
+          "ca-consolidation-embed-first",
+          "ca-consolidation-tombstone-source"
         ],
-        "tokens": 122,
+        "tokens": 222,
         "hit": false,
         "stale": false
       }
@@ -3222,9 +3316,10 @@
         "ids": [
           "n-cool-createdat",
           "n-interact-k3",
-          "cd-env-writededupaction"
+          "cd-env-writededupaction",
+          "cb-pilot-next-experiment"
         ],
-        "tokens": 143,
+        "tokens": 197,
         "hit": true,
         "stale": false
       }
@@ -3281,9 +3376,11 @@
         "ids": [
           "n-rerank-bound",
           "n-reserve-reexpose",
-          "cb-rerank-failfast-why"
+          "cb-rerank-failfast-why",
+          "ca-rerank-topn-removed",
+          "ca-temporal-rerank"
         ],
-        "tokens": 100,
+        "tokens": 210,
         "hit": false,
         "stale": false
       }
@@ -3301,9 +3398,10 @@
         "ids": [
           "cb-pilot-recommendation",
           "cb-pilot-headroom-gate",
-          "cb-gate-rationale"
+          "cb-gate-rationale",
+          "ca-dedup-daily-default"
         ],
-        "tokens": 159,
+        "tokens": 213,
         "hit": false,
         "stale": false
       }
@@ -3380,9 +3478,11 @@
         "ids": [
           "cb-gate-strengthen",
           "n-answer-loop",
-          "cb-config-canonical"
+          "cb-config-canonical",
+          "cb-pilot-next-experiment",
+          "n-recall-3"
         ],
-        "tokens": 146,
+        "tokens": 240,
         "hit": true,
         "stale": false
       }
@@ -3400,9 +3500,11 @@
         "ids": [
           "ce-corrob-noresolve",
           "cb-rerank-failfast-why",
-          "cb-dedup-collapse"
+          "cb-dedup-collapse",
+          "ct-openclaw-skipsystem-on",
+          "cb-gate-strengthen"
         ],
-        "tokens": 131,
+        "tokens": 224,
         "hit": false,
         "stale": false
       }
@@ -3438,9 +3540,10 @@
         "ids": [
           "cd-hermespath",
           "n-recall-split",
-          "ca-hermes-provider-singleselect"
+          "ca-hermes-provider-singleselect",
+          "n-entity-kept"
         ],
-        "tokens": 122,
+        "tokens": 166,
         "hit": false,
         "stale": true
       }
@@ -3478,9 +3581,10 @@
         "ids": [
           "ca-helm-route-split",
           "cd-gateway-why",
-          "cb-gate-dontknow"
+          "cb-gate-dontknow",
+          "ca-consolidation-tombstone-source"
         ],
-        "tokens": 170,
+        "tokens": 226,
         "hit": true,
         "stale": false
       }
@@ -3498,9 +3602,10 @@
         "ids": [
           "cd-chart-version",
           "cd-chart-secret",
-          "ca-helm-bjws-migration"
+          "ca-helm-bjws-migration",
+          "ca-helm-route-split"
         ],
-        "tokens": 99,
+        "tokens": 159,
         "hit": true,
         "stale": false
       }
@@ -3518,9 +3623,11 @@
         "ids": [
           "ca-embeddims-guard-why",
           "n-source-ids",
-          "n-semgate-add"
+          "n-semgate-add",
+          "cb-rerank-failfast",
+          "ca-embed-model-guard-why"
         ],
-        "tokens": 144,
+        "tokens": 234,
         "hit": false,
         "stale": false
       }
@@ -3538,10 +3645,12 @@
         "ids": [
           "ca-consolidation-tombstone-source",
           "cd-env-writededupaction",
-          "cd-tiers-shortcap"
+          "cd-tiers-shortcap",
+          "ca-consolidation-embed-first",
+          "cb-config-canonical"
         ],
-        "tokens": 151,
-        "hit": false,
+        "tokens": 247,
+        "hit": true,
         "stale": false
       }
     },
@@ -3578,10 +3687,12 @@
         "ids": [
           "ct-openclaw-nsagent-false",
           "n-namespace-move",
-          "n-subtree"
+          "n-subtree",
+          "ct-openclaw-systemkinds-strings",
+          "ct-openclaw-nsagent-true"
         ],
-        "tokens": 104,
-        "hit": false,
+        "tokens": 187,
+        "hit": true,
         "stale": true
       }
     },
@@ -3598,9 +3709,11 @@
         "ids": [
           "n-tier-classify",
           "n-deploy-noop",
-          "ce-promote-minaccess"
+          "ce-promote-minaccess",
+          "ce-promote-interval",
+          "n-dedup-bands"
         ],
-        "tokens": 132,
+        "tokens": 217,
         "hit": true,
         "stale": false
       }
@@ -3618,9 +3731,11 @@
         "ids": [
           "ce-corrob-cooldown",
           "n-recall-split",
-          "n-contra-store"
+          "n-contra-store",
+          "n-distill-dates",
+          "cd-gateway-why"
         ],
-        "tokens": 124,
+        "tokens": 212,
         "hit": false,
         "stale": true
       }
@@ -3638,9 +3753,11 @@
         "ids": [
           "cd-gateway-why",
           "ce-corrob-noresolve",
-          "n-interact-k3"
+          "n-interact-k3",
+          "n-contra-detector",
+          "n-answer-api"
         ],
-        "tokens": 144,
+        "tokens": 228,
         "hit": true,
         "stale": false
       }

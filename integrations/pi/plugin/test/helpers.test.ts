@@ -129,7 +129,7 @@ test("resolveLiveConfig: behavior knobs — env-override beats server beats buil
   const def = resolveLiveConfig(boot as any, facts, undefined, {});
   assert.equal(def.recall, true);
   assert.equal(def.capture, true);
-  assert.equal(def.recall_limit, 3);
+  assert.equal(def.recall_limit, 5);
   assert.equal(def.inject_dedupe, true);
   assert.deepEqual(def.inject_labels, []);
   assert.equal(def.min_capture_chars, 0);

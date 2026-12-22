@@ -156,8 +156,8 @@ class FilterFlow(unittest.TestCase):
         self.assertIn("prior note", out["messages"][0]["content"])
         self.assertEqual(out["messages"][1]["role"], "user")
         self.assertEqual(calls[0][0], "/v1/search")
-        # The default recall_limit (3) must reach the search request body.
-        self.assertEqual(calls[0][1]["limit"], 3)
+        # The default recall_limit (5) must reach the search request body.
+        self.assertEqual(calls[0][1]["limit"], 5)
         # No handshake configured -> the namespace valve default.
         self.assertEqual(calls[0][2], "openwebui")
 

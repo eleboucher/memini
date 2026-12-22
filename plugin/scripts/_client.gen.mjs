@@ -340,7 +340,7 @@ var BEHAVIOR_KNOBS = [
   { envName: "MEMINI_INJECT_LABELS", wireKey: "inject_labels", kind: "list", default: [] },
   { envName: "MEMINI_RECALL", wireKey: "recall", kind: "bool", default: true },
   { envName: "MEMINI_CAPTURE", wireKey: "capture", kind: "bool", default: true },
-  { envName: "MEMINI_RECALL_LIMIT", wireKey: "recall_limit", kind: "int", default: 3 },
+  { envName: "MEMINI_RECALL_LIMIT", wireKey: "recall_limit", kind: "int", default: 5 },
   { envName: "MEMINI_INJECT_RECALL_MAX_TOK", wireKey: "inject_recall_max_tok", kind: "int", default: 250 },
   { envName: "MEMINI_INJECT_RECALL_MIN_SCORE", wireKey: "inject_recall_min_score", kind: "float", default: 0.5 },
   { envName: "MEMINI_MIN_CAPTURE_CHARS", wireKey: "min_capture_chars", kind: "int", default: 0 },

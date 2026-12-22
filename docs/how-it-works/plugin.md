@@ -139,7 +139,7 @@ Every behavioral knob — thirty-one of them, covering capture, recall, injectio
 ```
 SETTINGS
   recall                       off                    <- env (overriding server)
-  recall_limit                 3                      (default)
+  recall_limit                 5                      (default)
   inject_briefing_max_tok      800                    <- server (global)
   capture_turns                on                     (default)
 ```

@@ -1139,7 +1139,7 @@ func DefaultClientSettings() ClientSettings {
 
 		Recall:      new(true),
 		Capture:     new(true),
-		RecallLimit: new(3),
+		RecallLimit: new(5),
 
 		InjectRecallMaxTok:   new(250),
 		InjectRecallMinScore: new(0.5),

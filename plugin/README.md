@@ -257,7 +257,7 @@ The hooks read `MEMINI_BASE_URL` / `MEMINI_API_KEY` from the environment Copilot
 
 ### opencode
 
-opencode doesn't use the Claude Code hook protocol; it has its own plugin system, shipped separately at [integrations/opencode/](../integrations/opencode/). That plugin already does automatic memory — recall on `chat.message` and per-turn episodic capture on `session.idle`, both on by default — plus the same `memory_*` MCP tools and skills. Defaults match this plugin (`recall_limit=3`, uncapped); see the opencode recipe for its options.
+opencode doesn't use the Claude Code hook protocol; it has its own plugin system, shipped separately at [integrations/opencode/](../integrations/opencode/). That plugin already does automatic memory — recall on `chat.message` and per-turn episodic capture on `session.idle`, both on by default — plus the same `memory_*` MCP tools and skills. Defaults match this plugin (`recall_limit=5`, uncapped); see the opencode recipe for its options.
 
 ## Layout
 
@@ -391,7 +391,7 @@ The SessionStart and PreToolUse hooks inject context into the agent's prompt. Th
 | Env var                          | Default | Description                                                                                                                                                                                                                                                                  |
 | -------------------------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `MEMINI_RECALL`                  | on      | Master switch for recall-driven injection. `MEMINI_RECALL=0` disables this hook AND the PreToolUse recall below.                                                                                                                                                             |
-| `MEMINI_RECALL_LIMIT`            | `3`     | Max hits injected per prompt.                                                                                                                                                                                                                                                |
+| `MEMINI_RECALL_LIMIT`            | `5`     | Max hits injected per prompt.                                                                                                                                                                                                                                                |
 | `MEMINI_INJECT_RECALL_MAX_TOK`   | `250`   | Token budget per prompt, enforced server-side (`max_tokens` on the search — the server drops the tail and reports it in the `[+N more]` footer) with the client trim kept as the old-server fallback. `0` uncaps.                                                            |
 | `MEMINI_INJECT_RECALL_MIN_SCORE` | `0.5`   | Floor on the composite post-rerank score — the final score shown in the activity feed. Enforced server-side via `min_rank_score` (floored hits appear in the feed marked as filtered); against older servers the plugin filters client-side instead. `0` disables the floor. |
 

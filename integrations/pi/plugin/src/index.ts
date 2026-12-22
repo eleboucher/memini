@@ -72,7 +72,7 @@ import {
 } from "@memini/client";
 
 const DEFAULT_BASE_URL = "http://localhost:8080";
-const DEFAULT_RECALL_LIMIT = 3;
+const DEFAULT_RECALL_LIMIT = 5;
 const DEFAULT_TOOL_RECALL_LIMIT = 10;
 const DEFAULT_TOOL_LIST_LIMIT = 20;
 const LIFECYCLE_TIMEOUT_MS = 3000;

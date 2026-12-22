@@ -334,14 +334,14 @@
   ],
   "plugin": {
     "request": {
-      "limit": 3,
+      "limit": 5,
       "max_tokens": 250,
       "min_rank_score": 0.5
     },
     "questions": 16,
     "recall_at_limit": 1,
-    "tokens_injected_mean": 132.1875,
-    "hits_returned": 40,
+    "tokens_injected_mean": 162,
+    "hits_returned": 49,
     "empty_answerable": 0,
     "stale_questions": 0,
     "abstention_questions": 0,
@@ -459,9 +459,10 @@
         "ids": [
           "lc-past-classify-1",
           "lc-control-3",
-          "lc-past-chunk-0"
+          "lc-past-chunk-0",
+          "lc-control-2"
         ],
-        "tokens": 151,
+        "tokens": 204,
         "hit": true,
         "stale": false
       }
@@ -479,9 +480,10 @@
         "ids": [
           "lc-past-classify-2",
           "lc-control-3",
-          "lc-past-chunk-0"
+          "lc-past-chunk-0",
+          "lc-control-2"
         ],
-        "tokens": 162,
+        "tokens": 215,
         "hit": true,
         "stale": false
       }
@@ -537,9 +539,10 @@
         "ids": [
           "lc-past-chunk-1",
           "lc-control-3",
-          "lc-past-chunk-0"
+          "lc-past-chunk-0",
+          "lc-control-2"
         ],
-        "tokens": 163,
+        "tokens": 216,
         "hit": true,
         "stale": false
       }
@@ -557,9 +560,10 @@
         "ids": [
           "lc-past-chunk-2",
           "lc-control-3",
-          "lc-past-chunk-0"
+          "lc-past-chunk-0",
+          "lc-control-2"
         ],
-        "tokens": 165,
+        "tokens": 218,
         "hit": true,
         "stale": false
       }
@@ -577,9 +581,10 @@
         "ids": [
           "lc-past-chunk-3",
           "lc-control-3",
-          "lc-past-chunk-0"
+          "lc-past-chunk-0",
+          "lc-control-2"
         ],
-        "tokens": 163,
+        "tokens": 216,
         "hit": true,
         "stale": false
       }
@@ -597,9 +602,10 @@
         "ids": [
           "lc-control-3",
           "lc-past-embed-0",
-          "lc-past-chunk-0"
+          "lc-past-chunk-0",
+          "lc-control-2"
         ],
-        "tokens": 163,
+        "tokens": 216,
         "hit": true,
         "stale": false
       }
@@ -617,9 +623,10 @@
         "ids": [
           "lc-past-embed-1",
           "lc-control-3",
-          "lc-past-chunk-0"
+          "lc-past-chunk-0",
+          "lc-control-2"
         ],
-        "tokens": 162,
+        "tokens": 215,
         "hit": true,
         "stale": false
       }
@@ -637,9 +644,10 @@
         "ids": [
           "lc-past-embed-2",
           "lc-control-3",
-          "lc-past-chunk-0"
+          "lc-past-chunk-0",
+          "lc-control-2"
         ],
-        "tokens": 151,
+        "tokens": 204,
         "hit": true,
         "stale": false
       }
@@ -657,9 +665,10 @@
         "ids": [
           "lc-control-3",
           "lc-past-embed-3",
-          "lc-past-chunk-0"
+          "lc-past-chunk-0",
+          "lc-control-2"
         ],
-        "tokens": 151,
+        "tokens": 204,
         "hit": true,
         "stale": false
       }

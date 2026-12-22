@@ -44,7 +44,7 @@ test("config defaults: recall and capture on, project-scoped namespace", () => {
   assert.equal(cfg.namespace_source, "local-worktree");
   assert.equal(cfg.recall, true);
   assert.equal(cfg.capture, true);
-  assert.equal(cfg.recall_limit, 3);
+  assert.equal(cfg.recall_limit, 5);
   assert.equal(cfg.recall_max_tokens, 0);
   assert.equal(cfg.recall_min_score, 0);
   assert.equal(cfg.fallback_on_error, true);
@@ -289,11 +289,11 @@ test("prepareCacheUpdate returns null when the rewrite throws", () => {
 test("resolveConfig rejects malformed recall_limit (NaN / negative) gracefully", () => {
   assert.equal(
     resolveConfig({ MEMINI_RECALL_LIMIT: "abc" }, undefined, "/r").recall_limit,
-    3,
+    5,
   );
   assert.equal(
     resolveConfig({}, { recall_limit: "garbage" }, "/r").recall_limit,
-    3,
+    5,
   );
 });
 
@@ -367,7 +367,7 @@ test("effectiveConfig settings fallback chain: option > env > server > built-in 
   const bare = resolveConfig({}, undefined, "/r");
   const withNothing = effectiveConfig(bare, { namespace: "r", namespace_source: "cwd", settings: {} });
   assert.equal(withNothing.recall, true); // built-in default
-  assert.equal(withNothing.recall_limit, 3); // built-in default
+  assert.equal(withNothing.recall_limit, 5); // built-in default
 
   // Server fills in beneath the built-in default when nothing local is explicit.
   const withServer = effectiveConfig(bare, {

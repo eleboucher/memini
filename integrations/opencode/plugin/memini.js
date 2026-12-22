@@ -60,7 +60,7 @@ export {
 };
 
 const DEFAULT_BASE_URL = "http://localhost:8080";
-const DEFAULT_RECALL_LIMIT = 3;
+const DEFAULT_RECALL_LIMIT = 5;
 const DEFAULT_NAMESPACE = "opencode";
 // Race sentinel: distinguishes "the recall budget expired" from any value the
 // search itself could resolve to (including null on a degraded failure).

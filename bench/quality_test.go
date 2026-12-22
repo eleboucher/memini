@@ -67,9 +67,8 @@ func TestRecallQualityScoreboard(t *testing.T) {
 
 	// Production is reserve=2 at the gate defaults; reserve=0 is the
 	// pure-relevance reference that prices what the reserve buys and costs.
-	// "prod k=3" is the window every shipped turn-injection plugin actually
-	// requests (recall_limit=3 end-to-end); the k=5 rows keep history
-	// comparable and cover the MCP tool path's deeper windows.
+	// The k=5 rows are the window the turn-injection plugins request
+	// (recall_limit=5); "prod k=3" is the one they requested before that.
 	configs := []struct {
 		label   string
 		reserve int

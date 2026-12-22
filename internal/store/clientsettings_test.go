@@ -57,7 +57,7 @@ func TestDefaultClientSettings(t *testing.T) {
 		"inject_pretool_gate_ms":      {d.InjectPretoolGateMs, 90000},
 		"inject_cooldown_ms":          {d.InjectCooldownMs, 1800000},
 		"inject_cooldown_prompts":     {d.InjectCooldownPrompts, 3},
-		"recall_limit":                {d.RecallLimit, 3},
+		"recall_limit":                {d.RecallLimit, 5},
 		"inject_recall_max_tok":       {d.InjectRecallMaxTok, 250},
 		"min_capture_chars":           {d.MinCaptureChars, 0},
 		"capture_user_max_chars":      {d.CaptureUserMaxChars, 1000},
@@ -284,8 +284,8 @@ func TestMergeClientSettings(t *testing.T) {
 		}
 		// A field neither global nor key touched falls through to defaults'
 		// value and provenance.
-		if got.RecallLimit == nil || *got.RecallLimit != 3 {
-			t.Fatalf("recall_limit = %v, want the default 3", got.RecallLimit)
+		if got.RecallLimit == nil || *got.RecallLimit != 5 {
+			t.Fatalf("recall_limit = %v, want the default 5", got.RecallLimit)
 		}
 		if sources["recall_limit"] != "default" {
 			t.Fatalf("sources[recall_limit] = %q, want %q", sources["recall_limit"], "default")

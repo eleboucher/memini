@@ -450,7 +450,7 @@ export async function setup(ctx) {
             // and record only the slice formatResults actually renders,
             // stamped {h, at, n} so the windowed cooldown can judge later.
             seen.block = block;
-            rememberInjected(seen, filtered.slice(0, live.recall_limit || 3));
+            rememberInjected(seen, filtered.slice(0, live.recall_limit || 5));
           }
         }
       } catch (error) {

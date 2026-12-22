@@ -453,9 +453,9 @@ test("manifest contracts.tools matches the registered tool names", async () => {
   assert.deepEqual([...declared].sort(), [...order].sort(), "contracts.tools must list exactly the registered tools");
 });
 
-test("resolveConfig defaults recall_limit to 3", () => {
+test("resolveConfig defaults recall_limit to 5", () => {
   const cfg = resolveConfig(undefined);
-  assert.equal(cfg.recall_limit, 3);
+  assert.equal(cfg.recall_limit, 5);
 });
 
 test("resolveConfig honors explicit recall_limit", () => {
@@ -463,8 +463,8 @@ test("resolveConfig honors explicit recall_limit", () => {
 });
 
 test("resolveConfig falls back when recall_limit is zero/negative", () => {
-  assert.equal(resolveConfig({ recall_limit: 0 }).recall_limit, 3, "0 falls back to default");
-  assert.equal(resolveConfig({ recall_limit: -1 }).recall_limit, 3, "negative falls back to default");
+  assert.equal(resolveConfig({ recall_limit: 0 }).recall_limit, 5, "0 falls back to default");
+  assert.equal(resolveConfig({ recall_limit: -1 }).recall_limit, 5, "negative falls back to default");
 });
 
 test("recall_position defaults to prepend and accepts append", () => {
@@ -790,7 +790,7 @@ test("per-session injected-id window is bounded (oldest ids age out)", async () 
     });
     const ctx = { sessionId: "s1" };
     // The cap scales with recall_limit: Math.max(200, recall_limit*10).
-    // At the default recall_limit=3, cap=200. Push 206 distinct ids: m0..m205.
+    // At the default recall_limit=5, cap=200. Push 206 distinct ids: m0..m205.
     for (let i = 0; i < 206; i++) {
       nextResults = [hit(`m${i}`)];
       const res = await hooks.before_prompt_build({ prompt: `q${i}` }, ctx);
@@ -1753,7 +1753,7 @@ test("memory_recall passes query + tag/metadata filters and formats results", as
   assert.equal(call.method, "POST");
   assert.equal(call.path, "/v1/search");
   assert.equal(call.ns, "acme/widget");
-  assert.deepEqual(call.body, { query: "auth race", limit: 3, tags: ["auth"], metadata: { category: "bug_fixes" } });
+  assert.deepEqual(call.body, { query: "auth race", limit: 5, tags: ["auth"], metadata: { category: "bug_fixes" } });
   assert.deepEqual(JSON.parse(out.content[0].text), {
     results: [{ id: "m1", content: "hit", summary: "", tier: "semantic", score: 0.9 }],
   });

@@ -96,7 +96,7 @@ class Tools:
             default_factory=lambda: os.environ.get("MEMINI_HOME", ""),
             description="Caller's personal namespace, sent as X-Memini-Home (unset = no home leg)",
         )
-        recall_limit: int = Field(default=3, description="Max memories returned by recall_memory")
+        recall_limit: int = Field(default=5, description="Max memories returned by recall_memory")
         timeout_ms: int = Field(
             default=30000,
             description=(

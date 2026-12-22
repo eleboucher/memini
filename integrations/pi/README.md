@@ -169,7 +169,7 @@ authority is restored.
 | ------------------------------------ | ---------------- | --------------------------------------------------------------------------------------------- |
 | `MEMINI_RECALL`                      | on               | Automatic prompt recall.                                                                      |
 | `MEMINI_CAPTURE`                     | on               | Settled-turn capture.                                                                         |
-| `MEMINI_RECALL_LIMIT`                | `3`              | Maximum automatic recall hits.                                                                |
+| `MEMINI_RECALL_LIMIT`                | `5`              | Maximum automatic recall hits.                                                                |
 | `MEMINI_INJECT_RECALL_MAX_TOK`       | `250`            | Recall injection token ceiling; `0` is unbounded.                                             |
 | `MEMINI_INJECT_RECALL_MIN_SCORE`     | `0.5`            | Minimum automatic recall score (composite post-rerank scale); `0` disables the floor.         |
 | `MEMINI_INJECT_DEDUPE`               | on               | Shared cross-surface suppression state.                                                       |

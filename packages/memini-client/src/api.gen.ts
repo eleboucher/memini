@@ -1564,7 +1564,7 @@ export interface components {
             capture: boolean;
             /**
              * @description Max memories per recall call.
-             * @default 3
+             * @default 5
              */
             recall_limit: number;
             /**

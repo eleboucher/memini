@@ -182,7 +182,7 @@ export const SETTINGS_CATALOG: SettingsCatalogEntry[] = [
   {
     "key": "recall_limit",
     "type": "integer",
-    "default": 3,
+    "default": 5,
     "description": "Max memories per recall call.",
     "min": 0
   },

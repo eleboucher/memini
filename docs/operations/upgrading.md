@@ -392,6 +392,14 @@ The container image sets `MEMINI_SQLITE_PATH=/home/nonroot/memini.db`, the path 
 
 ## Changed defaults
 
+### Per-prompt recall injects up to 5 memories instead of 3
+
+`recall_limit` now defaults to `5` in the server's client settings and in every plugin's built-in fallback. Plugins that read their settings from the server get the new value without an update; the Open WebUI filter and tool take it from their own valves when you update them. A `recall_limit` you set yourself still wins.
+
+On the coding-agent bench corpus with qwen3-embedding-0.6b, the plugin request returned a right memory for 96.7% of answerable questions instead of 93.4%, and the mean injection grew from 103 to 126 estimated tokens. More superseded memories came along: 45 questions instead of 42. The 250-token budget (`inject_recall_max_tok`) is unchanged, so with long memories fewer than 5 fit. Where that budget is `0` or not supported (Open WebUI), the injection can grow by two whole memories.
+
+To keep the old limit, set `MEMINI_CLIENT_DEFAULTS='{"recall_limit":3}'` on the server.
+
 ### Keyword search handles every script and, on SQLite, skips stopwords
 
 Keyword queries used to keep only the letters a to z and digits: "café" was searched as "caf", and a query in Cyrillic, Greek, Chinese or Japanese matched nothing. Both backends now search whole words in any script. Nothing is reindexed, since the stored indexes already held these words. Text written without spaces, such as Chinese and Japanese, is indexed as unbroken runs, so a query finds a memory only when it contains the same run.

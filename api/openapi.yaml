@@ -2931,7 +2931,7 @@ components:
         recall_limit:
           type: integer
           minimum: 0
-          default: 3
+          default: 5
           description: Max memories per recall call.
         inject_recall_max_tok:
           type: integer

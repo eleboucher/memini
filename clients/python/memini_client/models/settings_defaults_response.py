@@ -78,7 +78,7 @@ class SettingsDefaultsResponse:
                 injected memory.
             recall (bool | Unset): Enable recall-driven injection at all. Default: True.
             capture (bool | Unset): Enable capture (turns/digests) at all. Default: True.
-            recall_limit (int | Unset): Max memories per recall call. Default: 3.
+            recall_limit (int | Unset): Max memories per recall call. Default: 5.
             inject_recall_max_tok (int | Unset): Hard ceiling on recall injection tokens; 0 is uncapped. Sent to the server
                 as the prompt search's max_tokens (server-enforced budget) and kept as the client-side fallback trim for old
                 servers.
@@ -141,7 +141,7 @@ class SettingsDefaultsResponse:
     inject_labels: list[ClientSettingsInjectLabelsItem] | Unset = UNSET
     recall: bool | Unset = True
     capture: bool | Unset = True
-    recall_limit: int | Unset = 3
+    recall_limit: int | Unset = 5
     inject_recall_max_tok: int | Unset = 250
     inject_recall_min_score: float | Unset = 0.5
     min_capture_chars: int | Unset = 0
