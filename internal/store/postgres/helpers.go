@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/eleboucher/memini/internal/memory"
+	"github.com/eleboucher/memini/internal/search"
 	"github.com/eleboucher/memini/internal/store"
 )
 
@@ -357,7 +358,7 @@ func tsQuery(query string) string {
 		}
 	}
 	flush()
-	return strings.Join(terms, " | ")
+	return strings.Join(search.QueryTerms(terms), " | ")
 }
 
 // orderClause maps a sort onto an ORDER BY over the memories table. The column

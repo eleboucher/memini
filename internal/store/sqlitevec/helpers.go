@@ -264,6 +264,7 @@ func ftsQuery(query string, dropStopwords bool) string {
 	if dropStopwords {
 		terms = search.ContentTerms(terms)
 	}
+	terms = search.QueryTerms(terms)
 	for i, t := range terms {
 		terms[i] = `"` + t + `"`
 	}

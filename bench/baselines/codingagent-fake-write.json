@@ -24,30 +24,30 @@
       "dataset": "codingagent_v1",
       "k": 1,
       "questions": 166,
-      "recall_at_k": 0.4397590361445783,
-      "recall_all_at_k": 0.39156626506024095,
-      "mrr": 0.4397590361445783,
+      "recall_at_k": 0.45180722891566266,
+      "recall_all_at_k": 0.39759036144578314,
+      "mrr": 0.45180722891566266,
       "p50_ms": 0,
       "p95_ms": 0,
       "ingest_ms": 0,
-      "tokens_injected_mean": 52.41566265060241,
-      "token_efficiency": 0.00528277188576924,
+      "tokens_injected_mean": 52.355421686746986,
+      "token_efficiency": 0.005276700432044647,
       "per_category": {
         "abstention": 0,
-        "convention": 0.6956521739130435,
+        "convention": 0.7391304347826086,
         "current-state": 0.6153846153846154,
         "decision": 0.5,
         "rationale": 0.5769230769230769,
-        "synthesis": 0.21875,
+        "synthesis": 0.25,
         "temporal-update": 0.3125
       },
       "per_category_mrr": {
         "abstention": 0,
-        "convention": 0.6956521739130435,
+        "convention": 0.7391304347826086,
         "current-state": 0.6153846153846154,
         "decision": 0.5,
         "rationale": 0.5769230769230769,
-        "synthesis": 0.21875,
+        "synthesis": 0.25,
         "temporal-update": 0.3125
       },
       "synthesis_coverage": 0.23697916666666663,
@@ -58,18 +58,18 @@
       "dataset": "codingagent_v1",
       "k": 3,
       "questions": 166,
-      "recall_at_k": 0.6807228915662651,
-      "recall_all_at_k": 0.608433734939759,
-      "mrr": 0.5532128514056224,
+      "recall_at_k": 0.6867469879518072,
+      "recall_all_at_k": 0.6204819277108434,
+      "mrr": 0.5602409638554215,
       "p50_ms": 0,
       "p95_ms": 0,
       "ingest_ms": 0,
-      "tokens_injected_mean": 160.84337349397592,
-      "token_efficiency": 0.016210781444665985,
+      "tokens_injected_mean": 160.6987951807229,
+      "token_efficiency": 0.01619620995572696,
       "per_category": {
         "abstention": 0,
         "convention": 1,
-        "current-state": 0.7692307692307693,
+        "current-state": 0.8076923076923077,
         "decision": 0.7142857142857143,
         "rationale": 0.8846153846153846,
         "synthesis": 0.53125,
@@ -77,14 +77,14 @@
       },
       "per_category_mrr": {
         "abstention": 0,
-        "convention": 0.8405797101449275,
-        "current-state": 0.6923076923076923,
+        "convention": 0.8623188405797101,
+        "current-state": 0.6987179487179488,
         "decision": 0.6071428571428571,
         "rationale": 0.7179487179487178,
-        "synthesis": 0.3645833333333333,
+        "synthesis": 0.3802083333333333,
         "temporal-update": 0.44791666666666663
       },
-      "synthesis_coverage": 0.46875,
+      "synthesis_coverage": 0.4791666666666667,
       "synthesis_questions": 32
     },
     {
@@ -92,33 +92,33 @@
       "dataset": "codingagent_v1",
       "k": 5,
       "questions": 166,
-      "recall_at_k": 0.7409638554216867,
+      "recall_at_k": 0.7469879518072289,
       "recall_all_at_k": 0.6807228915662651,
-      "mrr": 0.5673694779116466,
+      "mrr": 0.5743975903614458,
       "p50_ms": 0,
       "p95_ms": 0,
       "ingest_ms": 0,
-      "tokens_injected_mean": 266.1807228915663,
-      "token_efficiency": 0.02682732542749106,
+      "tokens_injected_mean": 265.7530120481928,
+      "token_efficiency": 0.02678421810604644,
       "per_category": {
         "abstention": 0,
         "convention": 1,
         "current-state": 0.8076923076923077,
         "decision": 0.75,
         "rationale": 0.9615384615384616,
-        "synthesis": 0.65625,
+        "synthesis": 0.6875,
         "temporal-update": 0.75
       },
       "per_category_mrr": {
         "abstention": 0,
-        "convention": 0.8405797101449275,
-        "current-state": 0.7019230769230769,
+        "convention": 0.8623188405797101,
+        "current-state": 0.6987179487179488,
         "decision": 0.6160714285714286,
         "rationale": 0.7371794871794871,
-        "synthesis": 0.3927083333333333,
+        "synthesis": 0.4161458333333333,
         "temporal-update": 0.47604166666666664
       },
-      "synthesis_coverage": 0.5989583333333335,
+      "synthesis_coverage": 0.609375,
       "synthesis_questions": 32
     },
     {
@@ -126,33 +126,33 @@
       "dataset": "codingagent_v1",
       "k": 10,
       "questions": 166,
-      "recall_at_k": 0.8373493975903614,
-      "recall_all_at_k": 0.7891566265060241,
-      "mrr": 0.5811029833620195,
+      "recall_at_k": 0.8493975903614458,
+      "recall_all_at_k": 0.7951807228915663,
+      "mrr": 0.5886856951615986,
       "p50_ms": 0,
       "p95_ms": 0,
       "ingest_ms": 0,
-      "tokens_injected_mean": 529.4698795180723,
-      "token_efficiency": 0.0533632210762016,
+      "tokens_injected_mean": 529.9518072289156,
+      "token_efficiency": 0.05341179270599835,
       "per_category": {
         "abstention": 0,
         "convention": 1,
         "current-state": 0.9615384615384616,
         "decision": 0.9285714285714286,
         "rationale": 1,
-        "synthesis": 0.8125,
+        "synthesis": 0.875,
         "temporal-update": 0.8125
       },
       "per_category_mrr": {
         "abstention": 0,
-        "convention": 0.8405797101449275,
-        "current-state": 0.7250457875457875,
+        "convention": 0.8623188405797101,
+        "current-state": 0.7218406593406594,
         "decision": 0.6429988662131519,
         "rationale": 0.7419871794871794,
-        "synthesis": 0.4142237103174603,
+        "synthesis": 0.44053819444444436,
         "temporal-update": 0.48298611111111106
       },
-      "synthesis_coverage": 0.7395833333333334,
+      "synthesis_coverage": 0.7708333333333334,
       "synthesis_questions": 32
     },
     {
@@ -296,18 +296,18 @@
       "dataset": "codingagent_v1",
       "k": 1,
       "questions": 166,
-      "recall_at_k": 0.5301204819277109,
-      "recall_all_at_k": 0.463855421686747,
-      "mrr": 0.5301204819277109,
+      "recall_at_k": 0.536144578313253,
+      "recall_all_at_k": 0.46987951807228917,
+      "mrr": 0.536144578313253,
       "p50_ms": 0,
       "p95_ms": 0,
       "ingest_ms": 0,
-      "tokens_injected_mean": 51.44578313253012,
-      "token_efficiency": 0.005185021480803277,
+      "tokens_injected_mean": 51.325301204819276,
+      "token_efficiency": 0.00517287857335409,
       "per_category": {
         "abstention": 0,
         "convention": 0.8695652173913043,
-        "current-state": 0.7692307692307693,
+        "current-state": 0.8076923076923077,
         "decision": 0.5714285714285714,
         "rationale": 0.6153846153846154,
         "synthesis": 0.3125,
@@ -316,13 +316,13 @@
       "per_category_mrr": {
         "abstention": 0,
         "convention": 0.8695652173913043,
-        "current-state": 0.7692307692307693,
+        "current-state": 0.8076923076923077,
         "decision": 0.5714285714285714,
         "rationale": 0.6153846153846154,
         "synthesis": 0.3125,
         "temporal-update": 0.375
       },
-      "synthesis_coverage": 0.2994791666666667,
+      "synthesis_coverage": 0.30989583333333337,
       "synthesis_questions": 32
     },
     {
@@ -330,33 +330,33 @@
       "dataset": "codingagent_v1",
       "k": 3,
       "questions": 166,
-      "recall_at_k": 0.8253012048192772,
+      "recall_at_k": 0.8313253012048193,
       "recall_all_at_k": 0.7590361445783133,
-      "mrr": 0.6646586345381524,
+      "mrr": 0.6716867469879516,
       "p50_ms": 0,
       "p95_ms": 0,
       "ingest_ms": 0,
-      "tokens_injected_mean": 158.37951807228916,
-      "token_efficiency": 0.01596245898733009,
+      "tokens_injected_mean": 158.60843373493975,
+      "token_efficiency": 0.015985530511483548,
       "per_category": {
         "abstention": 0,
         "convention": 1,
         "current-state": 0.9615384615384616,
         "decision": 0.8928571428571429,
         "rationale": 0.9615384615384616,
-        "synthesis": 0.75,
-        "temporal-update": 0.9375
+        "synthesis": 0.8125,
+        "temporal-update": 0.875
       },
       "per_category_mrr": {
         "abstention": 0,
         "convention": 0.9347826086956522,
-        "current-state": 0.858974358974359,
+        "current-state": 0.8782051282051283,
         "decision": 0.7261904761904762,
         "rationale": 0.7756410256410255,
-        "synthesis": 0.5,
-        "temporal-update": 0.625
+        "synthesis": 0.53125,
+        "temporal-update": 0.6041666666666666
       },
-      "synthesis_coverage": 0.7083333333333334,
+      "synthesis_coverage": 0.7421875,
       "synthesis_questions": 32
     },
     {
@@ -365,13 +365,13 @@
       "k": 5,
       "questions": 166,
       "recall_at_k": 0.891566265060241,
-      "recall_all_at_k": 0.8433734939759037,
-      "mrr": 0.680020080321285,
+      "recall_all_at_k": 0.8493975903614458,
+      "mrr": 0.6855421686746986,
       "p50_ms": 0,
       "p95_ms": 0,
       "ingest_ms": 0,
-      "tokens_injected_mean": 263.6927710843373,
-      "token_efficiency": 0.02657657438866532,
+      "tokens_injected_mean": 264.09638554216866,
+      "token_efficiency": 0.026617253128620105,
       "per_category": {
         "abstention": 0,
         "convention": 1,
@@ -384,13 +384,13 @@
       "per_category_mrr": {
         "abstention": 0,
         "convention": 0.9347826086956522,
-        "current-state": 0.8685897435897437,
+        "current-state": 0.8878205128205129,
         "decision": 0.7494047619047618,
         "rationale": 0.7852564102564101,
-        "synthesis": 0.5375000000000001,
-        "temporal-update": 0.6375000000000001
+        "synthesis": 0.5531250000000001,
+        "temporal-update": 0.6322916666666667
       },
-      "synthesis_coverage": 0.8359375000000001,
+      "synthesis_coverage": 0.8515625,
       "synthesis_questions": 32
     },
     {
@@ -400,12 +400,12 @@
       "questions": 166,
       "recall_at_k": 0.891566265060241,
       "recall_all_at_k": 0.8614457831325302,
-      "mrr": 0.680020080321285,
+      "mrr": 0.6855421686746986,
       "p50_ms": 0,
       "p95_ms": 0,
       "ingest_ms": 0,
-      "tokens_injected_mean": 529.6084337349398,
-      "token_efficiency": 0.05337718541976817,
+      "tokens_injected_mean": 529.4819277108434,
+      "token_efficiency": 0.05336443536694652,
       "per_category": {
         "abstention": 0,
         "convention": 1,
@@ -418,11 +418,11 @@
       "per_category_mrr": {
         "abstention": 0,
         "convention": 0.9347826086956522,
-        "current-state": 0.8685897435897437,
+        "current-state": 0.8878205128205129,
         "decision": 0.7494047619047618,
         "rationale": 0.7852564102564101,
-        "synthesis": 0.5375000000000001,
-        "temporal-update": 0.6375000000000001
+        "synthesis": 0.5531250000000001,
+        "temporal-update": 0.6322916666666667
       },
       "synthesis_coverage": 0.8802083333333333,
       "synthesis_questions": 32
@@ -436,10 +436,10 @@
     },
     "questions": 166,
     "recall_at_limit": 0.6506024096385542,
-    "tokens_injected_mean": 106.15060240963855,
-    "hits_returned": 387,
+    "tokens_injected_mean": 106.21084337349397,
+    "hits_returned": 388,
     "empty_answerable": 0,
-    "stale_questions": 33,
+    "stale_questions": 34,
     "abstention_questions": 15,
     "abstention_returned": 15,
     "abstention_hits": 44
@@ -626,7 +626,7 @@
       "category": "convention",
       "answerable": true,
       "ranks": {
-        "memini-hybrid": 1,
+        "memini-hybrid": 0,
         "memini-keyword": 0,
         "memini-vector": -1
       },
@@ -1195,8 +1195,8 @@
       },
       "plugin": {
         "ids": [
-          "ca-rerank-maxbatchchars",
           "n-rerank-timeout-3",
+          "ca-rerank-maxbatchchars",
           "n-rerank-timeout-why"
         ],
         "tokens": 127,
@@ -1229,7 +1229,7 @@
       "answerable": true,
       "ranks": {
         "memini-hybrid": -1,
-        "memini-keyword": 2,
+        "memini-keyword": 3,
         "memini-vector": -1
       },
       "plugin": {
@@ -1316,9 +1316,9 @@
         "ids": [
           "ca-embed-model-guard",
           "ca-embed-model-guard-why",
-          "cd-env-dedupsim"
+          "n-contra-wiring"
         ],
-        "tokens": 135,
+        "tokens": 151,
         "hit": false,
         "stale": false
       }
@@ -1639,8 +1639,8 @@
       "plugin": {
         "ids": [
           "ca-rerank-topn-removed",
-          "ce-promote-interval",
-          "n-contra-store"
+          "n-contra-store",
+          "n-bench-writemode"
         ],
         "tokens": 137,
         "hit": true,
@@ -2171,9 +2171,9 @@
         "ids": [
           "ct-openclaw-skipsystem-off",
           "ct-openclaw-skipsystem-on",
-          "n-temporal-default"
+          "n-recall-3"
         ],
-        "tokens": 122,
+        "tokens": 116,
         "hit": true,
         "stale": true
       }
@@ -2782,17 +2782,17 @@
       "category": "current-state",
       "answerable": true,
       "ranks": {
-        "memini-hybrid": 3,
-        "memini-keyword": 1,
+        "memini-hybrid": 2,
+        "memini-keyword": 0,
         "memini-vector": -1
       },
       "plugin": {
         "ids": [
           "cb-pilot-next-experiment",
           "cd-cg-corpus",
-          "n-recall-3"
+          "cb-pilot-headroom-gate"
         ],
-        "tokens": 140,
+        "tokens": 158,
         "hit": true,
         "stale": false
       }
@@ -2840,15 +2840,15 @@
       "category": "current-state",
       "answerable": true,
       "ranks": {
-        "memini-hybrid": 1,
+        "memini-hybrid": 2,
         "memini-keyword": 0,
         "memini-vector": -1
       },
       "plugin": {
         "ids": [
           "cd-env-consolidate",
-          "n-validto-recall",
-          "n-contra-store"
+          "n-contra-store",
+          "n-validto-recall"
         ],
         "tokens": 124,
         "hit": true,
@@ -3118,11 +3118,11 @@
       },
       "plugin": {
         "ids": [
-          "cd-cg-motivation",
-          "n-deploy-noop",
-          "n-distill-dates"
+          "n-temporal-default",
+          "n-distill-dates",
+          "n-temporal-anchor"
         ],
-        "tokens": 132,
+        "tokens": 104,
         "hit": false,
         "stale": false
       }
@@ -3171,8 +3171,8 @@
       "category": "synthesis",
       "answerable": true,
       "ranks": {
-        "memini-hybrid": 6,
-        "memini-keyword": 2,
+        "memini-hybrid": 5,
+        "memini-keyword": 1,
         "memini-vector": -1
       },
       "plugin": {
@@ -3250,7 +3250,7 @@
       "category": "synthesis",
       "answerable": true,
       "ranks": {
-        "memini-hybrid": 6,
+        "memini-hybrid": 5,
         "memini-keyword": 3,
         "memini-vector": -1
       },
@@ -3270,7 +3270,7 @@
       "category": "synthesis",
       "answerable": true,
       "ranks": {
-        "memini-hybrid": 5,
+        "memini-hybrid": 3,
         "memini-keyword": 4,
         "memini-vector": -1
       },
@@ -3290,7 +3290,7 @@
       "category": "synthesis",
       "answerable": true,
       "ranks": {
-        "memini-hybrid": -1,
+        "memini-hybrid": 9,
         "memini-keyword": 2,
         "memini-vector": -1
       },
@@ -3311,7 +3311,7 @@
       "answerable": true,
       "ranks": {
         "memini-hybrid": 1,
-        "memini-keyword": 3,
+        "memini-keyword": 2,
         "memini-vector": 7
       },
       "plugin": {
@@ -3335,9 +3335,10 @@
       "plugin": {
         "ids": [
           "cb-gate-rationale",
-          "cb-pilot-rationale-regression"
+          "cb-pilot-rationale-regression",
+          "cb-pilot-next-experiment"
         ],
-        "tokens": 87,
+        "tokens": 141,
         "hit": true,
         "stale": false
       }
@@ -3387,17 +3388,17 @@
       "category": "synthesis",
       "answerable": true,
       "ranks": {
-        "memini-hybrid": -1,
-        "memini-keyword": 3,
+        "memini-hybrid": 8,
+        "memini-keyword": 2,
         "memini-vector": -1
       },
       "plugin": {
         "ids": [
-          "cb-dedup-collapse",
+          "ce-corrob-noresolve",
           "n-deploy-noop",
-          "ce-promote-interval"
+          "cb-dedup-collapse"
         ],
-        "tokens": 127,
+        "tokens": 136,
         "hit": false,
         "stale": false
       }
@@ -3433,9 +3434,9 @@
         "ids": [
           "cd-hermespath",
           "n-recall-split",
-          "n-entity-kept"
+          "ca-hermes-provider-singleselect"
         ],
-        "tokens": 126,
+        "tokens": 122,
         "hit": false,
         "stale": true
       }
@@ -3485,17 +3486,17 @@
       "category": "synthesis",
       "answerable": true,
       "ranks": {
-        "memini-hybrid": 1,
-        "memini-keyword": 2,
+        "memini-hybrid": 0,
+        "memini-keyword": 1,
         "memini-vector": 0
       },
       "plugin": {
         "ids": [
-          "cd-chart-secret",
           "cd-chart-version",
-          "ca-helm-route-split"
+          "cd-chart-secret",
+          "ca-helm-bjws-migration"
         ],
-        "tokens": 126,
+        "tokens": 99,
         "hit": true,
         "stale": false
       }
@@ -3526,7 +3527,7 @@
       "answerable": true,
       "ranks": {
         "memini-hybrid": 3,
-        "memini-keyword": 2,
+        "memini-keyword": 1,
         "memini-vector": 8
       },
       "plugin": {
@@ -3546,7 +3547,7 @@
       "answerable": true,
       "ranks": {
         "memini-hybrid": 1,
-        "memini-keyword": 1,
+        "memini-keyword": 2,
         "memini-vector": 4
       },
       "plugin": {
@@ -3572,8 +3573,8 @@
       "plugin": {
         "ids": [
           "n-namespace-move",
-          "ct-openclaw-nsagent-false",
-          "n-subtree"
+          "n-subtree",
+          "ct-openclaw-nsagent-false"
         ],
         "tokens": 104,
         "hit": false,
@@ -3612,12 +3613,12 @@
       "plugin": {
         "ids": [
           "ce-corrob-cooldown",
-          "n-contra-store",
-          "ca-mcp-headershelper"
+          "n-recall-split",
+          "n-contra-store"
         ],
-        "tokens": 146,
+        "tokens": 124,
         "hit": false,
-        "stale": false
+        "stale": true
       }
     },
     {

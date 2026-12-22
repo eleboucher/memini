@@ -38,6 +38,7 @@ func TestFtsQuery(t *testing.T) {
 	}{
 		{"the quick fox", `"the" OR "quick" OR "fox"`},
 		{"single", `"single"`},
+		{"Deploy the deploy, the DEPLOY log", `"deploy" OR "the" OR "log"`}, // repeats dropped
 		{"", ""},
 		{"a", ""}, // no usable terms
 		// FTS5 metacharacters and operators are neutralized by construction:

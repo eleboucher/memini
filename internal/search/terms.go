@@ -57,6 +57,29 @@ func ContentTerms(terms []string) []string {
 	return kept
 }
 
+// maxQueryTerms bounds the distinct terms of one keyword query. SQLite runs out
+// of memory, which its driver raises as a panic, and Postgres hits its stack
+// depth limit on queries of tens of thousands of terms.
+const maxQueryTerms = 4096
+
+// QueryTerms drops repeated terms, keeping first occurrences in order, and
+// returns at most maxQueryTerms of them.
+func QueryTerms(terms []string) []string {
+	seen := make(map[string]struct{}, min(len(terms), maxQueryTerms))
+	var kept []string
+	for _, t := range terms {
+		if len(kept) == maxQueryTerms {
+			break
+		}
+		if _, dup := seen[t]; dup {
+			continue
+		}
+		seen[t] = struct{}{}
+		kept = append(kept, t)
+	}
+	return kept
+}
+
 // Coverage is the share of queryTerms that occur in text, in [0,1]. Terms match
 // when equal or when they differ only in a short suffix (see sameStem), which
 // approximates the stemming both stores' full-text indexes apply. No query

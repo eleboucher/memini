@@ -1,6 +1,7 @@
 package search
 
 import (
+	"fmt"
 	"slices"
 	"testing"
 )
@@ -12,6 +13,21 @@ func TestContentTermsDropsStopwordsButNeverEverything(t *testing.T) {
 	}
 	if got := ContentTerms(Terms("what is it")); !slices.Equal(got, []string{"what", "is", "it"}) {
 		t.Errorf("a query of only stopwords must keep its terms, got %v", got)
+	}
+}
+
+func TestQueryTermsDropsRepeatsAndCaps(t *testing.T) {
+	if got := QueryTerms([]string{"log", "deploy", "log", "log", "zebra", "deploy"}); !slices.Equal(got,
+		[]string{"log", "deploy", "zebra"}) {
+		t.Errorf("got %v", got)
+	}
+
+	distinct := make([]string, maxQueryTerms+1)
+	for i := range distinct {
+		distinct[i] = fmt.Sprintf("word%d", i)
+	}
+	if got := QueryTerms(distinct); !slices.Equal(got, distinct[:maxQueryTerms]) {
+		t.Errorf("got %d terms, want the first %d", len(got), maxQueryTerms)
 	}
 }
 

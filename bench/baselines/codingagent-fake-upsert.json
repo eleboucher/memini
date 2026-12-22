@@ -24,33 +24,33 @@
       "dataset": "codingagent_v1",
       "k": 1,
       "questions": 166,
-      "recall_at_k": 0.4397590361445783,
-      "recall_all_at_k": 0.39156626506024095,
-      "mrr": 0.4397590361445783,
+      "recall_at_k": 0.45180722891566266,
+      "recall_all_at_k": 0.39759036144578314,
+      "mrr": 0.45180722891566266,
       "p50_ms": 0,
       "p95_ms": 0,
       "ingest_ms": 0,
-      "tokens_injected_mean": 52.48192771084337,
-      "token_efficiency": 0.005289450484866294,
+      "tokens_injected_mean": 52.265060240963855,
+      "token_efficiency": 0.005267593251457756,
       "per_category": {
         "abstention": 0,
-        "convention": 0.6956521739130435,
+        "convention": 0.7391304347826086,
         "current-state": 0.6153846153846154,
         "decision": 0.5,
         "rationale": 0.5769230769230769,
-        "synthesis": 0.21875,
+        "synthesis": 0.25,
         "temporal-update": 0.3125
       },
       "per_category_mrr": {
         "abstention": 0,
-        "convention": 0.6956521739130435,
+        "convention": 0.7391304347826086,
         "current-state": 0.6153846153846154,
         "decision": 0.5,
         "rationale": 0.5769230769230769,
-        "synthesis": 0.21875,
+        "synthesis": 0.25,
         "temporal-update": 0.3125
       },
-      "synthesis_coverage": 0.22656249999999997,
+      "synthesis_coverage": 0.23697916666666663,
       "synthesis_questions": 32
     },
     {
@@ -58,33 +58,33 @@
       "dataset": "codingagent_v1",
       "k": 3,
       "questions": 166,
-      "recall_at_k": 0.6867469879518072,
+      "recall_at_k": 0.6927710843373494,
       "recall_all_at_k": 0.6144578313253012,
-      "mrr": 0.5532128514056224,
+      "mrr": 0.5612449799196786,
       "p50_ms": 0,
       "p95_ms": 0,
       "ingest_ms": 0,
-      "tokens_injected_mean": 160.3975903614458,
-      "token_efficiency": 0.01616585268710399,
+      "tokens_injected_mean": 160.4879518072289,
+      "token_efficiency": 0.01617495986769088,
       "per_category": {
         "abstention": 0,
         "convention": 1,
         "current-state": 0.7692307692307693,
         "decision": 0.75,
         "rationale": 0.8846153846153846,
-        "synthesis": 0.53125,
+        "synthesis": 0.5625,
         "temporal-update": 0.625
       },
       "per_category_mrr": {
         "abstention": 0,
-        "convention": 0.8333333333333333,
+        "convention": 0.8550724637681159,
         "current-state": 0.685897435897436,
         "decision": 0.6190476190476192,
         "rationale": 0.7243589743589745,
-        "synthesis": 0.359375,
+        "synthesis": 0.3854166666666667,
         "temporal-update": 0.44791666666666663
       },
-      "synthesis_coverage": 0.46354166666666663,
+      "synthesis_coverage": 0.4765625,
       "synthesis_questions": 32
     },
     {
@@ -92,33 +92,33 @@
       "dataset": "codingagent_v1",
       "k": 5,
       "questions": 166,
-      "recall_at_k": 0.7409638554216867,
-      "recall_all_at_k": 0.6807228915662651,
-      "mrr": 0.5652610441767068,
+      "recall_at_k": 0.7469879518072289,
+      "recall_all_at_k": 0.6867469879518072,
+      "mrr": 0.573293172690763,
       "p50_ms": 0,
       "p95_ms": 0,
       "ingest_ms": 0,
-      "tokens_injected_mean": 264.9879518072289,
-      "token_efficiency": 0.026707110643744095,
+      "tokens_injected_mean": 264.13253012048193,
+      "token_efficiency": 0.02662089600085486,
       "per_category": {
         "abstention": 0,
         "convention": 1,
         "current-state": 0.8461538461538461,
         "decision": 0.75,
         "rationale": 0.9230769230769231,
-        "synthesis": 0.65625,
+        "synthesis": 0.6875,
         "temporal-update": 0.75
       },
       "per_category_mrr": {
         "abstention": 0,
-        "convention": 0.8333333333333333,
-        "current-state": 0.7012820512820513,
+        "convention": 0.8550724637681159,
+        "current-state": 0.7032051282051281,
         "decision": 0.6190476190476192,
         "rationale": 0.7339743589743589,
-        "synthesis": 0.3875,
+        "synthesis": 0.4119791666666667,
         "temporal-update": 0.47604166666666664
       },
-      "synthesis_coverage": 0.5989583333333335,
+      "synthesis_coverage": 0.6197916666666667,
       "synthesis_questions": 32
     },
     {
@@ -126,33 +126,33 @@
       "dataset": "codingagent_v1",
       "k": 10,
       "questions": 166,
-      "recall_at_k": 0.8373493975903614,
-      "recall_all_at_k": 0.7891566265060241,
-      "mrr": 0.5793650793650794,
+      "recall_at_k": 0.8493975903614458,
+      "recall_all_at_k": 0.7951807228915663,
+      "mrr": 0.5877725186460124,
       "p50_ms": 0,
       "p95_ms": 0,
       "ingest_ms": 0,
-      "tokens_injected_mean": 527.1265060240963,
-      "token_efficiency": 0.05312704152631489,
+      "tokens_injected_mean": 527.8915662650602,
+      "token_efficiency": 0.053204148988617236,
       "per_category": {
         "abstention": 0,
         "convention": 1,
         "current-state": 0.9615384615384616,
         "decision": 0.9285714285714286,
         "rationale": 1,
-        "synthesis": 0.8125,
+        "synthesis": 0.875,
         "temporal-update": 0.8125
       },
       "per_category_mrr": {
         "abstention": 0,
-        "convention": 0.8333333333333333,
-        "current-state": 0.7189102564102564,
+        "convention": 0.8550724637681159,
+        "current-state": 0.7208333333333333,
         "decision": 0.6464710884353743,
         "rationale": 0.7451923076923077,
-        "synthesis": 0.40975942460317455,
+        "synthesis": 0.43618551587301585,
         "temporal-update": 0.48298611111111106
       },
-      "synthesis_coverage": 0.7395833333333334,
+      "synthesis_coverage": 0.7708333333333334,
       "synthesis_questions": 32
     },
     {
@@ -296,18 +296,18 @@
       "dataset": "codingagent_v1",
       "k": 1,
       "questions": 166,
-      "recall_at_k": 0.5301204819277109,
-      "recall_all_at_k": 0.463855421686747,
-      "mrr": 0.5301204819277109,
+      "recall_at_k": 0.536144578313253,
+      "recall_all_at_k": 0.46987951807228917,
+      "mrr": 0.536144578313253,
       "p50_ms": 0,
       "p95_ms": 0,
       "ingest_ms": 0,
-      "tokens_injected_mean": 51.44578313253012,
-      "token_efficiency": 0.005185021480803277,
+      "tokens_injected_mean": 51.325301204819276,
+      "token_efficiency": 0.00517287857335409,
       "per_category": {
         "abstention": 0,
         "convention": 0.8695652173913043,
-        "current-state": 0.7692307692307693,
+        "current-state": 0.8076923076923077,
         "decision": 0.5714285714285714,
         "rationale": 0.6153846153846154,
         "synthesis": 0.3125,
@@ -316,13 +316,13 @@
       "per_category_mrr": {
         "abstention": 0,
         "convention": 0.8695652173913043,
-        "current-state": 0.7692307692307693,
+        "current-state": 0.8076923076923077,
         "decision": 0.5714285714285714,
         "rationale": 0.6153846153846154,
         "synthesis": 0.3125,
         "temporal-update": 0.375
       },
-      "synthesis_coverage": 0.2994791666666667,
+      "synthesis_coverage": 0.30989583333333337,
       "synthesis_questions": 32
     },
     {
@@ -330,33 +330,33 @@
       "dataset": "codingagent_v1",
       "k": 3,
       "questions": 166,
-      "recall_at_k": 0.8253012048192772,
+      "recall_at_k": 0.8313253012048193,
       "recall_all_at_k": 0.7590361445783133,
-      "mrr": 0.6646586345381524,
+      "mrr": 0.6716867469879516,
       "p50_ms": 0,
       "p95_ms": 0,
       "ingest_ms": 0,
-      "tokens_injected_mean": 158.37951807228916,
-      "token_efficiency": 0.01596245898733009,
+      "tokens_injected_mean": 158.60843373493975,
+      "token_efficiency": 0.015985530511483548,
       "per_category": {
         "abstention": 0,
         "convention": 1,
         "current-state": 0.9615384615384616,
         "decision": 0.8928571428571429,
         "rationale": 0.9615384615384616,
-        "synthesis": 0.75,
-        "temporal-update": 0.9375
+        "synthesis": 0.8125,
+        "temporal-update": 0.875
       },
       "per_category_mrr": {
         "abstention": 0,
         "convention": 0.9347826086956522,
-        "current-state": 0.858974358974359,
+        "current-state": 0.8782051282051283,
         "decision": 0.7261904761904762,
         "rationale": 0.7756410256410255,
-        "synthesis": 0.5,
-        "temporal-update": 0.625
+        "synthesis": 0.53125,
+        "temporal-update": 0.6041666666666666
       },
-      "synthesis_coverage": 0.7083333333333334,
+      "synthesis_coverage": 0.7421875,
       "synthesis_questions": 32
     },
     {
@@ -365,13 +365,13 @@
       "k": 5,
       "questions": 166,
       "recall_at_k": 0.891566265060241,
-      "recall_all_at_k": 0.8433734939759037,
-      "mrr": 0.680020080321285,
+      "recall_all_at_k": 0.8493975903614458,
+      "mrr": 0.6855421686746986,
       "p50_ms": 0,
       "p95_ms": 0,
       "ingest_ms": 0,
-      "tokens_injected_mean": 263.6927710843373,
-      "token_efficiency": 0.02657657438866532,
+      "tokens_injected_mean": 264.09638554216866,
+      "token_efficiency": 0.026617253128620105,
       "per_category": {
         "abstention": 0,
         "convention": 1,
@@ -384,13 +384,13 @@
       "per_category_mrr": {
         "abstention": 0,
         "convention": 0.9347826086956522,
-        "current-state": 0.8685897435897437,
+        "current-state": 0.8878205128205129,
         "decision": 0.7494047619047618,
         "rationale": 0.7852564102564101,
-        "synthesis": 0.5375000000000001,
-        "temporal-update": 0.6375000000000001
+        "synthesis": 0.5531250000000001,
+        "temporal-update": 0.6322916666666667
       },
-      "synthesis_coverage": 0.8359375000000001,
+      "synthesis_coverage": 0.8515625,
       "synthesis_questions": 32
     },
     {
@@ -400,12 +400,12 @@
       "questions": 166,
       "recall_at_k": 0.891566265060241,
       "recall_all_at_k": 0.8614457831325302,
-      "mrr": 0.680020080321285,
+      "mrr": 0.6855421686746986,
       "p50_ms": 0,
       "p95_ms": 0,
       "ingest_ms": 0,
-      "tokens_injected_mean": 529.6084337349398,
-      "token_efficiency": 0.05337718541976817,
+      "tokens_injected_mean": 529.4819277108434,
+      "token_efficiency": 0.05336443536694652,
       "per_category": {
         "abstention": 0,
         "convention": 1,
@@ -418,11 +418,11 @@
       "per_category_mrr": {
         "abstention": 0,
         "convention": 0.9347826086956522,
-        "current-state": 0.8685897435897437,
+        "current-state": 0.8878205128205129,
         "decision": 0.7494047619047618,
         "rationale": 0.7852564102564101,
-        "synthesis": 0.5375000000000001,
-        "temporal-update": 0.6375000000000001
+        "synthesis": 0.5531250000000001,
+        "temporal-update": 0.6322916666666667
       },
       "synthesis_coverage": 0.8802083333333333,
       "synthesis_questions": 32
@@ -435,11 +435,11 @@
       "min_rank_score": 0.5
     },
     "questions": 166,
-    "recall_at_limit": 0.6686746987951807,
-    "tokens_injected_mean": 113.94578313253012,
-    "hits_returned": 421,
+    "recall_at_limit": 0.6807228915662651,
+    "tokens_injected_mean": 114.1566265060241,
+    "hits_returned": 422,
     "empty_answerable": 0,
-    "stale_questions": 40,
+    "stale_questions": 38,
     "abstention_questions": 15,
     "abstention_returned": 15,
     "abstention_hits": 45
@@ -627,7 +627,7 @@
       "category": "convention",
       "answerable": true,
       "ranks": {
-        "memini-hybrid": 1,
+        "memini-hybrid": 0,
         "memini-keyword": 0,
         "memini-vector": -1
       },
@@ -1200,8 +1200,8 @@
       },
       "plugin": {
         "ids": [
-          "ca-rerank-maxbatchchars",
           "n-rerank-timeout-3",
+          "ca-rerank-maxbatchchars",
           "n-rerank-timeout-why"
         ],
         "tokens": 127,
@@ -1234,7 +1234,7 @@
       "answerable": true,
       "ranks": {
         "memini-hybrid": -1,
-        "memini-keyword": 2,
+        "memini-keyword": 3,
         "memini-vector": -1
       },
       "plugin": {
@@ -1321,9 +1321,9 @@
         "ids": [
           "ca-embed-model-guard",
           "ct-hermes-action-replace",
-          "cd-env-dedupsim"
+          "n-contra-wiring"
         ],
-        "tokens": 127,
+        "tokens": 143,
         "hit": false,
         "stale": false
       }
@@ -1650,8 +1650,8 @@
       "plugin": {
         "ids": [
           "ca-rerank-topn-removed",
-          "ce-promote-interval",
-          "n-contra-store"
+          "n-contra-store",
+          "ce-promote-interval"
         ],
         "tokens": 137,
         "hit": true,
@@ -2308,8 +2308,8 @@
       "plugin": {
         "ids": [
           "n-rerank-timeout-3",
-          "n-rerank-timeout-why",
-          "ct-rerank-topn-removed"
+          "ct-rerank-topn-removed",
+          "n-rerank-timeout-why"
         ],
         "tokens": 126,
         "hit": false,
@@ -2808,19 +2808,19 @@
       "category": "current-state",
       "answerable": true,
       "ranks": {
-        "memini-hybrid": 4,
-        "memini-keyword": 1,
+        "memini-hybrid": 3,
+        "memini-keyword": 0,
         "memini-vector": -1
       },
       "plugin": {
         "ids": [
           "cb-pilot-next-experiment",
-          "ct-rerank-topn-20",
-          "n-recall-3"
+          "n-recall-3",
+          "cd-cg-corpus"
         ],
-        "tokens": 128,
-        "hit": false,
-        "stale": true
+        "tokens": 140,
+        "hit": true,
+        "stale": false
       }
     },
     {
@@ -2872,9 +2872,9 @@
       },
       "plugin": {
         "ids": [
+          "n-contra-store",
           "n-validto-recall",
-          "cd-env-consolidate",
-          "n-contra-store"
+          "cd-env-consolidate"
         ],
         "tokens": 124,
         "hit": true,
@@ -3149,11 +3149,11 @@
       },
       "plugin": {
         "ids": [
-          "cd-cg-motivation",
           "n-distill-dates",
-          "n-deploy-noop"
+          "n-temporal-default",
+          "n-temporal-anchor"
         ],
-        "tokens": 132,
+        "tokens": 104,
         "hit": false,
         "stale": false
       }
@@ -3203,7 +3203,7 @@
       "answerable": true,
       "ranks": {
         "memini-hybrid": 5,
-        "memini-keyword": 2,
+        "memini-keyword": 1,
         "memini-vector": -1
       },
       "plugin": {
@@ -3281,7 +3281,7 @@
       "category": "synthesis",
       "answerable": true,
       "ranks": {
-        "memini-hybrid": 7,
+        "memini-hybrid": 6,
         "memini-keyword": 3,
         "memini-vector": -1
       },
@@ -3301,7 +3301,7 @@
       "category": "synthesis",
       "answerable": true,
       "ranks": {
-        "memini-hybrid": 5,
+        "memini-hybrid": 4,
         "memini-keyword": 4,
         "memini-vector": -1
       },
@@ -3309,11 +3309,11 @@
         "ids": [
           "n-rerank-bound",
           "n-reserve-reexpose",
-          "ct-rerank-topn-20"
+          "cb-rerank-failfast"
         ],
-        "tokens": 93,
-        "hit": false,
-        "stale": true
+        "tokens": 97,
+        "hit": true,
+        "stale": false
       }
     },
     {
@@ -3321,7 +3321,7 @@
       "category": "synthesis",
       "answerable": true,
       "ranks": {
-        "memini-hybrid": -1,
+        "memini-hybrid": 9,
         "memini-keyword": 2,
         "memini-vector": -1
       },
@@ -3342,7 +3342,7 @@
       "answerable": true,
       "ranks": {
         "memini-hybrid": 1,
-        "memini-keyword": 3,
+        "memini-keyword": 2,
         "memini-vector": 7
       },
       "plugin": {
@@ -3367,9 +3367,9 @@
         "ids": [
           "cb-gate-rationale",
           "cb-pilot-rationale-regression",
-          "cb-gate-mechanism"
+          "cb-pilot-next-experiment"
         ],
-        "tokens": 144,
+        "tokens": 141,
         "hit": true,
         "stale": false
       }
@@ -3419,17 +3419,17 @@
       "category": "synthesis",
       "answerable": true,
       "ranks": {
-        "memini-hybrid": -1,
-        "memini-keyword": 3,
+        "memini-hybrid": 8,
+        "memini-keyword": 2,
         "memini-vector": -1
       },
       "plugin": {
         "ids": [
           "cb-dedup-collapse",
-          "n-deploy-noop",
-          "ce-promote-interval"
+          "ce-corrob-noresolve",
+          "n-deploy-noop"
         ],
-        "tokens": 127,
+        "tokens": 136,
         "hit": false,
         "stale": false
       }
@@ -3445,9 +3445,10 @@
       },
       "plugin": {
         "ids": [
-          "cd-hermes-repo"
+          "cd-hermes-repo",
+          "cd-hermes-why"
         ],
-        "tokens": 40,
+        "tokens": 92,
         "hit": true,
         "stale": false
       }
@@ -3517,17 +3518,17 @@
       "category": "synthesis",
       "answerable": true,
       "ranks": {
-        "memini-hybrid": 1,
-        "memini-keyword": 2,
+        "memini-hybrid": 0,
+        "memini-keyword": 1,
         "memini-vector": 0
       },
       "plugin": {
         "ids": [
-          "cd-chart-secret",
           "cd-chart-version",
-          "ca-helm-route-split"
+          "cd-chart-secret",
+          "ca-helm-bjws-migration"
         ],
-        "tokens": 126,
+        "tokens": 99,
         "hit": true,
         "stale": false
       }
@@ -3557,8 +3558,8 @@
       "category": "synthesis",
       "answerable": true,
       "ranks": {
-        "memini-hybrid": 3,
-        "memini-keyword": 2,
+        "memini-hybrid": 2,
+        "memini-keyword": 1,
         "memini-vector": 8
       },
       "plugin": {
@@ -3578,7 +3579,7 @@
       "answerable": true,
       "ranks": {
         "memini-hybrid": 1,
-        "memini-keyword": 1,
+        "memini-keyword": 2,
         "memini-vector": 4
       },
       "plugin": {
@@ -3604,8 +3605,8 @@
       "plugin": {
         "ids": [
           "n-namespace-move",
-          "ct-openclaw-nsagent-false",
-          "n-subtree"
+          "n-subtree",
+          "ct-openclaw-nsagent-false"
         ],
         "tokens": 104,
         "hit": false,
