@@ -59,7 +59,7 @@ func FuseAnchored(vector, keyword []store.Scored, query string, alpha, floor flo
 	}
 
 	_, best := scoreRange(keyword)
-	terms := ContentTerms(Terms(query))
+	terms := QueryTerms(ContentTerms(Terms(query))) // the terms the stores searched for
 	for _, sc := range keyword {
 		m := sc.Memory
 		coverage := Coverage(terms, m.Content+" "+m.Summary+" "+strings.Join(m.Tags, " "))

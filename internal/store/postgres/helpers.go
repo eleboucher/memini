@@ -358,7 +358,9 @@ func tsQuery(query string) string {
 		}
 	}
 	flush()
-	return strings.Join(search.QueryTerms(terms), " | ")
+	// Postgres drops stopwords itself; dropping them first keeps them from using
+	// up the term cap.
+	return strings.Join(search.QueryTerms(search.ContentTerms(terms)), " | ")
 }
 
 // orderClause maps a sort onto an ORDER BY over the memories table. The column

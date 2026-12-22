@@ -57,10 +57,11 @@ func ContentTerms(terms []string) []string {
 	return kept
 }
 
-// maxQueryTerms bounds the distinct terms of one keyword query. SQLite runs out
-// of memory, which its driver raises as a panic, and Postgres hits its stack
-// depth limit on queries of tens of thousands of terms.
-const maxQueryTerms = 4096
+// maxQueryTerms bounds the distinct terms of one keyword query. The cost of
+// ranking grows with every term: over 5,000 memories, 4096 terms took seconds on
+// SQLite and longer on Postgres. Tens of thousands crash the SQLite driver and
+// exceed Postgres' stack depth and tsquery size limits.
+const maxQueryTerms = 256
 
 // QueryTerms drops repeated terms, keeping first occurrences in order, and
 // returns at most maxQueryTerms of them.

@@ -1,8 +1,11 @@
 package search
 
 import (
+	"fmt"
+	"strings"
 	"testing"
 
+	"github.com/eleboucher/memini/internal/memory"
 	"github.com/eleboucher/memini/internal/store"
 )
 
@@ -167,3 +170,17 @@ func TestFuseAnchoredKeywordLeg(t *testing.T) {
 }
 
 func approx(a, b float64) bool { return a-b < 1e-9 && b-a < 1e-9 }
+
+// The stores search for a bounded set of distinct terms, so coverage counts the
+// same set: terms past the cap or repeated must not push a real match below
+// KeywordOnlyMinCoverage.
+func TestFuseAnchoredCoverageUsesTheSearchedTerms(t *testing.T) {
+	words := make([]string, 3*maxQueryTerms)
+	for i := range words {
+		words[i] = fmt.Sprintf("w%d", i)
+	}
+	hit := store.Scored{Memory: &memory.Memory{ID: "a", Content: strings.Join(words[:maxQueryTerms], " ")}, Score: 1}
+	if got := FuseAnchored(nil, []store.Scored{hit}, strings.Join(words, " "), 0.5, 0); len(got) != 1 {
+		t.Fatalf("a hit holding every searched term was dropped: %v", got)
+	}
+}

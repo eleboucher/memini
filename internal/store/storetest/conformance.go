@@ -40,6 +40,7 @@ func Run(t *testing.T, st store.Store, dims int) {
 	t.Run("Reinforce", func(t *testing.T) { testReinforce(t, st, dims) })
 	t.Run("DeleteIfExpiredBefore", func(t *testing.T) { testDeleteIfExpiredBefore(t, st, dims) })
 	t.Run("KeywordSearchHostileQueries", func(t *testing.T) { testKeywordHostileQueries(t, st, dims) })
+	t.Run("KeywordSearchHugeQuery", func(t *testing.T) { testKeywordHugeQuery(t, st, dims) })
 	t.Run("FilterNow", func(t *testing.T) { testFilterNow(t, st, dims) })
 	t.Run("ConcurrentAccess", func(t *testing.T) { testConcurrentAccess(t, st, dims) })
 	t.Run("Reassign", func(t *testing.T) { testReassign(t, st, dims) })
@@ -2937,6 +2938,27 @@ func testKeywordHostileQueries(t *testing.T, st store.Store, dims int) {
 	}
 	if !slices.Contains(idsOf(res), id(ns, "a")) {
 		t.Fatalf("plain query no longer matches after hostile queries: %v", idsOf(res))
+	}
+}
+
+// testKeywordHugeQuery pins that a pasted log or file still searches: tens of
+// thousands of long distinct terms exceed what either engine accepts in one
+// query, so the store must bound them, keeping the first ones.
+func testKeywordHugeQuery(t *testing.T, st store.Store, dims int) {
+	const ns = "huge-query"
+	mustUpsert(t, st, mem(ns, "a", "plain ascii content about cats", vec(dims, 1)))
+
+	var q strings.Builder
+	q.WriteString("cats ")
+	for i := range 20000 {
+		fmt.Fprintf(&q, "w%d%s ", i, strings.Repeat("x", 100))
+	}
+	res, err := st.KeywordSearch(context.Background(), ns, q.String(), store.Filter{}, 5)
+	if err != nil {
+		t.Fatalf("KeywordSearch: %.200v", err)
+	}
+	if !slices.Contains(idsOf(res), id(ns, "a")) {
+		t.Fatalf("huge query lost its first term: %v", idsOf(res))
 	}
 }
 

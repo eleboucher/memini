@@ -5,10 +5,10 @@ import (
 	"testing"
 )
 
-// The keyword ranking call a store builds. The first row is the SQL every
-// store ran before the option existed, and still runs without it.
+// The keyword ranking call a store builds. The first row is the SQL a
+// store runs without the option.
 func TestKeywordRankExpression(t *testing.T) {
-	const today = "ts_rank(fts, to_tsquery('english', $1))"
+	const today = "ts_rank(fts, (SELECT to_tsquery('english', $1)))"
 	if got := fmt.Sprintf(defaultKeywordRank, "$1"); got != today {
 		t.Fatalf("default keyword rank = %q, want %q", got, today)
 	}
@@ -18,9 +18,9 @@ func TestKeywordRankExpression(t *testing.T) {
 		want string
 	}{
 		{KeywordRankTSRank, 0, today},
-		{KeywordRankTSRank, 1, "ts_rank(fts, to_tsquery('english', $1), 1)"},
-		{KeywordRankTSRankCD, 0, "ts_rank_cd(fts, to_tsquery('english', $1))"},
-		{KeywordRankTSRankCD, 4 | 32, "ts_rank_cd(fts, to_tsquery('english', $1), 36)"},
+		{KeywordRankTSRank, 1, "ts_rank(fts, (SELECT to_tsquery('english', $1)), 1)"},
+		{KeywordRankTSRankCD, 0, "ts_rank_cd(fts, (SELECT to_tsquery('english', $1)))"},
+		{KeywordRankTSRankCD, 4 | 32, "ts_rank_cd(fts, (SELECT to_tsquery('english', $1)), 36)"},
 	} {
 		s := &Store{}
 		if err := WithKeywordRank(tc.fn, tc.norm)(s); err != nil {

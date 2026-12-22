@@ -42,7 +42,10 @@ type Store struct {
 
 // defaultKeywordRank is the keyword ranking a store uses unless
 // WithKeywordRank says otherwise.
-const defaultKeywordRank = `ts_rank(fts, to_tsquery('english', %s))`
+//
+// The scalar subquery makes Postgres parse the query text once. Inline, a
+// generic plan parses it again for every row it ranks.
+const defaultKeywordRank = `ts_rank(fts, (SELECT to_tsquery('english', %s)))`
 
 // Option configures a Store at Open.
 type Option func(*Store) error
@@ -79,7 +82,7 @@ func WithKeywordRank(fn string, normalization int) Option {
 		if fn == KeywordRankTSRank && normalization&4 != 0 {
 			return fmt.Errorf("postgres: keyword rank normalization bit 4 needs %s", KeywordRankTSRankCD)
 		}
-		s.keywordRank = fn + `(fts, to_tsquery('english', %s)`
+		s.keywordRank = fn + `(fts, (SELECT to_tsquery('english', %s))`
 		if normalization != 0 {
 			s.keywordRank += fmt.Sprintf(", %d", normalization)
 		}
@@ -918,7 +921,7 @@ func (s *Store) KeywordSearch(ctx context.Context, namespace, query string, f st
 	q := fmt.Sprintf(`
 		SELECT %s, %s AS rank
 		FROM memories
-		WHERE fts @@ to_tsquery('english', %s) AND namespace = %s%s
+		WHERE fts @@ (SELECT to_tsquery('english', %s)) AND namespace = %s%s
 		ORDER BY rank DESC, id
 		LIMIT %s`,
 		memoryColumns, fmt.Sprintf(s.keywordRank, qq), qq, ns, where, b.add(k))
