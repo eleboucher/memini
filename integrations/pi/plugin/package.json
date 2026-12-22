@@ -27,7 +27,7 @@
     "esbuild": "^0.28.2",
     "tsx": "^4.23.16",
     "typebox": "1.4.12",
-    "typescript": "^5.9.3"
+    "typescript": "^7.1.2"
   },
   "peerDependencies": {
     "@earendil-works/pi-coding-agent": "*",
