@@ -681,6 +681,14 @@ type Config struct {
 	// Experimental: at 0.7 on the coding-agent bench corpus it moved MRR by
 	// under one question either way on two small embedding models.
 	RecallMMRLambda float64 `env:"MEMINI_RECALL_MMR_LAMBDA" envDefault:"0"`
+	// RecallNewerFirst places a memory that reports a change ("was raised from",
+	// "no longer", "now defaults to") above the older one it changes, when
+	// recall returns both. It applies to memories the length of a single fact
+	// that share at least half their words, and never moves one of lower
+	// authorship trust (a captured turn) above a more trusted one. The set of
+	// results and their scores do not change, only the order. It recognises
+	// English wording only.
+	RecallNewerFirst bool `env:"MEMINI_RECALL_NEWER_FIRST" envDefault:"true"`
 	// RankingMode selects how recall turns raw search scores into the score it
 	// ranks and reports. "legacy" (the default) scales each result list between
 	// its own lowest and highest score, per namespace, so scores are relative to

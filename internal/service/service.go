@@ -440,6 +440,9 @@ type Service struct {
 	// mmrLambda > 0 re-orders recall's final window by maximal marginal
 	// relevance (see WithMMR).
 	mmrLambda float64
+	// newerFirst puts a memory that reports a change above the one it changes (see
+	// WithNewerFirst).
+	newerFirst bool
 	// budgetPacking makes the recall token budget substitute a shorter form or
 	// skip an item that does not fit, instead of stopping there. See
 	// packRecallBudget.

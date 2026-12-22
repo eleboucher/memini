@@ -105,6 +105,7 @@ server deployment. Treat the rest as tuning you reach for when you have a reason
 | [`MEMINI_ANCHORED_INJECT_MIN_SCORE`](#memini_anchored_inject_min_score) | `0.05` | [Recall tuning](#recall-tuning) |
 | [`MEMINI_RECALL_BUDGET_PACKING`](#memini_recall_budget_packing) | `false` | [Recall tuning](#recall-tuning) |
 | [`MEMINI_RECALL_MMR_LAMBDA`](#memini_recall_mmr_lambda) | `0` | [Recall tuning](#recall-tuning) |
+| [`MEMINI_RECALL_NEWER_FIRST`](#memini_recall_newer_first) | `true` | [Recall tuning](#recall-tuning) |
 | [`MEMINI_RECALL_SEMANTIC_RESERVE`](#memini_recall_semantic_reserve) | `2` | [Recall tuning](#recall-tuning) |
 | [`MEMINI_RECALL_IMPORTANCE_RESERVE`](#memini_recall_importance_reserve) | `2` | [Recall tuning](#recall-tuning) |
 | [`MEMINI_RECALL_IMPORTANCE_MIN`](#memini_recall_importance_min) | `0.75` | [Recall tuning](#recall-tuning) |
@@ -680,6 +681,12 @@ bool, default `false`. Set by `Config.RecallBudgetPacking`.
 float64, default `0`. Set by `Config.RecallMMRLambda`.
 
 `MEMINI_RECALL_MMR_LAMBDA` re-orders the results recall returns by maximal marginal relevance, so a result that repeats one ranked above it moves down. Each next place goes to the result with the highest lambda times relevance minus (1 - lambda) times similarity, where similarity is the cosine between its stored vector and the closest result already placed. Lower values favour variety more. The set of results and their scores do not change, only the order, and the top result stays first; a result with no stored vector keeps its place. 0 (the default) turns it off. Experimental: at 0.7 on the coding-agent bench corpus it moved MRR by under one question either way on two small embedding models.
+
+### `MEMINI_RECALL_NEWER_FIRST`
+
+bool, default `true`. Set by `Config.RecallNewerFirst`.
+
+`MEMINI_RECALL_NEWER_FIRST` places a memory that reports a change ("was raised from", "no longer", "now defaults to") above the older one it changes, when recall returns both. It applies to memories the length of a single fact that share at least half their words, and never moves one of lower authorship trust (a captured turn) above a more trusted one. The set of results and their scores do not change, only the order. It recognises English wording only.
 
 ### `MEMINI_RECALL_SEMANTIC_RESERVE`
 

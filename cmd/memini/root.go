@@ -453,6 +453,7 @@ func buildServiceStack(
 		service.WithRecallMinScore(cfg.RecallMinScore),
 		service.WithBudgetPacking(cfg.RecallBudgetPacking),
 		service.WithMMR(cfg.RecallMMRLambda),
+		service.WithNewerFirst(cfg.RecallNewerFirst),
 		service.WithRecallMinSemanticScore(cfg.RecallMinSemanticScore),
 		service.WithRecallSemanticReserve(cfg.RecallSemanticReserve),
 		service.WithImportancePoolReserve(cfg.RecallImportanceReserve),

@@ -217,7 +217,7 @@ func newMeminiBackend(st store.Store, e embed.Embedder, o SystemOpts) *meminiBac
 	opts := []service.Option{
 		service.WithClock(clockFn), service.WithSyncReinforce(),
 		service.WithQueryPrefix(o.QueryPrefix), service.WithScoreFusion(o.FusionAlpha),
-		service.WithRecallPool(o.PoolFactor, o.PoolFloor),
+		service.WithRecallPool(o.PoolFactor, o.PoolFloor), service.WithNewerFirst(true),
 	}
 	if o.Anchored {
 		opts = append(opts, service.WithAnchoredRanking(0))

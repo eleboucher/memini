@@ -24,33 +24,33 @@
       "dataset": "codingagent_v1",
       "k": 1,
       "questions": 166,
-      "recall_at_k": 0.46987951807228917,
-      "recall_all_at_k": 0.42168674698795183,
-      "mrr": 0.46987951807228917,
+      "recall_at_k": 0.5,
+      "recall_all_at_k": 0.43373493975903615,
+      "mrr": 0.5,
       "p50_ms": 0,
       "p95_ms": 0,
       "ingest_ms": 0,
-      "tokens_injected_mean": 51.096385542168676,
-      "token_efficiency": 0.0051498070492006325,
+      "tokens_injected_mean": 52.096385542168676,
+      "token_efficiency": 0.005250593181028893,
       "per_category": {
         "abstention": 0,
         "convention": 0.7391304347826086,
-        "current-state": 0.6538461538461539,
-        "decision": 0.5357142857142857,
+        "current-state": 0.6923076923076923,
+        "decision": 0.5,
         "rationale": 0.6538461538461539,
-        "synthesis": 0.21875,
-        "temporal-update": 0.3125
+        "synthesis": 0.3125,
+        "temporal-update": 0.4375
       },
       "per_category_mrr": {
         "abstention": 0,
         "convention": 0.7391304347826086,
-        "current-state": 0.6538461538461539,
-        "decision": 0.5357142857142857,
+        "current-state": 0.6923076923076923,
+        "decision": 0.5,
         "rationale": 0.6538461538461539,
-        "synthesis": 0.21875,
-        "temporal-update": 0.3125
+        "synthesis": 0.3125,
+        "temporal-update": 0.4375
       },
-      "synthesis_coverage": 0.21614583333333331,
+      "synthesis_coverage": 0.25260416666666663,
       "synthesis_questions": 32
     },
     {
@@ -58,33 +58,33 @@
       "dataset": "codingagent_v1",
       "k": 3,
       "questions": 166,
-      "recall_at_k": 0.7048192771084337,
-      "recall_all_at_k": 0.6385542168674698,
-      "mrr": 0.5803212851405622,
+      "recall_at_k": 0.7469879518072289,
+      "recall_all_at_k": 0.6686746987951807,
+      "mrr": 0.6154618473895582,
       "p50_ms": 0,
       "p95_ms": 0,
       "ingest_ms": 0,
-      "tokens_injected_mean": 156.5,
-      "token_efficiency": 0.01577302963112276,
+      "tokens_injected_mean": 157.1024096385542,
+      "token_efficiency": 0.015833744168368698,
       "per_category": {
         "abstention": 0,
         "convention": 1,
-        "current-state": 0.8076923076923077,
+        "current-state": 0.8461538461538461,
         "decision": 0.7857142857142857,
         "rationale": 0.9230769230769231,
-        "synthesis": 0.53125,
-        "temporal-update": 0.625
+        "synthesis": 0.59375,
+        "temporal-update": 0.875
       },
       "per_category_mrr": {
         "abstention": 0,
         "convention": 0.8695652173913043,
-        "current-state": 0.7243589743589745,
-        "decision": 0.6488095238095238,
+        "current-state": 0.7628205128205129,
+        "decision": 0.6190476190476192,
         "rationale": 0.7820512820512822,
-        "synthesis": 0.359375,
-        "temporal-update": 0.46875
+        "synthesis": 0.4427083333333333,
+        "temporal-update": 0.65625
       },
-      "synthesis_coverage": 0.4635416666666667,
+      "synthesis_coverage": 0.48958333333333337,
       "synthesis_questions": 32
     },
     {
@@ -92,33 +92,33 @@
       "dataset": "codingagent_v1",
       "k": 5,
       "questions": 166,
-      "recall_at_k": 0.7831325301204819,
-      "recall_all_at_k": 0.7228915662650602,
-      "mrr": 0.5983935742971888,
+      "recall_at_k": 0.8072289156626506,
+      "recall_all_at_k": 0.7409638554216867,
+      "mrr": 0.629016064257028,
       "p50_ms": 0,
       "p95_ms": 0,
       "ingest_ms": 0,
-      "tokens_injected_mean": 256.5843373493976,
-      "token_efficiency": 0.025860142849163232,
+      "tokens_injected_mean": 256.36746987951807,
+      "token_efficiency": 0.025838285615754693,
       "per_category": {
         "abstention": 0,
         "convention": 1,
-        "current-state": 0.8846153846153846,
+        "current-state": 0.9230769230769231,
         "decision": 0.8571428571428571,
         "rationale": 1,
-        "synthesis": 0.6875,
-        "temporal-update": 0.75
+        "synthesis": 0.71875,
+        "temporal-update": 0.875
       },
       "per_category_mrr": {
         "abstention": 0,
         "convention": 0.8695652173913043,
-        "current-state": 0.7416666666666666,
-        "decision": 0.6648809523809524,
+        "current-state": 0.780128205128205,
+        "decision": 0.6351190476190477,
         "rationale": 0.8012820512820512,
-        "synthesis": 0.39375,
-        "temporal-update": 0.5
+        "synthesis": 0.46927083333333336,
+        "temporal-update": 0.65625
       },
-      "synthesis_coverage": 0.6223958333333335,
+      "synthesis_coverage": 0.6328125,
       "synthesis_questions": 32
     },
     {
@@ -128,7 +128,7 @@
       "questions": 166,
       "recall_at_k": 0.8493975903614458,
       "recall_all_at_k": 0.7951807228915663,
-      "mrr": 0.6077022375215145,
+      "mrr": 0.6347030981067124,
       "p50_ms": 0,
       "p95_ms": 0,
       "ingest_ms": 0,
@@ -146,11 +146,11 @@
       "per_category_mrr": {
         "abstention": 0,
         "convention": 0.8695652173913043,
-        "current-state": 0.7544871794871795,
-        "decision": 0.6744047619047621,
+        "current-state": 0.7865384615384616,
+        "decision": 0.6446428571428572,
         "rationale": 0.8012820512820512,
-        "synthesis": 0.4149181547619048,
-        "temporal-update": 0.5167410714285714
+        "synthesis": 0.48523065476190474,
+        "temporal-update": 0.65625
       },
       "synthesis_coverage": 0.7421875,
       "synthesis_questions": 32
@@ -1002,17 +1002,17 @@
       "category": "current-state",
       "answerable": true,
       "ranks": {
-        "memini-hybrid": 5,
+        "memini-hybrid": 0,
         "memini-keyword": 1,
         "memini-vector": -1
       },
       "plugin": {
         "ids": [
+          "n-rerank-timeout-10",
           "n-rerank-timeout-3",
           "n-recall-limit-clamp",
           "n-tier-clientdefault",
-          "n-semgate-add",
-          "n-rerank-timeout-10"
+          "n-semgate-add"
         ],
         "tokens": 177,
         "hit": true,
@@ -1066,7 +1066,7 @@
       "category": "synthesis",
       "answerable": true,
       "ranks": {
-        "memini-hybrid": 2,
+        "memini-hybrid": 0,
         "memini-keyword": 0,
         "memini-vector": -1
       },
@@ -1172,7 +1172,7 @@
       "category": "temporal-update",
       "answerable": true,
       "ranks": {
-        "memini-hybrid": 7,
+        "memini-hybrid": 1,
         "memini-keyword": 2,
         "memini-vector": -1
       },
@@ -1234,16 +1234,16 @@
       "category": "temporal-update",
       "answerable": true,
       "ranks": {
-        "memini-hybrid": 3,
+        "memini-hybrid": 0,
         "memini-keyword": 0,
         "memini-vector": -1
       },
       "plugin": {
         "ids": [
+          "n-rerank-timeout-10",
           "n-rerank-timeout-3",
           "ca-rerank-maxbatchchars",
           "n-tier-clientdefault",
-          "n-rerank-timeout-10",
           "n-rerank-timeout-why"
         ],
         "tokens": 202,
@@ -1428,17 +1428,17 @@
       "category": "decision",
       "answerable": true,
       "ranks": {
-        "memini-hybrid": 1,
+        "memini-hybrid": 2,
         "memini-keyword": 0,
         "memini-vector": -1
       },
       "plugin": {
         "ids": [
+          "ct-rerank-topn-removed",
           "ct-rerank-topn-20",
           "ca-rerank-topn-removed",
           "ca-dedup-daily-default",
-          "cb-env-shrink",
-          "ct-rerank-topn-removed"
+          "cb-env-shrink"
         ],
         "tokens": 238,
         "hit": true,
@@ -2327,14 +2327,14 @@
       "category": "temporal-update",
       "answerable": true,
       "ranks": {
-        "memini-hybrid": 1,
+        "memini-hybrid": 0,
         "memini-keyword": 1,
         "memini-vector": 1
       },
       "plugin": {
         "ids": [
-          "ct-server-writetimeout",
-          "ct-server-idletimeout"
+          "ct-server-idletimeout",
+          "ct-server-writetimeout"
         ],
         "tokens": 91,
         "hit": true,
@@ -2368,14 +2368,14 @@
       "category": "temporal-update",
       "answerable": true,
       "ranks": {
-        "memini-hybrid": 0,
+        "memini-hybrid": 1,
         "memini-keyword": 0,
         "memini-vector": -1
       },
       "plugin": {
         "ids": [
-          "ct-rerank-topn-removed",
           "ca-rerank-topn-removed",
+          "ct-rerank-topn-removed",
           "ce-promote-interval",
           "cb-extract-on-write-default",
           "ca-dedup-bestforteffort"
@@ -2430,17 +2430,17 @@
       "category": "temporal-update",
       "answerable": true,
       "ranks": {
-        "memini-hybrid": 6,
+        "memini-hybrid": 1,
         "memini-keyword": 1,
         "memini-vector": -1
       },
       "plugin": {
         "ids": [
           "n-tier-clientdefault",
+          "ct-openclaw-nsagent-true",
           "ct-openclaw-nsagent-false",
           "cb-dedup-collapse-why",
-          "ca-embed-model-guard",
-          "ct-openclaw-nsagent-true"
+          "ca-embed-model-guard"
         ],
         "tokens": 219,
         "hit": true,
@@ -2474,16 +2474,16 @@
       "category": "temporal-update",
       "answerable": true,
       "ranks": {
-        "memini-hybrid": 3,
+        "memini-hybrid": 0,
         "memini-keyword": 1,
         "memini-vector": -1
       },
       "plugin": {
         "ids": [
+          "ct-hermes-tier-omit",
+          "n-tier-clientdefault",
           "ct-hermes-tier-semantic",
           "cb-tier-omit-classify",
-          "n-tier-clientdefault",
-          "ct-hermes-tier-omit",
           "n-hermes-token"
         ],
         "tokens": 221,
@@ -2496,15 +2496,15 @@
       "category": "decision",
       "answerable": true,
       "ranks": {
-        "memini-hybrid": 0,
+        "memini-hybrid": 2,
         "memini-keyword": 0,
         "memini-vector": 1
       },
       "plugin": {
         "ids": [
-          "ct-hermes-tier-semantic",
+          "ct-hermes-tier-omit",
           "n-tier-clientdefault",
-          "ct-hermes-tier-omit"
+          "ct-hermes-tier-semantic"
         ],
         "tokens": 137,
         "hit": true,
@@ -3333,7 +3333,7 @@
       "category": "synthesis",
       "answerable": true,
       "ranks": {
-        "memini-hybrid": 3,
+        "memini-hybrid": 4,
         "memini-keyword": 0,
         "memini-vector": -1
       },
@@ -3417,7 +3417,7 @@
       "category": "synthesis",
       "answerable": true,
       "ranks": {
-        "memini-hybrid": 5,
+        "memini-hybrid": 0,
         "memini-keyword": 3,
         "memini-vector": -1
       },
@@ -3753,17 +3753,17 @@
       "category": "synthesis",
       "answerable": true,
       "ranks": {
-        "memini-hybrid": 4,
+        "memini-hybrid": 0,
         "memini-keyword": 1,
         "memini-vector": -1
       },
       "plugin": {
         "ids": [
+          "ct-openclaw-nsagent-true",
           "ct-openclaw-nsagent-false",
           "n-namespace-move",
           "n-subtree",
-          "ct-openclaw-systemkinds-strings",
-          "ct-openclaw-nsagent-true"
+          "ct-openclaw-systemkinds-strings"
         ],
         "tokens": 187,
         "hit": true,

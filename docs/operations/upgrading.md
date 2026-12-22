@@ -400,6 +400,14 @@ On the coding-agent bench corpus with qwen3-embedding-0.6b, the plugin request r
 
 To keep the old limit, set `MEMINI_CLIENT_DEFAULTS='{"recall_limit":3}'` on the server.
 
+### Recall puts a reported change above what it changed
+
+When a recall returns both an old fact and a newer one that says it changed ("was raised from 3s to 10s", "no longer", "now defaults to"), the newer one now comes first. Before, either could be on top. The results and their scores stay the same, only the order moves, so scores are not always descending and a token budget may keep the newer memory where it used to keep the older. It applies to memories the length of a single fact that share at least half their words, in English wording only, and a captured turn never moves above a memory the agent wrote. A `query_rewrite` recall re-orders each variant's results, but the merge of the variants then sets the final order.
+
+On the coding-agent bench corpus with qwen3-embedding-0.6b and no reranker, saved through the normal write path, the outdated fact was above its replacement 6 times instead of 19 and a right memory came first for 66.9% of answerable questions instead of 60.9%. That corpus holds only 17 replaced facts. LoCoMo results did not move. With a cross-encoder reranker the outdated fact is also on top less often, but the gain in first place was too small to tell from noise.
+
+[`MEMINI_RECALL_NEWER_FIRST=false`](../reference/configuration.md#memini_recall_newer_first) restores the previous order.
+
 ### Keyword search handles every script and, on SQLite, skips stopwords
 
 Keyword queries used to keep only the letters a to z and digits: "café" was searched as "caf", and a query in Cyrillic, Greek, Chinese or Japanese matched nothing. Both backends now search whole words in any script. Nothing is reindexed, since the stored indexes already held these words. Text written without spaces, such as Chinese and Japanese, is indexed as unbroken runs, so a query finds a memory only when it contains the same run.
