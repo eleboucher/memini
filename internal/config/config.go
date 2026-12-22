@@ -156,22 +156,25 @@ type Config struct {
 	// postgres://user:pass@host:5432/memini?sslmode=disable. Required in that
 	// mode; the server refuses to start without it.
 	PostgresDSN string `env:"MEMINI_POSTGRES_DSN"`
-	// PostgresKeywordRank is the Postgres function that scores keyword
-	// matches: `ts_rank` (the default, counts matching terms) or `ts_rank_cd`
-	// (cover density). memini searches for any of the query's words, and for
-	// such a query `ts_rank_cd` takes the distance between matches into
-	// account only with normalization 4. Neither weighs rare terms above
-	// common ones the way BM25 does. Recall rescales keyword scores within
-	// each result list, so changing this reorders the keyword leg rather than
-	// shifting scores against a threshold. Postgres backend only.
-	PostgresKeywordRank string `env:"MEMINI_POSTGRES_KEYWORD_RANK" envDefault:"ts_rank"`
+	// PostgresKeywordRank is how keyword matches are scored: `bm25` (the
+	// default, weighs a word by how rare it is in the namespace), or one of
+	// Postgres's own functions, `ts_rank` (counts matching terms) or
+	// `ts_rank_cd` (cover density), which treat common and rare words alike.
+	// `bm25` runs on the existing full-text index and needs no extension.
+	// memini searches for any of the query's words, and for such a query
+	// `ts_rank_cd` takes the distance between matches into account only with
+	// normalization 4. Recall rescales keyword scores within each result list,
+	// so changing this reorders the keyword leg rather than shifting scores
+	// against a threshold. Postgres backend only.
+	PostgresKeywordRank string `env:"MEMINI_POSTGRES_KEYWORD_RANK" envDefault:"bm25"`
 	// PostgresKeywordRankNormalization is the normalization bit mask passed to
-	// the ranking function, to stop long memories outranking short ones just
+	// `ts_rank` or `ts_rank_cd`, to stop long memories outranking short ones just
 	// by containing more words. Add the values to combine them: 1 divides the
 	// rank by 1 + log(length), 2 by the length, 4 by the mean harmonic distance
 	// between matches (`ts_rank_cd` only), 8 by the number of unique words, 16
 	// by 1 + log(unique words), 32 by itself + 1. 0, the default, ignores
-	// length. No value has been benchmarked. Postgres backend only.
+	// length. `bm25` takes no normalization, so the server refuses to start with
+	// any other value beside it. Postgres backend only.
 	PostgresKeywordRankNormalization int `env:"MEMINI_POSTGRES_KEYWORD_RANK_NORMALIZATION" envDefault:"0"`
 	// PostgresVchordLists is VectorChord's `build.internal.lists` for the two
 	// vector indexes: the number of partitions, or a comma-separated list for
@@ -1652,12 +1655,17 @@ func (c *Config) validateRepair() error {
 // on every backend so a typo is not hidden until the backend changes.
 func (c *Config) validatePostgres() error {
 	switch c.PostgresKeywordRank {
-	case "ts_rank", "ts_rank_cd":
+	case "bm25", "ts_rank", "ts_rank_cd":
 	default:
-		return fmt.Errorf("unknown MEMINI_POSTGRES_KEYWORD_RANK %q (want ts_rank|ts_rank_cd)", c.PostgresKeywordRank)
+		return fmt.Errorf("unknown MEMINI_POSTGRES_KEYWORD_RANK %q (want bm25|ts_rank|ts_rank_cd)", c.PostgresKeywordRank)
 	}
 	if n := c.PostgresKeywordRankNormalization; n < 0 || n > 63 {
 		return fmt.Errorf("MEMINI_POSTGRES_KEYWORD_RANK_NORMALIZATION must be a bit mask in [0,63], got %d", n)
+	}
+	if c.PostgresKeywordRank == "bm25" && c.PostgresKeywordRankNormalization != 0 {
+		return fmt.Errorf("MEMINI_POSTGRES_KEYWORD_RANK_NORMALIZATION=%d needs "+
+			"MEMINI_POSTGRES_KEYWORD_RANK=ts_rank or ts_rank_cd; bm25, the default, takes none",
+			c.PostgresKeywordRankNormalization)
 	}
 	if c.PostgresKeywordRank == "ts_rank" && c.PostgresKeywordRankNormalization&4 != 0 {
 		return fmt.Errorf("MEMINI_POSTGRES_KEYWORD_RANK_NORMALIZATION includes 4, which needs MEMINI_POSTGRES_KEYWORD_RANK=ts_rank_cd")

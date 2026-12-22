@@ -30,7 +30,7 @@ type Store struct {
 	allowVecResize bool
 	metrics        store.Metrics
 	// keywordRank is the SQL ranking call of the keyword leg, with one %s for
-	// the tsquery parameter.
+	// the tsquery parameter. Empty means BM25 (see bm25Query).
 	keywordRank string
 	// vchordLists and vchordProbes are the VectorChord partitioning settings
 	// (see vchord.go); both empty leaves the index and its queries as they are.
@@ -40,26 +40,16 @@ type Store struct {
 	revisionCap atomic.Int64
 }
 
-// defaultKeywordRank is the keyword ranking a store uses unless
-// WithKeywordRank says otherwise.
-//
-// The scalar subquery makes Postgres parse the query text once. Inline, a
-// generic plan parses it again for every row it ranks.
-const defaultKeywordRank = `ts_rank(fts, (SELECT to_tsquery('english', %s)))`
-
 // Option configures a Store at Open.
 type Option func(*Store) error
 
 // Keyword ranking functions accepted by WithKeywordRank.
 const (
+	KeywordRankBM25     = "bm25"
 	KeywordRankTSRank   = "ts_rank"
 	KeywordRankTSRankCD = "ts_rank_cd"
 )
 
-// WithKeywordRank picks the Postgres function that scores keyword matches
-// and its normalization bit mask (see "Ranking Search Results" in the
-// Postgres text-search docs). ts_rank with 0 is the default. Bit 4 (harmonic
-// distance between extents) exists only in ts_rank_cd.
 // WithVectorResize makes Open accept vector columns created at a width other
 // than dims instead of failing, so the caller can keep their vectors and change
 // the width (MEMINI_EMBED_KEEP_RETIRED). Until then the store cannot write
@@ -71,10 +61,23 @@ func WithVectorResize() Option {
 	}
 }
 
+// WithKeywordRank picks how keyword matches are scored: bm25 (the default),
+// which takes no normalization, or a Postgres ranking function and its
+// normalization bit mask (see "Ranking Search Results" in the Postgres
+// text-search docs). Bit 4 (harmonic distance between extents) exists only in
+// ts_rank_cd.
 func WithKeywordRank(fn string, normalization int) Option {
 	return func(s *Store) error {
+		if fn == KeywordRankBM25 {
+			if normalization != 0 {
+				return fmt.Errorf("postgres: keyword rank normalization %d needs %s or %s", normalization, KeywordRankTSRank, KeywordRankTSRankCD)
+			}
+			s.keywordRank = ""
+			return nil
+		}
 		if fn != KeywordRankTSRank && fn != KeywordRankTSRankCD {
-			return fmt.Errorf("postgres: unknown keyword rank function %q (want %s|%s)", fn, KeywordRankTSRank, KeywordRankTSRankCD)
+			return fmt.Errorf("postgres: unknown keyword rank function %q (want %s|%s|%s)",
+				fn, KeywordRankBM25, KeywordRankTSRank, KeywordRankTSRankCD)
 		}
 		if normalization < 0 || normalization > 63 {
 			return fmt.Errorf("postgres: keyword rank normalization must be a bit mask in [0,63], got %d", normalization)
@@ -82,6 +85,8 @@ func WithKeywordRank(fn string, normalization int) Option {
 		if fn == KeywordRankTSRank && normalization&4 != 0 {
 			return fmt.Errorf("postgres: keyword rank normalization bit 4 needs %s", KeywordRankTSRankCD)
 		}
+		// The scalar subquery makes Postgres parse the query text once. Inline, a
+		// generic plan parses it again for every row it ranks.
 		s.keywordRank = fn + `(fts, (SELECT to_tsquery('english', %s))`
 		if normalization != 0 {
 			s.keywordRank += fmt.Sprintf(", %d", normalization)
@@ -108,7 +113,7 @@ func Open(ctx context.Context, dsn string, dims int, opts ...Option) (*Store, er
 	if dims <= 0 {
 		return nil, fmt.Errorf("postgres: dims must be positive, got %d", dims)
 	}
-	s := &Store{dims: dims, metrics: store.NopMetrics(), keywordRank: defaultKeywordRank}
+	s := &Store{dims: dims, metrics: store.NopMetrics()}
 	for _, opt := range opts {
 		if err := opt(s); err != nil {
 			return nil, err
@@ -915,6 +920,11 @@ func (s *Store) KeywordSearch(ctx context.Context, namespace, query string, f st
 		return nil, nil
 	}
 	b := &args{}
+	identity := func(r float64) float64 { return r }
+	if s.keywordRank == "" {
+		q := bm25Query(b, namespace, tsq, f, k)
+		return s.queryScored(ctx, q, b.vals, identity)
+	}
 	qq := b.add(tsq)
 	ns := b.add(namespace)
 	where := filterClause(b, f)
@@ -925,7 +935,7 @@ func (s *Store) KeywordSearch(ctx context.Context, namespace, query string, f st
 		ORDER BY rank DESC, id
 		LIMIT %s`,
 		memoryColumns, fmt.Sprintf(s.keywordRank, qq), qq, ns, where, b.add(k))
-	return s.queryScored(ctx, q, b.vals, func(r float64) float64 { return r })
+	return s.queryScored(ctx, q, b.vals, identity)
 }
 
 // ListExpired returns up to limit memories whose TTL has passed.

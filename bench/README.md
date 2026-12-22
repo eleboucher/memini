@@ -437,7 +437,7 @@ go test -tags bench ./bench/ -run TestPostgresSystem -v
 | sqlite-vec        | see Full results      | see Full results    | see Full results       |
 | Postgres + VChord | pending               | pending             | pending                |
 
-`-pg-keyword-rank` (`ts_rank` | `ts_rank_cd`) and `-pg-keyword-normalization`
+`-pg-keyword-rank` (`bm25`, the default, `ts_rank` or `ts_rank_cd`) and `-pg-keyword-normalization`
 (the Postgres normalization bit mask) run the same suites with the keyword
 ranking that `MEMINI_POSTGRES_KEYWORD_RANK` and
 `MEMINI_POSTGRES_KEYWORD_RANK_NORMALIZATION` select on a server. Give each run

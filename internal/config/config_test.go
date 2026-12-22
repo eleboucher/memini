@@ -282,15 +282,23 @@ func TestLoadValidationErrors(t *testing.T) {
 		},
 		{
 			name: "unknown postgres keyword rank",
-			env:  map[string]string{"MEMINI_POSTGRES_KEYWORD_RANK": "bm25"},
+			env:  map[string]string{"MEMINI_POSTGRES_KEYWORD_RANK": "tf_idf"},
 		},
 		{
 			name: "postgres keyword rank normalization out of range",
-			env:  map[string]string{"MEMINI_POSTGRES_KEYWORD_RANK_NORMALIZATION": "64"},
+			env: map[string]string{
+				"MEMINI_POSTGRES_KEYWORD_RANK": "ts_rank_cd", "MEMINI_POSTGRES_KEYWORD_RANK_NORMALIZATION": "64",
+			},
+		},
+		{
+			name: "keyword rank normalization with bm25",
+			env:  map[string]string{"MEMINI_POSTGRES_KEYWORD_RANK_NORMALIZATION": "1"},
 		},
 		{
 			name: "harmonic-distance normalization without ts_rank_cd",
-			env:  map[string]string{"MEMINI_POSTGRES_KEYWORD_RANK_NORMALIZATION": "4"},
+			env: map[string]string{
+				"MEMINI_POSTGRES_KEYWORD_RANK": "ts_rank", "MEMINI_POSTGRES_KEYWORD_RANK_NORMALIZATION": "4",
+			},
 		},
 		{
 			name: "vchord lists not a number",

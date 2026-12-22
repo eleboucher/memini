@@ -50,9 +50,9 @@ func scratchDSN(t *testing.T, name string) string {
 
 // TestKeywordRankSetting runs the keyword leg under each ranking setting over
 // the same two rows: a short memory that is mostly the query term, and a long
-// one that repeats the term among unrelated words. ts_rank counts occurrences
-// and ignores length, so the long row wins; ts_rank_cd divided by document
-// length (normalization 2) puts the short row first.
+// one that repeats the term among unrelated words. bm25 and ts_rank count
+// occurrences and ignore length, so the long row wins; ts_rank_cd divided by
+// document length (normalization 2) puts the short row first.
 func TestKeywordRankSetting(t *testing.T) {
 	dsn := scratchDSN(t, "memini_test_keyword_rank")
 	ctx := context.Background()
@@ -64,7 +64,7 @@ func TestKeywordRankSetting(t *testing.T) {
 		opts  []postgres.Option
 		first string
 	}{
-		{"unset", nil, "long"},
+		{"bm25", nil, "long"},
 		{"ts_rank", []postgres.Option{postgres.WithKeywordRank(postgres.KeywordRankTSRank, 0)}, "long"},
 		{"ts_rank_cd by length", []postgres.Option{postgres.WithKeywordRank(postgres.KeywordRankTSRankCD, 2)}, "short"},
 	} {

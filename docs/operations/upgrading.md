@@ -408,6 +408,23 @@ This value was chosen by arithmetic, not by a benchmark:
 
 What the budget does not bound: the first item, which always ships whatever its size; content with few spaces (minified JSON, base64, Chinese or Japanese text), which the word count prices far below its real size; and everything around the content. Every MCP tool result carries its output twice, as structured content and as a JSON copy in a text block, with ids, dates and other fields, so what a host receives is more than twice the estimate.
 
+### Postgres keyword search ranks with BM25
+
+On Postgres the keyword half of recall now scores matches with BM25 instead of `ts_rank`: a word few memories in the namespace contain counts for more than one most of them do, as on SQLite. It runs on the existing full-text index, so there is no extension to install, no migration and nothing stored. Pods running different versions can share a database during a rollout.
+
+- **The order of keyword results changes**, and with it some recall results.
+- **To keep the old ranking**, set [`MEMINI_POSTGRES_KEYWORD_RANK=ts_rank`](../reference/configuration.md#memini_postgres_keyword_rank). `ts_rank_cd`, Postgres's cover-density ranking, is still available too.
+- **[`MEMINI_POSTGRES_KEYWORD_RANK_NORMALIZATION`](../reference/configuration.md#memini_postgres_keyword_rank_normalization) needs one of those two functions.** If you set it and relied on the default function, the server now refuses to start until you also set `MEMINI_POSTGRES_KEYWORD_RANK=ts_rank` or remove it.
+- **The consolidation gate can let more writes through.** Only when a namespace holds no embedded durable memory does [`MEMINI_CONSOLIDATE_MIN_SCORE`](../reference/configuration.md#memini_consolidate_min_score) compare against a keyword score. `ts_rank` scores stay below about 0.1, so the default of 0.3 stopped those writes; a BM25 score is about 1 for a memory holding every word of the new one, so near-duplicates now reach the LLM.
+
+Measured with Postgres keyword results fused with all-MiniLM-L6-v2 or bge-small-en-v1.5 vectors at the default weight and no semantic floor, a right memory was in the top 5 for 66.5% / 69.2% of LoCoMo turn-level questions (`ts_rank`: 62.7% / 66.4%) and 90.3% / 92.4% of session-level ones (86.2% / 90.2%). On the coding-agent set the two were level. This covers fusion only, not the ranking steps after it. To compare on your own data, run the benchmark once per setting, with a separate `-out` directory each:
+
+```sh
+go run -tags bench ./cmd/bench -backend postgres -suite locomo -data ./locomo.json -k 5,10 -out results-bm25
+go run -tags bench ./cmd/bench -backend postgres -suite locomo -data ./locomo.json -k 5,10 -out results-ts_rank \
+  -pg-keyword-rank ts_rank
+```
+
 ## Planned default changes
 
 Nothing in this section has changed yet. These defaults may change in a later release; try the new value early or pin the current one. Each needs evidence of a gain first, so none has a date. When one is scheduled, the release before it will say so at boot and here. The first measurements, made with three embedding models (all-minilm, nomic-embed-text and bge-m3), found no gain for any of the three; the last column says what they showed.
@@ -628,23 +645,6 @@ To read a gate value, convert it to a cosine similarity for unit-norm embeddings
 | 0.7  | 0.91                                       |
 
 That table is arithmetic, not a measurement. `0.5` to `0.6` is the range to try first: raise the gate, watch the pass share fall, and check that merges and supersedes you expect still happen (`memini_consolidate_results_total{result=~"update|supersede"}`). No value has been benchmarked: the benchmark has an arm for it, `TestConsolidateGateSweep` (see `bench/README.md`), which needs an embedding endpoint and has not been run. When a namespace holds no embedded durable memory, the nearest candidate comes from keyword search and its score is on the keyword scale, so the gate compares a different quantity for that write.
-
-### The Postgres keyword ranking function is a setting
-
-On Postgres the keyword half of recall scores matches with `ts_rank`, which counts matching terms and ignores how long the memory is, so a long memory that mentions a query word several times outranks a short one that is about it. Two settings change that, on the Postgres backend only:
-
-- [`MEMINI_POSTGRES_KEYWORD_RANK`](../reference/configuration.md#memini_postgres_keyword_rank): `ts_rank` (default) or `ts_rank_cd`, Postgres's cover-density ranking. memini searches for any of the query's words, and for that kind of query `ts_rank_cd` only takes the distance between matches into account with normalization `4`.
-- [`MEMINI_POSTGRES_KEYWORD_RANK_NORMALIZATION`](../reference/configuration.md#memini_postgres_keyword_rank_normalization): the normalization bit mask either function accepts. `1` divides the rank by 1 + log(length), `2` by the length, `4` by the mean harmonic distance between matches (`ts_rank_cd` only), `8` by the number of unique words, `16` by 1 + log(unique words), `32` by itself + 1. Add values to combine them. Default `0`.
-
-Unset, the query memini sends is the one it sent before. Neither function is BM25: there is still no weighting of rare terms over common ones, and memini does not install a BM25 extension. Recall rescales keyword scores within each result list (or uses only their order), so a different function reorders the keyword leg rather than shifting scores against a threshold; the one place a raw keyword score is compared with a fixed number is the consolidation gate on a write whose namespace has no embedded durable memory. Pods with different values can share a database during a rollout, since nothing is stored.
-
-Whether any combination retrieves better than the default has not been measured. To compare on your own data, run the benchmark's Postgres backend once per setting, with a separate `-out` directory each so the result files do not overwrite each other:
-
-```sh
-go run -tags bench ./cmd/bench -backend postgres -suite locomo -data ./locomo.json -k 5,10 -out results-ts_rank
-go run -tags bench ./cmd/bench -backend postgres -suite locomo -data ./locomo.json -k 5,10 -out results-cd \
-  -pg-keyword-rank ts_rank_cd -pg-keyword-normalization 1
-```
 
 ### VectorChord `lists` and `probes` for large Postgres stores
 

@@ -41,7 +41,7 @@ server deployment. Treat the rest as tuning you reach for when you have a reason
 | [`MEMINI_BACKEND`](#memini_backend) | `sqlite` | [Storage](#storage) |
 | [`MEMINI_SQLITE_PATH`](#memini_sqlite_path) | none | [Storage](#storage) |
 | [`MEMINI_POSTGRES_DSN`](#memini_postgres_dsn) | none | [Storage](#storage) |
-| [`MEMINI_POSTGRES_KEYWORD_RANK`](#memini_postgres_keyword_rank) | `ts_rank` | [Storage](#storage) |
+| [`MEMINI_POSTGRES_KEYWORD_RANK`](#memini_postgres_keyword_rank) | `bm25` | [Storage](#storage) |
 | [`MEMINI_POSTGRES_KEYWORD_RANK_NORMALIZATION`](#memini_postgres_keyword_rank_normalization) | `0` | [Storage](#storage) |
 | [`MEMINI_POSTGRES_VCHORD_LISTS`](#memini_postgres_vchord_lists) | none | [Storage](#storage) |
 | [`MEMINI_POSTGRES_VCHORD_PROBES`](#memini_postgres_vchord_probes) | none | [Storage](#storage) |
@@ -257,15 +257,15 @@ string, default none. Set by `Config.PostgresDSN`.
 
 ### `MEMINI_POSTGRES_KEYWORD_RANK`
 
-string, default `ts_rank`. Set by `Config.PostgresKeywordRank`.
+string, default `bm25`. Set by `Config.PostgresKeywordRank`.
 
-`MEMINI_POSTGRES_KEYWORD_RANK` is the Postgres function that scores keyword matches: `ts_rank` (the default, counts matching terms) or `ts_rank_cd` (cover density). memini searches for any of the query's words, and for such a query `ts_rank_cd` takes the distance between matches into account only with normalization 4. Neither weighs rare terms above common ones the way BM25 does. Recall rescales keyword scores within each result list, so changing this reorders the keyword leg rather than shifting scores against a threshold. Postgres backend only.
+`MEMINI_POSTGRES_KEYWORD_RANK` is how keyword matches are scored: `bm25` (the default, weighs a word by how rare it is in the namespace), or one of Postgres's own functions, `ts_rank` (counts matching terms) or `ts_rank_cd` (cover density), which treat common and rare words alike. `bm25` runs on the existing full-text index and needs no extension. memini searches for any of the query's words, and for such a query `ts_rank_cd` takes the distance between matches into account only with normalization 4. Recall rescales keyword scores within each result list, so changing this reorders the keyword leg rather than shifting scores against a threshold. Postgres backend only.
 
 ### `MEMINI_POSTGRES_KEYWORD_RANK_NORMALIZATION`
 
 int, default `0`. Set by `Config.PostgresKeywordRankNormalization`.
 
-`MEMINI_POSTGRES_KEYWORD_RANK_NORMALIZATION` is the normalization bit mask passed to the ranking function, to stop long memories outranking short ones just by containing more words. Add the values to combine them: 1 divides the rank by 1 + log(length), 2 by the length, 4 by the mean harmonic distance between matches (`ts_rank_cd` only), 8 by the number of unique words, 16 by 1 + log(unique words), 32 by itself + 1. 0, the default, ignores length. No value has been benchmarked. Postgres backend only.
+`MEMINI_POSTGRES_KEYWORD_RANK_NORMALIZATION` is the normalization bit mask passed to `ts_rank` or `ts_rank_cd`, to stop long memories outranking short ones just by containing more words. Add the values to combine them: 1 divides the rank by 1 + log(length), 2 by the length, 4 by the mean harmonic distance between matches (`ts_rank_cd` only), 8 by the number of unique words, 16 by 1 + log(unique words), 32 by itself + 1. 0, the default, ignores length. `bm25` takes no normalization, so the server refuses to start with any other value beside it. Postgres backend only.
 
 ### `MEMINI_POSTGRES_VCHORD_LISTS`
 

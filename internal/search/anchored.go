@@ -19,8 +19,8 @@ const KeywordOnlyMinCoverage = 0.5
 //
 // The vector leg is placed on a fixed scale: floor (the semantic floor, the
 // weakest raw score recall accepts) maps to 0 and a raw score of 1 (an exact
-// match) to 1. The keyword leg has no absolute scale of its own (BM25 and
-// ts_rank are unbounded and corpus-dependent), so it is the hit's score as a
+// match) to 1. The keyword leg has no absolute scale of its own (each store
+// scores it differently), so it is the hit's score as a
 // share of the best keyword score, scaled by Coverage of the query's content
 // terms: a hit sharing one word of a long query stays small even when it is the
 // only hit. The fused score is alpha*vector + (1-alpha)*keyword, in [0,1].

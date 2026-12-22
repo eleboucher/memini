@@ -107,8 +107,8 @@ func run() error {
 		"store backend: sqlite (default, every published number) | postgres (Postgres+VectorChord)")
 	postgresDSN := flag.String("postgres-dsn", os.Getenv("MEMINI_TEST_POSTGRES_DSN"),
 		"URL-form DSN for -backend=postgres; the run uses a scratch database created beside it and dropped at exit")
-	pgKeywordRank := flag.String("pg-keyword-rank", postgres.KeywordRankTSRank,
-		"keyword ranking function for -backend=postgres: ts_rank | ts_rank_cd (MEMINI_POSTGRES_KEYWORD_RANK)")
+	pgKeywordRank := flag.String("pg-keyword-rank", postgres.KeywordRankBM25,
+		"keyword ranking for -backend=postgres: bm25 | ts_rank | ts_rank_cd (MEMINI_POSTGRES_KEYWORD_RANK)")
 	pgKeywordNorm := flag.Int("pg-keyword-normalization", 0,
 		"normalization bit mask for -pg-keyword-rank (MEMINI_POSTGRES_KEYWORD_RANK_NORMALIZATION)")
 	tables := flag.String("tables", "",
