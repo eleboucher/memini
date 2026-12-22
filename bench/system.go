@@ -87,9 +87,7 @@ type SystemOpts struct {
 	PoolFactor  int
 	PoolFloor   int
 	// Anchored runs recall in the anchored ranking mode (MEMINI_RANKING_MODE=
-	// anchored) with no fused-score floor. The SQLite stopword filter that
-	// rides the same mode in production is a store option, so the caller opens
-	// the store with it. SemanticFloor is the raw vector-score floor
+	// anchored) with no fused-score floor. SemanticFloor is the raw vector-score floor
 	// (MEMINI_RECALL_MIN_SEMANTIC_SCORE), which the anchored mode also uses as
 	// the zero of its scale; 0 leaves the gate off, the harness's long-standing
 	// behaviour.

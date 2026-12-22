@@ -24,33 +24,33 @@
       "dataset": "codingagent_v1",
       "k": 1,
       "questions": 166,
-      "recall_at_k": 0.45180722891566266,
-      "recall_all_at_k": 0.39759036144578314,
-      "mrr": 0.45180722891566266,
+      "recall_at_k": 0.46987951807228917,
+      "recall_all_at_k": 0.42168674698795183,
+      "mrr": 0.46987951807228917,
       "p50_ms": 0,
       "p95_ms": 0,
       "ingest_ms": 0,
-      "tokens_injected_mean": 52.355421686746986,
-      "token_efficiency": 0.005276700432044647,
+      "tokens_injected_mean": 51.524096385542165,
+      "token_efficiency": 0.00519291437064525,
       "per_category": {
         "abstention": 0,
         "convention": 0.7391304347826086,
-        "current-state": 0.6153846153846154,
-        "decision": 0.5,
-        "rationale": 0.5769230769230769,
-        "synthesis": 0.25,
+        "current-state": 0.6538461538461539,
+        "decision": 0.5357142857142857,
+        "rationale": 0.6538461538461539,
+        "synthesis": 0.21875,
         "temporal-update": 0.3125
       },
       "per_category_mrr": {
         "abstention": 0,
         "convention": 0.7391304347826086,
-        "current-state": 0.6153846153846154,
-        "decision": 0.5,
-        "rationale": 0.5769230769230769,
-        "synthesis": 0.25,
+        "current-state": 0.6538461538461539,
+        "decision": 0.5357142857142857,
+        "rationale": 0.6538461538461539,
+        "synthesis": 0.21875,
         "temporal-update": 0.3125
       },
-      "synthesis_coverage": 0.23697916666666663,
+      "synthesis_coverage": 0.21614583333333331,
       "synthesis_questions": 32
     },
     {
@@ -58,33 +58,33 @@
       "dataset": "codingagent_v1",
       "k": 3,
       "questions": 166,
-      "recall_at_k": 0.6867469879518072,
-      "recall_all_at_k": 0.6204819277108434,
-      "mrr": 0.5602409638554215,
+      "recall_at_k": 0.6987951807228916,
+      "recall_all_at_k": 0.6325301204819277,
+      "mrr": 0.576305220883534,
       "p50_ms": 0,
       "p95_ms": 0,
       "ingest_ms": 0,
-      "tokens_injected_mean": 160.6987951807229,
-      "token_efficiency": 0.01619620995572696,
+      "tokens_injected_mean": 156.5722891566265,
+      "token_efficiency": 0.015780315375592272,
       "per_category": {
         "abstention": 0,
         "convention": 1,
         "current-state": 0.8076923076923077,
-        "decision": 0.7142857142857143,
-        "rationale": 0.8846153846153846,
+        "decision": 0.75,
+        "rationale": 0.9230769230769231,
         "synthesis": 0.53125,
         "temporal-update": 0.625
       },
       "per_category_mrr": {
         "abstention": 0,
-        "convention": 0.8623188405797101,
-        "current-state": 0.6987179487179488,
-        "decision": 0.6071428571428571,
-        "rationale": 0.7179487179487178,
-        "synthesis": 0.3802083333333333,
-        "temporal-update": 0.44791666666666663
+        "convention": 0.8695652173913043,
+        "current-state": 0.7243589743589745,
+        "decision": 0.636904761904762,
+        "rationale": 0.7820512820512822,
+        "synthesis": 0.3541666666666667,
+        "temporal-update": 0.4583333333333333
       },
-      "synthesis_coverage": 0.4791666666666667,
+      "synthesis_coverage": 0.46875000000000006,
       "synthesis_questions": 32
     },
     {
@@ -92,33 +92,33 @@
       "dataset": "codingagent_v1",
       "k": 5,
       "questions": 166,
-      "recall_at_k": 0.7469879518072289,
-      "recall_all_at_k": 0.6807228915662651,
-      "mrr": 0.5743975903614458,
+      "recall_at_k": 0.7771084337349398,
+      "recall_all_at_k": 0.7168674698795181,
+      "mrr": 0.5940763052208835,
       "p50_ms": 0,
       "p95_ms": 0,
       "ingest_ms": 0,
-      "tokens_injected_mean": 265.7530120481928,
-      "token_efficiency": 0.02678421810604644,
+      "tokens_injected_mean": 259.2590361445783,
+      "token_efficiency": 0.026129715394535208,
       "per_category": {
         "abstention": 0,
         "convention": 1,
-        "current-state": 0.8076923076923077,
-        "decision": 0.75,
-        "rationale": 0.9615384615384616,
-        "synthesis": 0.6875,
+        "current-state": 0.8846153846153846,
+        "decision": 0.8571428571428571,
+        "rationale": 1,
+        "synthesis": 0.65625,
         "temporal-update": 0.75
       },
       "per_category_mrr": {
         "abstention": 0,
-        "convention": 0.8623188405797101,
-        "current-state": 0.6987179487179488,
-        "decision": 0.6160714285714286,
-        "rationale": 0.7371794871794871,
-        "synthesis": 0.4161458333333333,
-        "temporal-update": 0.47604166666666664
+        "convention": 0.8695652173913043,
+        "current-state": 0.7397435897435898,
+        "decision": 0.6619047619047619,
+        "rationale": 0.7993589743589743,
+        "synthesis": 0.3822916666666667,
+        "temporal-update": 0.4895833333333333
       },
-      "synthesis_coverage": 0.609375,
+      "synthesis_coverage": 0.6197916666666667,
       "synthesis_questions": 32
     },
     {
@@ -126,14 +126,14 @@
       "dataset": "codingagent_v1",
       "k": 10,
       "questions": 166,
-      "recall_at_k": 0.8493975903614458,
+      "recall_at_k": 0.8554216867469879,
       "recall_all_at_k": 0.7951807228915663,
-      "mrr": 0.5886856951615986,
+      "mrr": 0.6050224708357237,
       "p50_ms": 0,
       "p95_ms": 0,
       "ingest_ms": 0,
-      "tokens_injected_mean": 529.9518072289156,
-      "token_efficiency": 0.05341179270599835,
+      "tokens_injected_mean": 521.0963855421687,
+      "token_efficiency": 0.05251928900848304,
       "per_category": {
         "abstention": 0,
         "convention": 1,
@@ -141,18 +141,18 @@
         "decision": 0.9285714285714286,
         "rationale": 1,
         "synthesis": 0.875,
-        "temporal-update": 0.8125
+        "temporal-update": 0.875
       },
       "per_category_mrr": {
         "abstention": 0,
-        "convention": 0.8623188405797101,
-        "current-state": 0.7218406593406594,
-        "decision": 0.6429988662131519,
-        "rationale": 0.7419871794871794,
-        "synthesis": 0.44053819444444436,
-        "temporal-update": 0.48298611111111106
+        "convention": 0.8695652173913043,
+        "current-state": 0.7516483516483518,
+        "decision": 0.6714285714285715,
+        "rationale": 0.7993589743589743,
+        "synthesis": 0.4126984126984127,
+        "temporal-update": 0.5063244047619048
       },
-      "synthesis_coverage": 0.7708333333333334,
+      "synthesis_coverage": 0.7526041666666667,
       "synthesis_questions": 32
     },
     {
@@ -296,33 +296,33 @@
       "dataset": "codingagent_v1",
       "k": 1,
       "questions": 166,
-      "recall_at_k": 0.536144578313253,
-      "recall_all_at_k": 0.46987951807228917,
-      "mrr": 0.536144578313253,
+      "recall_at_k": 0.5481927710843374,
+      "recall_all_at_k": 0.4819277108433735,
+      "mrr": 0.5481927710843374,
       "p50_ms": 0,
       "p95_ms": 0,
       "ingest_ms": 0,
-      "tokens_injected_mean": 51.325301204819276,
-      "token_efficiency": 0.00517287857335409,
+      "tokens_injected_mean": 50.9277108433735,
+      "token_efficiency": 0.0051328069787717695,
       "per_category": {
         "abstention": 0,
-        "convention": 0.8695652173913043,
+        "convention": 0.9130434782608695,
         "current-state": 0.8076923076923077,
-        "decision": 0.5714285714285714,
+        "decision": 0.6071428571428571,
         "rationale": 0.6153846153846154,
         "synthesis": 0.3125,
         "temporal-update": 0.375
       },
       "per_category_mrr": {
         "abstention": 0,
-        "convention": 0.8695652173913043,
+        "convention": 0.9130434782608695,
         "current-state": 0.8076923076923077,
-        "decision": 0.5714285714285714,
+        "decision": 0.6071428571428571,
         "rationale": 0.6153846153846154,
         "synthesis": 0.3125,
         "temporal-update": 0.375
       },
-      "synthesis_coverage": 0.30989583333333337,
+      "synthesis_coverage": 0.3203125,
       "synthesis_questions": 32
     },
     {
@@ -330,33 +330,33 @@
       "dataset": "codingagent_v1",
       "k": 3,
       "questions": 166,
-      "recall_at_k": 0.8313253012048193,
-      "recall_all_at_k": 0.7590361445783133,
-      "mrr": 0.6716867469879516,
+      "recall_at_k": 0.8493975903614458,
+      "recall_all_at_k": 0.7831325301204819,
+      "mrr": 0.6867469879518071,
       "p50_ms": 0,
       "p95_ms": 0,
       "ingest_ms": 0,
-      "tokens_injected_mean": 158.60843373493975,
-      "token_efficiency": 0.015985530511483548,
+      "tokens_injected_mean": 154.46987951807228,
+      "token_efficiency": 0.015568421640603939,
       "per_category": {
         "abstention": 0,
         "convention": 1,
-        "current-state": 0.9615384615384616,
-        "decision": 0.8928571428571429,
+        "current-state": 1,
+        "decision": 0.9285714285714286,
         "rationale": 0.9615384615384616,
-        "synthesis": 0.8125,
-        "temporal-update": 0.875
+        "synthesis": 0.78125,
+        "temporal-update": 1
       },
       "per_category_mrr": {
         "abstention": 0,
-        "convention": 0.9347826086956522,
-        "current-state": 0.8782051282051283,
-        "decision": 0.7261904761904762,
-        "rationale": 0.7756410256410255,
-        "synthesis": 0.53125,
-        "temporal-update": 0.6041666666666666
+        "convention": 0.9565217391304348,
+        "current-state": 0.891025641025641,
+        "decision": 0.7619047619047619,
+        "rationale": 0.782051282051282,
+        "synthesis": 0.515625,
+        "temporal-update": 0.6666666666666666
       },
-      "synthesis_coverage": 0.7421875,
+      "synthesis_coverage": 0.7161458333333333,
       "synthesis_questions": 32
     },
     {
@@ -366,12 +366,12 @@
       "questions": 166,
       "recall_at_k": 0.891566265060241,
       "recall_all_at_k": 0.8493975903614458,
-      "mrr": 0.6855421686746986,
+      "mrr": 0.6966867469879516,
       "p50_ms": 0,
       "p95_ms": 0,
       "ingest_ms": 0,
-      "tokens_injected_mean": 264.09638554216866,
-      "token_efficiency": 0.026617253128620105,
+      "tokens_injected_mean": 256.8433734939759,
+      "token_efficiency": 0.025886250100178986,
       "per_category": {
         "abstention": 0,
         "convention": 1,
@@ -383,12 +383,12 @@
       },
       "per_category_mrr": {
         "abstention": 0,
-        "convention": 0.9347826086956522,
-        "current-state": 0.8878205128205129,
-        "decision": 0.7494047619047618,
-        "rationale": 0.7852564102564101,
-        "synthesis": 0.5531250000000001,
-        "temporal-update": 0.6322916666666667
+        "convention": 0.9565217391304348,
+        "current-state": 0.891025641025641,
+        "decision": 0.7779761904761904,
+        "rationale": 0.7916666666666666,
+        "synthesis": 0.5453125000000001,
+        "temporal-update": 0.6666666666666666
       },
       "synthesis_coverage": 0.8515625,
       "synthesis_questions": 32
@@ -399,13 +399,13 @@
       "k": 10,
       "questions": 166,
       "recall_at_k": 0.891566265060241,
-      "recall_all_at_k": 0.8614457831325302,
-      "mrr": 0.6855421686746986,
+      "recall_all_at_k": 0.8674698795180723,
+      "mrr": 0.6966867469879516,
       "p50_ms": 0,
       "p95_ms": 0,
       "ingest_ms": 0,
-      "tokens_injected_mean": 529.4819277108434,
-      "token_efficiency": 0.05336443536694652,
+      "tokens_injected_mean": 505.7530120481928,
+      "token_efficiency": 0.05097288974482894,
       "per_category": {
         "abstention": 0,
         "convention": 1,
@@ -417,14 +417,14 @@
       },
       "per_category_mrr": {
         "abstention": 0,
-        "convention": 0.9347826086956522,
-        "current-state": 0.8878205128205129,
-        "decision": 0.7494047619047618,
-        "rationale": 0.7852564102564101,
-        "synthesis": 0.5531250000000001,
-        "temporal-update": 0.6322916666666667
+        "convention": 0.9565217391304348,
+        "current-state": 0.891025641025641,
+        "decision": 0.7779761904761904,
+        "rationale": 0.7916666666666666,
+        "synthesis": 0.5453125000000001,
+        "temporal-update": 0.6666666666666666
       },
-      "synthesis_coverage": 0.8802083333333333,
+      "synthesis_coverage": 0.9036458333333333,
       "synthesis_questions": 32
     }
   ],
@@ -435,11 +435,11 @@
       "min_rank_score": 0.5
     },
     "questions": 166,
-    "recall_at_limit": 0.6506024096385542,
-    "tokens_injected_mean": 106.21084337349397,
-    "hits_returned": 388,
+    "recall_at_limit": 0.6626506024096386,
+    "tokens_injected_mean": 106.23493975903614,
+    "hits_returned": 392,
     "empty_answerable": 0,
-    "stale_questions": 34,
+    "stale_questions": 35,
     "abstention_questions": 15,
     "abstention_returned": 15,
     "abstention_hits": 44
@@ -455,7 +455,7 @@
       "category": "decision",
       "answerable": true,
       "ranks": {
-        "memini-hybrid": 5,
+        "memini-hybrid": 4,
         "memini-keyword": 1,
         "memini-vector": -1
       },
@@ -576,9 +576,10 @@
       "plugin": {
         "ids": [
           "n-contra-validto",
-          "ca-confidence-preserve-update"
+          "ca-confidence-preserve-update",
+          "n-contra-wiring"
         ],
-        "tokens": 99,
+        "tokens": 152,
         "hit": true,
         "stale": false
       }
@@ -634,9 +635,9 @@
         "ids": [
           "n-episodic-gate",
           "n-semgate-add",
-          "n-contra-wiring"
+          "n-semgate-qwen3"
         ],
-        "tokens": 138,
+        "tokens": 137,
         "hit": true,
         "stale": false
       }
@@ -760,7 +761,7 @@
       "category": "rationale",
       "answerable": true,
       "ranks": {
-        "memini-hybrid": 2,
+        "memini-hybrid": 1,
         "memini-keyword": 2,
         "memini-vector": 2
       },
@@ -844,8 +845,8 @@
       "plugin": {
         "ids": [
           "n-cool-createdat",
-          "ce-corrob-noresolve",
-          "n-interact-shield"
+          "n-interact-shield",
+          "ce-corrob-noresolve"
         ],
         "tokens": 147,
         "hit": true,
@@ -857,15 +858,15 @@
       "category": "rationale",
       "answerable": true,
       "ranks": {
-        "memini-hybrid": 1,
+        "memini-hybrid": 0,
         "memini-keyword": 1,
         "memini-vector": -1
       },
       "plugin": {
         "ids": [
           "n-writededup-off",
-          "ct-openclaw-skipsystem-off",
-          "cb-dedup-collapse"
+          "cb-dedup-collapse",
+          "ct-openclaw-skipsystem-off"
         ],
         "tokens": 120,
         "hit": true,
@@ -896,16 +897,16 @@
       "answerable": true,
       "ranks": {
         "memini-hybrid": -1,
-        "memini-keyword": 3,
+        "memini-keyword": 2,
         "memini-vector": -1
       },
       "plugin": {
         "ids": [
-          "n-reserve-why",
           "cb-gate-dontknow",
-          "n-temporal-default"
+          "n-tier-clientdefault",
+          "n-reserve-why"
         ],
-        "tokens": 156,
+        "tokens": 147,
         "hit": false,
         "stale": false
       }
@@ -915,14 +916,14 @@
       "category": "current-state",
       "answerable": true,
       "ranks": {
-        "memini-hybrid": 5,
+        "memini-hybrid": 4,
         "memini-keyword": 0,
         "memini-vector": -1
       },
       "plugin": {
         "ids": [
-          "ct-doctor-demote-configured",
           "n-distill-dates",
+          "ct-doctor-demote-configured",
           "cb-gate-dontknow"
         ],
         "tokens": 143,
@@ -979,11 +980,11 @@
       },
       "plugin": {
         "ids": [
-          "n-recall-limit-clamp",
           "n-rerank-timeout-3",
-          "cd-br-locomo-rrf"
+          "n-recall-limit-clamp",
+          "n-tier-clientdefault"
         ],
-        "tokens": 104,
+        "tokens": 87,
         "hit": false,
         "stale": true
       }
@@ -999,10 +1000,9 @@
       },
       "plugin": {
         "ids": [
-          "n-extract-vs-distill",
-          "ct-openclaw-skipsystem-on"
+          "n-extract-vs-distill"
         ],
-        "tokens": 94,
+        "tokens": 54,
         "hit": true,
         "stale": false
       }
@@ -1012,18 +1012,18 @@
       "category": "synthesis",
       "answerable": true,
       "ranks": {
-        "memini-hybrid": 3,
-        "memini-keyword": 1,
+        "memini-hybrid": 8,
+        "memini-keyword": 2,
         "memini-vector": -1
       },
       "plugin": {
         "ids": [
           "n-cool-updatedat",
-          "n-interact-shield",
-          "n-interact-bench"
+          "n-interact-bench",
+          "n-tier-clientdefault"
         ],
-        "tokens": 109,
-        "hit": true,
+        "tokens": 97,
+        "hit": false,
         "stale": true
       }
     },
@@ -1032,15 +1032,15 @@
       "category": "synthesis",
       "answerable": true,
       "ranks": {
-        "memini-hybrid": 1,
+        "memini-hybrid": 2,
         "memini-keyword": 0,
         "memini-vector": -1
       },
       "plugin": {
         "ids": [
-          "ca-consolidation-embed-first-why",
           "n-reserve-2",
-          "n-reserve-0"
+          "n-reserve-0",
+          "ca-consolidation-embed-first-why"
         ],
         "tokens": 145,
         "hit": true,
@@ -1053,16 +1053,16 @@
       "answerable": true,
       "ranks": {
         "memini-hybrid": 0,
-        "memini-keyword": 0,
+        "memini-keyword": 1,
         "memini-vector": 8
       },
       "plugin": {
         "ids": [
           "n-reserve-bench",
-          "cb-pilot-headroom-gate",
+          "n-qa-benches-bypass",
           "cb-gate-strengthen"
         ],
-        "tokens": 161,
+        "tokens": 149,
         "hit": true,
         "stale": false
       }
@@ -1092,15 +1092,15 @@
       "category": "synthesis",
       "answerable": true,
       "ranks": {
-        "memini-hybrid": 7,
+        "memini-hybrid": 6,
         "memini-keyword": 3,
         "memini-vector": -1
       },
       "plugin": {
         "ids": [
-          "cb-config-canonical",
           "n-tier-clientdefault",
-          "n-echo-convention"
+          "n-echo-convention",
+          "cb-config-canonical"
         ],
         "tokens": 138,
         "hit": false,
@@ -1131,15 +1131,15 @@
       "category": "temporal-update",
       "answerable": true,
       "ranks": {
-        "memini-hybrid": -1,
-        "memini-keyword": 4,
+        "memini-hybrid": 7,
+        "memini-keyword": 2,
         "memini-vector": -1
       },
       "plugin": {
         "ids": [
           "n-tier-clientdefault",
-          "n-semgate-add",
-          "n-reserve-0"
+          "n-reserve-0",
+          "n-semgate-add"
         ],
         "tokens": 129,
         "hit": false,
@@ -1151,7 +1151,7 @@
       "category": "temporal-update",
       "answerable": true,
       "ranks": {
-        "memini-hybrid": 2,
+        "memini-hybrid": 1,
         "memini-keyword": 1,
         "memini-vector": 5
       },
@@ -1170,13 +1170,13 @@
       "answerable": true,
       "ranks": {
         "memini-hybrid": -1,
-        "memini-keyword": 2,
+        "memini-keyword": 1,
         "memini-vector": -1
       },
       "plugin": {
         "ids": [
-          "ca-consolidation-tombstone-source",
           "n-tier-clientdefault",
+          "ca-consolidation-tombstone-source",
           "n-demote-off"
         ],
         "tokens": 122,
@@ -1189,7 +1189,7 @@
       "category": "temporal-update",
       "answerable": true,
       "ranks": {
-        "memini-hybrid": 4,
+        "memini-hybrid": 3,
         "memini-keyword": 0,
         "memini-vector": -1
       },
@@ -1197,9 +1197,9 @@
         "ids": [
           "n-rerank-timeout-3",
           "ca-rerank-maxbatchchars",
-          "n-rerank-timeout-why"
+          "n-tier-clientdefault"
         ],
-        "tokens": 127,
+        "tokens": 107,
         "hit": false,
         "stale": true
       }
@@ -1210,7 +1210,7 @@
       "answerable": true,
       "ranks": {
         "memini-hybrid": 0,
-        "memini-keyword": 0,
+        "memini-keyword": 1,
         "memini-vector": 0
       },
       "plugin": {
@@ -1229,13 +1229,13 @@
       "answerable": true,
       "ranks": {
         "memini-hybrid": -1,
-        "memini-keyword": 3,
+        "memini-keyword": 2,
         "memini-vector": -1
       },
       "plugin": {
         "ids": [
-          "n-validto-recall",
           "n-tier-working",
+          "n-validto-recall",
           "ca-sqlitevec-txlock"
         ],
         "tokens": 120,
@@ -1255,10 +1255,10 @@
       "plugin": {
         "ids": [
           "ca-rerank-maxbatchchars",
-          "ca-mcp-headershelper",
-          "ct-openclaw-nsagent-false"
+          "ct-openclaw-nsagent-false",
+          "ca-dedup-daily-default"
         ],
-        "tokens": 146,
+        "tokens": 142,
         "hit": false,
         "stale": true
       }
@@ -1276,11 +1276,11 @@
         "ids": [
           "cd-env-writededupaction",
           "cb-tier-omit-classify",
-          "n-reserve-0"
+          "n-tier-clientdefault"
         ],
-        "tokens": 149,
+        "tokens": 146,
         "hit": false,
-        "stale": true
+        "stale": false
       }
     },
     {
@@ -1294,11 +1294,11 @@
       },
       "plugin": {
         "ids": [
+          "ca-hermes-provider-singleselect",
           "cd-hermespath",
-          "n-ci-cd",
           "n-inline-extract"
         ],
-        "tokens": 119,
+        "tokens": 114,
         "hit": false,
         "stale": false
       }
@@ -1355,10 +1355,10 @@
       "plugin": {
         "ids": [
           "cd-tiers-bulkimport",
-          "cd-env-consolidate",
-          "ca-recallminscore-01"
+          "ca-recallminscore-01",
+          "n-briefing-durable"
         ],
-        "tokens": 141,
+        "tokens": 126,
         "hit": true,
         "stale": false
       }
@@ -1369,13 +1369,13 @@
       "answerable": true,
       "ranks": {
         "memini-hybrid": 1,
-        "memini-keyword": 1,
+        "memini-keyword": 0,
         "memini-vector": -1
       },
       "plugin": {
         "ids": [
-          "ct-rerank-topn-20",
           "ca-rerank-topn-removed",
+          "ct-rerank-topn-20",
           "ca-dedup-daily-default"
         ],
         "tokens": 140,
@@ -1412,10 +1412,9 @@
       },
       "plugin": {
         "ids": [
-          "ca-consolidation-tombstone-source",
-          "ca-mcp-headershelper"
+          "ca-consolidation-tombstone-source"
         ],
-        "tokens": 114,
+        "tokens": 56,
         "hit": true,
         "stale": false
       }
@@ -1433,9 +1432,9 @@
         "ids": [
           "ca-temporal-rerank-gain",
           "ca-temporal-rerank",
-          "cd-br-locomo-rrf"
+          "ca-helm-route-split"
         ],
-        "tokens": 148,
+        "tokens": 154,
         "hit": true,
         "stale": false
       }
@@ -1445,7 +1444,7 @@
       "category": "rationale",
       "answerable": true,
       "ranks": {
-        "memini-hybrid": 3,
+        "memini-hybrid": 1,
         "memini-keyword": 1,
         "memini-vector": -1
       },
@@ -1488,10 +1487,11 @@
       },
       "plugin": {
         "ids": [
-          "ca-consolidation-embed-first"
+          "ca-consolidation-embed-first",
+          "ca-consolidation-embed-first-why"
         ],
-        "tokens": 44,
-        "hit": false,
+        "tokens": 104,
+        "hit": true,
         "stale": false
       }
     },
@@ -1537,7 +1537,7 @@
       "category": "convention",
       "answerable": true,
       "ranks": {
-        "memini-hybrid": 2,
+        "memini-hybrid": 1,
         "memini-keyword": 0,
         "memini-vector": -1
       },
@@ -1545,7 +1545,7 @@
         "ids": [
           "n-mergehint-default",
           "ca-tombstonettl-offdefault",
-          "ct-openclaw-skipsystem-off"
+          "n-recall-split"
         ],
         "tokens": 125,
         "hit": true,
@@ -1612,8 +1612,8 @@
       "category": "current-state",
       "answerable": true,
       "ranks": {
-        "memini-hybrid": 7,
-        "memini-keyword": 1,
+        "memini-hybrid": 5,
+        "memini-keyword": 0,
         "memini-vector": -1
       },
       "plugin": {
@@ -1639,10 +1639,10 @@
       "plugin": {
         "ids": [
           "ca-rerank-topn-removed",
-          "n-contra-store",
+          "ce-promote-interval",
           "n-bench-writemode"
         ],
-        "tokens": 137,
+        "tokens": 134,
         "hit": true,
         "stale": false
       }
@@ -1653,14 +1653,14 @@
       "answerable": true,
       "ranks": {
         "memini-hybrid": 0,
-        "memini-keyword": 0,
+        "memini-keyword": 1,
         "memini-vector": 8
       },
       "plugin": {
         "ids": [
           "ca-reembed-cmd",
-          "n-validto-recall",
-          "ca-sqlitevec-txlock"
+          "ca-sqlitevec-txlock",
+          "n-validto-recall"
         ],
         "tokens": 144,
         "hit": true,
@@ -1708,14 +1708,14 @@
       "category": "decision",
       "answerable": true,
       "ranks": {
-        "memini-hybrid": 5,
-        "memini-keyword": 3,
+        "memini-hybrid": 3,
+        "memini-keyword": 1,
         "memini-vector": -1
       },
       "plugin": {
         "ids": [
-          "cb-env-shrink",
           "cb-dedup-collapse-why",
+          "cb-env-shrink",
           "n-dedup-source"
         ],
         "tokens": 125,
@@ -1728,16 +1728,17 @@
       "category": "decision",
       "answerable": true,
       "ranks": {
-        "memini-hybrid": 1,
+        "memini-hybrid": 0,
         "memini-keyword": 0,
         "memini-vector": 4
       },
       "plugin": {
         "ids": [
+          "cb-rerank-failfast",
           "cb-extract-on-write-default",
-          "cb-rerank-failfast"
+          "cb-rerank-failfast-why"
         ],
-        "tokens": 88,
+        "tokens": 129,
         "hit": true,
         "stale": false
       }
@@ -1755,10 +1756,10 @@
         "ids": [
           "cb-pilot-next-experiment",
           "cb-gate-rationale",
-          "ca-confidence-decay-continuous"
+          "cb-gate-mechanism"
         ],
-        "tokens": 165,
-        "hit": false,
+        "tokens": 160,
+        "hit": true,
         "stale": false
       }
     },
@@ -1774,8 +1775,8 @@
       "plugin": {
         "ids": [
           "n-answer-loop",
-          "n-deploy-noop",
-          "cb-gate-strengthen"
+          "cb-gate-strengthen",
+          "n-deploy-noop"
         ],
         "tokens": 140,
         "hit": false,
@@ -1787,7 +1788,7 @@
       "category": "decision",
       "answerable": true,
       "ranks": {
-        "memini-hybrid": 5,
+        "memini-hybrid": 2,
         "memini-keyword": 1,
         "memini-vector": -1
       },
@@ -1851,10 +1852,9 @@
       "plugin": {
         "ids": [
           "cb-level-legacy",
-          "cb-level-types",
-          "ca-confidence-preserve-update"
+          "cb-level-types"
         ],
-        "tokens": 140,
+        "tokens": 83,
         "hit": true,
         "stale": false
       }
@@ -1938,8 +1938,8 @@
       "category": "rationale",
       "answerable": true,
       "ranks": {
-        "memini-hybrid": 7,
-        "memini-keyword": 2,
+        "memini-hybrid": 4,
+        "memini-keyword": 1,
         "memini-vector": -1
       },
       "plugin": {
@@ -2056,9 +2056,10 @@
       },
       "plugin": {
         "ids": [
-          "cb-pilot-headroom-observed"
+          "cb-pilot-headroom-observed",
+          "cd-cg-headroomresult"
         ],
-        "tokens": 41,
+        "tokens": 79,
         "hit": true,
         "stale": false
       }
@@ -2086,15 +2087,15 @@
       "category": "current-state",
       "answerable": true,
       "ranks": {
-        "memini-hybrid": 5,
+        "memini-hybrid": 4,
         "memini-keyword": 0,
         "memini-vector": -1
       },
       "plugin": {
         "ids": [
           "cb-pilot-next-experiment",
-          "cb-pilot-headroom-gate",
-          "cb-pilot-rationale-regression"
+          "cb-pilot-rationale-regression",
+          "cb-pilot-headroom-gate"
         ],
         "tokens": 150,
         "hit": false,
@@ -2106,16 +2107,17 @@
       "category": "temporal-update",
       "answerable": true,
       "ranks": {
-        "memini-hybrid": 0,
+        "memini-hybrid": 1,
         "memini-keyword": 1,
         "memini-vector": 3
       },
       "plugin": {
         "ids": [
+          "ct-doctor-demote-hardcoded",
           "ct-doctor-demote-configured",
-          "ct-doctor-demote-hardcoded"
+          "n-namespace-move"
         ],
-        "tokens": 87,
+        "tokens": 119,
         "hit": true,
         "stale": true
       }
@@ -2163,17 +2165,16 @@
       "category": "temporal-update",
       "answerable": true,
       "ranks": {
-        "memini-hybrid": 1,
-        "memini-keyword": 1,
+        "memini-hybrid": 0,
+        "memini-keyword": 0,
         "memini-vector": 4
       },
       "plugin": {
         "ids": [
-          "ct-openclaw-skipsystem-off",
           "ct-openclaw-skipsystem-on",
-          "n-recall-3"
+          "ct-openclaw-skipsystem-off"
         ],
-        "tokens": 116,
+        "tokens": 76,
         "hit": true,
         "stale": true
       }
@@ -2241,19 +2242,19 @@
       "category": "rationale",
       "answerable": true,
       "ranks": {
-        "memini-hybrid": 1,
+        "memini-hybrid": 0,
         "memini-keyword": 1,
         "memini-vector": 7
       },
       "plugin": {
         "ids": [
-          "n-tier-clientdefault",
           "ct-server-idletimeout",
-          "n-semgate-add"
+          "n-rerank-doccap",
+          "ct-server-writetimeout"
         ],
-        "tokens": 147,
+        "tokens": 124,
         "hit": true,
-        "stale": false
+        "stale": true
       }
     },
     {
@@ -2269,9 +2270,9 @@
         "ids": [
           "ct-rerank-topn-removed",
           "ca-rerank-topn-removed",
-          "ce-promote-interval"
+          "ca-dedup-bestforteffort"
         ],
-        "tokens": 142,
+        "tokens": 155,
         "hit": true,
         "stale": false
       }
@@ -2281,8 +2282,8 @@
       "category": "decision",
       "answerable": true,
       "ranks": {
-        "memini-hybrid": -1,
-        "memini-keyword": 4,
+        "memini-hybrid": 9,
+        "memini-keyword": 3,
         "memini-vector": -1
       },
       "plugin": {
@@ -2319,7 +2320,7 @@
       "category": "temporal-update",
       "answerable": true,
       "ranks": {
-        "memini-hybrid": 8,
+        "memini-hybrid": 6,
         "memini-keyword": 1,
         "memini-vector": -1
       },
@@ -2360,7 +2361,7 @@
       "answerable": true,
       "ranks": {
         "memini-hybrid": 3,
-        "memini-keyword": 2,
+        "memini-keyword": 1,
         "memini-vector": -1
       },
       "plugin": {
@@ -2522,9 +2523,10 @@
       "plugin": {
         "ids": [
           "ca-helm-route-split",
-          "cd-gateway-route"
+          "cd-gateway-route",
+          "n-recall-forget"
         ],
-        "tokens": 101,
+        "tokens": 139,
         "hit": true,
         "stale": false
       }
@@ -2534,7 +2536,7 @@
       "category": "decision",
       "answerable": true,
       "ranks": {
-        "memini-hybrid": 6,
+        "memini-hybrid": 5,
         "memini-keyword": 2,
         "memini-vector": -1
       },
@@ -2554,17 +2556,17 @@
       "category": "decision",
       "answerable": true,
       "ranks": {
-        "memini-hybrid": 8,
+        "memini-hybrid": -1,
         "memini-keyword": 4,
         "memini-vector": -1
       },
       "plugin": {
         "ids": [
           "cb-dedup-collapse",
-          "n-rank-weights",
-          "n-extract-vs-distill"
+          "cb-dedup-collapse-why",
+          "n-rank-weights"
         ],
-        "tokens": 131,
+        "tokens": 129,
         "hit": false,
         "stale": false
       }
@@ -2575,7 +2577,7 @@
       "answerable": true,
       "ranks": {
         "memini-hybrid": 1,
-        "memini-keyword": 1,
+        "memini-keyword": 0,
         "memini-vector": 4
       },
       "plugin": {
@@ -2790,9 +2792,9 @@
         "ids": [
           "cb-pilot-next-experiment",
           "cd-cg-corpus",
-          "cb-pilot-headroom-gate"
+          "n-recall-3"
         ],
-        "tokens": 158,
+        "tokens": 140,
         "hit": true,
         "stale": false
       }
@@ -2802,7 +2804,7 @@
       "category": "current-state",
       "answerable": true,
       "ranks": {
-        "memini-hybrid": 1,
+        "memini-hybrid": 0,
         "memini-keyword": 0,
         "memini-vector": 3
       },
@@ -2840,15 +2842,15 @@
       "category": "current-state",
       "answerable": true,
       "ranks": {
-        "memini-hybrid": 2,
+        "memini-hybrid": 1,
         "memini-keyword": 0,
         "memini-vector": -1
       },
       "plugin": {
         "ids": [
           "cd-env-consolidate",
-          "n-contra-store",
-          "n-validto-recall"
+          "n-validto-recall",
+          "n-contra-store"
         ],
         "tokens": 124,
         "hit": true,
@@ -2885,9 +2887,10 @@
       "plugin": {
         "ids": [
           "cd-tiers-shortcap",
-          "cd-tiers-bulkimport"
+          "cd-tiers-bulkimport",
+          "n-namespace-move"
         ],
-        "tokens": 99,
+        "tokens": 131,
         "hit": true,
         "stale": false
       }
@@ -2939,11 +2942,11 @@
       },
       "plugin": {
         "ids": [
-          "ca-mcp-headershelper",
           "n-recall-split",
-          "n-deploy-noop"
+          "n-capture-default",
+          "ca-mcp-headershelper"
         ],
-        "tokens": 140,
+        "tokens": 130,
         "hit": false,
         "stale": true
       }
@@ -2980,11 +2983,11 @@
         "ids": [
           "n-rank-durable-decay-why",
           "n-defaults-policy",
-          "n-interact-shield"
+          "ct-openclaw-skipsystem-off"
         ],
-        "tokens": 155,
+        "tokens": 142,
         "hit": false,
-        "stale": false
+        "stale": true
       }
     },
     {
@@ -2998,11 +3001,11 @@
       },
       "plugin": {
         "ids": [
-          "n-deploy-noop",
-          "n-entity-kept",
-          "cb-pilot-headroom-observed"
+          "ca-embed-model-guard-why",
+          "n-bench-writemode",
+          "n-entity-kept"
         ],
-        "tokens": 131,
+        "tokens": 137,
         "hit": false,
         "stale": false
       }
@@ -3018,11 +3021,11 @@
       },
       "plugin": {
         "ids": [
-          "cb-env-deprecation",
-          "ca-helm-route-split",
-          "cd-env-dedupsim"
+          "cd-env-dedupsim",
+          "ca-embeddims-guard",
+          "n-namespace-move"
         ],
-        "tokens": 143,
+        "tokens": 117,
         "hit": false,
         "stale": false
       }
@@ -3038,8 +3041,8 @@
       },
       "plugin": {
         "ids": [
-          "ca-reembed-cmd",
           "ct-server-idletimeout",
+          "ca-reembed-cmd",
           "n-inline-extract"
         ],
         "tokens": 140,
@@ -3078,11 +3081,11 @@
       },
       "plugin": {
         "ids": [
-          "ca-mcp-headershelper",
-          "n-deploy-noop",
+          "ca-embeddims-guard-why",
+          "n-interact-k3",
           "ca-sqlitevec-txlock"
         ],
-        "tokens": 158,
+        "tokens": 154,
         "hit": false,
         "stale": false
       }
@@ -3098,11 +3101,11 @@
       },
       "plugin": {
         "ids": [
-          "n-validto-recall",
           "ca-embed-model-guard-why",
-          "ce-promote-minaccess"
+          "ce-promote-minaccess",
+          "n-semgate-add"
         ],
-        "tokens": 136,
+        "tokens": 152,
         "hit": false,
         "stale": false
       }
@@ -3119,10 +3122,10 @@
       "plugin": {
         "ids": [
           "n-temporal-default",
-          "n-distill-dates",
-          "n-temporal-anchor"
+          "cd-cg-motivation",
+          "n-distill-dates"
         ],
-        "tokens": 104,
+        "tokens": 132,
         "hit": false,
         "stale": false
       }
@@ -3139,10 +3142,10 @@
       "plugin": {
         "ids": [
           "cd-env-dedupsim",
-          "n-deploy-noop",
-          "ca-confidence-decay-continuous"
+          "ca-confidence-decay-continuous",
+          "ca-dedup-daily-default"
         ],
-        "tokens": 145,
+        "tokens": 153,
         "hit": false,
         "stale": false
       }
@@ -3171,17 +3174,17 @@
       "category": "synthesis",
       "answerable": true,
       "ranks": {
-        "memini-hybrid": 5,
-        "memini-keyword": 1,
+        "memini-hybrid": 3,
+        "memini-keyword": 0,
         "memini-vector": -1
       },
       "plugin": {
         "ids": [
           "n-writededup-off",
-          "ca-reembed-cmd",
-          "n-mergehint-default"
+          "n-mergehint-default",
+          "cb-env-shrink"
         ],
-        "tokens": 134,
+        "tokens": 129,
         "hit": false,
         "stale": false
       }
@@ -3270,17 +3273,17 @@
       "category": "synthesis",
       "answerable": true,
       "ranks": {
-        "memini-hybrid": 3,
-        "memini-keyword": 4,
+        "memini-hybrid": 5,
+        "memini-keyword": 3,
         "memini-vector": -1
       },
       "plugin": {
         "ids": [
           "n-rerank-bound",
           "n-reserve-reexpose",
-          "ca-rerank-topn-removed"
+          "cb-rerank-failfast-why"
         ],
-        "tokens": 111,
+        "tokens": 100,
         "hit": false,
         "stale": false
       }
@@ -3291,7 +3294,7 @@
       "answerable": true,
       "ranks": {
         "memini-hybrid": 9,
-        "memini-keyword": 2,
+        "memini-keyword": 4,
         "memini-vector": -1
       },
       "plugin": {
@@ -3311,15 +3314,16 @@
       "answerable": true,
       "ranks": {
         "memini-hybrid": 1,
-        "memini-keyword": 2,
+        "memini-keyword": 1,
         "memini-vector": 7
       },
       "plugin": {
         "ids": [
-          "cb-pilot-next-experiment"
+          "cb-pilot-next-experiment",
+          "cb-pilot-recommendation"
         ],
-        "tokens": 54,
-        "hit": false,
+        "tokens": 106,
+        "hit": true,
         "stale": false
       }
     },
@@ -3388,17 +3392,17 @@
       "category": "synthesis",
       "answerable": true,
       "ranks": {
-        "memini-hybrid": 8,
+        "memini-hybrid": 6,
         "memini-keyword": 2,
         "memini-vector": -1
       },
       "plugin": {
         "ids": [
           "ce-corrob-noresolve",
-          "n-deploy-noop",
+          "cb-rerank-failfast-why",
           "cb-dedup-collapse"
         ],
-        "tokens": 136,
+        "tokens": 131,
         "hit": false,
         "stale": false
       }
@@ -3474,9 +3478,9 @@
         "ids": [
           "ca-helm-route-split",
           "cd-gateway-why",
-          "ca-consolidation-tombstone-source"
+          "cb-gate-dontknow"
         ],
-        "tokens": 168,
+        "tokens": 170,
         "hit": true,
         "stale": false
       }
@@ -3487,7 +3491,7 @@
       "answerable": true,
       "ranks": {
         "memini-hybrid": 0,
-        "memini-keyword": 1,
+        "memini-keyword": 2,
         "memini-vector": 0
       },
       "plugin": {
@@ -3572,9 +3576,9 @@
       },
       "plugin": {
         "ids": [
+          "ct-openclaw-nsagent-false",
           "n-namespace-move",
-          "n-subtree",
-          "ct-openclaw-nsagent-false"
+          "n-subtree"
         ],
         "tokens": 104,
         "hit": false,
@@ -3592,11 +3596,11 @@
       },
       "plugin": {
         "ids": [
-          "ce-promote-interval",
+          "n-tier-classify",
           "n-deploy-noop",
           "ce-promote-minaccess"
         ],
-        "tokens": 135,
+        "tokens": 132,
         "hit": true,
         "stale": false
       }
@@ -3606,7 +3610,7 @@
       "category": "synthesis",
       "answerable": true,
       "ranks": {
-        "memini-hybrid": 8,
+        "memini-hybrid": 6,
         "memini-keyword": 1,
         "memini-vector": -1
       },
@@ -3626,14 +3630,14 @@
       "category": "synthesis",
       "answerable": true,
       "ranks": {
-        "memini-hybrid": 0,
+        "memini-hybrid": 2,
         "memini-keyword": 0,
         "memini-vector": -1
       },
       "plugin": {
         "ids": [
-          "ce-corrob-noresolve",
           "cd-gateway-why",
+          "ce-corrob-noresolve",
           "n-interact-k3"
         ],
         "tokens": 144,

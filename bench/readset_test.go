@@ -129,7 +129,7 @@ func TestReadSetArmAnchored(t *testing.T) {
 	}
 	const dims = 256
 	ds := bench.ReadSetDataset(src, false)
-	st, err := sqlitevec.Open(ctx, filepath.Join(t.TempDir(), "anchored.db"), dims, sqlitevec.WithStopwordFilter())
+	st, err := sqlitevec.Open(ctx, filepath.Join(t.TempDir(), "anchored.db"), dims)
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}

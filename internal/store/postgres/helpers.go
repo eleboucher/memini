@@ -342,25 +342,9 @@ func scanAPIKey(s rowScanner) (store.APIKey, error) {
 // ("term1 | term2 | ..."), so recall matches rows containing ANY term. Returns
 // "" when there are no usable terms.
 func tsQuery(query string) string {
-	var terms []string
-	var cur strings.Builder
-	flush := func() {
-		if cur.Len() >= 2 {
-			terms = append(terms, cur.String())
-		}
-		cur.Reset()
-	}
-	for _, r := range strings.ToLower(query) {
-		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
-			cur.WriteRune(r)
-		} else {
-			flush()
-		}
-	}
-	flush()
 	// Postgres drops stopwords itself; dropping them first keeps them from using
 	// up the term cap.
-	return strings.Join(search.QueryTerms(search.ContentTerms(terms)), " | ")
+	return strings.Join(search.QueryTerms(search.ContentTerms(search.Terms(query))), " | ")
 }
 
 // orderClause maps a sort onto an ORDER BY over the memories table. The column

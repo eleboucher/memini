@@ -257,39 +257,15 @@ func prefixed(columns, alias string) string {
 
 // ftsQuery turns a natural-language query into an FTS5 OR-query of quoted
 // terms, so recall matches rows containing ANY term (not all of them, which is
-// FTS5's default for a bare string). With dropStopwords, stopwords are left out
-// unless the query holds nothing else. Returns "" when there are no usable terms.
-func ftsQuery(query string, dropStopwords bool) string {
-	terms := tokenize(query)
-	if dropStopwords {
-		terms = search.ContentTerms(terms)
-	}
-	terms = search.QueryTerms(terms)
+// FTS5's default for a bare string). English stopwords are left out, as the
+// Postgres backend's text search does, unless the query holds nothing else:
+// "the" and "is" match most rows. Returns "" when there are no usable terms.
+func ftsQuery(query string) string {
+	terms := search.QueryTerms(search.ContentTerms(search.Terms(query)))
 	for i, t := range terms {
 		terms[i] = `"` + t + `"`
 	}
 	return strings.Join(terms, " OR ")
-}
-
-// tokenize extracts lowercased alphanumeric terms of length >= 2.
-func tokenize(s string) []string {
-	var terms []string
-	var cur strings.Builder
-	flush := func() {
-		if cur.Len() >= 2 {
-			terms = append(terms, cur.String())
-		}
-		cur.Reset()
-	}
-	for _, r := range strings.ToLower(s) {
-		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
-			cur.WriteRune(r)
-		} else {
-			flush()
-		}
-	}
-	flush()
-	return terms
 }
 
 // tiersOrEmpty returns tiers, or an empty slice when tiers is nil, so

@@ -525,7 +525,7 @@ go test -tags bench ./bench/ -run 'TestReadSetArm|TestSmallPoolDataset' -v
 
 These arms are where the anchored ranking mode (`MEMINI_RANKING_MODE=anchored`)
 is expected to differ from the default. `-ranking-mode anchored` runs any suite
-or arm in it, including the SQLite stopword filter that rides the mode, and
+or arm in it, and
 `-semantic-floor 0.46` applies the server's default vector floor, which the
 harness otherwise leaves off and which the anchored mode uses as the zero of its
 scale. Run each arm twice, once per mode, with the same floor. No anchored run

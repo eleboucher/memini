@@ -48,7 +48,7 @@ func run() error {
 	fusionAlpha := flag.Float64("fusion", 0.5,
 		"hybrid fusion: >=0 = score fusion with this vector weight (0.5 = balanced, default); <0 = RRF")
 	rankingMode := flag.String("ranking-mode", config.RankingLegacy,
-		"recall ranking (MEMINI_RANKING_MODE): legacy | anchored; anchored also drops stopwords from the sqlite keyword query")
+		"recall ranking (MEMINI_RANKING_MODE): legacy | anchored")
 	semanticFloor := flag.Float64("semantic-floor", 0,
 		"raw vector-score floor (MEMINI_RECALL_MIN_SEMANTIC_SCORE; the server default is 0.46); 0 = no gate")
 	poolFactor := flag.Int("pool-factor", 0, "per-leg recall pool factor (max(k*factor, floor); 0 = default)")
@@ -375,9 +375,7 @@ const (
 )
 
 // openStore opens the store under test: a throwaway sqlite-vec file, or a
-// scratch Postgres+VectorChord database. In the anchored ranking mode sqlite is
-// opened with the stopword filter the mode turns on (Postgres already drops
-// them).
+// scratch Postgres+VectorChord database.
 func openStore(
 	ctx context.Context, backend, dsn string, dims int, rankingMode string, pgOpts []postgres.Option,
 ) (store.Store, func(), error) {
@@ -390,11 +388,7 @@ func openStore(
 		if err != nil {
 			return nil, nil, err
 		}
-		var storeOpts []sqlitevec.Option
-		if rankingMode == config.RankingAnchored {
-			storeOpts = append(storeOpts, sqlitevec.WithStopwordFilter())
-		}
-		st, err := sqlitevec.Open(ctx, filepath.Join(tmpDir, "bench.db"), dims, storeOpts...)
+		st, err := sqlitevec.Open(ctx, filepath.Join(tmpDir, "bench.db"), dims)
 		if err != nil {
 			_ = os.RemoveAll(tmpDir)
 			return nil, nil, err

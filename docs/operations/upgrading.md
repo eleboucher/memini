@@ -392,6 +392,12 @@ The container image sets `MEMINI_SQLITE_PATH=/home/nonroot/memini.db`, the path 
 
 ## Changed defaults
 
+### Keyword search handles every script and, on SQLite, skips stopwords
+
+Keyword queries used to keep only the letters a to z and digits: "café" was searched as "caf", and a query in Cyrillic, Greek, Chinese or Japanese matched nothing. Both backends now search whole words in any script. Nothing is reindexed, since the stored indexes already held these words. Text written without spaces, such as Chinese and Japanese, is indexed as unbroken runs, so a query finds a memory only when it contains the same run.
+
+On SQLite, English stopwords ("the", "is", "what") are now left out of the keyword query, as Postgres already did, unless the query holds nothing else. The order of keyword results, and with it some recall results, changes. On LoCoMo turn-level questions this put a right memory in the keyword top 5 for 62.2% of questions instead of 58.9%, and made no significant difference on LoCoMo sessions or the coding-agent set.
+
 ### MCP recall, briefing and list have a token budget of 20000
 
 [`MEMINI_MCP_MAX_TOKENS`](../reference/configuration.md#memini_mcp_max_tokens) now defaults to `20000` instead of `0`. When a `memory_recall`, `memory_briefing` or `memory_list` call passes no `max_tokens` of its own, items past 20000 estimated tokens are dropped whole and counted in the result's `omitted` field. The first item always ships, and a briefing's handoff pointers are never dropped. A result that fits is unchanged, and carries no `omitted` field, as before. REST is unaffected.
@@ -478,8 +484,6 @@ Plugins take their injection floor from the handshake and send it back with each
 - The admin UI's defaults editor and `GET /v1/settings/defaults` still show `0.5` as the built-in default for both floors in either mode. That is deliberate: the editor saves any value that differs from its built-in default as your choice, which would pin the mode's floor permanently. `GET /v1/self` and the handshake show the value in effect.
 
 The `0.05` default is derived from the scale, not measured.
-
-On SQLite, anchored mode also drops English stopwords from the keyword query, which Postgres' text search already does. Until now SQLite searched every word of the query, so "the" or "is" alone matched most rows. A query made only of stopwords is still searched as written. In legacy mode the SQLite keyword query is unchanged.
 
 ### Token-budget packing
 

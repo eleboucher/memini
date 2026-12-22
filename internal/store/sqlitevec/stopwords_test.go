@@ -12,11 +12,11 @@ import (
 )
 
 // keywordHits stores two memories and returns the IDs a keyword search for
-// query finds, with the store opened with opts.
-func keywordHits(t *testing.T, query string, opts ...sqlitevec.Option) []string {
+// query finds.
+func keywordHits(t *testing.T, query string) []string {
 	t.Helper()
 	ctx := context.Background()
-	st, err := sqlitevec.Open(ctx, filepath.Join(t.TempDir(), "stop.db"), 4, opts...)
+	st, err := sqlitevec.Open(ctx, filepath.Join(t.TempDir(), "stop.db"), 4)
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}
@@ -47,16 +47,12 @@ func keywordHits(t *testing.T, query string, opts ...sqlitevec.Option) []string 
 func TestKeywordSearchStopwords(t *testing.T) {
 	const query = "what is the retention policy"
 
-	// Default: every word is searched, so the memory sharing only "what",
-	// "the" and "is" matches too.
-	if got := keywordHits(t, query); len(got) != 2 {
-		t.Errorf("default store: got %v, want both memories", got)
-	}
-	if got := keywordHits(t, query, sqlitevec.WithStopwordFilter()); len(got) != 1 || got[0] != "policy" {
-		t.Errorf("stopword filter: got %v, want only the policy memory", got)
+	// The memory sharing only "what", "the" and "is" does not match.
+	if got := keywordHits(t, query); len(got) != 1 || got[0] != "policy" {
+		t.Errorf("got %v, want only the policy memory", got)
 	}
 	// A query of nothing but stopwords still searches.
-	if got := keywordHits(t, "what is the", sqlitevec.WithStopwordFilter()); len(got) != 1 || got[0] != "filler" {
+	if got := keywordHits(t, "what is the"); len(got) != 1 || got[0] != "filler" {
 		t.Errorf("stopword-only query: got %v, want the filler memory", got)
 	}
 }

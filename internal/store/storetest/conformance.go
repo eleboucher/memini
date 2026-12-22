@@ -40,6 +40,7 @@ func Run(t *testing.T, st store.Store, dims int) {
 	t.Run("Reinforce", func(t *testing.T) { testReinforce(t, st, dims) })
 	t.Run("DeleteIfExpiredBefore", func(t *testing.T) { testDeleteIfExpiredBefore(t, st, dims) })
 	t.Run("KeywordSearchHostileQueries", func(t *testing.T) { testKeywordHostileQueries(t, st, dims) })
+	t.Run("KeywordSearchUnicode", func(t *testing.T) { testKeywordUnicode(t, st, dims) })
 	t.Run("KeywordSearchHugeQuery", func(t *testing.T) { testKeywordHugeQuery(t, st, dims) })
 	t.Run("FilterNow", func(t *testing.T) { testFilterNow(t, st, dims) })
 	t.Run("ConcurrentAccess", func(t *testing.T) { testConcurrentAccess(t, st, dims) })
@@ -2923,6 +2924,8 @@ func testKeywordHostileQueries(t *testing.T, st store.Store, dims int) {
 		"東京タワー",
 		`café naïve`,
 		`); DROP TABLE memories; --`,
+		"\u0301\u0301 ½² ٣٤ ₂₃ e\u0301\u200dx",
+		"नमस्ते दुनिया ' | & ! <-> \\ :*",
 	}
 	for _, q := range queries {
 		if _, err := st.KeywordSearch(ctx, ns, q, store.Filter{}, 5); err != nil {
@@ -2938,6 +2941,31 @@ func testKeywordHostileQueries(t *testing.T, st store.Store, dims int) {
 	}
 	if !slices.Contains(idsOf(res), id(ns, "a")) {
 		t.Fatalf("plain query no longer matches after hostile queries: %v", idsOf(res))
+	}
+}
+
+// testKeywordUnicode pins that words outside ASCII are searched whole: a query
+// finds the memory holding the word and not one sharing a fragment of it.
+func testKeywordUnicode(t *testing.T, st store.Store, dims int) {
+	const ns = "unicode"
+	for name, content := range map[string]string{
+		"fr":    "réunion au café près d'Orléans",
+		"ru":    "перезапуск сервера вечером",
+		"ja":    "東京タワーの設定 を確認",
+		"decoy": "caf orl ans unrelated fragments",
+	} {
+		mustUpsert(t, st, mem(ns, name, content, vec(dims, 1)))
+	}
+	for query, want := range map[string]string{
+		"Café": "fr", "Orléans": "fr", "СЕРВЕРА": "ru", "東京タワーの設定": "ja",
+	} {
+		res, err := st.KeywordSearch(context.Background(), ns, query, store.Filter{}, 5)
+		if err != nil {
+			t.Fatalf("KeywordSearch(%q): %v", query, err)
+		}
+		if got := idsOf(res); !slices.Equal(got, []string{id(ns, want)}) {
+			t.Errorf("KeywordSearch(%q) = %v, want only %s", query, got, want)
+		}
 	}
 }
 

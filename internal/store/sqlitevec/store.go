@@ -38,8 +38,6 @@ type Store struct {
 	db      *sql.DB
 	dims    int
 	metrics store.Metrics
-	// dropStopwords makes KeywordSearch leave stopwords out of its query.
-	dropStopwords bool
 	// allowVecResize lets Open accept a vector table of another width; the
 	// caller then switches it with ResizeVectors (see vecarchive.go).
 	allowVecResize bool
@@ -56,12 +54,6 @@ type Store struct {
 
 // Option configures a Store at Open.
 type Option func(*Store)
-
-// WithStopwordFilter makes KeywordSearch drop English stopwords from the query
-// before matching, as the Postgres backend's text search already does. Without
-// it every word of the query is searched, so "the" and "is" match most rows. A
-// query made only of stopwords is searched as it is.
-func WithStopwordFilter() Option { return func(s *Store) { s.dropStopwords = true } }
 
 // WithVectorResize makes Open accept a vector table created with a width other
 // than dims instead of failing, so the caller can archive its vectors and
@@ -1106,7 +1098,7 @@ func (s *Store) VectorSearch(ctx context.Context, namespace string, vec []float3
 
 // KeywordSearch returns the k best BM25 full-text matches in the namespace.
 func (s *Store) KeywordSearch(ctx context.Context, namespace, query string, f store.Filter, k int) ([]store.Scored, error) {
-	match := ftsQuery(query, s.dropStopwords)
+	match := ftsQuery(query)
 	if match == "" {
 		return nil, nil
 	}

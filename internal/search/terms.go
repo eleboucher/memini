@@ -1,6 +1,11 @@
 package search
 
-import "strings"
+import (
+	"slices"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+)
 
 // stopwords is the English stop list Postgres' 'english' text search
 // configuration drops, so both backends ignore the same words.
@@ -20,26 +25,18 @@ var stopwords = func() map[string]struct{} {
 	return set
 }()
 
-// Terms extracts the lowercased ASCII alphanumeric terms of length >= 2 from s,
-// the same tokens both stores build their keyword queries from.
+// Terms splits s into the lowercased words both stores build their keyword
+// queries from: runs of letters, digits and combining marks in any script. A
+// single character is dropped as noise unless it is a Han character, which can
+// be a word by itself.
 func Terms(s string) []string {
-	var terms []string
-	var cur strings.Builder
-	flush := func() {
-		if cur.Len() >= 2 {
-			terms = append(terms, cur.String())
-		}
-		cur.Reset()
-	}
-	for _, r := range strings.ToLower(s) {
-		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
-			cur.WriteRune(r)
-		} else {
-			flush()
-		}
-	}
-	flush()
-	return terms
+	words := strings.FieldsFunc(strings.ToLower(s), func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsNumber(r) && !unicode.IsMark(r)
+	})
+	return slices.DeleteFunc(words, func(w string) bool {
+		r, size := utf8.DecodeRuneInString(w)
+		return size == len(w) && !unicode.Is(unicode.Han, r)
+	})
 }
 
 // ContentTerms drops stopwords from terms. A list made only of stopwords is
@@ -122,5 +119,9 @@ func sameStem(a, b string) bool {
 	for n < len(a) && a[n] == b[n] {
 		n++
 	}
-	return n >= 4 && len(a)-n <= 2 && len(b)-n <= 4
+	for n < len(a) && !utf8.RuneStart(a[n]) {
+		n-- // the terms differ inside a character: it is not shared
+	}
+	letters := utf8.RuneCountInString
+	return letters(a[:n]) >= 4 && letters(a[n:]) <= 2 && letters(b[n:]) <= 4
 }

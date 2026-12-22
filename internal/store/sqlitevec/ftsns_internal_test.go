@@ -109,7 +109,7 @@ func TestMigrateFTSNamespaceKeepsResultsAndStopsMatchingOtherNamespaces(t *testi
 	for _, ns := range namespaces {
 		before[ns] = ftsSearchIDs(t, s, ns, query)
 	}
-	if got := ftsMatchedIDs(t, s, ftsQuery(query, false)); len(got) != 4 {
+	if got := ftsMatchedIDs(t, s, ftsQuery(query)); len(got) != 4 {
 		t.Fatalf("unmigrated index matched %v, want the rows of all four namespaces", got)
 	}
 
@@ -131,7 +131,7 @@ func TestMigrateFTSNamespaceKeepsResultsAndStopsMatchingOtherNamespaces(t *testi
 			if got := ftsSearchIDs(t, s, ns, query); !slices.Equal(got, before[ns]) {
 				t.Errorf("namespace %q: results %v after the migration, want %v", ns, got, before[ns])
 			}
-			if got := ftsMatchedIDs(t, s, ftsNamespaceMatch(ns, ftsQuery(query, false))); !slices.Equal(got, before[ns]) {
+			if got := ftsMatchedIDs(t, s, ftsNamespaceMatch(ns, ftsQuery(query))); !slices.Equal(got, before[ns]) {
 				t.Errorf("namespace %q: the index matched %v, want only %v", ns, got, before[ns])
 			}
 		}
@@ -174,7 +174,7 @@ func TestFTSNamespaceFilterDoesNotChangeTheScore(t *testing.T) {
 		var bare float64
 		if err := s.db.QueryRowContext(ctx, `SELECT -bm25(fts_memories) FROM fts_memories
 			WHERE fts_memories MATCH ? AND rowid = (SELECT rowid FROM memories WHERE id = ?)`,
-			ftsQuery("blue green", false), r.Memory.ID).Scan(&bare); err != nil {
+			ftsQuery("blue green"), r.Memory.ID).Scan(&bare); err != nil {
 			t.Fatalf("bare score: %v", err)
 		}
 		if r.Score != bare {

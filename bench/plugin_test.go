@@ -113,8 +113,8 @@ func TestRankFloorKeepsResultsOffline(t *testing.T) {
 	if with.HitsReturned >= without.HitsReturned || with.TokensInjectedMean >= without.TokensInjectedMean {
 		t.Fatalf("the floor no longer changes the result set: with %+v without %+v", with, without)
 	}
-	if with.RecallAtLimit != 113.0/166 || without.RecallAtLimit != 117.0/166 {
-		t.Fatalf("recall at limit: with %.4f without %.4f, want 113/166 and 117/166 as last measured", with.RecallAtLimit, without.RecallAtLimit)
+	if with.RecallAtLimit != 116.0/166 || without.RecallAtLimit != 120.0/166 {
+		t.Fatalf("recall at limit: with %.4f without %.4f, want 116/166 and 120/166 as last measured", with.RecallAtLimit, without.RecallAtLimit)
 	}
 	if with.AbstentionReturned != 15 {
 		t.Fatalf("abstention returned %d, want 15 (saturated) as first measured", with.AbstentionReturned)

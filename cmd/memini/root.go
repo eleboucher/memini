@@ -741,9 +741,6 @@ func openStore(ctx context.Context, cfg *config.Config) (store.Store, error) {
 	switch cfg.Backend {
 	case config.BackendSQLite:
 		var opts []sqlitevec.Option
-		if cfg.RankingMode == config.RankingAnchored {
-			opts = append(opts, sqlitevec.WithStopwordFilter())
-		}
 		if cfg.EmbedKeepRetired {
 			// The width is checked by guardEmbedModel and changed by
 			// switchVectorSet instead.

@@ -78,7 +78,7 @@ Everything above describes the default, `MEMINI_RANKING_MODE=legacy`. Its scores
 
 The score on the wire is therefore much lower than in legacy mode, and bounded by what matched: at the default weight a memory matched by the vector leg alone cannot exceed 0.5, and a typical good match is far below that. The raw vector score is reported next to it as `raw_score` in both modes.
 
-Two consequences are untested: a long prompt has many words, so coverage of any single memory is small and the keyword leg contributes little; and on SQLite the mode also drops stopwords from the keyword query, which changes which rows the keyword leg returns. The mode has not been benchmarked; `cmd/bench -ranking-mode anchored` runs the retrieval suites in it.
+One consequence is untested: a long prompt has many words, so coverage of any single memory is small and the keyword leg contributes little. The mode has not been benchmarked; `cmd/bench -ranking-mode anchored` runs the retrieval suites in it.
 
 ## Verdicts: confirmed and invalid
 

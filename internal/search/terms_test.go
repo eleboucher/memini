@@ -42,3 +42,28 @@ func TestCoverageToleratesSuffixes(t *testing.T) {
 		t.Errorf("no query terms should cover nothing, got %v", got)
 	}
 }
+
+func TestTermsKeepsEveryScript(t *testing.T) {
+	for in, want := range map[string][]string{
+		"foo-bar.baz a bb MixedCASE123": {"foo", "bar", "baz", "bb", "mixedcase123"},
+		"cat's Café naïve":              {"cat", "café", "naïve"},
+		"cafe\u0301":                    {"cafe\u0301"}, // a combining accent stays with its letter
+		"Перезапуск сервера":            {"перезапуск", "сервера"},
+		"東京タワーの設定、猫 à é":                {"東京タワーの設定", "猫"}, // one Han character is a word
+		"  ,;| ":                        nil,
+	} {
+		if got := Terms(in); !slices.Equal(got, want) {
+			t.Errorf("Terms(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestSameStemCountsLettersNotBytes(t *testing.T) {
+	// Two shared Cyrillic letters are four bytes, not four letters.
+	if sameStem("дома", "доля") {
+		t.Error("words sharing two letters matched")
+	}
+	if !sameStem("сервер", "сервера") {
+		t.Error("an inflected form did not match")
+	}
+}
