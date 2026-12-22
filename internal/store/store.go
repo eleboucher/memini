@@ -1515,8 +1515,8 @@ const (
 	// found no legacy pending-embed marker to adopt.
 	MetaRepairAdoptCleanAt = "repair_adopt_clean_at"
 	// MetaDedupWatermark is the periodic dedup pass's record of which
-	// namespaces it found nothing to do in, as JSON: the options it ran under
-	// and, per namespace, a digest of the rows it clustered.
+	// rows it need not search from again, as JSON: the options it ran under
+	// and, per namespace, a hash of each such row.
 	MetaDedupWatermark = "dedup_watermark"
 	// MetaVectorSwitch is set while a switch of embedding model or width is
 	// under way: the outgoing vectors are kept, and the live ones are a mix

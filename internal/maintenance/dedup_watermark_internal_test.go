@@ -2,6 +2,7 @@ package maintenance
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"path/filepath"
@@ -21,6 +22,14 @@ const wmDims = 64
 type searchCountingStore struct {
 	*sqlitevec.Store
 	searches int
+	failList string // namespace whose List fails
+}
+
+func (s *searchCountingStore) List(ctx context.Context, ns string, f store.Filter, limit int) ([]*memory.Memory, error) {
+	if ns == s.failList {
+		return nil, errors.New("list failed")
+	}
+	return s.Store.List(ctx, ns, f, limit)
 }
 
 func (s *searchCountingStore) VectorSearch(ctx context.Context, ns string, vec []float32, f store.Filter, k int) ([]store.Scored, error) {
@@ -99,9 +108,7 @@ const (
 	wmThird = "the billing worker pool is capped at forty"
 )
 
-// A namespace the pass clustered and found nothing in is not clustered again
-// while its rows stay as they are, and is clustered again as soon as they do
-// not.
+// A pass searches only from rows no earlier pass has compared.
 func TestDedupJobSkipsUnchangedNamespace(t *testing.T) {
 	f := newWMFixture(t)
 	f.put("ns", "a", wmFact, true)
@@ -114,8 +121,12 @@ func TestDedupJobSkipsUnchangedNamespace(t *testing.T) {
 		t.Fatalf("second pass over unchanged rows made %d vector searches, want 0", got)
 	}
 	f.put("ns", "d", wmThird, true)
-	if got := f.pass(); got != 3 {
-		t.Fatalf("pass after a new memory made %d vector searches, want 3", got)
+	if got := f.pass(); got != 1 {
+		t.Fatalf("pass after a new memory made %d vector searches, want 1", got)
+	}
+	f.put("ns", "e", wmFact, true) // duplicates "a", which is not searched again
+	if got, live := f.pass(), f.live(); got != 1 || live != 3 {
+		t.Fatalf("pass after a duplicate made %d searches and left %d memories, want 1 and 3", got, live)
 	}
 }
 
@@ -188,7 +199,7 @@ func TestDedupJobWatermarkSeesWritesThatKeepUpdatedAt(t *testing.T) {
 	}
 }
 
-// A tombstone written behind the pass's back changes the rows too.
+// A row leaving needs no search: the ones that stay were compared already.
 func TestDedupJobWatermarkSeesSupersede(t *testing.T) {
 	f := newWMFixture(t)
 	f.put("ns", "a", wmFact, true)
@@ -201,30 +212,30 @@ func TestDedupJobWatermarkSeesSupersede(t *testing.T) {
 	if err := f.st.SetSuperseded(context.Background(), "ns", "d", "a"); err != nil {
 		t.Fatalf("supersede: %v", err)
 	}
-	if got := f.pass(); got != 2 {
-		t.Fatalf("pass after a supersede made %d vector searches, want 2", got)
+	if got := f.pass(); got != 0 {
+		t.Fatalf("pass after a supersede made %d vector searches, want 0", got)
 	}
 }
 
-// A namespace holding a memory with no stored vector is never marked clean, so
-// the vector arriving later (which leaves updated_at alone) cannot be missed.
+// A memory with no stored vector is never recorded, so the vector arriving
+// later (which leaves updated_at alone) cannot be missed.
 func TestDedupJobWatermarkWaitsForVectors(t *testing.T) {
 	ctx := context.Background()
 	f := newWMFixture(t)
 	f.put("ns", "a", wmFact, true)
 	f.put("ns", "c", wmOther, false)
 
-	for i := range 2 {
-		if got := f.pass(); got != 2 {
-			t.Fatalf("pass %d with a vectorless memory made %d vector searches, want 2", i+1, got)
+	for i, want := range []int{2, 1} {
+		if got := f.pass(); got != want {
+			t.Fatalf("pass %d with a vectorless memory made %d vector searches, want %d", i+1, got, want)
 		}
 	}
 	ok, err := f.st.SetEmbeddingIfUnchanged(ctx, "ns", "c", memory.Fingerprint(wmOther), f.vec(wmOther), store.RepairNone)
 	if err != nil || !ok {
 		t.Fatalf("set embedding: ok=%v err=%v", ok, err)
 	}
-	if got := f.pass(); got != 2 {
-		t.Fatalf("pass after the vector landed made %d vector searches, want 2", got)
+	if got := f.pass(); got != 1 {
+		t.Fatalf("pass after the vector landed made %d vector searches, want 1", got)
 	}
 	if got := f.pass(); got != 0 {
 		t.Fatalf("pass with every vector stored and nothing changed made %d vector searches, want 0", got)
@@ -261,9 +272,9 @@ func TestDedupSignatureUsesEffectiveOptions(t *testing.T) {
 	}
 }
 
-// A pass that tombstones something is followed by a full one, and the one-shot
-// Dedup neither reads nor writes the watermark.
-func TestDedupWatermarkOnlyAfterACleanPassAndOnlyForTheJob(t *testing.T) {
+// The survivor of a cluster is searched again, and the one-shot Dedup neither
+// reads nor writes the watermark.
+func TestDedupWatermarkResearchesSurvivorsAndIsOnlyForTheJob(t *testing.T) {
 	ctx := context.Background()
 	f := newWMFixture(t)
 	f.put("ns", "a", wmFact, true)
@@ -281,10 +292,55 @@ func TestDedupWatermarkOnlyAfterACleanPassAndOnlyForTheJob(t *testing.T) {
 	if got := f.live(); got != 2 {
 		t.Fatalf("live after the first pass = %d, want 2", got)
 	}
-	if got := f.pass(); got != 2 {
-		t.Fatalf("pass after one that tombstoned made %d vector searches, want 2", got)
+	if got := f.pass(); got != 1 {
+		t.Fatalf("pass after one that tombstoned made %d vector searches, want 1", got)
 	}
 	if got := f.pass(); got != 0 {
 		t.Fatalf("pass after a clean one made %d vector searches, want 0", got)
+	}
+}
+
+// Rows similar to each other but too few to act on are searched again, so a
+// later arrival completes their cluster.
+func TestDedupWatermarkCompletesASmallCluster(t *testing.T) {
+	f := newWMFixture(t)
+	f.job.opts.MinClusterSize = 3
+	f.put("ns", "a", wmFact, true)
+	f.put("ns", "b", wmFact, true)
+	f.put("ns", "c", wmOther, true)
+	f.pass()
+	if got := f.pass(); got != 2 {
+		t.Fatalf("pass over an undersized cluster made %d vector searches, want its 2 members", got)
+	}
+	f.put("ns", "d", wmFact, true)
+	f.pass()
+	if got := f.live(); got != 2 {
+		t.Fatalf("live = %d, want the cluster of three collapsed (2)", got)
+	}
+}
+
+// A changed authorship rank changes which rows may merge, so it ends the skip.
+func TestDedupRowHashCoversAuthorship(t *testing.T) {
+	m := &memory.Memory{ID: "a", Content: wmFact, Authorship: memory.AuthorshipImported}
+	before := hashRow(m)
+	m.Authorship = memory.AuthorshipAgent
+	if hashRow(m) == before {
+		t.Fatal("hash ignores the authorship rank")
+	}
+}
+
+// A pass that could not read a namespace leaves its record in place.
+func TestDedupWatermarkSurvivesAFailedNamespace(t *testing.T) {
+	f := newWMFixture(t)
+	for _, ns := range []string{"ns", "other"} {
+		f.put(ns, ns+"-a", wmFact, true)
+		f.put(ns, ns+"-c", wmOther, true)
+	}
+	f.pass()
+	f.st.failList = "ns"
+	f.pass()
+	f.st.failList = ""
+	if got := f.pass(); got != 0 {
+		t.Fatalf("pass after a failed one made %d vector searches, want 0", got)
 	}
 }
