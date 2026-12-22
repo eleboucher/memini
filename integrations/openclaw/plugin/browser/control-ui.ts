@@ -106,13 +106,15 @@ export default defineControlUiPlugin({
       action: "on" | "off" | "default",
     ): Promise<void> => {
       const agentId = agentIdFor(sessionKey);
-      await host.request(SESSION_ACTION_METHOD, {
+      const res: any = await host.request(SESSION_ACTION_METHOD, {
         pluginId: PLUGIN_ID,
         actionId: SET_ACTION_ID,
         sessionKey,
         ...(agentId ? { agentId } : {}),
         payload: { action },
       });
+      // The host resolves a refused or failed action as {ok:false, error}.
+      if (res?.ok !== true) throw new Error(res?.error || "the gateway did not confirm the change");
     };
 
     const runToggle = async (ctx: { sessionKey: string }): Promise<void> => {

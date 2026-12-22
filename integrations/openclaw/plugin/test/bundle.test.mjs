@@ -293,6 +293,14 @@ test("browser entry activates under node with a fake host (DOM-free contract)", 
     "a failed write must surface an error toast",
   );
 
+  // The host reports a refused action as a resolved {ok:false}, not a throw.
+  toasts.length = 0;
+  failingHost.request = async (method, params) =>
+    method === "plugins.sessionAction" ? { ok: false, error: "not allowed" } : host.request(method, params);
+  await composer2.run({ sessionKey: "agent:alice:s1" });
+  assert.deepEqual(toasts.map((toast) => toast.severity), ["error"]);
+  assert.match(toasts[0].message, /not allowed/);
+
   if (typeof dispose === "function") dispose();
   if (typeof dispose2 === "function") dispose2();
 });

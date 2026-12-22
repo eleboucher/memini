@@ -49,6 +49,7 @@
  * — without it, capture silently no-ops. See README "Install".
  */
 
+import { createHash } from "node:crypto";
 import { basename, resolve } from "node:path";
 import { readFileSync } from "node:fs";
 import { Type } from "typebox";
@@ -965,11 +966,25 @@ export function resolveOpenClawIdentity(reg: OpenClawIdentityRegistry, sender: S
 // bot accounts of one channel coalesces into one memory pool — acceptable,
 // because matching stays per-account via the raw triple in the registry and
 // two accounts of one channel rarely serve different people.
+//
+// A channel sender id that sanitizing would change gets a hash of the raw id
+// appended: some channels let users pick their id, and "bob|x" must not land in
+// the memory of "bob^x". An id that already ends like such a hash is hashed too,
+// so nobody can pick an id equal to someone else's hashed segment.
+const HASHED_ID_SUFFIX = /(?:^|-)[0-9a-f]{16}$/;
+
+function channelIdSegment(id: string): string {
+  const clean = sanitizeNsSegment(id);
+  if (clean === id && !HASHED_ID_SUFFIX.test(id)) return clean;
+  const hash = createHash("sha256").update(id).digest("hex").slice(0, 16);
+  return clean ? `${clean}-${hash}` : hash;
+}
+
 export function senderNamespaceSegment(sender: SenderIdentity): string {
   const segment =
     sender.kind === "openclaw"
       ? sanitizeNsSegment(sender.id)
-      : sanitizeNsSegment(sender.channel) + "-" + sanitizeNsSegment(sender.id);
+      : sanitizeNsSegment(sender.channel) + "-" + channelIdSegment(sender.id);
   // Fail-closed: sanitizeNsSegment allows dots, so an id like ".." survives
   // it and would ship a path-traversal-shaped segment. The server treats ".."
   // literally today (a namespace header is not a filesystem path), but
@@ -996,8 +1011,13 @@ export function baseNamespaceFor(cfg: ResolvedConfig): string {
     : cfg.namespace;
 }
 
+// The host's own channel. Control UI and TUI turns carry it with no sender id, so
+// on its own it marks an operator surface; other gateway clients on webchat do
+// carry a sender id and stay external.
+const OPERATOR_CHANNEL = "webchat";
+
 // hasChannelContext is the shared "does this turn look like external channel
-// traffic at all" probe: any of the hook/tool channel fields set, a
+// traffic at all" probe: any hook/tool channel field other than webchat set, a
 // channelContext object present, or any channel sender-id field set (the host
 // only labels senders on channel-originated runs, so a sender id without a
 // channel is external traffic missing its channel, never an operator surface).
@@ -1007,13 +1027,12 @@ export function baseNamespaceFor(cfg: ResolvedConfig): string {
 // and the sender access matrix, so BOTH features answer the same question the
 // same way. Pure; exported for testing.
 export function hasChannelContext(ctx: any): boolean {
-  return (
-    String(ctx?.channel ?? "").trim() !== "" ||
-    String(ctx?.messageProvider ?? "").trim() !== "" ||
-    String(ctx?.messageChannel ?? "").trim() !== "" ||
-    ctx?.channelContext != null ||
-    hasChannelSenderId(ctx)
-  );
+  if (hasChannelSenderId(ctx)) return true;
+  const channels = [ctx?.channel, ctx?.messageProvider, ctx?.messageChannel]
+    .map((c) => String(c ?? "").trim())
+    .filter(Boolean);
+  if (channels.length > 0) return channels.some((c) => c !== OPERATOR_CHANNEL);
+  return ctx?.channelContext != null;
 }
 
 function hasChannelSenderId(ctx: any): boolean {
@@ -2866,8 +2885,7 @@ export function registerMeminiCommands(api: any, ctx: SessionContext) {
         // What THIS surface would send: the base, plus prefix and the per-agent
         // template. PluginCommandContext carries the sessionKey, so an
         // agent-keyed conversation resolves its own namespace here.
-        const effective = effectiveNamespace(live, cmdCtx) ?? live.namespace;
-        const server = await fetchServer(ctx.boot, effective);
+        let effective = effectiveNamespace(live, cmdCtx) ?? live.namespace;
         // Per-sender status object: built ONLY when the feature is on, so an off
         // install's status output stays byte-identical. exampleNs is the resolved
         // child ns for THIS command context when the gate is ok, else omitted.
@@ -2879,7 +2897,10 @@ export function registerMeminiCommands(api: any, ctx: SessionContext) {
             exampleNs: !("mode" in gate) && gate.ok ? gate.ns : undefined,
             registryIdentities: live.openclaw_identities.identityNames.length,
           };
+          // The read set below must be the one this sender's recall uses.
+          if (perSender.exampleNs) effective = perSender.exampleNs;
         }
+        const server = await fetchServer(ctx.boot, effective);
         return { text: renderStatus(ctx.boot, live, hs, effective, server, perSender) };
       } catch (error) {
         // A command must never throw into the host.

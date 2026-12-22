@@ -399,7 +399,10 @@ The `no_sender` fallback is deliberate: the surfaces that carry no sender
 signal at all are the operator's own — Control UI hooks, the CLI, system
 turns — and host admission already gates them; they are not external-sender
 turns. A channel context WITHOUT a sender is the opposite case — external
-traffic the host failed to label — and is never fallen back onto.
+traffic the host failed to label — and is never fallen back onto. OpenClaw's
+own `webchat` channel (Control UI, TUI) does not count as channel context
+unless the turn carries a sender id. If a Control UI turn reports another
+channel, it is indistinguishable from unlabeled external traffic and is skipped.
 
 **Control UI hooks vs tools**: a Control UI turn carries the host-verified
 `requesterProfile`, so its leg converges on the person's identity when the
@@ -426,12 +429,11 @@ write into a shared pool.
   where an ancestor/personal chain does not exist, and the result carries a
   `visibility_note` saying so. With the feature off, visibility is forwarded
   verbatim as before.
-- **Sanitization placement collisions** — two distinct raw sender ids that
-  sanitize to the same leg (e.g. `a!b` and `a@b` → `a-b`) coalesce into ONE
-  namespace: matching and ACLs stay on the raw ids, so there is no access
-  impact, but their stored memory shares one pool. Registry identity names
-  that collide this way are warned about at startup (see above); raw ids are
-  not, since they are only known per turn. A registry name shaped like an
+- **Identity name collisions** — two registry names that sanitize to the same
+  leg share ONE pool and are warned about at startup (see above). Raw channel
+  sender ids do not collide: one that sanitizing would change (`a!b`, `+1555…`,
+  `@bob:example.org`) gets a hash of the raw id appended
+  (`irc-a-b-<16 hex digits>`). A registry name shaped like an
   unresolved channel leg (e.g. `discord-123`) also shares the pool of the raw
   Discord sender `123`; avoid `<channel>-<id>` shaped identity names.
 
@@ -441,6 +443,10 @@ Flipping the key on relocates memory: existing turns live under the old
 `<parent>-<agent>` (or base) namespaces and are not recalled from the new
 child namespaces. Split them first with `memini namespace split --from <base>`
 (the same migration the per-agent flip above uses), or keep the key off.
+
+Memory captured under v0.7.48 or earlier for an unregistered sender whose id
+contains characters outside `A-Z a-z 0-9 . _ -` stays under the old leg without
+the hash. That leg may mix several senders, so check it before moving it.
 
 ### Access matrix (`sender_access`)
 

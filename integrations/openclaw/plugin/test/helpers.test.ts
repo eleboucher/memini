@@ -1111,6 +1111,25 @@ test("memini-status reports the read set, redacts the bearer, and reads a 404 /h
   }
 });
 
+test("memini-status queries the per-sender namespace recall uses", async () => {
+  const realFetch = globalThis.fetch;
+  const sent: string[] = [];
+  globalThis.fetch = (async (_url: any, init: any) => {
+    sent.push(init?.headers?.["X-Memini-Namespace"]);
+    return { ok: false, status: 404, async json() { return {}; } };
+  }) as any;
+  try {
+    const { api, commands } = fakeApi();
+    const config = { namespace: "acme", namespace_per_user_or_sender: true };
+    registerMeminiCommands(api, fixedSessionContext(config, undefined));
+    const { text } = await commands["memini-status"]({ agentId: "main", channel: "discord", senderId: "42" });
+    assert.deepEqual([...new Set(sent)], ["acme/main/discord-42"]);
+    assert.match(text, /this surface sends\s+acme\/main\/discord-42/);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
 test("fitByTokens: maxTokens<=0 keeps everything; a tight cap drops the tail", () => {
   const items = ["- alpha beta", "- gamma delta", "- epsilon zeta"];
   // Unbounded: nothing dropped.
@@ -1545,12 +1564,37 @@ test("senderNamespaceSegment: the third leg sanitizes, and fails closed on empty
   assert.equal(senderNamespaceSegment({ kind: "openclaw", id: "" }), "");
 });
 
+test("senderNamespaceSegment: channel ids that sanitize alike keep separate segments", () => {
+  const seg = (id: string) => senderNamespaceSegment({ kind: "channel", channel: "irc", id });
+  const ids = ["bob-x", "bob|x", "bob^x", "-bob-x", "李雷", "王芳"];
+  assert.equal(new Set(ids.map(seg)).size, ids.length);
+  assert.equal(seg("bob-x"), "irc-bob-x", "an id sanitizing leaves alone keeps its plain segment");
+  // Nobody can claim another sender's hashed segment by picking it as an id.
+  for (const id of ["bob|x", "李雷"]) {
+    const hashed = seg(id);
+    assert.notEqual(seg(hashed.slice("irc-".length)), hashed);
+  }
+});
+
+test("a webchat turn without a sender is an operator surface, not external traffic", () => {
+  // The context OpenClaw builds for Control UI and TUI turns.
+  const ui = { agentId: "main", channel: "webchat", messageProvider: "webchat", channelContext: { chat: { id: "c1" } } };
+  const cfg = resolveConfig({ namespace_per_user_or_sender: true, sender_access: { default: "deny" } });
+  assert.deepEqual(resolvePerSenderScope(cfg, ui), { ok: false, reason: "no_sender" });
+  assert.equal(resolveSenderAccess(cfg, ui), null);
+
+  // A webchat client that names its sender, or any other channel, is external.
+  assert.deepEqual(resolveSenderAccess(cfg, { ...ui, senderId: "x" }), { capture: false, recall: false });
+  assert.deepEqual(resolveSenderAccess(cfg, { ...ui, messageProvider: "discord" }), { capture: false, recall: false });
+  assert.deepEqual(resolvePerSenderScope(cfg, { ...ui, channel: "discord" }), { ok: false, reason: "no_channel_sender_id" });
+});
+
 test("senderNamespaceSegment + resolvePerSenderScope: CR/LF, slash, and unicode ids sanitize to dashes; raw values stay matchable", () => {
   // PLACEMENT sanitizes: a run of header-unsafe bytes (CR/LF, "/") collapses
   // to ONE dash, so the composed leg never carries a byte that could split
   // the X-Memini-Namespace header.
-  assert.equal(senderNamespaceSegment({ kind: "channel", channel: "discord", id: "abc\r\ndef" }), "discord-abc-def");
-  assert.equal(senderNamespaceSegment({ kind: "channel", channel: "discord", id: "a/b" }), "discord-a-b");
+  assert.equal(senderNamespaceSegment({ kind: "channel", channel: "discord", id: "abc\r\ndef" }), "discord-abc-def-d944691f910b45ca");
+  assert.equal(senderNamespaceSegment({ kind: "channel", channel: "discord", id: "a/b" }), "discord-a-b-c14cddc033f64b9d");
   // ASCII passes through verbatim ...
   assert.equal(senderNamespaceSegment({ kind: "openclaw", id: "nicode-user" }), "nicode-user");
   // ... while non-ASCII characters are NOT segment-safe: they collapse to
@@ -1564,8 +1608,8 @@ test("senderNamespaceSegment + resolvePerSenderScope: CR/LF, slash, and unicode 
   const crLf = resolvePerSenderScope(cfgOn, { channel: "discord", senderId: "abc\r\ndef", agentId: "main" });
   const slash = resolvePerSenderScope(cfgOn, { channel: "discord", senderId: "a/b", agentId: "main" });
   const unicode = resolvePerSenderScope(cfgOn, { requesterProfile: { id: "ünicode-user" }, agentId: "main" });
-  assert.deepEqual(crLf, { ok: true, ns: "openclaw/main/discord-abc-def" });
-  assert.deepEqual(slash, { ok: true, ns: "openclaw/main/discord-a-b" });
+  assert.deepEqual(crLf, { ok: true, ns: "openclaw/main/discord-abc-def-d944691f910b45ca" });
+  assert.deepEqual(slash, { ok: true, ns: "openclaw/main/discord-a-b-c14cddc033f64b9d" });
   assert.deepEqual(unicode, { ok: true, ns: "openclaw/main/nicode-user" });
 
   // Raw values stay MATCHABLE: registry triples key on the RAW sender id

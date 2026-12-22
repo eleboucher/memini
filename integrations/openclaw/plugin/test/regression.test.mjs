@@ -2830,7 +2830,7 @@ test("sender_access: deny-by-default denies unlisted senders; the allowlisted id
 
     // Senderless operator surface (Control UI/CLI/system): BYPASS even under
     // deny-by-default — the matrix never self-locks-out the operator.
-    const operatorCtx = { agentId: "main", sessionId: "sess-op" };
+    const operatorCtx = { agentId: "main", sessionId: "sess-op", channel: "webchat", messageProvider: "webchat" };
     const opRecall = await hooks.before_prompt_build({ prompt: "how did we fix auth?" }, operatorCtx);
     assert.match(opRecall.prependContext, /prior fact/, "senderless surfaces bypass the matrix");
   } finally {
