@@ -122,9 +122,9 @@ func (c *OpenAIClient) Embed(ctx context.Context, texts []string) ([][]float32, 
 	// Place by Index so order matches input even if the server reorders.
 	vecs := make([][]float32, len(resp.Data))
 	for _, d := range resp.Data {
-		if int(d.Index) >= len(vecs) {
+		if d.Index < 0 || int(d.Index) >= len(vecs) || vecs[d.Index] != nil {
 			m.Error("openai")
-			return nil, fmt.Errorf("embed: vector index %d out of range", d.Index)
+			return nil, fmt.Errorf("embed: vector index %d out of range or repeated", d.Index)
 		}
 		if len(d.Embedding.OfFloatArray) != c.dims {
 			m.Error("openai")
