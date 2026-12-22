@@ -389,7 +389,8 @@ migration.
 
 On SQLite, re-embedding needs a writable `TMPDIR` (default `/tmp`;
 `SQLITE_TMPDIR` is ignored). memini checks it before re-embedding and exits
-with an error if it is not writable.
+with an error if it is not writable. The Helm chart mounts an `emptyDir` at
+`/tmp` for this.
 
 The export/import path remains for moving a store between machines or
 backends:

@@ -331,6 +331,14 @@ persistence:
     # storageClass: ""
     globalMounts:
       - path: /data
+  # -- Writable /tmp for SQLite's temporary files: the root filesystem is
+  # read-only, and re-embedding fails without it. If you already mount a volume
+  # at /tmp under another name, set `enabled: false` here.
+  tmp:
+    enabled: true
+    type: emptyDir
+    globalMounts:
+      - path: /tmp
   # -- Declarative API keys mounted from a Secret (MEMINI_API_KEYS_FILE above).
   # The wiring is three pieces and all three are required: a Secret whose data
   # key `api-keys.yaml` holds the file (SOPS-decrypted by your GitOps pipeline,
