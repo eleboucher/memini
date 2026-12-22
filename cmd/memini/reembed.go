@@ -64,10 +64,6 @@ func runReembed(cmd *cobra.Command, _ []string) error {
 	log := logging.New(cfg.LogLevel, cfg.LogFormat)
 	out := cmd.OutOrStdout()
 
-	if err := checkTempDirWritable(cfg); err != nil {
-		return err
-	}
-
 	plan, done, err := prepareReembedDims(cmd, cfg, log)
 	if err != nil || done {
 		return err
@@ -222,6 +218,11 @@ func reembedIndexText(cfg *config.Config) func(string) string {
 // finished (a dry run).
 func prepareReembedDims(cmd *cobra.Command, cfg *config.Config, log *slog.Logger) (dimsPlan, bool, error) {
 	out := cmd.OutOrStdout()
+	if reembedYes { // a dry run writes nothing
+		if err := checkTempDirWritable(cfg); err != nil {
+			return dimsPlan{}, false, err
+		}
+	}
 	plan, err := planEmbedDims(cmd.Context(), cfg)
 	if err != nil {
 		return plan, false, err

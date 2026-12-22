@@ -93,6 +93,13 @@ func TestRunReembedRefusesUnwritableTempDir(t *testing.T) {
 	cmd.SetErr(&bytes.Buffer{})
 	wantTempDirErr(t, runReembed(cmd, nil), dir)
 	wantDimsUntouched(t, path)
+
+	// A dry run writes nothing, so it still reports its plan.
+	reembedYes = false
+	if err := runReembed(cmd, nil); err != nil {
+		t.Errorf("dry run: %v", err)
+	}
+	wantDimsUntouched(t, path)
 }
 
 func TestStartDimsMigrationRefusesUnwritableTempDir(t *testing.T) {
