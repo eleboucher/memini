@@ -8,109 +8,235 @@
     "tools": ["memory_recall", "memory_briefing", "memory_list", "memory_remember", "memory_forget"]
   },
   "toolMetadata": {
-    "memory_recall": { "optional": true },
-    "memory_briefing": { "optional": true },
-    "memory_list": { "optional": true },
-    "memory_remember": { "optional": true },
-    "memory_forget": { "optional": true }
+    "memory_recall": {
+      "optional": true
+    },
+    "memory_briefing": {
+      "optional": true
+    },
+    "memory_list": {
+      "optional": true
+    },
+    "memory_remember": {
+      "optional": true
+    },
+    "memory_forget": {
+      "optional": true
+    }
   },
   "configSchema": {
     "type": "object",
-    "additionalProperties": false,
     "properties": {
-      "enabled": { "type": "boolean" },
-      "base_url": { "type": "string" },
-      "namespace": { "type": "string" },
-      "namespace_per_agent": { "type": "boolean" },
-      "namespace_per_user_or_sender": { "type": "boolean" },
-      "namespace_template": { "type": "string" },
-      "skip_without_agent": { "type": "boolean" },
-      "skip_system_turns": { "type": "boolean" },
-      "system_kinds": { "type": "array", "items": { "type": "string" } },
-      "capture_skip_patterns": { "type": "array", "items": { "type": "string" } },
+      "enabled": {
+        "type": "boolean"
+      },
+      "base_url": {
+        "type": "string"
+      },
+      "namespace": {
+        "type": "string"
+      },
+      "namespace_per_agent": {
+        "type": "boolean"
+      },
+      "namespace_per_user_or_sender": {
+        "type": "boolean"
+      },
+      "namespace_template": {
+        "type": "string"
+      },
+      "skip_without_agent": {
+        "type": "boolean"
+      },
+      "skip_system_turns": {
+        "type": "boolean"
+      },
+      "system_kinds": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "capture_skip_patterns": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
       "agents": {
         "type": "object",
-        "additionalProperties": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "capture": { "type": "boolean" },
-            "recall": { "type": "boolean" }
+        "patternProperties": {
+          "^.*$": {
+            "type": "object",
+            "properties": {
+              "capture": {
+                "type": "boolean"
+              },
+              "recall": {
+                "type": "boolean"
+              }
+            },
+            "additionalProperties": false
           }
         }
       },
       "openclaw_identities": {
         "type": "object",
-        "additionalProperties": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "profile_id": { "type": "string" },
-            "channel_accounts": {
-              "type": "array",
-              "items": {
-                "type": "object",
-                "additionalProperties": false,
-                "properties": {
-                  "channel": { "type": "string" },
-                  "account_id": { "type": "string" },
-                  "sender_id": { "type": "string" }
-                },
-                "required": ["channel", "sender_id"]
+        "patternProperties": {
+          "^.*$": {
+            "type": "object",
+            "properties": {
+              "profile_id": {
+                "type": "string"
+              },
+              "channel_accounts": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": ["channel", "sender_id"],
+                  "properties": {
+                    "channel": {
+                      "type": "string"
+                    },
+                    "account_id": {
+                      "type": "string"
+                    },
+                    "sender_id": {
+                      "type": "string"
+                    }
+                  },
+                  "additionalProperties": false
+                }
               }
-            }
+            },
+            "additionalProperties": false
           }
         }
       },
       "sender_access": {
         "type": "object",
-        "additionalProperties": false,
         "properties": {
-          "default": { "type": "string", "enum": ["allow", "deny"] },
+          "default": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "allow"
+              },
+              {
+                "type": "string",
+                "const": "deny"
+              }
+            ]
+          },
           "agents": {
             "type": "object",
-            "additionalProperties": {
-              "type": "object",
-              "additionalProperties": {
+            "patternProperties": {
+              "^.*$": {
                 "type": "object",
-                "additionalProperties": false,
-                "properties": {
-                  "capture": { "type": "boolean" },
-                  "recall": { "type": "boolean" }
-                }
+                "patternProperties": {
+                  "^.*$": {
+                    "type": "object",
+                    "properties": {
+                      "capture": {
+                        "type": "boolean"
+                      },
+                      "recall": {
+                        "type": "boolean"
+                      }
+                    },
+                    "additionalProperties": false
+                  }
+                },
+                "additionalProperties": false
               }
             }
           }
-        }
+        },
+        "additionalProperties": false
       },
       "recall_per_model_provider": {
         "type": "object",
         "properties": {
-          "default": { "type": "string", "enum": ["allow", "deny"] }
+          "default": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "allow"
+              },
+              {
+                "type": "string",
+                "const": "deny"
+              }
+            ]
+          }
         },
         "additionalProperties": {
           "type": "object",
           "properties": {
-            "enabled": { "type": "boolean" }
+            "enabled": {
+              "type": "boolean"
+            }
           },
-          "additionalProperties": { "type": "boolean" }
+          "additionalProperties": {
+            "type": "boolean"
+          }
         }
       },
-      "fallback_on_error": { "type": "boolean" },
-      "timeout_ms": { "type": "number" },
-      "recall_budget_ms": { "type": "number" },
-      "expose_tools": { "type": "boolean" },
-      "recall_limit": { "type": "number" },
-      "recall_position": { "type": "string", "enum": ["prepend", "append"] },
-      "recall_max_tokens": { "type": "number" },
-      "min_capture_chars": { "type": "number" },
-      "namespace_prefix": { "type": "string" },
-      "home": { "type": "string" }
-    }
+      "fallback_on_error": {
+        "type": "boolean"
+      },
+      "timeout_ms": {
+        "type": "number"
+      },
+      "recall_budget_ms": {
+        "type": "number"
+      },
+      "expose_tools": {
+        "type": "boolean"
+      },
+      "recall_limit": {
+        "type": "number"
+      },
+      "recall_position": {
+        "anyOf": [
+          {
+            "type": "string",
+            "const": "prepend"
+          },
+          {
+            "type": "string",
+            "const": "append"
+          }
+        ]
+      },
+      "recall_min_score": {
+        "type": "number"
+      },
+      "inject_cooldown_ms": {
+        "type": "number"
+      },
+      "inject_cooldown_prompts": {
+        "type": "number"
+      },
+      "recall_max_tokens": {
+        "type": "number"
+      },
+      "min_capture_chars": {
+        "type": "number"
+      },
+      "namespace_prefix": {
+        "type": "string"
+      },
+      "home": {
+        "type": "string"
+      }
+    },
+    "additionalProperties": false
   },
   "activation": {
     "onStartup": true
   },
+  "uiCapabilities": ["action"],
   "controlUi": {
     "entry": "dist/control-ui/index.js"
   }

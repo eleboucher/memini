@@ -109,6 +109,22 @@ function fakeClient() {
   };
 }
 
+// A suppressed recall turn still carries the STATIC plugin guidance on
+// appendSystemContext (ADR-0001 decision 6) but injects NO recall context:
+// these assertions keep their original meaning (no memory reaches the turn)
+// while pinning the new carrier. The kill switch (enabled:false) is the only
+// path that returns undefined — it has its own test.
+function assertNoRecallInjection(result, msg) {
+  assert.ok(result != null, `${msg}: the handler must still return the static guidance carrier`);
+  assert.equal(result.prependContext, undefined, msg);
+  assert.equal(result.appendContext, undefined, msg);
+  assert.match(
+    result.appendSystemContext ?? "",
+    /Long-term memory: memini/,
+    `${msg}: static guidance rides appendSystemContext`,
+  );
+}
+
 // collectTools runs registerMeminiTools against a fake api and materializes the
 // tools by invoking the registered factory with `ctx` — the per-agent
 // OpenClawPluginToolContext OpenClaw hands the factory. `hs` is what the
@@ -545,14 +561,14 @@ async function recallWithSlowSearch(pluginConfig, delayMs, run = (hooks) => hook
 
 test("recall budget: a server that never answers search costs the prompt the budget, silently", async () => {
   const { out, elapsed, logged } = await recallWithSlowSearch({ recall_budget_ms: 300 }, Infinity);
-  assert.equal(out, undefined, "no recall is injected");
+  assertNoRecallInjection(out, "no recall is injected");
   assert.ok(elapsed < 1500, `prompt proceeded after ${elapsed}ms`);
   assert.deepEqual(logged.filter((m) => /search|Timeout|abort/i.test(m)), [], "an expired budget is not reported");
 });
 
 test("recall budget: an expired budget is skipped, not thrown, with fallback_on_error off", async () => {
   const { out, elapsed } = await recallWithSlowSearch({ recall_budget_ms: 300, fallback_on_error: false }, Infinity);
-  assert.equal(out, undefined);
+  assertNoRecallInjection(out, "an expired budget injects no recall");
   assert.ok(elapsed < 1500, `prompt proceeded after ${elapsed}ms`);
 });
 
@@ -632,7 +648,7 @@ test("automatic recall never retries with reinforcement on an older server", asy
       on(name, handler) { hooks[name] = handler; },
       logger: { warn() {} },
     });
-    assert.equal(await hooks.before_prompt_build({ prompt: "q" }, {}), undefined);
+    assertNoRecallInjection(await hooks.before_prompt_build({ prompt: "q" }, {}), "a compatibility retry never injects");
     assert.equal(searches.length, 2);
     assert.ok(searches.every((body) => body.reinforce === false));
   } finally {
@@ -759,7 +775,7 @@ test("recall does not re-inject memories already shown in the same session (#21)
     assert.match(first.prependContext, /beta/);
     // Same session, same query (a later tool-call step): both already shown -> no re-injection.
     const second = await hooks.before_prompt_build(ev, ctx("s1"));
-    assert.equal(second, undefined, "already-shown memories must not be re-injected");
+    assertNoRecallInjection(second, "already-shown memories must not be re-injected");
     // A different session still sees them.
     const other = await hooks.before_prompt_build(ev, ctx("s2"));
     assert.match(other.prependContext, /alpha/);
@@ -805,7 +821,7 @@ test("per-session injected-id window is bounded (oldest ids age out)", async () 
     // m205 is still inside the window -> suppressed.
     nextResults = [hit("m205")];
     const recentAgain = await hooks.before_prompt_build({ prompt: "recent" }, ctx);
-    assert.equal(recentAgain, undefined, "a recent id must stay suppressed");
+    assertNoRecallInjection(recentAgain, "a recent id must stay suppressed");
   } finally {
     globalThis.fetch = realFetch;
   }
@@ -984,7 +1000,7 @@ test("windowed injection cooldown: a shown id lapses and is re-served after the 
     assert.equal(searches[0].exclude_ids, undefined);
     // Within the 30-min default window: excluded on the wire AND dropped -> no re-injection.
     const within = await hooks.before_prompt_build({ prompt: "q" }, ctx);
-    assert.equal(within, undefined, "an id inside the cooldown window must stay suppressed");
+    assertNoRecallInjection(within, "an id inside the cooldown window must stay suppressed");
     assert.deepEqual(searches[1].exclude_ids, ["m1"], "an in-window id rides along as exclude_ids");
     // Skew Date.now past the 30-min window: the id lapses.
     skew = 31 * 60_000;
@@ -994,7 +1010,7 @@ test("windowed injection cooldown: a shown id lapses and is re-served after the 
     assert.equal(searches[2].exclude_ids, undefined, "a lapsed id is NOT sent in exclude_ids");
     // The re-show refreshed its timestamp, so it is suppressed again inside the fresh window.
     const again = await hooks.before_prompt_build({ prompt: "q" }, ctx);
-    assert.equal(again, undefined, "the re-shown id's timestamp refreshed, so it suppresses again");
+    assertNoRecallInjection(again, "the re-shown id's timestamp refreshed, so it suppresses again");
     assert.deepEqual(searches[3].exclude_ids, ["m1"], "the refreshed id rides along as exclude_ids again");
   } finally {
     globalThis.fetch = realFetch;
@@ -1033,7 +1049,7 @@ test("windowed injection cooldown: both knobs at zero restores forever suppressi
     // Even a day later, a both-zero config suppresses forever.
     skew = 24 * 60 * 60_000;
     const after = await hooks.before_prompt_build({ prompt: "q" }, ctx);
-    assert.equal(after, undefined, "both knobs at zero must suppress forever (legacy #134)");
+    assertNoRecallInjection(after, "both knobs at zero must suppress forever (legacy #134)");
   } finally {
     globalThis.fetch = realFetch;
     Date.now = realNow;
@@ -1092,18 +1108,18 @@ test("windowed injection cooldown: the prompt window counts completed agent turn
     // prompts), delta 0 < 2 -> suppressed on every step of the same turn.
     for (let step = 0; step < 3; step++) {
       const within = await hooks.before_prompt_build({ prompt: "q" }, ctx);
-      assert.equal(within, undefined, "steps within the injection turn stay suppressed");
+      assertNoRecallInjection(within, "steps within the injection turn stay suppressed");
     }
     await endTurn(); // turn 2 completes: counter 2, delta 1 < 2
     const nextTurn = await hooks.before_prompt_build({ prompt: "q" }, ctx);
-    assert.equal(nextTurn, undefined, "1 completed turn since injection: still suppressed");
+    assertNoRecallInjection(nextTurn, "1 completed turn since injection: still suppressed");
     await endTurn(); // turn 3 completes: counter 3, delta 2 >= 2 -> lapsed
     const after = await hooks.before_prompt_build({ prompt: "q" }, ctx);
     assert.ok(after, "the prompt window lapsed: the id must be re-served");
     assert.match(after.prependContext, /alpha/);
     // The re-show re-stamped the entry at the current counter: suppressed again.
     const again = await hooks.before_prompt_build({ prompt: "q" }, ctx);
-    assert.equal(again, undefined, "the re-shown id starts a fresh prompt window");
+    assertNoRecallInjection(again, "the re-shown id starts a fresh prompt window");
   } finally {
     globalThis.fetch = realFetch;
     delete process.env.MEMINI_INJECT_COOLDOWN_MS;
@@ -1158,7 +1174,7 @@ test("windowed injection cooldown: either window suppresses; both must lapse to 
     skew = 5000;
     await endTurn(); // counter 2, delta 1 < 2
     const timeLapsed = await hooks.before_prompt_build({ prompt: "q" }, ctx);
-    assert.equal(timeLapsed, undefined, "prompt window alone must keep suppressing");
+    assertNoRecallInjection(timeLapsed, "prompt window alone must keep suppressing");
     await endTurn(); // counter 3, delta 2 >= 2 — and time already lapsed
     const both = await hooks.before_prompt_build({ prompt: "q" }, ctx);
     assert.ok(both, "once BOTH windows lapse the id re-serves");
@@ -1207,7 +1223,7 @@ test("capture echo guard suppresses a fresh burst and ages out by time", async (
     }
     // All 10 are fresh: none may echo, even beyond a small count cap.
     const during = await hooks.before_prompt_build({ prompt: "q" }, {});
-    assert.equal(during, undefined, "a fresh capture burst must not echo");
+    assertNoRecallInjection(during, "a fresh capture burst must not echo");
     // Past the window they are long-term memory again.
     skew = 6 * 60_000;
     const after = await hooks.before_prompt_build({ prompt: "q" }, {});
@@ -1655,7 +1671,7 @@ test("agents recall:false skips recall injection for that agent only", async () 
       registerTool() {},
     });
     const utils = await hooks.before_prompt_build({ prompt: "q" }, { agentId: "utils" });
-    assert.equal(utils, undefined, "a recall:false agent gets no injection");
+    assertNoRecallInjection(utils, "a recall:false agent gets no injection");
     assert.equal(
       requests.find((r) => r.url.endsWith("/v1/search")),
       undefined,
@@ -1979,7 +1995,7 @@ test("an HTTP error is logged even when fallback_on_error degrades it", async ()
     // A swallowed 401/500 on a capture or recall looks like "memory isn't
     // working"; the degrade path must still say why.
     const recall = await hooks.before_prompt_build({ prompt: "q" }, { sessionId: "sess-1" });
-    assert.equal(recall, undefined, "recall failure degrades to no injection");
+    assertNoRecallInjection(recall, "recall failure degrades to no injection");
     assert.ok(
       warned.some((m) => m.includes("failed: 500")),
       `expected a failed-status warn, got: ${JSON.stringify(warned)}`,
@@ -2331,7 +2347,7 @@ test("recall toggle: an explicit session OFF suppresses automatic recall even wi
   try {
     const { hooks } = toggleApi({ enabled: true, namespace_per_agent: false }, rows);
     const result = await hooks.before_prompt_build({ prompt: "q" }, { sessionKey: "agent:alice:s1", agentId: "alice" });
-    assert.equal(result, undefined, "an explicit session off must suppress injection");
+    assertNoRecallInjection(result, "an explicit session off must suppress injection");
   } finally {
     globalThis.fetch = realFetch;
   }
@@ -2371,7 +2387,7 @@ test("recall toggle: overrides are per-session; other sessions keep the config d
   try {
     const { hooks } = toggleApi({ enabled: true, namespace_per_agent: false }, rows);
     const suppressed = await hooks.before_prompt_build({ prompt: "q" }, { sessionKey: "k1" });
-    assert.equal(suppressed, undefined);
+    assertNoRecallInjection(suppressed, "an explicit session off suppresses that session");
     const injected = await hooks.before_prompt_build({ prompt: "q" }, { sessionKey: "k2" });
     assert.ok(injected, "an untouched session follows the config default (on)");
     assert.match(injected.prependContext, /prior fact/);
@@ -2393,7 +2409,7 @@ test("recall toggle: a write on one instance is read by the next (shared store)"
     assert.equal(res.ok, true);
     const second = toggleApi({ enabled: true, namespace_per_agent: false }, rows);
     const result = await second.hooks.before_prompt_build({ prompt: "q" }, { sessionKey: "k1" });
-    assert.equal(result, undefined, "the second instance must see the first's override");
+    assertNoRecallInjection(result, "the second instance must see the first's override");
   } finally {
     globalThis.fetch = realFetch;
   }
@@ -2453,7 +2469,7 @@ test("recall toggle: the explicit memory_* tools are NOT gated", async () => {
     // And the automatic path stays gated for the same session — the contrast
     // is the point: tools bypass the toggle, hooks honor it.
     const gated = await hooks.before_prompt_build({ prompt: "q" }, { sessionKey: "agent:alice:s1", agentId: "alice" });
-    assert.equal(gated, undefined, "automatic recall stays suppressed for the same session");
+    assertNoRecallInjection(gated, "automatic recall stays suppressed for the same session");
   } finally {
     globalThis.fetch = realFetch;
   }
@@ -2713,7 +2729,7 @@ test("per-sender namespaces: a channel context without a sender id makes NO memi
     // back onto a shared pool.
     const turnCtx = { agentId: "main", channel: "discord", sessionId: "sess-1" };
     const recall = await hooks.before_prompt_build({ prompt: "how did we fix auth?" }, turnCtx);
-    assert.equal(recall, undefined, "fail-closed recall skips the turn");
+    assertNoRecallInjection(recall, "fail-closed recall skips the turn");
     await hooks.agent_end(
       { success: true, messages: [{ role: "user", content: "q" }, { role: "assistant", content: "a" }] },
       turnCtx,
@@ -2815,7 +2831,7 @@ test("sender_access: deny-by-default denies unlisted senders; the allowlisted id
     // recall AND no capture (no /v1/search, no /v1/memories at all).
     const deniedCtx = { agentId: "main", channel: "discord", senderId: "999", sessionId: "sess-deny" };
     const deniedRecall = await hooks.before_prompt_build({ prompt: "how did we fix auth?" }, deniedCtx);
-    assert.equal(deniedRecall, undefined, "a denied sender gets no recall");
+    assertNoRecallInjection(deniedRecall, "a denied sender gets no recall");
     await hooks.agent_end(matrixMessages, deniedCtx);
     assert.equal(requests.filter((r) => r.url.endsWith("/v1/search")).length, 0, "denied sender must not hit /v1/search");
     assert.equal(requests.filter((r) => r.url.endsWith("/v1/memories")).length, 0, "denied sender must not hit /v1/memories");
@@ -2855,7 +2871,7 @@ test("sender_access: a channel context without a sender id falls to the default 
     });
     const turnCtx = { agentId: "main", channel: "discord", sessionId: "sess-nolabel" };
     const recall = await hooks.before_prompt_build({ prompt: "how did we fix auth?" }, turnCtx);
-    assert.equal(recall, undefined, "unlabeled external traffic is denied under deny-by-default");
+    assertNoRecallInjection(recall, "unlabeled external traffic is denied under deny-by-default");
     await hooks.agent_end(matrixMessages, turnCtx);
     assert.equal(requests.filter((r) => r.url.endsWith("/v1/search")).length, 0);
     assert.equal(requests.filter((r) => r.url.endsWith("/v1/memories")).length, 0);
@@ -2884,7 +2900,7 @@ test("sender_access: an explicit toggle ON cannot re-enable a denied sender", as
     });
     const turnCtx = { agentId: "main", channel: "discord", senderId: "999", sessionId: "sess-deny" };
     const recall = await hooks.before_prompt_build({ prompt: "how did we fix auth?" }, turnCtx);
-    assert.equal(recall, undefined, "the matrix deny outranks an explicit toggle ON");
+    assertNoRecallInjection(recall, "the matrix deny outranks an explicit toggle ON");
     assert.equal(requests.filter((r) => r.url.endsWith("/v1/search")).length, 0);
   } finally {
     globalThis.fetch = realFetch;
@@ -2920,7 +2936,7 @@ test("sender_access: composes with per-sender namespaces (allowed sender lands o
     assert.equal(search.init.headers["X-Memini-Namespace"], "openclaw/main/alice");
     // Denied sender: nothing, even with the namespace feature on.
     const deniedCtx = { agentId: "main", channel: "discord", senderId: "999", sessionId: "sess-deny" };
-    assert.equal(await hooks.before_prompt_build({ prompt: "q" }, deniedCtx), undefined);
+    assertNoRecallInjection(await hooks.before_prompt_build({ prompt: "q" }, deniedCtx), "a denied sender gets no recall");
     await hooks.agent_end(matrixMessages, deniedCtx);
     assert.equal(requests.filter((r) => r.url.endsWith("/v1/memories")).length, 0);
   } finally {
@@ -2997,7 +3013,7 @@ test("model recall: the deny floor stops injection for denied models; allowed mo
       agentId: "main", sessionId: "sess-deny",
       modelProviderId: "openai-codex-subscription", modelId: "gpt-5.6-sol",
     };
-    assert.equal(await hooks.before_prompt_build({ prompt: "how did we fix auth?" }, deniedCtx), undefined);
+    assertNoRecallInjection(await hooks.before_prompt_build({ prompt: "how did we fix auth?" }, deniedCtx), "a denied provider gets no recall");
     assert.equal(requests.filter((r) => r.url.endsWith("/v1/search")).length, 0, "a denied provider must not hit /v1/search");
 
     // Denied per-model entry inside an otherwise-unlisted provider.
@@ -3005,7 +3021,7 @@ test("model recall: the deny floor stops injection for denied models; allowed mo
       agentId: "main", sessionId: "sess-deny2",
       modelProviderId: "my-llm-gateway-proxy", modelId: "gpt-5.6-sol",
     };
-    assert.equal(await hooks.before_prompt_build({ prompt: "q" }, deniedModelCtx), undefined);
+    assertNoRecallInjection(await hooks.before_prompt_build({ prompt: "q" }, deniedModelCtx), "a denied model gets no recall");
     assert.equal(requests.filter((r) => r.url.endsWith("/v1/search")).length, 0);
 
     // ALLOWED provider: the normal flow (prependContext).
@@ -3053,9 +3069,8 @@ test("model recall: soft layers cannot re-grant a denied model", async () => {
       agentId: "main", sessionId: "sess-deny",
       modelProviderId: "openai-codex-subscription", modelId: "gpt-5",
     };
-    assert.equal(
+    assertNoRecallInjection(
       await hooks.before_prompt_build({ prompt: "q" }, turnCtx),
-      undefined,
       "the model floor outranks an explicit toggle ON and agents recall:true",
     );
     assert.equal(requests.filter((r) => r.url.endsWith("/v1/search")).length, 0);
@@ -3086,9 +3101,8 @@ test("model recall: soft layers cannot re-grant a denied model", async () => {
       agentId: "main", sessionId: "sess-off",
       modelProviderId: "local-model", modelId: "qwen",
     };
-    assert.equal(
+    assertNoRecallInjection(
       await hooks2.before_prompt_build({ prompt: "q" }, turnCtx),
-      undefined,
       "an allow signal never overrides a session toggle OFF",
     );
     assert.equal(requests2.filter((r) => r.url.endsWith("/v1/search")).length, 0);
@@ -3324,4 +3338,173 @@ test("openclaw_identities without collisions stay silent at startup", async () =
     console.error = realError;
   }
   assert.equal(errors.some((e) => e.includes("collision")), false, "a clean registry must not warn");
+});
+
+
+// --- native memory surfaces (ADR-0001): capability, carrier, flush, /learn -----
+
+// A fake api that captures the native-surface registrations so a test can
+// inspect exactly what register() published.
+function nativeSurfacesApi(pluginConfig = {}, extra = {}) {
+  const capabilities = [];
+  const learn = [];
+  const hooks = {};
+  const api = {
+    pluginConfig,
+    logger: { warn() {}, debug() {}, info() {} },
+    registerMemoryCapability(capability) {
+      capabilities.push(capability);
+    },
+    registerLearnContribution(contribution) {
+      learn.push(contribution);
+    },
+    registerHook() {},
+    on(name, handler) {
+      hooks[name] = handler;
+    },
+    registerTool() {},
+    ...extra,
+  };
+  return { api, capabilities, learn, hooks };
+}
+
+test("register publishes the providerRuntime + flush resolver; recallToolNames tracks expose_tools", () => {
+  const { api, capabilities } = nativeSurfacesApi({ enabled: true });
+  plugin.register(api);
+  assert.equal(capabilities.length, 1);
+  const capability = capabilities[0];
+  assert.equal(typeof capability.providerRuntime?.open, "function", "providerRuntime.open is published");
+  assert.equal(typeof capability.providerFlushPlanResolver, "function");
+  assert.deepEqual(capability.recallToolNames, ["memory_recall"], "expose_tools defaults on => deep recall is declared");
+  assert.equal(capability.promptBuilder, undefined, "the static guidance moved to appendSystemContext; promptBuilder is gone");
+
+  // expose_tools:false omits recallToolNames entirely (the tools do not exist).
+  const off = nativeSurfacesApi({ enabled: true, expose_tools: false });
+  plugin.register(off.api);
+  assert.equal(off.capabilities[0].recallToolNames, undefined);
+  assert.equal(typeof off.capabilities[0].providerRuntime?.open, "function", "the runtime is published regardless");
+});
+
+test("providerFlushPlanResolver: the tools-arm plan, and the kill-switch/skip_without_agent nulls", () => {
+  const { api, capabilities } = nativeSurfacesApi({ enabled: true });
+  plugin.register(api);
+  const resolve = capabilities[0].providerFlushPlanResolver;
+  const plan = resolve({});
+  assert.equal(typeof plan.prompt, "string");
+  assert.equal(typeof plan.systemPrompt, "string");
+  assert.deepEqual([...plan.persistenceToolNames], ["memory_remember"]);
+  assert.deepEqual([...plan.lookupToolNames], ["memory_recall", "memory_list"]);
+  assert.equal(plan.relativePath, undefined);
+
+  const disabled = nativeSurfacesApi({ enabled: false });
+  plugin.register(disabled.api);
+  assert.equal(disabled.capabilities[0].providerFlushPlanResolver({}), null, "enabled:false suppresses the plan");
+
+  const strict = nativeSurfacesApi({ enabled: true, skip_without_agent: true });
+  plugin.register(strict.api);
+  assert.equal(strict.capabilities[0].providerFlushPlanResolver({}), null, "skip_without_agent suppresses the plan (no agent identity at resolve time)");
+});
+
+test("register publishes the /learn memory contribution with deterministic guidance", () => {
+  const { api, learn } = nativeSurfacesApi({ enabled: true });
+  plugin.register(api);
+  assert.equal(learn.length, 1);
+  const contribution = learn[0];
+  assert.equal(contribution.medium, "memory");
+  assert.deepEqual([...contribution.toolNames], ["memory_remember"]);
+  const guidance = contribution.buildGuidance({ availableTools: new Set(["memory_remember"]), media: new Set(["memory"]) });
+  assert.ok(guidance.lines.length > 0);
+  assert.deepEqual(
+    contribution.buildGuidance({ availableTools: new Set(), media: new Set() }),
+    guidance,
+    "the guidance never depends on caller state",
+  );
+  assert.equal(typeof contribution.unavailableText, "string");
+
+  // A host build without the surface is survivable (best-effort registration).
+  const bare = nativeSurfacesApi({ enabled: true });
+  delete bare.api.registerLearnContribution;
+  plugin.register(bare.api); // must not throw
+});
+
+test("the recall hook carries the static guidance on appendSystemContext alongside the dynamic block", async () => {
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = withHandshakeFailure(async () => ({
+    ok: true,
+    async json() {
+      return { results: [{ memory: { id: "m1", summary: "cache-safe fact", tier: "semantic" }, score: 0.9 }] };
+    },
+    async text() { return ""; },
+  }));
+  try {
+    for (const position of ["prepend", "append"]) {
+      const { api, hooks } = nativeSurfacesApi({ enabled: true, namespace_per_agent: false, recall_position: position });
+      plugin.register(api);
+      const result = await hooks.before_prompt_build({ prompt: "q" }, {});
+      assert.match(result.appendSystemContext, /Long-term memory: memini/, "the static guidance rides appendSystemContext");
+      const blockKey = position === "append" ? "appendContext" : "prependContext";
+      const otherKey = position === "append" ? "prependContext" : "appendContext";
+      assert.match(result[blockKey], /<memini-recall read-only>/, "the dynamic block keeps its recall_position channel");
+      assert.equal(result[otherKey], undefined);
+      // The dynamic block and the guidance are separate carriers: the recall
+      // block stays out of the system context.
+      assert.ok(!result.appendSystemContext.includes("<memini-recall"), "the recall block never rides the system context");
+    }
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test("the kill switch (enabled:false) is the one path without the guidance carrier", async () => {
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = withHandshakeFailure(async () => ({
+    ok: true,
+    async json() {
+      return { results: [{ memory: { id: "m1", summary: "fact", tier: "semantic" }, score: 0.9 }] };
+    },
+    async text() { return ""; },
+  }));
+  try {
+    const { api, hooks } = nativeSurfacesApi({ enabled: false, namespace_per_agent: false });
+    plugin.register(api);
+    assert.equal(await hooks.before_prompt_build({ prompt: "q" }, {}), undefined);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test("the published providerRuntime serves a gateway-shaped search end to end", async () => {
+  const requests = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = withHandshakeFailure(async (url, init) => {
+    requests.push({ url: String(url), init });
+    return {
+      ok: true,
+      async json() {
+        return { results: [{ memory: { id: "m1", content: "the budget decision", summary: "the budget decision", namespace: "openclaw-alice" }, score: 0.9 }] };
+      },
+      async text() { return ""; },
+    };
+  });
+  try {
+    const { api, capabilities } = nativeSurfacesApi({ enabled: true, namespace_per_agent: true });
+    plugin.register(api);
+    const context = { authority: { kind: "host", operation: "memory.search" }, assertCurrent() {} };
+    const opened = await capabilities[0].providerRuntime.open({ cfg: {}, agentId: "alice", context });
+    assert.ok(opened.provider);
+    const page = await opened.provider.search({ query: "budget", maxResults: 2 });
+    assert.equal(page.hits.length, 1);
+    assert.equal(page.hits[0].reference.id, "m1");
+    assert.equal(page.hits[0].reference.providerId, "memini");
+    const search = requests.find((r) => r.url.endsWith("/v1/search"));
+    assert.ok(search, "the search reached /v1/search");
+    const body = JSON.parse(search.init.body);
+    assert.equal(body.reinforce, false);
+    assert.equal(body.limit, 2);
+    // The lease carries the agent-level namespace (the documented deviation).
+    assert.equal(search.init.headers["X-Memini-Namespace"], "openclaw-alice");
+    await opened.provider.close();
+  } finally {
+    globalThis.fetch = realFetch;
+  }
 });

@@ -93,13 +93,16 @@ test("manifest declares a host-valid Control UI entry (full runtime, not setting
 test("manifest configSchema mirrors the per-sender keys", () => {
   // The manifest is the host-facing mirror of the typebox schema in src/index.ts;
   // the per-sender feature keys must be declared there or hosts reject them.
+  // The mirror is GENERATED (buildJsonPluginConfigSchema output — see the parity
+  // test below), so record shapes use typebox's JSON-schema idiom:
+  // Record<String, T> compiles to patternProperties "^.*$".
   const manifest = JSON.parse(readFileSync(manifestUrl, "utf8"));
   const props = manifest.configSchema?.properties ?? {};
   assert.equal(props.namespace_per_user_or_sender?.type, "boolean");
   assert.equal(props.openclaw_identities?.type, "object", "openclaw_identities must be mirrored in the manifest schema");
   // The nested shape mirrors the typebox schema: identity rows with profile_id
   // and channel_accounts entries (channel + sender_id required).
-  const row = props.openclaw_identities?.additionalProperties;
+  const row = props.openclaw_identities?.patternProperties?.["^.*$"];
   assert.equal(row?.properties?.profile_id?.type, "string");
   assert.equal(row?.properties?.channel_accounts?.items?.properties?.channel?.type, "string");
   assert.equal(row?.properties?.channel_accounts?.items?.properties?.sender_id?.type, "string");
@@ -116,9 +119,13 @@ test("manifest configSchema mirrors sender_access", () => {
   const sa = props.sender_access;
   assert.equal(sa?.type, "object", "sender_access must be mirrored in the manifest schema");
   assert.equal(sa?.additionalProperties, false);
-  assert.deepEqual(sa?.properties?.default?.enum, ["allow", "deny"]);
-  const agentMap = sa?.properties?.agents?.additionalProperties;
-  const rowMap = agentMap?.additionalProperties;
+  // Literal unions compile to anyOf/const in the generated mirror.
+  assert.deepEqual(sa?.properties?.default?.anyOf, [
+    { type: "string", const: "allow" },
+    { type: "string", const: "deny" },
+  ]);
+  const agentMap = sa?.properties?.agents?.patternProperties?.["^.*$"];
+  const rowMap = agentMap?.patternProperties?.["^.*$"];
   assert.equal(rowMap?.additionalProperties, false);
   assert.equal(rowMap?.properties?.capture?.type, "boolean");
   assert.equal(rowMap?.properties?.recall?.type, "boolean");
@@ -137,9 +144,34 @@ test("manifest configSchema mirrors the model-recall key", () => {
   const props = manifest.configSchema?.properties ?? {};
   const rp = props.recall_per_model_provider;
   assert.equal(rp?.type, "object", "recall_per_model_provider must be mirrored in the manifest schema");
-  assert.deepEqual(rp?.properties?.default?.enum, ["allow", "deny"]);
+  assert.deepEqual(rp?.properties?.default?.anyOf, [
+    { type: "string", const: "allow" },
+    { type: "string", const: "deny" },
+  ]);
   assert.equal(rp?.additionalProperties?.properties?.enabled?.type, "boolean");
   assert.equal(rp?.additionalProperties?.additionalProperties?.type, "boolean");
+});
+
+// ADR-0001 decision 8: the hand-duplicated-schema drift risk is killed here.
+// openclaw.plugin.json's configSchema must BE the output of
+// buildJsonPluginConfigSchema(typeboxConfigSchema) — the same call the runtime
+// schema is built from (src/index.ts). The builder's output is
+// { safeParse, jsonSchema }; the serializable jsonSchema half is what a JSON
+// manifest can carry, and what the host's pre-runtime mirror consumes (the
+// bundled plugins' manifests ship the same idioms: patternProperties/anyOf).
+test("manifest configSchema deep-equals the built typebox schema (drift guard)", async (t) => {
+  if (!existsSync(distUrl)) {
+    t.skip("dist/index.js not built");
+    return;
+  }
+  const { typeboxConfigSchema } = await import(distUrl.href);
+  const { buildJsonPluginConfigSchema } = await import("openclaw/plugin-sdk/plugin-entry");
+  const manifest = JSON.parse(readFileSync(manifestUrl, "utf8"));
+  assert.deepEqual(
+    manifest.configSchema,
+    buildJsonPluginConfigSchema(typeboxConfigSchema).jsonSchema,
+    "openclaw.plugin.json configSchema drifted from buildJsonPluginConfigSchema(typeboxConfigSchema); regenerate it",
+  );
 });
 test("browser bundle is self-contained (no bare openclaw/ or @memini/ runtime specifiers)", (t) => {
   if (!existsSync(browserDistUrl)) {
