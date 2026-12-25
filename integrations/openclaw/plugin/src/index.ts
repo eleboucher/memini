@@ -2481,6 +2481,15 @@ function offlineMessage(boot: Bootstrap, error: unknown): string {
 // and for /healthz a miss means "not exposed", not "server down".
 async function statusGet(boot: Bootstrap, namespace: string, path: string): Promise<any> {
   const baseUrl = String(boot.baseUrl || DEFAULT_BASE_URL).replace(/\/+$/, "");
+  // Plaintext-bearer guard doctrine — the same refusal every other transport
+  // makes (pinsRequest, performHandshake): a bearer key bound for plaintext
+  // HTTP to a non-loopback host is refused under MEMINI_REQUIRE_HTTPS instead
+  // of leaking the key on the network. Deliberately OUTSIDE the silent catch
+  // below: the guard's throw is a real throw — a refused transport is not
+  // probe data — so health()/status surface the refusal instead of reporting
+  // a miss. (The warn-once data-plane guard lives in createClient; this is
+  // the boot-transport family, which refuses rather than warns.)
+  assertBearerTransportSafe(baseUrl, boot.apiKey);
   const headers: Record<string, string> = { "X-Memini-Namespace": namespace };
   if (boot.apiKey) headers.Authorization = `Bearer ${boot.apiKey}`;
   if (boot.homeEnv) headers["X-Memini-Home"] = boot.homeEnv;
@@ -3711,6 +3720,14 @@ export function meminiProviderCapabilities(): MemoryProviderHandle["capabilities
 // the same doctrine as the recall bullets (escapeMeminiTags).
 const PROVIDER_EXCERPT_MAX_CHARS = 2000;
 
+// Provider maximum hit count. The server has NO maximum for `limit`, so a
+// caller asking for thousands of results would pull that many records' worth
+// of excerpts into the host's surfaces even though each excerpt is already
+// bounded (PROVIDER_EXCERPT_MAX_CHARS). Documented provider maximum: a request
+// above it is clamped, not rejected — host-driven search degrades to the bound
+// rather than erroring.
+const PROVIDER_MAX_SEARCH_LIMIT = 100;
+
 // mapSearchHitsToProviderHits maps /v1/search results to MemorySearchHit:
 // provider-scoped reference (memory id + namespace), escaped excerpt, score.
 // A hit without an id cannot be resolved by get() later — dropped, not
@@ -3809,7 +3826,11 @@ interface ProviderRuntimeDeps {
 // again after awaited work before releasing data — the host rechecks caller
 // currency around every provider call and refuses stale authority.
 export function createMeminiProviderRuntime(deps: ProviderRuntimeDeps): MemoryProviderRuntime {
-  const { client, sessionCtx } = deps;
+  const { client, sessionCtx, logger } = deps;
+  // One-time warning state, mirroring the tool path's warnedMissingAgent (see
+  // open() below). Per runtime instance: the runtime is built once per
+  // register(), so the operator sees the fallback at most once per load.
+  let warnedMissingAgent = false;
 
   const createHandle = (opts: {
     ns: string;
@@ -3838,10 +3859,16 @@ export function createMeminiProviderRuntime(deps: ProviderRuntimeDeps): MemoryPr
         if (!agentPolicy(live, { agentId: opts.agentId }).recall) denied("recall for this agent by policy");
         const query = typeof request?.query === "string" ? request.query.trim() : "";
         if (!query) return { hits: [] };
-        const limit =
+        // Clamped to the documented provider maximum (PROVIDER_MAX_SEARCH_LIMIT):
+        // request.maxResults is caller-supplied and the server has no maximum,
+        // so the hit count stays bounded on both the request and the
+        // recall_limit fallback path.
+        const limit = Math.min(
           Number.isFinite(request?.maxResults) && (request.maxResults as number) > 0
             ? Math.floor(request.maxResults as number)
-            : live.recall_limit || 5;
+            : live.recall_limit || 5,
+          PROVIDER_MAX_SEARCH_LIMIT,
+        );
         // Composite floor: the plugin's recall_min_score (the same knob the
         // automatic recall path floors with) AND the request's minScore. The
         // in-range value rides the request as min_rank_score (server-enforced,
@@ -3867,7 +3894,12 @@ export function createMeminiProviderRuntime(deps: ProviderRuntimeDeps): MemoryPr
         const page: MemorySearchPage = { hits: mapSearchHitsToProviderHits(res.results, floor) };
         if (res.degraded) {
           page.coverage = "partial";
-          page.warning = String(res.note || "semantic search unavailable — results are keyword-only and may be incomplete");
+          // The server's note is server-supplied text: escape it with the same
+          // doctrine as the hook path (before_prompt_build) and search
+          // excerpts — it never reaches a prompt/UI surface unescaped.
+          page.warning = escapeMeminiTags(
+            String(res.note || "semantic search unavailable — results are keyword-only and may be incomplete"),
+          );
         }
         // pagination:false — nextCursor stays undefined.
         return page;
@@ -4007,6 +4039,18 @@ export function createMeminiProviderRuntime(deps: ProviderRuntimeDeps): MemoryPr
       const ns = effectiveNamespace(live, { agentId });
       if (ns == null) {
         return { provider: null, error: "no agent identity for this caller (skip_without_agent)" };
+      }
+      // Mirror the tool path's warnedMissingAgent warning (nsForCtx): landing
+      // on the shared base namespace under namespace_per_agent means no agent
+      // resolved — warn ONCE (through deps.logger) so an empty result reads as
+      // "wrong namespace", not "no memories". This path used to fall back
+      // silently where the tool path warns.
+      if (!agentId && live.namespace_per_agent && ns === live.namespace && !warnedMissingAgent) {
+        warnedMissingAgent = true;
+        logger?.warn?.(
+          `memini: memory surface call could not resolve an agent; querying base namespace "${live.namespace}". ` +
+            `Per-agent memory lives under "${live.namespace_template}" and will not appear here.`,
+        );
       }
       return { provider: createHandle({ ns, agentId, context, statusOnly: params?.purpose === "status" }) };
     },
@@ -4176,7 +4220,31 @@ export function openFlushDedupeStore(api: any): FlushDedupeStore {
 // not (memory-backend mode ignores it as well). The guidance is deterministic
 // text — no clocks, no randomness, no server state — because the host frames,
 // orders, and may cache it.
-export function meminiLearnGuidance(): { lines: readonly string[] } {
+// Deterministic on the host-supplied availableTools: the LearnContribution
+// contract hands buildGuidance the Set of tool names live on the surface
+// building guidance, so guidance must never promise memory_remember when that
+// Set does not carry it (expose_tools:false, or the tool filtered off this
+// surface). Absent/empty availableTools cannot confirm the tool either, so it
+// takes the same no-promise branch — no config reads beyond the params. The
+// turn-level case (tool present but disallowed THIS turn) stays covered by
+// MEMINI_LEARN_UNAVAILABLE_TEXT.
+export function meminiLearnGuidance(
+  availableTools?: ReadonlySet<string> | readonly string[] | null,
+): { lines: readonly string[] } {
+  const names: readonly string[] =
+    availableTools instanceof Set
+      ? Array.from(availableTools)
+      : Array.isArray(availableTools)
+        ? availableTools
+        : [];
+  if (!names.includes("memory_remember")) {
+    return {
+      lines: [
+        "Long-term memory: memini. The memory_remember persistence tool is not available on this surface, so facts cannot be saved from here.",
+        "Never save secrets, credentials, or transient session state.",
+      ],
+    };
+  }
   return {
     lines: [
       "Long-term memory: memini. When the user asks to remember something, save it with the memory_remember tool — one atomic fact per call.",
@@ -4277,7 +4345,16 @@ const plugin: {
       if (sessionCtx.cfg.expose_tools) {
         capability.recallToolNames = ["memory_recall"];
       }
-      api.registerMemoryCapability(capability);
+      // Best-effort for the same doctrine as the tools/learn/commands
+      // registrations below: a host that throws on capability validation must
+      // not cost the plugin its hooks/tools/commands. Whether the memory slot
+      // is held is the host's decision (slot selection); this call only feeds
+      // it, and its failure is a warning, not an abort.
+      try {
+        api.registerMemoryCapability(capability);
+      } catch (e) {
+        api.logger?.warn?.(`memini: memory capability registration skipped: ${String(e)}`);
+      }
     }
 
     // OpenClaw fires before_prompt_build on every step of a turn (each tool
@@ -4779,7 +4856,7 @@ const plugin: {
         api.registerLearnContribution({
           medium: "memory",
           toolNames: ["memory_remember"],
-          buildGuidance: () => meminiLearnGuidance(),
+          buildGuidance: (params: any) => meminiLearnGuidance(params?.availableTools),
           unavailableText: MEMINI_LEARN_UNAVAILABLE_TEXT,
         });
       } catch (e) {

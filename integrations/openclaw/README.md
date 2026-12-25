@@ -779,9 +779,11 @@ nothing here weakens it.
   false` kill switch is the one path that carries no guidance.
 
 **Host versions:** built and tested against the workspace-locked OpenClaw
-2026.12.17; the plugin API / minimum host floor stays `>=2026.12.10`
-(`peerDependencies`), matching the surfaces the plugin requires. Older hosts
-ignore the new fields above without breaking the hook/tool path.
+2026.12.17 (the build target); the plugin API / minimum host floor
+(`compat.pluginApi` / `install.minHostVersion`) stays `>=2026.5.17` — ADR-0001
+makes no host-version floor change — while `peerDependencies` stays
+`>=2026.12.10`. Older hosts ignore the new fields above without breaking the
+hook/tool path.
 
 ### On Kubernetes
 

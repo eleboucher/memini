@@ -21,7 +21,7 @@ importers:
         specifier: ^0.28.2
         version: 0.28.2
       openclaw:
-        specifier: latest
+        specifier: 2026.12.17
         version: 2026.12.17(@aws-sdk/credential-provider-node@3.972.82)(@opentelemetry/api@1.10.0)(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1)
       tsx:
         specifier: ^4.23.16

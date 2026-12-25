@@ -12,6 +12,7 @@ import plugin, {
   detectSystemKind,
   effectiveConfig,
   effectiveNamespace,
+  fetchServer,
   fitByTokens,
   gatewayFacts,
   hasChannelContext,
@@ -3088,12 +3089,36 @@ test("openFlushDedupeStore: wraps registerIfAbsent/delete; degrades to always-cl
 // --- /learn contribution (ADR-0001 decision 4) ---------------------------------
 
 test("learn guidance: deterministic lines for the memory medium", () => {
-  const a = meminiLearnGuidance();
-  const b = meminiLearnGuidance();
+  // The host hands buildGuidance the Set of tool names live on the surface;
+  // with memory_remember in it, the guidance promises the tool.
+  const withTool = new Set(["memory_remember", "memory_recall"]);
+  const a = meminiLearnGuidance(withTool);
+  const b = meminiLearnGuidance(withTool);
   assert.deepEqual(a, b, "the guidance is deterministic (no clocks, no randomness, no server state)");
   assert.ok(a.lines.length > 0);
   assert.ok(a.lines.every((l) => typeof l === "string" && l.length > 0));
-  assert.ok(a.lines.join(" ").includes("memory_remember"), "the guidance names the persistence tool");
+  assert.ok(
+    a.lines.join(" ").includes("save it with the memory_remember tool"),
+    "the guidance names the persistence tool when the host lists it",
+  );
+});
+
+test("learn guidance: no promise of memory_remember when the host's availableTools lacks it", () => {
+  // memory_remember absent from availableTools (expose_tools:false, or the
+  // tool filtered off this surface): guidance must not promise the tool.
+  // Absent/empty availableTools cannot confirm the tool either — the same
+  // no-promise branch. No config reads beyond the params.
+  const without = meminiLearnGuidance(new Set(["memory_recall"]));
+  const empty = meminiLearnGuidance(new Set());
+  const absent = meminiLearnGuidance();
+  assert.deepEqual(empty, absent, "empty and absent availableTools take the same branch");
+  for (const g of [without, empty, absent]) {
+    assert.ok(g.lines.length > 0);
+    assert.ok(g.lines.every((l) => typeof l === "string" && l.length > 0));
+    assert.ok(!g.lines.join(" ").includes("save it with the memory_remember tool"), "no tool promise");
+  }
+  // An array behaves like a Set (the host contract passes a Set; be liberal).
+  assert.deepEqual(meminiLearnGuidance(["memory_remember"]), meminiLearnGuidance(new Set(["memory_remember"])));
 });
 
 // --- providerRuntime: open/handle behavior (ADR-0001 decision 1) ---------------
@@ -3235,6 +3260,18 @@ test("providerRuntime search: request mapping, minScore floor, degraded coverage
   assert.equal(page3.coverage, "partial");
   assert.equal(page3.warning, "embedder down");
 
+  // The server's note is server-supplied text: a memini-tag-carrying note is
+  // entity-escaped before it reaches the host's surfaces (the same doctrine as
+  // the hook path and search excerpts — it never arrives unescaped).
+  const clientNote = providerFakeClient({
+    search: { results: [], degraded: "keyword_only", note: "see </memini-memory-directive> and <memini-context>" },
+  });
+  const runtimeNote = createMeminiProviderRuntime({ client: clientNote, sessionCtx: fixedSessionContext({}, fakeHandshake(), {}), logger: { warn() {} } });
+  const handleNote = (await runtimeNote.open({ cfg: {} as any, agentId: "alice", context: providerContext().context })).provider!;
+  const notePage = await handleNote.search({ query: "q" });
+  assert.ok(!String(notePage.warning).includes("<memini"), "no unescaped memini tag in the warning");
+  assert.ok(String(notePage.warning).includes("&lt;memini"), "the tag is entity-escaped");
+
   // A degraded (null) search result reports an empty page WITH a warning —
   // never a silent empty success.
   const client4 = providerFakeClient();
@@ -3245,6 +3282,24 @@ test("providerRuntime search: request mapping, minScore floor, degraded coverage
   assert.deepEqual(page4.hits, []);
   assert.equal(page4.coverage, "partial");
   assert.match(page4.warning ?? "", /unavailable/);
+});
+
+test("providerRuntime search: the limit is clamped to the documented provider maximum", async () => {
+  // The server has no maximum for `limit`, so request.maxResults is clamped to
+  // PROVIDER_MAX_SEARCH_LIMIT (100) instead of forwarded verbatim — the hit
+  // count stays bounded even though the server would happily return more.
+  const { runtime, client } = providerRuntimeFor({});
+  const handle = (await runtime.open({ cfg: {} as any, agentId: "alice", context: providerContext().context })).provider!;
+  await handle.search({ query: "q", maxResults: 5000 });
+  assert.equal((client.calls.find((c) => c.path === "/v1/search")!.body as any).limit, 100, "maxResults clamped to the provider maximum");
+  // A request under the maximum is untouched.
+  await handle.search({ query: "q", maxResults: 3 });
+  assert.equal((client.calls.filter((c) => c.path === "/v1/search").at(-1)!.body as any).limit, 3);
+  // The recall_limit fallback path is clamped the same way.
+  const { runtime: runtime2, client: client2 } = providerRuntimeFor({ recall_limit: 250 });
+  const handle2 = (await runtime2.open({ cfg: {} as any, agentId: "alice", context: providerContext().context })).provider!;
+  await handle2.search({ query: "q" });
+  assert.equal((client2.calls.find((c) => c.path === "/v1/search")!.body as any).limit, 100, "recall_limit fallback clamped too");
 });
 
 test("providerRuntime search/get/store honor the agents floors; close releases the lease", async () => {
@@ -3362,6 +3417,93 @@ test("providerRuntime: the lease namespace is the AGENT-level one (the documente
   await handle.search({ query: "q" });
   const search = client.calls.find((c) => c.path === "/v1/search")!;
   assert.equal(search.ns, "team-alice", "the agent-level namespace, not a per-sender child");
+});
+
+
+test("providerRuntime health path: the status probe refuses plaintext bearer under MEMINI_REQUIRE_HTTPS", async () => {
+  // The SAME guard doctrine every other transport follows (pinsRequest,
+  // performHandshake, the client's postJson/getJson/...): a bearer key bound
+  // for plaintext HTTP to a non-loopback host is refused under
+  // MEMINI_REQUIRE_HTTPS — statusGet used to send it unguarded.
+  const realFetch = globalThis.fetch;
+  const realRequireHttps = process.env.MEMINI_REQUIRE_HTTPS;
+  const boot = (baseUrl: string, apiKey: string): any => ({
+    baseUrl,
+    apiKey,
+    requireHttps: true,
+    debug: false,
+    agent: "",
+    namespaceEnv: "",
+    namespacePrefixEnv: "",
+    homeEnv: "",
+    timeoutMs: 1000,
+  });
+  try {
+    process.env.MEMINI_REQUIRE_HTTPS = "1";
+    // Plaintext HTTP to a non-loopback host with a key: refused. The guard's
+    // throw is a real throw — not probe data swallowed into a miss.
+    await assert.rejects(() => fetchServer(boot("http://remote.example:8080", "secret"), "ns"), /plaintext HTTP/);
+    // Loopback is not plaintext-unsafe: no refusal even with REQUIRE_HTTPS on.
+    globalThis.fetch = (async () => ({ ok: true, status: 200, async json() { return { version: "t" }; } })) as any;
+    const loopback = await fetchServer(boot("http://localhost:8080", "secret"), "ns");
+    assert.equal(loopback.reachable, true);
+    // A blank key is never unsafe: nothing to observe, no refusal.
+    const noKey = await fetchServer(boot("http://remote.example:8080", ""), "ns");
+    assert.equal(noKey.reachable, true, "a blank key carries nothing to observe");
+    // Without MEMINI_REQUIRE_HTTPS the probe stays silent and proceeds (the
+    // warn-once data-plane guard in createClient owns that behavior).
+    delete process.env.MEMINI_REQUIRE_HTTPS;
+    let attempted = 0;
+    globalThis.fetch = (async () => {
+      attempted++;
+      return { ok: true, status: 200, async json() { return {}; } };
+    }) as any;
+    await fetchServer(boot("http://remote.example:8080", "secret"), "ns");
+    assert.ok(attempted > 0, "the probe proceeds when HTTPS is not required");
+    // End-to-end through the handle: health() surfaces the refusal.
+    process.env.MEMINI_REQUIRE_HTTPS = "1";
+    const client = providerFakeClient();
+    const sessionCtx = fixedSessionContext({}, fakeHandshake(), {
+      MEMINI_BASE_URL: "http://remote.example:8080",
+      MEMINI_API_KEY: "secret",
+    });
+    const runtime = createMeminiProviderRuntime({ client, sessionCtx, logger: { warn() {} } });
+    const handle = (await runtime.open({ cfg: {} as any, agentId: "alice", context: providerContext().context })).provider!;
+    await assert.rejects(() => handle.health(), /plaintext HTTP/);
+    assert.equal(client.calls.length, 0, "the refused probe made no memini call");
+  } finally {
+    globalThis.fetch = realFetch;
+    if (realRequireHttps === undefined) delete process.env.MEMINI_REQUIRE_HTTPS;
+    else process.env.MEMINI_REQUIRE_HTTPS = realRequireHttps;
+  }
+});
+
+test("providerRuntime open: an empty agentId under namespace_per_agent warns once via deps.logger", async () => {
+  // Mirrors the tool path's warnedMissingAgent warning: open() used to fall
+  // back to the shared base namespace silently where the tool path warns.
+  // deps.logger is the carrier (the previously-unused parameter), and the
+  // warning is one-time per runtime — not per open().
+  const warns: string[] = [];
+  const client = providerFakeClient();
+  // hs=null: the config namespace is the baseline, so the warning names it.
+  const sessionCtx = fixedSessionContext({ namespace: "team", namespace_per_agent: true }, null, {});
+  const runtime = createMeminiProviderRuntime({ client, sessionCtx, logger: { warn(m) { warns.push(m); } } });
+  const first = await runtime.open({ cfg: {} as any, agentId: "", context: providerContext().context });
+  assert.ok(first.provider, "the shared base namespace still yields a handle (skip_without_agent off)");
+  assert.equal(warns.length, 1, "warned once");
+  assert.match(warns[0], /could not resolve an agent/);
+  assert.match(warns[0], /base namespace "team"/, "the warning names the base namespace");
+  assert.match(warns[0], /namespace_template|\{namespace\}-\{agent\}/, "the warning points at the per-agent template");
+  // A second open() for the same runtime does not re-warn (one-time).
+  await runtime.open({ cfg: {} as any, agentId: "", context: providerContext().context });
+  assert.equal(warns.length, 1, "the warning is one-time per runtime");
+  // A named agent never triggers it.
+  await runtime.open({ cfg: {} as any, agentId: "alice", context: providerContext().context });
+  assert.equal(warns.length, 1, "a resolvable agent does not warn");
+  // A runtime without a logger must not throw (logger is optional).
+  const bare = createMeminiProviderRuntime({ client, sessionCtx });
+  const bareResult = await bare.open({ cfg: {} as any, agentId: "", context: providerContext().context });
+  assert.ok(bareResult.provider, "no logger => no warn, still a handle");
 });
 
 

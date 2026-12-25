@@ -246,6 +246,55 @@ test("register survives a host with no registerCommand at all", () => {
   assert.equal(typeof hooks.agent_end, "function");
 });
 
+test("register survives a host that throws on registerMemoryCapability", () => {
+  const warnings = [];
+  const hooks = {};
+  const commands = [];
+  plugin.register({
+    pluginConfig: { enabled: true },
+    registerMemoryCapability() {
+      throw new Error("capability validation failed");
+    },
+    registerHook() {},
+    on(name, handler) { hooks[name] = handler; },
+    logger: { warn(m) { warnings.push(m); } },
+    registerTool() {},
+    registerCommand(def) { commands.push(def.name); },
+  });
+  // A host that throws on capability validation must not cost the plugin its
+  // hooks/tools/commands — the same best-effort doctrine every other
+  // registration surface follows. The memory slot itself is the host's
+  // decision (slot selection); this call only feeds it.
+  assert.equal(typeof hooks.before_prompt_build, "function");
+  assert.equal(typeof hooks.agent_end, "function");
+  assert.deepEqual(commands.sort(), ["memini-namespace", "memini-recall", "memini-status"]);
+  assert.ok(
+    warnings.some((w) => /memory capability registration skipped/.test(w)),
+    "the failure is warned, not swallowed silently",
+  );
+});
+
+test("register: /learn buildGuidance follows the host's availableTools", () => {
+  let contribution;
+  plugin.register({
+    pluginConfig: { enabled: true },
+    registerMemoryCapability() {}, registerHook() {},
+    on() {},
+    logger: { warn() {} },
+    registerTool() {},
+    registerLearnContribution(c) { contribution = c; },
+  });
+  assert.ok(contribution, "the memory contribution is registered");
+  const media = new Set(["memory"]);
+  const withTool = contribution.buildGuidance({ availableTools: new Set(["memory_remember"]), media });
+  assert.ok(withTool.lines.join(" ").includes("save it with the memory_remember tool"));
+  const without = contribution.buildGuidance({ availableTools: new Set(["memory_recall"]), media });
+  assert.ok(
+    !without.lines.join(" ").includes("save it with the memory_remember tool"),
+    "no tool promise when the host's availableTools lacks it",
+  );
+});
+
 test("namespace_per_agent can be explicitly disabled", () => {
   const cfg = resolveConfig({ namespace_per_agent: false });
   assert.equal(cfg.namespace_per_agent, false);
@@ -3415,10 +3464,16 @@ test("register publishes the /learn memory contribution with deterministic guida
   const guidance = contribution.buildGuidance({ availableTools: new Set(["memory_remember"]), media: new Set(["memory"]) });
   assert.ok(guidance.lines.length > 0);
   assert.deepEqual(
-    contribution.buildGuidance({ availableTools: new Set(), media: new Set() }),
+    contribution.buildGuidance({ availableTools: new Set(["memory_remember"]), media: new Set(["memory"]) }),
     guidance,
-    "the guidance never depends on caller state",
+    "the guidance is deterministic for the same availableTools",
   );
+  // Guidance never promises memory_remember when the host's availableTools
+  // lacks it (expose_tools:false or the tool filtered off): deterministic per
+  // input, not constant across inputs. The turn-level case stays covered by
+  // unavailableText below.
+  const without = contribution.buildGuidance({ availableTools: new Set(), media: new Set() });
+  assert.ok(!without.lines.join(" ").includes("save it with the memory_remember tool"));
   assert.equal(typeof contribution.unavailableText, "string");
 
   // A host build without the surface is survivable (best-effort registration).
