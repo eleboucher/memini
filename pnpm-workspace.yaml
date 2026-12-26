@@ -15,3 +15,7 @@ allowBuilds:
   tree-sitter-bash: true
   openclaw: true
   koffi: true
+
+minimumReleaseAgeExclude:
+  - "@openclaw/ai@2026.12.21"
+  - openclaw@2026.12.21
