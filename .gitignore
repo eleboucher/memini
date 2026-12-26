@@ -59,3 +59,8 @@ packages/*/node_modules/
 
 # Stray build output from `go build ./cmd/gendocs`.
 /gendocs
+
+# macOS Finder metadata (stray in any directory).
+.DS_Store
+# Local build scratch output (not committed).
+.build/
