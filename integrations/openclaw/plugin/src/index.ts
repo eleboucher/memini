@@ -125,7 +125,7 @@ const CLIENT_VERSION = readPluginVersion();
 // `as any` bridges the gap (same trick the SDK's defineToolPlugin examples use).
 // EXPORTED: test/bundle.test.mjs asserts openclaw.plugin.json's configSchema
 // deep-equals buildJsonPluginConfigSchema(typeboxConfigSchema), so the manifest
-// mirror can never drift from the runtime schema again (ADR-0001 decision 8).
+// mirror can never drift from the runtime schema again.
 export const typeboxConfigSchema = Type.Object(
   {
     enabled: Type.Optional(Type.Boolean()),
@@ -3543,7 +3543,7 @@ export function registerMeminiTools(
         } else if (visibility) {
           body.visibility = visibility;
         }
-        // Pre-compaction flush context (ADR-0001 decision 3): the host stamps
+        // Pre-compaction flush context: the host stamps
         // tools-arm flush calls with toolCtx.memoryFlush.flushId, shared by that
         // cycle's retries. (a) The agents capture opt-out applies HERE — the
         // flush plan resolver carries no agent identity, so this is where the
@@ -3618,12 +3618,12 @@ export function registerMeminiTools(
   api.registerTool((toolCtx: any) => buildTools(toolCtx), { optional: true, names: TOOL_NAMES });
 }
 
-// --- static plugin guidance: dual carrier (ADR-0001 decision 6, ADR-0002) ------
+// --- static plugin guidance: dual carrier --------------------------------------
 //
 // The fixed orientation lines the plugin advertises on every prompt build.
 // They are byte-identical per config+baseUrl, so they never ride the per-turn
-// prepend/appendContext channel the dynamic recall block uses. Per ADR-0002
-// exactly ONE carrier is active per host generation: on hosts >= 2026.12.18
+// prepend/appendContext channel the dynamic recall block uses.
+// Exactly ONE carrier is active per host generation: on hosts >= 2026.12.18
 // the memory capability's workspacePromptBuilder surface (the host's
 // workspace-guidance channel — canonical system-prompt memory section in full
 // AND minimal/subagent modes, plus the workspace bootstrap context); below
@@ -3643,7 +3643,7 @@ export function staticPluginGuidance(live: ResolvedConfig, baseUrl: string): str
   ];
 }
 
-// --- workspace prompt builder carrier (ADR-0002) --------------------------------
+// --- workspace prompt builder carrier ------------------------------------------
 //
 // On host generations >= 2026.12.18 the static guidance migrates to the
 // host-native MemoryPluginCapability.workspacePromptBuilder surface (openclaw
@@ -3701,7 +3701,7 @@ export async function readHostOpenClawVersion(): Promise<string | undefined> {
 }
 
 // Test seam: the most recent register()'s carrier-settle promise, so tests can
-// await the one-time ADR-0002 settle deterministically instead of polling.
+// await the one-time carrier settle deterministically instead of polling.
 export const guidanceCarrierSettleForTests: { last: Promise<void> | undefined } = {
   last: undefined,
 };
@@ -3745,7 +3745,7 @@ export async function settleWorkspacePromptBuilderCarrier(
   }
 }
 
-// --- provider-neutral memory runtime (ADR-0001 decision 1) ----------------------
+// --- provider-neutral memory runtime --------------------------------------------
 //
 // MemoryPluginCapability.providerRuntime feeds the host's memory subsystem
 // (gateway memory.search v2, memory.get / memory.status, doctor, the Control UI
@@ -3768,7 +3768,7 @@ type MemoryStoreRequest = Parameters<NonNullable<MemoryProviderHandle["store"]>>
 type MemoryStoreResult = Awaited<ReturnType<NonNullable<MemoryProviderHandle["store"]>>>;
 type MemoryReference = MemorySearchPage["hits"][number]["reference"];
 
-// NAMESPACE DEVIATION (ADR-0001, documented — README "Native memory surfaces"):
+// NAMESPACE DEVIATION (documented — README "Native memory surfaces"):
 // MemoryCallerContext carries NO requesterSenderId, so the runtime resolves the
 // AGENT-level namespace only (namespace_per_agent template with params.agentId).
 // Per-sender isolation (<parent>/<agent>/<sender>) stays a tool/hook-path
@@ -3811,8 +3811,7 @@ export function decodeMemoryProviderReference(
   return namespace ? { ok: true, id, namespace } : { ok: true, id };
 }
 
-// meminiProviderCapabilities is the declared capability surface, exactly as the
-// ADR fixes it: memory source only, no pagination, no automatic-recall
+// meminiProviderCapabilities is the declared capability surface, exactly as decided: memory source only, no pagination, no automatic-recall
 // candidates, no project filtering, store enabled. The host enforces these
 // BEFORE provider code runs (a cursor on a non-paginated capability, an
 // undeclared source, or candidates({kind}) for an undeclared kind is rejected
@@ -4164,7 +4163,7 @@ export function createMeminiProviderRuntime(deps: ProviderRuntimeDeps): MemoryPr
   };
 }
 
-// --- pre-compaction flush, tools arm (ADR-0001 decision 3) ----------------------
+// --- pre-compaction flush, tools arm --------------------------------------------
 //
 // providerFlushPlanResolver arms the host's pre-compaction flush with memini's
 // own tools: persistence via memory_remember, lookup via memory_recall /
@@ -4181,7 +4180,7 @@ export function createMeminiProviderRuntime(deps: ProviderRuntimeDeps): MemoryPr
 // (memory_remember carrying toolCtx.memoryFlush) applies agentPolicy — see
 // registerMeminiTools.
 //
-// expose_tools:false degradation (accepted, ADR-0001): the declared persistence
+// expose_tools:false degradation (accepted): the declared persistence
 // tool does not exist, so the host skips the tools-arm plan with a warning.
 
 export const MEMINI_FLUSH_PERSISTENCE_TOOLS: readonly string[] = ["memory_remember"];
@@ -4224,7 +4223,7 @@ export function buildMeminiFlushPlan(): ProviderFlushPlan {
   };
 }
 
-// --- flushId dedupe (ADR-0001 decision 3) ---------------------------------------
+// --- flushId dedupe -------------------------------------------------------------
 //
 // Only tools-arm flush contexts carry OpenClawPluginToolContextBase.memoryFlush
 // ({ flushId }); the host computes flushId from the source session incarnation
@@ -4320,7 +4319,7 @@ export function openFlushDedupeStore(api: any): FlushDedupeStore {
   };
 }
 
-// --- /learn contribution (ADR-0001 decision 4) ----------------------------------
+// --- /learn contribution ---------------------------------------------------------
 //
 // Only the selected memory slot owner can register a "memory" contribution;
 // memini claims the slot, and the host ignores the registration when it does
@@ -4363,13 +4362,12 @@ export function meminiLearnGuidance(
 export const MEMINI_LEARN_UNAVAILABLE_TEXT =
   "memini cannot persist this yet: the memory_remember tool is not allowed on this turn, or the plugin is disabled.";
 
-// NOTE (ADR-0001 decision 5, optional supplements): registerMemoryPromptSupplement
+// NOTE (optional supplements): registerMemoryPromptSupplement
 // and registerMemoryCorpusSupplement are deliberately NOT registered. The SDK
 // ignores prompt/corpus supplements in "memory-backend" mode, and a memory plugin
 // that does not own the slot stays disabled before register() runs unless opted
 // in as a backend — so in every mode memini actually loads in, the supplement
-// would either be ignored or duplicate the static-guidance carrier (ADR-0002:
-// workspacePromptBuilder on hosts >= 2026.12.18, appendSystemContext below).
+// would either be ignored or duplicate the static-guidance carrier (workspacePromptBuilder on hosts >= 2026.12.18, appendSystemContext below).
 // The providerRuntime + hook path covers the integration completely.
 
 // Explicit return-type annotation on the default export — the SDK's chunked
@@ -4393,7 +4391,7 @@ const plugin: {
     const client = createClient(sessionCtx.cfg, api);
 
     const recallToggleStore = openRecallToggleStore(api);
-    // Pre-compaction flush retry dedupe (ADR-0001 decision 3). Best-effort:
+    // Pre-compaction flush retry dedupe. Best-effort:
     // an unavailable store warns once and leaves retries undeduped (the
     // memini server's own reinforcement still catches exact repeats).
     const flushDedupeStore = openFlushDedupeStore(api);
@@ -4429,7 +4427,7 @@ const plugin: {
       );
     }
 
-    // ADR-0002 dual-carrier state: flipped to true ONLY by the async settle
+    // Dual-carrier state: flipped to true ONLY by the async settle
     // below after a successful workspacePromptBuilder re-registration on a
     // host >= 2026.12.18. recallHandler reads it per turn to pick between the
     // workspace-prompt-builder carrier and the legacy appendSystemContext
@@ -4438,7 +4436,7 @@ const plugin: {
     const guidanceCarrier = { useWorkspacePromptBuilder: false };
 
     if (typeof api.registerMemoryCapability === "function") {
-      // ADR-0001 (as amended by ADR-0002): the native memory surfaces. The
+      // The native memory surfaces. The
       // static guidance that used to ride promptBuilder is dual-carrier:
       // workspacePromptBuilder on hosts >= 2026.12.18 (added by the async
       // settle below), the before_prompt_build hook result's
@@ -4446,20 +4444,20 @@ const plugin: {
       // alongside a second carrier would render the same two lines twice in
       // the system prompt.
       const capability: MemoryPluginCapability = {
-        // Pre-compaction flush, tools arm (ADR-0001 decision 3). The host
+        // Pre-compaction flush, tools arm. The host
         // gates timing on agents.defaults.compaction.memoryFlush (the resolver
         // is never invoked when that is disabled); the plugin's own kill
         // switches gate underneath — see meminiFlushPlanGate.
         providerFlushPlanResolver: () => (meminiFlushPlanGate(sessionCtx.cfg).ok ? buildMeminiFlushPlan() : null),
         // Provider-neutral runtime feeding gateway memory.search v2,
         // memory.get / memory.status, doctor, the Control UI Memory overview,
-        // post-compaction refresh, and Active Memory (ADR-0001 decision 1).
+        // post-compaction refresh, and Active Memory.
         // Older hosts ignore it gracefully.
         providerRuntime: createMeminiProviderRuntime({ client, sessionCtx, logger: api.logger }),
       };
       // Active Memory deep recall uses memory_recall — declared ONLY when the
       // tools exist (expose_tools), read once from api.pluginConfig via the
-      // resolved baseline above (ADR-0001 decision 2).
+      // resolved baseline above.
       if (sessionCtx.cfg.expose_tools) {
         capability.recallToolNames = ["memory_recall"];
       }
@@ -4473,7 +4471,7 @@ const plugin: {
       } catch (e) {
         api.logger?.warn?.(`memini: memory capability registration skipped: ${String(e)}`);
       }
-      // ADR-0002: the one-time carrier settle, FILOATED (never blocks
+      // The one-time carrier settle, FILOATED (never blocks
       // register(), never rejects — both the version read and the settle
       // swallow their failures). On hosts >= 2026.12.18 it re-registers the
       // same capability WITH workspacePromptBuilder, flipping the carrier
@@ -4483,7 +4481,7 @@ const plugin: {
       // crash on hosts below 2026.12.18.
       const workspaceGuidanceBuilder: WorkspacePromptBuilder = (_params) => {
         // The register-time baseline (resolveConfig(api.pluginConfig) +
-        // client.baseUrl), NOT per-session live config (ADR-0002 decision 3:
+        // client.baseUrl), NOT per-session live config:
         // no cross-session contamination, no first-render ordering races).
         // params deliberately unused (static-text doctrine: the two guidance
         // lines make no tool-dependent claims). The thin try/catch is
@@ -4740,8 +4738,7 @@ const plugin: {
         sessionCtx.cfg.recall_budget_ms > 0 ? Date.now() + sessionCtx.cfg.recall_budget_ms : undefined;
       const live = await sessionLive(sessionCtx);
       if (!live.enabled) return;
-      // Static plugin guidance is dual-carrier (ADR-0001 decision 6, amended
-      // by ADR-0002): byte-identical on every turn, so it never rides the
+      // Static plugin guidance is dual-carrier: byte-identical on every turn, so it never rides the
       // per-turn prepend/appendContext channel the dynamic recall block uses.
       // On hosts >= 2026.12.18 it rides the capability's workspacePromptBuilder
       // (settled once at register()), and the hook result carries NO guidance;
@@ -4755,7 +4752,7 @@ const plugin: {
       // the guidance is NOT on this channel — suppressed turns return nothing
       // (undefined) and success returns the dynamic block alone; on the legacy
       // carrier the guidance rides appendSystemContext alongside,
-      // byte-identical to the pre-ADR-0002 returns (key order matches).
+      // byte-identical to the pre-migration returns (key order matches).
       // The guidance text is computed LAZILY, inside the legacy branch only:
       // a supported host never pays for static text its carrier discards.
       // staticPluginGuidance is deterministic (same config+baseUrl => same
@@ -4902,7 +4899,7 @@ const plugin: {
       lines.push("</memini-recall>");
       const context = lines.join("\n");
       // The dynamic recall block keeps its exact placement per recall_position;
-      // the static guidance rides the ACTIVE carrier (ADR-0002):
+      // the static guidance rides the ACTIVE carrier:
       // appendSystemContext on legacy hosts, the workspace prompt builder on
       // hosts >= 2026.12.18 (key order matches the pre-migration literals).
       return withSystemContext(
@@ -5011,7 +5008,7 @@ const plugin: {
       }
     }
 
-    // /learn "remember this" contribution (ADR-0001 decision 4). Only the
+    // /learn "remember this" contribution. Only the
     // selected memory slot owner may register a "memory" contribution; memini
     // claims the slot, and the host ignores the registration when it does not
     // (memory-backend mode ignores it as well). Best-effort for the same

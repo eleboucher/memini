@@ -152,7 +152,7 @@ test("manifest configSchema mirrors the model-recall key", () => {
   assert.equal(rp?.additionalProperties?.additionalProperties?.type, "boolean");
 });
 
-// ADR-0001 decision 8: the hand-duplicated-schema drift risk is killed here.
+// The hand-duplicated-schema drift risk is killed here.
 // openclaw.plugin.json's configSchema must BE the output of
 // buildJsonPluginConfigSchema(typeboxConfigSchema) — the same call the runtime
 // schema is built from (src/index.ts). The builder's output is

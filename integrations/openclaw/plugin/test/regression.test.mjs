@@ -40,7 +40,7 @@ delete process.env.MEMINI_NAMESPACE;
 // assertions below from the plugin's register-time baseline.
 delete process.env.MEMINI_BASE_URL;
 
-// ADR-0002 carrier seam pin: pin the host version to LEGACY (2026.12.17) so
+// Carrier seam pin: pin the host version to LEGACY (2026.12.17) so
 // every assertion below — the 28 assertNoRecallInjection checks and the
 // existing carrier tests — keeps its pre-migration meaning (the legacy
 // appendSystemContext carrier). Each new-carrier test sets the seam
@@ -128,7 +128,7 @@ function fakeClient() {
 }
 
 // A suppressed recall turn still carries the STATIC plugin guidance on
-// appendSystemContext (ADR-0001 decision 6) but injects NO recall context:
+// appendSystemContext but injects NO recall context:
 // these assertions keep their original meaning (no memory reaches the turn)
 // while pinning the new carrier. The kill switch (enabled:false) is the only
 // path that returns undefined — it has its own test.
@@ -3408,7 +3408,7 @@ test("openclaw_identities without collisions stay silent at startup", async () =
 });
 
 
-// --- native memory surfaces (ADR-0001): capability, carrier, flush, /learn -----
+// --- native memory surfaces: capability, carrier, flush, /learn ----------------
 
 // A fake api that captures the native-surface registrations so a test can
 // inspect exactly what register() published.
@@ -3447,7 +3447,7 @@ test("register publishes the providerRuntime + flush resolver; recallToolNames t
   assert.equal(
     capability.workspacePromptBuilder,
     undefined,
-    "the initial registration never carries the builder — the ADR-0002 settle adds it only on supported hosts (this seam pin is legacy)",
+    "the initial registration never carries the builder — the carrier settle adds it only on supported hosts (this seam pin is legacy)",
   );
 
   // expose_tools:false omits recallToolNames entirely (the tools do not exist).
@@ -3587,13 +3587,13 @@ test("the published providerRuntime serves a gateway-shaped search end to end", 
   }
 });
 
-// --- ADR-0002: workspacePromptBuilder carrier (host >= 2026.12.18) --------------
+// --- workspacePromptBuilder carrier (host >= 2026.12.18) ------------------------
 //
 // The tests below flip the version seam to a SUPPORTED host and pin the new
 // carrier end to end. Each one restores the legacy pin (2026.12.17) in finally
 // so every other test in this file keeps its pre-migration meaning.
 
-test("ADR-0002: a supported host settles the capability with workspacePromptBuilder; the hook drops appendSystemContext", async () => {
+test("workspacePromptBuilder carrier: a supported host settles the capability with workspacePromptBuilder; the hook drops appendSystemContext", async () => {
   const realFetch = globalThis.fetch;
   globalThis.fetch = withHandshakeFailure(async () => ({
     ok: true,
@@ -3638,7 +3638,7 @@ test("ADR-0002: a supported host settles the capability with workspacePromptBuil
   }
 });
 
-test("ADR-0002: an unsupported host keeps the legacy carrier — no builder, appendSystemContext flows", async () => {
+test("workspacePromptBuilder carrier: an unsupported host keeps the legacy carrier — no builder, appendSystemContext flows", async () => {
   const realFetch = globalThis.fetch;
   globalThis.fetch = withHandshakeFailure(async () => ({
     ok: true,
@@ -3665,7 +3665,7 @@ test("ADR-0002: an unsupported host keeps the legacy carrier — no builder, app
   }
 });
 
-test("ADR-0002: the kill switch on a supported host — builder returns [], hook returns undefined", async () => {
+test("workspacePromptBuilder carrier: the kill switch on a supported host — builder returns [], hook returns undefined", async () => {
   hostVersionSeamForTests.active = true;
   hostVersionSeamForTests.version = "2026.12.21";
   try {
@@ -3683,7 +3683,7 @@ test("ADR-0002: the kill switch on a supported host — builder returns [], hook
   }
 });
 
-test("ADR-0002: a host that throws on the re-registration keeps the legacy carrier (distinct warn)", async () => {
+test("workspacePromptBuilder carrier: a host that throws on the re-registration keeps the legacy carrier (distinct warn)", async () => {
   const realFetch = globalThis.fetch;
   globalThis.fetch = withHandshakeFailure(async () => ({
     ok: true,
@@ -3730,7 +3730,7 @@ test("ADR-0002: a host that throws on the re-registration keeps the legacy carri
   }
 });
 
-test("ADR-0002: the floating settle never produces an unhandled rejection, even on a pathological host api", async () => {
+test("workspacePromptBuilder carrier: the floating settle never produces an unhandled rejection, even on a pathological host api", async () => {
   const realFetch = globalThis.fetch;
   globalThis.fetch = withHandshakeFailure(async () => ({
     ok: true,
@@ -3803,7 +3803,7 @@ test("ADR-0002: the floating settle never produces an unhandled rejection, even 
   }
 });
 
-test("ADR-0002: supported-carrier twin — recall_position placement identical, recall block never in the system context", async () => {
+test("workspacePromptBuilder carrier: supported-carrier twin — recall_position placement identical, recall block never in the system context", async () => {
   const realFetch = globalThis.fetch;
   globalThis.fetch = withHandshakeFailure(async () => ({
     ok: true,
@@ -3834,7 +3834,7 @@ test("ADR-0002: supported-carrier twin — recall_position placement identical, 
   }
 });
 
-test("ADR-0002: real-path smoke — the seam-deactivated settle reads the installed SDK and publishes the builder", async () => {
+test("workspacePromptBuilder carrier: real-path smoke — the seam-deactivated settle reads the installed SDK and publishes the builder", async () => {
   hostVersionSeamForTests.active = false;
   try {
     const version = await readHostOpenClawVersion();

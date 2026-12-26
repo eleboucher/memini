@@ -2870,7 +2870,7 @@ test("model recall: the emitted config schema carries the model-recall key", () 
 });
 
 
-// --- static plugin guidance + appendSystemContext carrier (ADR-0001 decision 6)
+// --- static plugin guidance + appendSystemContext carrier ------------------------
 
 test("staticPluginGuidance: deterministic per-agent vs base text", () => {
   const perAgent = resolveConfig({ namespace: "team", namespace_per_agent: true });
@@ -2884,7 +2884,7 @@ test("staticPluginGuidance: deterministic per-agent vs base text", () => {
   assert.match(c[0], /namespace "team"\.$/, "the base variant names the plain namespace");
 });
 
-// --- workspace prompt builder carrier (ADR-0002) -------------------------------
+// --- workspace prompt builder carrier --------------------------------------------
 
 test("hostVersionSupportsWorkspacePromptBuilder: numeric-segment gate, fail-safe to legacy", () => {
   // The boundary and the bump target.
@@ -3017,7 +3017,7 @@ test("settleWorkspacePromptBuilderCarrier: a pathological host api never rejects
   assert.equal(carrier.useWorkspacePromptBuilder, false, "the failed settle leaves the legacy carrier intact");
 });
 
-// --- provider-scoped references (ADR-0001 decision 1) --------------------------
+// --- provider-scoped references --------------------------------------------------
 
 test("provider references: round-trip encode/decode; foreign or malformed refs are rejected", () => {
   const ref = encodeMemoryProviderReference("abc123", "openclaw-alice");
@@ -3117,7 +3117,7 @@ test("provider health mapping: ready / degraded / unavailable from the status pr
   assert.equal(JSON.stringify(ready).includes("entries"), false);
 });
 
-// --- pre-compaction flush plan + gating (ADR-0001 decision 3) ------------------
+// --- pre-compaction flush plan + gating ------------------------------------------
 
 test("flush plan gate: kill switch and skip_without_agent suppress the tools-arm plan", () => {
   assert.deepEqual(meminiFlushPlanGate(resolveConfig({})), { ok: true });
@@ -3224,7 +3224,7 @@ test("openFlushDedupeStore: wraps registerIfAbsent/delete; degrades to always-cl
   assert.equal(await throwing.claim("k"), true);
 });
 
-// --- /learn contribution (ADR-0001 decision 4) ---------------------------------
+// --- /learn contribution ----------------------------------------------------------
 
 test("learn guidance: deterministic lines for the memory medium", () => {
   // The host hands buildGuidance the Set of tool names live on the surface;
@@ -3259,7 +3259,7 @@ test("learn guidance: no promise of memory_remember when the host's availableToo
   assert.deepEqual(meminiLearnGuidance(["memory_remember"]), meminiLearnGuidance(new Set(["memory_remember"])));
 });
 
-// --- providerRuntime: open/handle behavior (ADR-0001 decision 1) ---------------
+// --- providerRuntime: open/handle behavior ---------------------------------------
 
 // A configurable fake client for the provider-runtime tests.
 function providerFakeClient(overrides: Record<string, any> = {}) {
@@ -3645,7 +3645,7 @@ test("providerRuntime open: an empty agentId under namespace_per_agent warns onc
 });
 
 
-// --- flushId dedupe at the persistence tool (ADR-0001 decision 3) --------------
+// --- flushId dedupe at the persistence tool --------------------------------------
 
 test("memory_remember: flush retries are idempotent per (flushId, mutation); a failed write releases the claim", async () => {
   const rows = new Set<string>();

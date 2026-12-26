@@ -724,7 +724,7 @@ and the memory slot keeps working.
 ### Native memory surfaces (`providerRuntime`, flush, `/learn`)
 
 Beyond the hooks and tools above, the plugin registers OpenClaw's newer native
-memory surfaces ([ADR-0001](../../docs/adr/0001-rebase-openclaw-memory-plugin-on-native-memory-surfaces.md)).
+memory surfaces.
 They are ADDITIVE: the hook/tool path stays the security-enforcement layer, and
 nothing here weakens it.
 
@@ -771,7 +771,7 @@ nothing here weakens it.
   toolNames `["memory_remember"]`) joins the `/learn` "remember this" flow with
   deterministic guidance. Only the selected memory slot owner can register a
   memory contribution; the host ignores it when memini does not own the slot.
-- **Dual-carrier static guidance (ADR-0002)** — the fixed "Long-term memory:
+- **Dual-carrier static guidance** — the fixed "Long-term memory:
   memini …" orientation lines ride exactly ONE carrier per host generation, so
   they never render twice. On hosts **>= 2026.12.18** the carrier is the memory
   capability's `workspacePromptBuilder` — the host's workspace-guidance surface:
@@ -786,7 +786,7 @@ nothing here weakens it.
   re-registration. The dynamic recall block is unchanged and stays on
   `prependContext`/`appendContext` per `recall_position`. The `enabled:
   false` kill switch is the one path that carries no guidance on either
-  carrier. Two caveats (ADR-0002): (1) slot ownership — on hosts >= 2026.12.18
+  carrier. Two caveats: (1) slot ownership — on hosts >= 2026.12.18
   where another plugin owns `plugins.slots.memory`, the host strips the
   builder from non-selected registrations (only the selected slot owner's
   guidance renders), so a sidecar memini loses the static guidance lines;
@@ -801,7 +801,7 @@ nothing here weakens it.
 2026.12.18 (`workspacePromptBuilder` on hosts at or above it,
 `appendSystemContext` below). The plugin API / minimum host floor
 (`compat.pluginApi` / `install.minHostVersion`) stays `>=2026.5.17` —
-ADR-0001/0002 make no host-version floor change — while `peerDependencies`
+These changes make no host-version floor change — while `peerDependencies`
 stays `>=2026.12.10`. Older hosts ignore the new fields above without breaking
 the hook/tool path.
 
