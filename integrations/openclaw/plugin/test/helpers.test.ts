@@ -16,6 +16,8 @@ import plugin, {
   fitByTokens,
   gatewayFacts,
   hasChannelContext,
+  hostVersionSeamForTests,
+  hostVersionSupportsWorkspacePromptBuilder,
   memoizeAsync,
   meminiListPath,
   modelRecallDecision,
@@ -29,6 +31,7 @@ import plugin, {
   registerMeminiCommands,
   registerMeminiTools,
   recallHardOff,
+  readHostOpenClawVersion,
   renderRecallToggleStatus,
   resolveBaseNamespace,
   resolveConfig,
@@ -48,6 +51,7 @@ import plugin, {
   resolveOpenClawIdentity,
   senderIdentityFromCtx,
   senderNamespaceSegment,
+  settleWorkspacePromptBuilderCarrier,
   stripRuntimePreambles,
   buildMeminiFlushPlan,
   createMeminiProviderRuntime,
@@ -67,6 +71,7 @@ import plugin, {
   MEMORY_PROVIDER_ID,
   MEMINI_FLUSH_PERSISTENCE_TOOLS,
   MEMINI_FLUSH_LOOKUP_TOOLS,
+  MEMINI_WORKSPACE_GUIDANCE_MIN_HOST_VERSION,
   type FlushDedupeStore,
   type ModelRecallDecision,
   type ModelRecallTable,
@@ -2877,6 +2882,139 @@ test("staticPluginGuidance: deterministic per-agent vs base text", () => {
   assert.match(a[1], /recalled before each turn and turns are captured after/);
   const c = staticPluginGuidance(base, "http://localhost:8080");
   assert.match(c[0], /namespace "team"\.$/, "the base variant names the plain namespace");
+});
+
+// --- workspace prompt builder carrier (ADR-0002) -------------------------------
+
+test("hostVersionSupportsWorkspacePromptBuilder: numeric-segment gate, fail-safe to legacy", () => {
+  // The boundary and the bump target.
+  assert.equal(hostVersionSupportsWorkspacePromptBuilder("2026.12.17"), false);
+  assert.equal(hostVersionSupportsWorkspacePromptBuilder("2026.12.18"), true);
+  assert.equal(hostVersionSupportsWorkspacePromptBuilder("2026.12.21"), true);
+  // Numeric, NOT lexicographic: lexicographic would call 2026.12.9 >= 2026.12.18.
+  assert.equal(hostVersionSupportsWorkspacePromptBuilder("2026.12.9"), false);
+  assert.equal(hostVersionSupportsWorkspacePromptBuilder("2026.12.10"), false);
+  assert.equal(hostVersionSupportsWorkspacePromptBuilder("2027.1.0"), true, "a newer major wins regardless of minor/patch");
+  // Fail-safe: anything non-clean evaluates to false (legacy carrier stands).
+  assert.equal(hostVersionSupportsWorkspacePromptBuilder("2026.12.18-beta.1"), false, "prerelease fails safe");
+  assert.equal(hostVersionSupportsWorkspacePromptBuilder("garbage"), false);
+  assert.equal(hostVersionSupportsWorkspacePromptBuilder(""), false);
+  assert.equal(hostVersionSupportsWorkspacePromptBuilder(undefined), false);
+  assert.equal(hostVersionSupportsWorkspacePromptBuilder(null as any), false);
+  assert.equal(hostVersionSupportsWorkspacePromptBuilder(" 2026.12.21 "), true, "surrounding whitespace trims");
+  assert.equal(hostVersionSupportsWorkspacePromptBuilder("2026.12.18.1"), false, "exactly three dot-segments");
+  assert.equal(MEMINI_WORKSPACE_GUIDANCE_MIN_HOST_VERSION, "2026.12.18");
+});
+
+test("readHostOpenClawVersion: the seam short-circuits; the real path resolves or fails safe", async () => {
+  hostVersionSeamForTests.active = true;
+  hostVersionSeamForTests.version = "2026.12.18-beta.1";
+  try {
+    assert.equal(await readHostOpenClawVersion(), "2026.12.18-beta.1", "the seam wins without importing the SDK");
+    hostVersionSeamForTests.version = undefined;
+    assert.equal(await readHostOpenClawVersion(), undefined, "an active seam with no version fails safe");
+  } finally {
+    hostVersionSeamForTests.active = false;
+    hostVersionSeamForTests.version = undefined;
+  }
+  // Seam deactivated: the real dynamic import resolves the installed SDK.
+  const real = await readHostOpenClawVersion();
+  assert.equal(typeof real, "string", "the real path resolves the installed SDK's OPENCLAW_VERSION");
+  assert.equal(hostVersionSupportsWorkspacePromptBuilder(real), true, "the installed SDK (2026.12.21) supports the builder surface");
+});
+
+test("settleWorkspacePromptBuilderCarrier: flip-on-success; failure or no surface leaves the legacy carrier", async () => {
+  const builder = () => ["Long-term memory: memini."];
+  const baseCapability = { recallToolNames: ["memory_recall"] as const };
+
+  // Unsupported version: a no-op — no re-registration, carrier untouched.
+  let calls = 0;
+  let carrier = { useWorkspacePromptBuilder: false };
+  await settleWorkspacePromptBuilderCarrier({ registerMemoryCapability() { calls++; } }, baseCapability, carrier, builder, "2026.12.17");
+  assert.equal(calls, 0);
+  assert.equal(carrier.useWorkspacePromptBuilder, false);
+
+  // No capability surface on the api: a no-op (never throws into the host).
+  carrier = { useWorkspacePromptBuilder: false };
+  await settleWorkspacePromptBuilderCarrier({}, baseCapability, carrier, builder, "2026.12.21");
+  assert.equal(carrier.useWorkspacePromptBuilder, false);
+
+  // Success: the carrier flips ONLY after the host accepts the re-registration,
+  // which REPLACES the same-pluginId capability carrying the original fields.
+  const accepted: any[] = [];
+  carrier = { useWorkspacePromptBuilder: false };
+  await settleWorkspacePromptBuilderCarrier(
+    { registerMemoryCapability(c: any) { accepted.push(c); } },
+    baseCapability,
+    carrier,
+    builder,
+    "2026.12.21",
+  );
+  assert.equal(carrier.useWorkspacePromptBuilder, true);
+  assert.equal(accepted.length, 1);
+  assert.equal(typeof accepted[0].workspacePromptBuilder, "function");
+  assert.deepEqual(accepted[0].recallToolNames, ["memory_recall"], "the re-registration carries the original capability fields");
+
+  // Failure: the carrier stays legacy, warned with text DISTINCT from the
+  // initial registration's "memory capability registration skipped".
+  const warnings: string[] = [];
+  carrier = { useWorkspacePromptBuilder: false };
+  await settleWorkspacePromptBuilderCarrier(
+    {
+      registerMemoryCapability() { throw new Error("slot busy"); },
+      logger: { warn(m: string) { warnings.push(m); } },
+    },
+    baseCapability,
+    carrier,
+    builder,
+    "2026.12.21",
+  );
+  assert.equal(carrier.useWorkspacePromptBuilder, false);
+  assert.match(warnings[0] ?? "", /workspace prompt builder registration skipped/);
+});
+
+test("settleWorkspacePromptBuilderCarrier: a pathological host api never rejects — the settle resolves, legacy carrier intact", async () => {
+  const builder = () => ["Long-term memory: memini."];
+  const baseCapability = { recallToolNames: ["memory_recall"] as const };
+
+  // (a) The registerMemoryCapability SURFACE CHECK itself throws (pathological
+  // getter): the ENTIRE body — checks included — is wrapped, so the settle
+  // resolves instead of rejecting the floating promise into Node's default
+  // unhandled-rejection process crash. The carrier stays legacy.
+  let carrier = { useWorkspacePromptBuilder: false };
+  await settleWorkspacePromptBuilderCarrier(
+    {
+      get registerMemoryCapability(): any {
+        throw new Error("host api getter exploded");
+      },
+    },
+    baseCapability,
+    carrier,
+    builder,
+    "2026.12.21",
+  );
+  assert.equal(carrier.useWorkspacePromptBuilder, false, "the pathological surface check leaves the legacy carrier intact");
+
+  // (b) Registration throws AND logger.warn throws: the catch's own warn is
+  // guarded, so the settle still resolves — a throwing logger must not reject.
+  carrier = { useWorkspacePromptBuilder: false };
+  await settleWorkspacePromptBuilderCarrier(
+    {
+      registerMemoryCapability() {
+        throw new Error("slot busy");
+      },
+      logger: {
+        warn() {
+          throw new Error("logger exploded");
+        },
+      },
+    },
+    baseCapability,
+    carrier,
+    builder,
+    "2026.12.21",
+  );
+  assert.equal(carrier.useWorkspacePromptBuilder, false, "the failed settle leaves the legacy carrier intact");
 });
 
 // --- provider-scoped references (ADR-0001 decision 1) --------------------------

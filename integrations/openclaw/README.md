@@ -771,19 +771,39 @@ nothing here weakens it.
   toolNames `["memory_remember"]`) joins the `/learn` "remember this" flow with
   deterministic guidance. Only the selected memory slot owner can register a
   memory contribution; the host ignores it when memini does not own the slot.
-- **Prompt-cache-friendly static guidance** — the fixed "Long-term memory:
-  memini …" orientation lines ride the `before_prompt_build` result's
-  `appendSystemContext` (stable system-context material) instead of the memory
-  capability's `promptBuilder`. The dynamic recall block is unchanged and stays
-  on `prependContext`/`appendContext` per `recall_position`. The `enabled:
-  false` kill switch is the one path that carries no guidance.
+- **Dual-carrier static guidance (ADR-0002)** — the fixed "Long-term memory:
+  memini …" orientation lines ride exactly ONE carrier per host generation, so
+  they never render twice. On hosts **>= 2026.12.18** the carrier is the memory
+  capability's `workspacePromptBuilder` — the host's workspace-guidance surface:
+  the canonical system-prompt memory section in both full AND minimal/subagent
+  prompt modes, plus the workspace bootstrap context, and it survives
+  recall-preparation failure. On hosts **< 2026.12.18** the legacy
+  `before_prompt_build` result's `appendSystemContext` (stable system-context
+  material) carries them. The version gate is a numeric-segment comparison of
+  `OPENCLAW_VERSION` read via a dynamic import after registration, fail-safe:
+  prerelease, garbage, empty, or import-failure hosts fall back to the legacy
+  carrier, and the carrier flips only after a successful capability
+  re-registration. The dynamic recall block is unchanged and stays on
+  `prependContext`/`appendContext` per `recall_position`. The `enabled:
+  false` kill switch is the one path that carries no guidance on either
+  carrier. Two caveats (ADR-0002): (1) slot ownership — on hosts >= 2026.12.18
+  where another plugin owns `plugins.slots.memory`, the host strips the
+  builder from non-selected registrations (only the selected slot owner's
+  guidance renders), so a sidecar memini loses the static guidance lines;
+  hooks/tools/recall are unaffected, and claiming the slot is instructed in
+  Install above. (2) Base-mode deviation — with `namespace_per_agent: false`
+  and a server/env pin, the guidance line shows the DECLARED namespace
+  (orientation text only; security-critical recall/capture routing still uses
+  the resolved namespace on the hook path).
 
 **Host versions:** built and tested against the workspace-locked OpenClaw
-2026.12.17 (the build target); the plugin API / minimum host floor
-(`compat.pluginApi` / `install.minHostVersion`) stays `>=2026.5.17` — ADR-0001
-makes no host-version floor change — while `peerDependencies` stays
-`>=2026.12.10`. Older hosts ignore the new fields above without breaking the
-hook/tool path.
+2026.12.21 (the build target); the static-guidance carrier boundary is
+2026.12.18 (`workspacePromptBuilder` on hosts at or above it,
+`appendSystemContext` below). The plugin API / minimum host floor
+(`compat.pluginApi` / `install.minHostVersion`) stays `>=2026.5.17` —
+ADR-0001/0002 make no host-version floor change — while `peerDependencies`
+stays `>=2026.12.10`. Older hosts ignore the new fields above without breaking
+the hook/tool path.
 
 ### On Kubernetes
 

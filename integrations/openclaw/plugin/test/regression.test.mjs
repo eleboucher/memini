@@ -14,7 +14,11 @@ import plugin, {
   detectSystemKind,
   effectiveNamespace,
   gatewayFacts,
+  guidanceCarrierSettleForTests,
+  hostVersionSeamForTests,
+  hostVersionSupportsWorkspacePromptBuilder,
   meminiListPath,
+  readHostOpenClawVersion,
   registerMeminiCommands,
   registerMeminiRecallCommand,
   registerMeminiTools,
@@ -23,6 +27,7 @@ import plugin, {
   sessionIdentity,
   sessionLive,
   shouldSkipSystemTurn,
+  staticPluginGuidance,
   stripRuntimePreambles,
 } from "../dist/index.js";
 
@@ -30,6 +35,19 @@ import plugin, {
 // override file). A developer who exports it would otherwise fail every
 // default-namespace assertion below.
 delete process.env.MEMINI_NAMESPACE;
+// Same doctrine for the guidance carrier's baseUrl: a developer shell with
+// MEMINI_BASE_URL exported would desync the new-carrier deep-equality
+// assertions below from the plugin's register-time baseline.
+delete process.env.MEMINI_BASE_URL;
+
+// ADR-0002 carrier seam pin: pin the host version to LEGACY (2026.12.17) so
+// every assertion below — the 28 assertNoRecallInjection checks and the
+// existing carrier tests — keeps its pre-migration meaning (the legacy
+// appendSystemContext carrier). Each new-carrier test sets the seam
+// explicitly and restores this pin in finally; the real-path smoke test
+// deactivates the seam entirely to guard the seam<->reality wiring.
+hostVersionSeamForTests.active = true;
+hostVersionSeamForTests.version = "2026.12.17";
 
 // Every `plugin.register()` call below now creates a SessionContext that
 // attempts a live handshake (POST /v1/handshake) the first time a hook or tool
@@ -3426,6 +3444,11 @@ test("register publishes the providerRuntime + flush resolver; recallToolNames t
   assert.equal(typeof capability.providerFlushPlanResolver, "function");
   assert.deepEqual(capability.recallToolNames, ["memory_recall"], "expose_tools defaults on => deep recall is declared");
   assert.equal(capability.promptBuilder, undefined, "the static guidance moved to appendSystemContext; promptBuilder is gone");
+  assert.equal(
+    capability.workspacePromptBuilder,
+    undefined,
+    "the initial registration never carries the builder — the ADR-0002 settle adds it only on supported hosts (this seam pin is legacy)",
+  );
 
   // expose_tools:false omits recallToolNames entirely (the tools do not exist).
   const off = nativeSurfacesApi({ enabled: true, expose_tools: false });
@@ -3561,5 +3584,271 @@ test("the published providerRuntime serves a gateway-shaped search end to end", 
     await opened.provider.close();
   } finally {
     globalThis.fetch = realFetch;
+  }
+});
+
+// --- ADR-0002: workspacePromptBuilder carrier (host >= 2026.12.18) --------------
+//
+// The tests below flip the version seam to a SUPPORTED host and pin the new
+// carrier end to end. Each one restores the legacy pin (2026.12.17) in finally
+// so every other test in this file keeps its pre-migration meaning.
+
+test("ADR-0002: a supported host settles the capability with workspacePromptBuilder; the hook drops appendSystemContext", async () => {
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = withHandshakeFailure(async () => ({
+    ok: true,
+    async json() {
+      return { results: [{ memory: { id: "m1", summary: "cache-safe fact", tier: "semantic" }, score: 0.9 }] };
+    },
+    async text() { return ""; },
+  }));
+  hostVersionSeamForTests.active = true;
+  hostVersionSeamForTests.version = "2026.12.21";
+  try {
+    const { api, capabilities, hooks } = nativeSurfacesApi({ enabled: true, namespace_per_agent: false });
+    plugin.register(api);
+    await guidanceCarrierSettleForTests.last;
+    // The host registrar REPLACES the same-pluginId capability: the settle's
+    // re-registration is the second entry and carries the builder.
+    assert.equal(capabilities.length, 2, "the settle re-registered the capability exactly once");
+    const settled = capabilities[1];
+    assert.equal(typeof settled.workspacePromptBuilder, "function", "the second registration carries the builder");
+    assert.equal(settled.providerRuntime, capabilities[0].providerRuntime, "the re-registration replaces, never accumulates");
+    // The builder returns the static guidance for the register-time baseline,
+    // deterministically, with params deliberately unused (static-text doctrine).
+    const baseline = resolveConfig({ enabled: true, namespace_per_agent: false });
+    const expected = staticPluginGuidance(baseline, "http://localhost:8080");
+    assert.deepEqual(settled.workspacePromptBuilder({ availableTools: new Set() }), expected);
+    assert.deepEqual(
+      settled.workspacePromptBuilder({ availableTools: new Set() }),
+      settled.workspacePromptBuilder({ availableTools: new Set(["memory_recall"]) }),
+      "the builder is deterministic and ignores params",
+    );
+    // Success path: the dynamic block keeps its channel; the guidance is NOT
+    // on the hook channel (appendSystemContext undefined — no double-render).
+    const result = await hooks.before_prompt_build({ prompt: "q" }, {});
+    assert.equal(result.appendSystemContext, undefined, "the supported carrier is not on the hook channel");
+    assert.match(result.prependContext, /<memini-recall read-only>/, "the dynamic block keeps its channel");
+    assert.equal(result.appendContext, undefined);
+    // Suppressed turns return nothing at all on the supported carrier.
+    assert.equal(await hooks.before_prompt_build({ prompt: "" }, {}), undefined);
+  } finally {
+    globalThis.fetch = realFetch;
+    hostVersionSeamForTests.version = "2026.12.17";
+  }
+});
+
+test("ADR-0002: an unsupported host keeps the legacy carrier — no builder, appendSystemContext flows", async () => {
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = withHandshakeFailure(async () => ({
+    ok: true,
+    async json() {
+      return { results: [{ memory: { id: "m1", summary: "cache-safe fact", tier: "semantic" }, score: 0.9 }] };
+    },
+    async text() { return ""; },
+  }));
+  hostVersionSeamForTests.active = true;
+  hostVersionSeamForTests.version = "2026.12.17";
+  try {
+    const { api, capabilities, hooks } = nativeSurfacesApi({ enabled: true, namespace_per_agent: false });
+    plugin.register(api);
+    await guidanceCarrierSettleForTests.last;
+    assert.equal(capabilities.length, 1, "an unsupported host never re-registers the capability");
+    assert.equal(capabilities[0].workspacePromptBuilder, undefined, "no builder on the unsupported host");
+    // The inverse of the supported-carrier test: guidance rides appendSystemContext.
+    const result = await hooks.before_prompt_build({ prompt: "q" }, {});
+    assert.match(result.appendSystemContext, /Long-term memory: memini/);
+    assert.match(result.prependContext, /<memini-recall read-only>/);
+  } finally {
+    globalThis.fetch = realFetch;
+    hostVersionSeamForTests.version = "2026.12.17";
+  }
+});
+
+test("ADR-0002: the kill switch on a supported host — builder returns [], hook returns undefined", async () => {
+  hostVersionSeamForTests.active = true;
+  hostVersionSeamForTests.version = "2026.12.21";
+  try {
+    const { api, capabilities, hooks } = nativeSurfacesApi({ enabled: false, namespace_per_agent: false });
+    plugin.register(api);
+    await guidanceCarrierSettleForTests.last;
+    assert.equal(capabilities.length, 2, "the settle re-registers even when disabled — the builder itself is guidance-free");
+    const settled = capabilities[1];
+    assert.equal(typeof settled.workspacePromptBuilder, "function");
+    assert.deepEqual(settled.workspacePromptBuilder({ availableTools: new Set() }), [], "enabled:false => guidance-free semantics on the builder");
+    // The hook path is unchanged: the kill switch still returns undefined.
+    assert.equal(await hooks.before_prompt_build({ prompt: "q" }, {}), undefined);
+  } finally {
+    hostVersionSeamForTests.version = "2026.12.17";
+  }
+});
+
+test("ADR-0002: a host that throws on the re-registration keeps the legacy carrier (distinct warn)", async () => {
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = withHandshakeFailure(async () => ({
+    ok: true,
+    async json() {
+      return { results: [{ memory: { id: "m1", summary: "cache-safe fact", tier: "semantic" }, score: 0.9 }] };
+    },
+    async text() { return ""; },
+  }));
+  hostVersionSeamForTests.active = true;
+  hostVersionSeamForTests.version = "2026.12.21";
+  try {
+    const warnings = [];
+    const capabilities = [];
+    const hooks = {};
+    plugin.register({
+      pluginConfig: { enabled: true, namespace_per_agent: false },
+      logger: { warn(m) { warnings.push(m); }, debug() {}, info() {} },
+      registerMemoryCapability(capability) {
+        capabilities.push(capability);
+        if (capabilities.length >= 2) throw new Error("host rejected the re-registration");
+      },
+      registerLearnContribution() {},
+      registerHook() {},
+      on(name, handler) { hooks[name] = handler; },
+      registerTool() {},
+    });
+    await guidanceCarrierSettleForTests.last;
+    assert.equal(capabilities.length, 2, "the settle did attempt the re-registration");
+    assert.ok(
+      warnings.some((w) => /workspace prompt builder registration skipped/.test(w)),
+      "the settle failure is warned with its own distinct text",
+    );
+    assert.ok(
+      !warnings.some((w) => /memory capability registration skipped/.test(w)),
+      "the INITIAL registration's warn text stays distinct (the first call succeeded)",
+    );
+    // Carrier stays legacy: appendSystemContext still flows on success turns.
+    const result = await hooks.before_prompt_build({ prompt: "q" }, {});
+    assert.match(result.appendSystemContext, /Long-term memory: memini/, "the legacy carrier stands after a failed settle");
+    assert.match(result.prependContext, /<memini-recall read-only>/);
+  } finally {
+    globalThis.fetch = realFetch;
+    hostVersionSeamForTests.version = "2026.12.17";
+  }
+});
+
+test("ADR-0002: the floating settle never produces an unhandled rejection, even on a pathological host api", async () => {
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = withHandshakeFailure(async () => ({
+    ok: true,
+    async json() {
+      return { results: [{ memory: { id: "m1", summary: "cache-safe fact", tier: "semantic" }, score: 0.9 }] };
+    },
+    async text() { return ""; },
+  }));
+  hostVersionSeamForTests.active = true;
+  hostVersionSeamForTests.version = "2026.12.21";
+  // Process-level guard: Node's default unhandled-rejection behavior crashes
+  // the process, so the floating settle chain must be rejection-proof end to
+  // (guarded settle body AND the terminal .catch at the assignment site).
+  let unhandledRejections = 0;
+  const onUnhandledRejection = () => {
+    unhandledRejections++;
+  };
+  process.on("unhandledRejection", onUnhandledRejection);
+  try {
+    const warnings = [];
+    const capabilities = [];
+    const hooks = {};
+    plugin.register({
+      pluginConfig: { enabled: true, namespace_per_agent: false },
+      // Pathological logger: the SETTLE's catch-block warn itself throws
+      // (scoped to the settle's distinct warn text so unrelated register-time
+      // warns — e.g. the toggle-store availability note — keep working).
+      logger: {
+        warn(m) {
+          warnings.push(m);
+          if (/workspace prompt builder registration skipped/.test(m)) {
+            throw new Error("logger exploded");
+          }
+        },
+        debug() {},
+        info() {},
+      },
+      registerMemoryCapability(capability) {
+        capabilities.push(capability);
+        if (capabilities.length >= 2) throw new Error("host rejected the re-registration");
+      },
+      registerLearnContribution() {},
+      registerHook() {},
+      on(name, handler) {
+        hooks[name] = handler;
+      },
+      registerTool() {},
+    });
+    // Let the settle FLOAT first: an unguarded rejection would surface as an
+    // unhandledRejection on the next tick, before anything awaits the seam.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.equal(unhandledRejections, 0, "the floating settle produced no unhandled rejection");
+    // Then await the seam promise: the terminal catch keeps it resolved even
+    // on the pathological path.
+    await guidanceCarrierSettleForTests.last;
+    assert.equal(unhandledRejections, 0, "awaiting the seam promise produced no unhandled rejection");
+    assert.equal(capabilities.length, 2, "the settle did attempt the re-registration");
+    assert.ok(
+      warnings.some((w) => /workspace prompt builder registration skipped/.test(w)),
+      "the settle failure is still warned with its distinct text",
+    );
+    // The legacy carrier stands: appendSystemContext still flows.
+    const result = await hooks.before_prompt_build({ prompt: "q" }, {});
+    assert.match(result.appendSystemContext, /Long-term memory: memini/, "the legacy carrier stands after a pathological settle");
+    assert.match(result.prependContext, /<memini-recall read-only>/);
+  } finally {
+    process.off("unhandledRejection", onUnhandledRejection);
+    globalThis.fetch = realFetch;
+    hostVersionSeamForTests.version = "2026.12.17";
+  }
+});
+
+test("ADR-0002: supported-carrier twin — recall_position placement identical, recall block never in the system context", async () => {
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = withHandshakeFailure(async () => ({
+    ok: true,
+    async json() {
+      return { results: [{ memory: { id: "m1", summary: "cache-safe fact", tier: "semantic" }, score: 0.9 }] };
+    },
+    async text() { return ""; },
+  }));
+  hostVersionSeamForTests.active = true;
+  hostVersionSeamForTests.version = "2026.12.21";
+  try {
+    for (const position of ["prepend", "append"]) {
+      const { api, hooks } = nativeSurfacesApi({ enabled: true, namespace_per_agent: false, recall_position: position });
+      plugin.register(api);
+      await guidanceCarrierSettleForTests.last;
+      const result = await hooks.before_prompt_build({ prompt: "q" }, {});
+      assert.equal(result.appendSystemContext, undefined, "the supported carrier keeps the hook channel free of guidance");
+      const blockKey = position === "append" ? "appendContext" : "prependContext";
+      const otherKey = position === "append" ? "prependContext" : "appendContext";
+      assert.match(result[blockKey], /<memini-recall read-only>/, "the dynamic block keeps its recall_position channel");
+      assert.equal(result[otherKey], undefined);
+      // The dynamic block never rides any system-context channel.
+      assert.ok(!(result.appendSystemContext ?? "").includes("<memini-recall"), "the recall block never rides the system context");
+    }
+  } finally {
+    globalThis.fetch = realFetch;
+    hostVersionSeamForTests.version = "2026.12.17";
+  }
+});
+
+test("ADR-0002: real-path smoke — the seam-deactivated settle reads the installed SDK and publishes the builder", async () => {
+  hostVersionSeamForTests.active = false;
+  try {
+    const version = await readHostOpenClawVersion();
+    assert.equal(typeof version, "string", "the installed SDK exports OPENCLAW_VERSION");
+    const sdkVersion = JSON.parse(readFileSync(new URL("../node_modules/openclaw/package.json", import.meta.url), "utf8")).version;
+    assert.equal(version, sdkVersion, "the gate reads the installed SDK's own version (seam<->reality wiring)");
+    assert.ok(hostVersionSupportsWorkspacePromptBuilder(version), `the installed SDK (${version}) supports the builder surface`);
+    const { api, capabilities } = nativeSurfacesApi({ enabled: true, namespace_per_agent: false });
+    plugin.register(api);
+    await guidanceCarrierSettleForTests.last;
+    assert.equal(capabilities.length, 2, "the real-path settle re-registered the capability");
+    assert.equal(typeof capabilities[1].workspacePromptBuilder, "function", "the real-path settle published the builder");
+  } finally {
+    hostVersionSeamForTests.active = true;
+    hostVersionSeamForTests.version = "2026.12.17";
   }
 });

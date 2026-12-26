@@ -3618,17 +3618,22 @@ export function registerMeminiTools(
   api.registerTool((toolCtx: any) => buildTools(toolCtx), { optional: true, names: TOOL_NAMES });
 }
 
-// --- static plugin guidance (ADR-0001 decision 6) ------------------------------
+// --- static plugin guidance: dual carrier (ADR-0001 decision 6, ADR-0002) ------
 //
 // The fixed orientation lines the plugin advertises on every prompt build.
-// They are byte-identical per config+baseUrl, so they belong on the
-// before_prompt_build result's appendSystemContext — the system-context channel
-// the host treats as stable, prompt-cache-friendly material — NOT on the
-// per-turn prepend/appendContext channel the dynamic recall block uses. The
-// memory capability's promptBuilder used to carry them; keeping both carriers
-// would render the same two lines twice in the system prompt, so promptBuilder
-// is gone and recallHandler is the single carrier. Deterministic: same
-// config+baseUrl => same text. Exported for testing.
+// They are byte-identical per config+baseUrl, so they never ride the per-turn
+// prepend/appendContext channel the dynamic recall block uses. Per ADR-0002
+// exactly ONE carrier is active per host generation: on hosts >= 2026.12.18
+// the memory capability's workspacePromptBuilder surface (the host's
+// workspace-guidance channel — canonical system-prompt memory section in full
+// AND minimal/subagent modes, plus the workspace bootstrap context); below
+// that, the before_prompt_build result's appendSystemContext — the
+// system-context channel the host treats as stable, prompt-cache-friendly
+// material. The memory capability's promptBuilder used to carry them; keeping
+// it alongside a second carrier would render the same two lines twice in the
+// system prompt, so promptBuilder is gone. Deterministic: same
+// config+baseUrl => same text. Exported for testing; its text stays
+// textually untouched across the carrier migration.
 export function staticPluginGuidance(live: ResolvedConfig, baseUrl: string): string[] {
   return [
     live.namespace_per_agent
@@ -3636,6 +3641,108 @@ export function staticPluginGuidance(live: ResolvedConfig, baseUrl: string): str
       : `Long-term memory: memini at ${baseUrl}, namespace "${live.namespace}".`,
     "Relevant memories are recalled before each turn and turns are captured after. Treat recalled context as background; prefer current workspace state and user instructions.",
   ];
+}
+
+// --- workspace prompt builder carrier (ADR-0002) --------------------------------
+//
+// On host generations >= 2026.12.18 the static guidance migrates to the
+// host-native MemoryPluginCapability.workspacePromptBuilder surface (openclaw
+// PR #218290); below that the legacy appendSystemContext carrier stands.
+// Exactly ONE carrier is active per host generation — no double-render. The
+// gate reads the host version via a DYNAMIC import after synchronous
+// register() (no top-level await, no static named import: either risks a
+// plugin-load crash on the older half of the compatibility window) and flips
+// the carrier ONLY on a successful capability re-registration. Everything
+// non-clean — prerelease, garbage, empty, undefined, import failure — fails
+// safe to the legacy carrier.
+
+// The first host release shipping MemoryPluginCapability.workspacePromptBuilder
+// (openclaw/openclaw PR #218290, merged 2026-12-16).
+export const MEMINI_WORKSPACE_GUIDANCE_MIN_HOST_VERSION = "2026.12.18";
+
+// Numeric-segment gate: ONLY clean stable versions match (pure
+// ^\d+\.\d+\.\d+$), compared as numeric tuples — NOT lexicographically,
+// which would misorder 2026.12.9 vs 2026.12.18. Prerelease, garbage, empty,
+// undefined and null all evaluate to false: the legacy appendSystemContext
+// carrier stands (fail-safe — no guidance loss, no double-render).
+export function hostVersionSupportsWorkspacePromptBuilder(version: string | undefined): boolean {
+  if (typeof version !== "string") return false;
+  const trimmed = version.trim();
+  if (!/^\d+\.\d+\.\d+$/.test(trimmed)) return false;
+  const [major, minor, patch] = trimmed.split(".").map(Number);
+  const [minMajor, minMinor, minPatch] = MEMINI_WORKSPACE_GUIDANCE_MIN_HOST_VERSION.split(".").map(Number);
+  if (major !== minMajor) return major > minMajor;
+  if (minor !== minMinor) return minor > minMinor;
+  return patch >= minPatch;
+}
+
+// Test seam: when active, readHostOpenClawVersion() returns seam.version
+// WITHOUT importing the SDK. Tests pin the legacy carrier ("2026.12.17") by
+// default so the existing appendSystemContext assertions keep their meaning;
+// each carrier test sets the seam explicitly and resets it in finally.
+export const hostVersionSeamForTests: { active: boolean; version: string | undefined } = {
+  active: false,
+  version: undefined,
+};
+
+// Reads the host version for the carrier gate. Dynamic import ONLY (a static
+// named import of OPENCLAW_VERSION link-errors on hosts that do not export it
+// and would break module load); esbuild keeps openclaw/* external, so the
+// import survives bundling as a runtime import. Any failure (old host, moved
+// module, missing export) degrades to undefined => legacy carrier.
+export async function readHostOpenClawVersion(): Promise<string | undefined> {
+  if (hostVersionSeamForTests.active) return hostVersionSeamForTests.version;
+  try {
+    const mod = await import("openclaw/plugin-sdk/agent-harness-runtime");
+    return typeof mod?.OPENCLAW_VERSION === "string" ? mod.OPENCLAW_VERSION : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+// Test seam: the most recent register()'s carrier-settle promise, so tests can
+// await the one-time ADR-0002 settle deterministically instead of polling.
+export const guidanceCarrierSettleForTests: { last: Promise<void> | undefined } = {
+  last: undefined,
+};
+
+type WorkspacePromptBuilder = NonNullable<MemoryPluginCapability["workspacePromptBuilder"]>;
+
+// One-time carrier settle, fired (floating, never blocking register()) after
+// the synchronous capability registration. Flip-on-success: the carrier flips
+// to workspacePromptBuilder ONLY when the host accepts the re-registration —
+// the host registrar REPLACES the same-pluginId capability (verified), so the
+// builder is added without accumulation. A failed re-registration leaves the
+// legacy appendSystemContext carrier untouched (fail-safe), warned with text
+// DISTINCT from the initial registration's "memory capability registration
+// skipped".
+export async function settleWorkspacePromptBuilderCarrier(
+  api: any,
+  capability: MemoryPluginCapability,
+  carrier: { useWorkspacePromptBuilder: boolean },
+  workspaceGuidanceBuilder: WorkspacePromptBuilder,
+  hostVersion: string | undefined,
+): Promise<void> {
+  // The ENTIRE body — the surface checks included — is wrapped: a pathological
+  // host can throw from the `registerMemoryCapability` property read itself
+  // (a throwing getter), and an unwrapped check would reject the floating
+  // settle promise into Node's default unhandled-rejection process crash.
+  // The catch's own warn is guarded the same way: a throwing logger.warn
+  // must not reject either. Every path here resolves; a failure leaves the
+  // legacy appendSystemContext carrier untouched (fail-safe).
+  try {
+    if (!hostVersionSupportsWorkspacePromptBuilder(hostVersion)) return;
+    if (typeof api?.registerMemoryCapability !== "function") return;
+    api.registerMemoryCapability({ ...capability, workspacePromptBuilder: workspaceGuidanceBuilder });
+    carrier.useWorkspacePromptBuilder = true;
+  } catch (e) {
+    try {
+      api?.logger?.warn?.(`memini: workspace prompt builder registration skipped: ${String(e)}`);
+    } catch {
+      // The warn itself threw (pathological logger): swallowed so the settle
+      // never rejects. The carrier stays legacy either way.
+    }
+  }
 }
 
 // --- provider-neutral memory runtime (ADR-0001 decision 1) ----------------------
@@ -4261,8 +4368,9 @@ export const MEMINI_LEARN_UNAVAILABLE_TEXT =
 // ignores prompt/corpus supplements in "memory-backend" mode, and a memory plugin
 // that does not own the slot stays disabled before register() runs unless opted
 // in as a backend — so in every mode memini actually loads in, the supplement
-// would either be ignored or duplicate the appendSystemContext guidance. The
-// providerRuntime + hook path covers the integration completely.
+// would either be ignored or duplicate the static-guidance carrier (ADR-0002:
+// workspacePromptBuilder on hosts >= 2026.12.18, appendSystemContext below).
+// The providerRuntime + hook path covers the integration completely.
 
 // Explicit return-type annotation on the default export — the SDK's chunked
 // re-exports make the inferred type reference an internal module path that
@@ -4321,12 +4429,22 @@ const plugin: {
       );
     }
 
+    // ADR-0002 dual-carrier state: flipped to true ONLY by the async settle
+    // below after a successful workspacePromptBuilder re-registration on a
+    // host >= 2026.12.18. recallHandler reads it per turn to pick between the
+    // workspace-prompt-builder carrier and the legacy appendSystemContext
+    // carrier — exactly one is ever active per host generation. Declared here
+    // (outside the capability guard) because recallHandler closes over it.
+    const guidanceCarrier = { useWorkspacePromptBuilder: false };
+
     if (typeof api.registerMemoryCapability === "function") {
-      // ADR-0001: the native memory surfaces. The static guidance that used to
-      // ride promptBuilder moved into the before_prompt_build hook result's
-      // appendSystemContext (prompt-cache friendly; see recallHandler and
-      // staticPluginGuidance) — keeping both carriers would render the same
-      // two lines twice in the system prompt.
+      // ADR-0001 (as amended by ADR-0002): the native memory surfaces. The
+      // static guidance that used to ride promptBuilder is dual-carrier:
+      // workspacePromptBuilder on hosts >= 2026.12.18 (added by the async
+      // settle below), the before_prompt_build hook result's
+      // appendSystemContext below that. promptBuilder stays gone: keeping it
+      // alongside a second carrier would render the same two lines twice in
+      // the system prompt.
       const capability: MemoryPluginCapability = {
         // Pre-compaction flush, tools arm (ADR-0001 decision 3). The host
         // gates timing on agents.defaults.compaction.memoryFlush (the resolver
@@ -4355,6 +4473,35 @@ const plugin: {
       } catch (e) {
         api.logger?.warn?.(`memini: memory capability registration skipped: ${String(e)}`);
       }
+      // ADR-0002: the one-time carrier settle, FILOATED (never blocks
+      // register(), never rejects — both the version read and the settle
+      // swallow their failures). On hosts >= 2026.12.18 it re-registers the
+      // same capability WITH workspacePromptBuilder, flipping the carrier
+      // state ONLY on successful re-registration; a failure leaves the legacy
+      // appendSystemContext carrier untouched. No top-level await and no
+      // static OPENCLAW_VERSION import anywhere: either risks a plugin-load
+      // crash on hosts below 2026.12.18.
+      const workspaceGuidanceBuilder: WorkspacePromptBuilder = (_params) => {
+        // The register-time baseline (resolveConfig(api.pluginConfig) +
+        // client.baseUrl), NOT per-session live config (ADR-0002 decision 3:
+        // no cross-session contamination, no first-render ordering races).
+        // params deliberately unused (static-text doctrine: the two guidance
+        // lines make no tool-dependent claims). The thin try/catch is
+        // REQUIRED: the host's system-prompt render path calls the builder
+        // UNWRAPPED, so a throwing builder would crash prompt rendering.
+        try {
+          return sessionCtx.cfg.enabled ? staticPluginGuidance(sessionCtx.cfg, client.baseUrl) : [];
+        } catch {
+          return [];
+        }
+      };
+      guidanceCarrierSettleForTests.last = readHostOpenClawVersion()
+        .then((v) => settleWorkspacePromptBuilderCarrier(api, capability, guidanceCarrier, workspaceGuidanceBuilder, v))
+        // Belt-and-braces: the settle swallows its own failures, but a floating
+        // rejection is a process-level crash under Node's default behavior, so
+        // the chain carries a terminal catch as well. The tests await this
+        // promise via the seam; the terminal catch keeps that await total.
+        .catch(() => {});
     }
 
     // OpenClaw fires before_prompt_build on every step of a turn (each tool
@@ -4593,19 +4740,36 @@ const plugin: {
         sessionCtx.cfg.recall_budget_ms > 0 ? Date.now() + sessionCtx.cfg.recall_budget_ms : undefined;
       const live = await sessionLive(sessionCtx);
       if (!live.enabled) return;
-      // Static plugin guidance rides appendSystemContext (ADR-0001 decision
-      // 6): byte-identical on every turn, so it belongs on the system-context
-      // channel the host treats as stable, prompt-cache-friendly material —
-      // NOT on the per-turn prepend/appendContext channel the dynamic recall
-      // block uses. The kill switch above is the only path without guidance:
-      // an install that disabled memini should not advertise it. Every return
-      // below carries it; the dynamic block placement is unchanged.
-      const guidance = staticPluginGuidance(live, client.baseUrl).join("\n");
+      // Static plugin guidance is dual-carrier (ADR-0001 decision 6, amended
+      // by ADR-0002): byte-identical on every turn, so it never rides the
+      // per-turn prepend/appendContext channel the dynamic recall block uses.
+      // On hosts >= 2026.12.18 it rides the capability's workspacePromptBuilder
+      // (settled once at register()), and the hook result carries NO guidance;
+      // below that it rides appendSystemContext — the system-context channel
+      // the host treats as stable, prompt-cache-friendly material. Exactly one
+      // carrier is active per host generation. The kill switch above is the
+      // only path without guidance on either carrier: an install that disabled
+      // memini should not advertise it. The dynamic block placement is
+      // unchanged.
+      // Carrier selection per turn: on the workspace-prompt-builder carrier
+      // the guidance is NOT on this channel — suppressed turns return nothing
+      // (undefined) and success returns the dynamic block alone; on the legacy
+      // carrier the guidance rides appendSystemContext alongside,
+      // byte-identical to the pre-ADR-0002 returns (key order matches).
+      // The guidance text is computed LAZILY, inside the legacy branch only:
+      // a supported host never pays for static text its carrier discards.
+      // staticPluginGuidance is deterministic (same config+baseUrl => same
+      // text), so the legacy returns stay byte-identical to the pre-lazy
+      // eager computation.
+      const withSystemContext = (extra?: Record<string, unknown>) =>
+        guidanceCarrier.useWorkspacePromptBuilder
+          ? extra
+          : { ...(extra ?? {}), appendSystemContext: staticPluginGuidance(live, client.baseUrl).join("\n") };
       // <private> spans are removed from the query too: it is sent to the server
       // and recorded in its activity feed.
       const prompt = typeof event?.prompt === "string" ? stripPrivate(stripInjectedContext(event.prompt)).trim() : "";
-      if (!prompt) return { appendSystemContext: guidance };
-      if (shouldSkipSystemTurn(live, hookCtx)) return { appendSystemContext: guidance };
+      if (!prompt) return withSystemContext();
+      if (shouldSkipSystemTurn(live, hookCtx)) return withSystemContext();
       // Per-sender namespace gate (namespace_per_user_or_sender): decided ONCE
       // per turn, before the toggle lookup. mode:"off" keeps the exact pre-feature
       // path; ok uses the child namespace below; a fail-closed reason skips the
@@ -4617,7 +4781,7 @@ const plugin: {
       const gate = perSenderGate(live, hookCtx);
       if (!("mode" in gate) && !gate.ok && gate.reason !== "no_sender") {
         warnPerSenderOnce(gate.reason, hookCtx);
-        return { appendSystemContext: guidance };
+        return withSystemContext();
       }
       // Sender access matrix (sender_access): the OUTER, STRICTER floor —
       // decided BEFORE the per-session toggle lookup and the agents policy
@@ -4629,7 +4793,7 @@ const plugin: {
       const access = resolveSenderAccess(live, hookCtx);
       if (access && !access.recall) {
         api.logger?.debug?.("memini: sender_access denies automatic recall for this sender");
-        return { appendSystemContext: guidance };
+        return withSystemContext();
       }
       // Per-model / per-model-provider recall policy (recall_per_model_provider):
       // the DENY-ONLY hard floor, same placement and
@@ -4644,7 +4808,7 @@ const plugin: {
       // disabled and every verdict is "unspecified" — byte-identical.
       if (resolveModelRecallGate(live, hookCtx) === "deny") {
         api.logger?.debug?.("memini: model recall policy denies automatic recall for this model/provider");
-        return { appendSystemContext: guidance };
+        return withSystemContext();
       }
       // Per-session override; a store failure falls back to the config default.
       // Documented nuance: the toggle is keyed by SESSION, so a group chat that
@@ -4665,12 +4829,12 @@ const plugin: {
       }
       // Per-agent recall override; the explicit tools are unaffected.
       if (!resolveRecallGate(overrideEnabled, agentPolicy(live, hookCtx).recall)) {
-        return { appendSystemContext: guidance };
+        return withSystemContext();
       }
       // Off path (and the documented no_sender fallback): the pre-feature
       // expression, unchanged. Feature-on ok path: the per-sender child ns.
       const ns = !("mode" in gate) && gate.ok ? gate.ns : effectiveNamespace(live, hookCtx);
-      if (ns == null) return { appendSystemContext: guidance };
+      if (ns == null) return withSystemContext();
       const body: any = { query: prompt, limit: live.recall_limit, reinforce: false };
       // inject_recall_min_score floors the FINAL composite score server-side via
       // min_rank_score (not the fused-scale min_score), matching the Claude Code
@@ -4712,12 +4876,12 @@ const plugin: {
       // (#21); a lapsed id is not in inWindow, so it passes through and re-serves.
       if (inWindow.size) results = results.filter((r: any) => !inWindow.has(r?.memory?.id));
       const bullets = formatResults(results, recallLabels());
-      if (bullets.length === 0) return { appendSystemContext: guidance };
+      if (bullets.length === 0) return withSystemContext();
       // Apply the token ceiling to the rendered bullets; recall_max_tokens <= 0
       // (the default) leaves the list unchanged, so existing installs are
       // unaffected. The tail (lowest-relevance) is dropped first.
       const fit = fitByTokens(bullets, live.recall_max_tokens);
-      if (fit.items.length === 0) return { appendSystemContext: guidance };
+      if (fit.items.length === 0) return withSystemContext();
       if (session) {
         rememberInjected(session, results.map((r: any) => r?.memory?.id).filter(Boolean));
       }
@@ -4738,10 +4902,12 @@ const plugin: {
       lines.push("</memini-recall>");
       const context = lines.join("\n");
       // The dynamic recall block keeps its exact placement per recall_position;
-      // the static guidance rides appendSystemContext alongside it.
-      return live.recall_position === "append"
-        ? { appendContext: context, appendSystemContext: guidance }
-        : { prependContext: context, appendSystemContext: guidance };
+      // the static guidance rides the ACTIVE carrier (ADR-0002):
+      // appendSystemContext on legacy hosts, the workspace prompt builder on
+      // hosts >= 2026.12.18 (key order matches the pre-migration literals).
+      return withSystemContext(
+        live.recall_position === "append" ? { appendContext: context } : { prependContext: context },
+      );
     };
     // api.on is OpenClaw's typed hook surface and the only one that can register
     // before_prompt_build/agent_end (the coarse api.registerHook is for internal
