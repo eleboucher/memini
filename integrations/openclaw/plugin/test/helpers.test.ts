@@ -115,6 +115,10 @@ function fakeClient(): MeminiClient & { calls: RecordedCall[] } {
       calls.push({ method: "POST", path, body, ns });
       return { ok: true, data: { id: "m1" } };
     },
+    async getJsonResult(path: string, ns?: string) {
+      calls.push({ method: "GET", path, ns });
+      return { ok: true, status: 200, data: {} };
+    },
     async getJson(path: string, ns?: string) {
       calls.push({ method: "GET", path, ns });
       if (path.includes("briefing")) {
@@ -3285,6 +3289,10 @@ function providerFakeClient(overrides: Record<string, any> = {}) {
       calls.push({ method: "GET", path, ns });
       return responses.memoryGet;
     },
+    async getJsonResult(path: string, ns?: string): Promise<{ ok: boolean; status?: number; data?: any; error?: string }> {
+      calls.push({ method: "GET", path, ns });
+      return { ok: true, status: 200, data: path === "/v1/namespaces/readset" ? responses.readSet : responses.memoryGet };
+    },
     async deleteJson(path: string, ns?: string) {
       calls.push({ method: "DELETE", path, ns });
       return {};
@@ -3295,7 +3303,7 @@ function providerFakeClient(overrides: Record<string, any> = {}) {
 function providerContext() {
   const state = { calls: 0, throwAfter: Number.POSITIVE_INFINITY, thrown: 0 };
   const context: any = {
-    authority: { kind: "host", operation: "test" },
+    authority: { kind: "operator", scopes: ["operator.read"] },
     assertCurrent() {
       state.calls++;
       if (state.calls > state.throwAfter) {
@@ -3469,7 +3477,7 @@ test("providerRuntime search/get/store honor the agents floors; close releases t
 test("providerRuntime get: ok mapping, read bounds, not_found, foreign reference rejection", async () => {
   const { runtime, client } = providerRuntimeFor({});
   const handle = (await runtime.open({ cfg: {} as any, agentId: "alice", context: providerContext().context })).provider!;
-  const ref = encodeMemoryProviderReference("m1", "openclaw-alice");
+  const ref = encodeMemoryProviderReference("m1");
   const ok = await handle.get({ reference: ref });
   assert.equal(ok.status, "ok");
   assert.equal((ok as any).text, "line1\nline2");
@@ -3496,13 +3504,73 @@ test("providerRuntime get: ok mapping, read bounds, not_found, foreign reference
     /unrecoverable memory reference/,
   );
 
-  // A null read (server miss/degrade) maps to not_found.
+  // Only a 404 maps to not_found; an outage is an error, never an empty success.
   const client2 = providerFakeClient();
-  client2.getJson = async () => null;
+  client2.getJsonResult = async () => ({ ok: false, status: 404, error: "HTTP 404" });
   const runtime2 = createMeminiProviderRuntime({ client: client2, sessionCtx: fixedSessionContext({}, fakeHandshake(), {}), logger: { warn() {} } });
   const handle2 = (await runtime2.open({ cfg: {} as any, agentId: "alice", context: providerContext().context })).provider!;
   const missing = await handle2.get({ reference: ref });
   assert.equal(missing.status, "not_found");
+  client2.getJsonResult = async () => ({ ok: false, status: 503, error: "HTTP 503" });
+  await assert.rejects(() => handle2.get({ reference: ref }), /HTTP 503/);
+});
+
+test("providerRuntime get: follows a reference only inside the lease's read set and tiers", async () => {
+  const client = providerFakeClient({
+    readSet: { entries: [{ namespace: "team/alice", origin: "primary" }, { namespace: "team", origin: "ancestor", tiers: ["semantic"] }] },
+    memoryGet: { id: "m1", content: "shared", namespace: "team", tier: "semantic" },
+  });
+  const sessionCtx = fixedSessionContext({ namespace: "team", namespace_per_agent: true, namespace_template: "{namespace}/{agent}" }, null, {});
+  const runtime = createMeminiProviderRuntime({ client, sessionCtx, logger: { warn() {} } });
+  const handle = (await runtime.open({ cfg: {} as any, agentId: "alice", context: providerContext().context })).provider!;
+
+  const inherited = await handle.get({ reference: encodeMemoryProviderReference("m1", "team") });
+  assert.equal(inherited.status, "ok");
+  assert.deepEqual(client.calls.map((c) => [c.path, c.ns]), [["/v1/namespaces/readset", "team/alice"], ["/v1/memories/m1", "team"]]);
+
+  client.calls.length = 0;
+  const outside = await handle.get({ reference: encodeMemoryProviderReference("m1", "other/secret") });
+  assert.equal(outside.status, "not_found");
+  assert.ok(client.calls.every((c) => c.ns === "team/alice"), "a foreign namespace is never queried");
+
+  client.getJsonResult = async (path: string) =>
+    path === "/v1/namespaces/readset"
+      ? { ok: true, status: 200, data: { entries: [{ namespace: "team", tiers: ["semantic"] }] } }
+      : { ok: true, status: 200, data: { id: "m1", content: "x", namespace: "team", tier: "episodic" } };
+  const wrongTier = await handle.get({ reference: encodeMemoryProviderReference("m1", "team") });
+  assert.equal(wrongTier.status, "not_found", "the read set's tier restriction holds");
+});
+
+test("providerRuntime applies the caller authority and fails closed under sender/model floors", async () => {
+  const session = (agentId?: string) => ({
+    kind: "session",
+    sessionKey: "s",
+    sandboxed: false,
+    ...(agentId ? { audience: { kind: "owner-private", agentId } } : {}),
+  });
+  const run = async (config: any, authority: any) => {
+    const { runtime, client } = providerRuntimeFor(config);
+    const context = { ...providerContext().context, authority };
+    const handle = (await runtime.open({ cfg: {} as any, agentId: "alice", context })).provider!;
+    const allowed = async (p: Promise<unknown>) => p.then(() => true, () => false);
+    const out = {
+      search: await allowed(handle.search({ query: "q" })),
+      get: await allowed(handle.get({ reference: encodeMemoryProviderReference("m1") })),
+      store: (await handle.store!({ text: "fact" })).status === "stored",
+    };
+    if (!out.search && !out.get && !out.store) assert.equal(client.calls.length, 0, "denied callers reach no server");
+    return out;
+  };
+  const all = { search: true, get: true, store: true };
+  const none = { search: false, get: false, store: false };
+  assert.deepEqual(await run({}, session("alice")), all);
+  assert.deepEqual(await run({}, session()), none, "no audience");
+  assert.deepEqual(await run({}, session("bob")), none, "another agent's audience");
+  assert.deepEqual(await run({}, { kind: "host", operation: "x" }), none);
+  assert.deepEqual(await run({ sender_access: { default: "deny" } }, session("alice")), none);
+  assert.deepEqual(await run({ namespace_per_user_or_sender: true }, session("alice")), none);
+  assert.deepEqual(await run({ recall_per_model_provider: { default: "deny" } }, session("alice")), { ...none, store: true });
+  assert.deepEqual(await run({ sender_access: { default: "deny" } }, { kind: "operator", scopes: [] }), all);
 });
 
 test("providerRuntime store: limits, value-gate honesty, stored mapping", async () => {
@@ -3705,7 +3773,9 @@ test("memory_remember: flush retries are idempotent per (flushId, mutation); a f
   registerMeminiTools(api2, failingClient, sessionCtx2, undefined, dedupe);
   const tools2 = factory2 ? ([] as ToolDef[]).concat(factory2({ agentId: "alice", memoryFlush: { flushId: "flush-2" } })) : [];
   const remember2 = Object.fromEntries(tools2.map((d) => [d.name, d])).memory_remember;
-  const failed = JSON.parse((await remember2.execute("id4", { content: "will fail" })).content[0].text);
+  const failedResult: any = await remember2.execute("id4", { content: "will fail" });
+  assert.equal(failedResult.details?.success, false, "the host must not count a failed flush write as persisted");
+  const failed = JSON.parse(failedResult.content[0].text);
   assert.equal(failed.success, false);
   assert.equal(rows.size, 2, "the failed claim was released");
   failNext = false;

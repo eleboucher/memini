@@ -743,10 +743,15 @@ nothing here weakens it.
     never a per-sender child namespace. Per-sender isolation
     (`namespace_per_user_or_sender`) stays a tool/hook-path feature; slot-level
     `memory.search` traffic is NOT per-sender filtered.
+  - **Caller authority:** operator callers (the gateway methods) can read and
+    write. A session caller needs a host-issued memory audience for the same
+    agent. Host operations only get health.
   - **Floors:** the `agents.<id>` opt-outs apply here — a `recall: false` agent
-    gets no reads, a `capture: false` agent no writes. The `sender_access`
-    matrix and `recall_per_model_provider` floor need sender/model facts the
-    caller context does not carry, so they stay enforced on the hook/tool path.
+    gets no reads, a `capture: false` agent no writes. `sender_access`,
+    `namespace_per_user_or_sender` and `recall_per_model_provider` need
+    sender/model facts the caller context does not carry, so session callers are
+    denied while one is configured (`recall_per_model_provider` denies reads
+    only). The hooks and tools keep evaluating them per turn.
   - Older hosts ignore `providerRuntime` gracefully — the hooks keep working.
 - **`recallToolNames`** — `["memory_recall"]` is declared on the capability when
   `expose_tools` is on, so Active Memory deep recall can use it; omitted when
@@ -801,7 +806,7 @@ nothing here weakens it.
 2026.12.18 (`workspacePromptBuilder` on hosts at or above it,
 `appendSystemContext` below). The plugin API / minimum host floor
 (`compat.pluginApi` / `install.minHostVersion`) stays `>=2026.5.17` —
-These changes make no host-version floor change — while `peerDependencies`
+these changes make no host-version floor change — while `peerDependencies`
 stays `>=2026.12.10`. Older hosts ignore the new fields above without breaking
 the hook/tool path.
 

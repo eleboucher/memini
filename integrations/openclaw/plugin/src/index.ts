@@ -2123,6 +2123,8 @@ interface MeminiClient {
   // topology. Swallowing that into `success: false` leaves it nothing to correct
   // against. It still never throws.
   postJsonResult: (path: string, payload: any, ns?: string) => Promise<{ ok: boolean; data?: any; error?: string }>;
+  // The GET twin: keeps the HTTP status, so a 404 is distinguishable from an outage.
+  getJsonResult: (path: string, ns?: string) => Promise<{ ok: boolean; status?: number; data?: any; error?: string }>;
   baseUrl: string;
 }
 
@@ -2257,7 +2259,25 @@ function createClient(cfg: ResolvedConfig, api: any): MeminiClient {
     }
   }
 
-  return { postJson, getJson, deleteJson, postJsonResult, baseUrl };
+  // See MeminiClient.getJsonResult. Never throws.
+  async function getJsonResult(
+    path: string,
+    ns?: string,
+  ): Promise<{ ok: boolean; status?: number; data?: any; error?: string }> {
+    try {
+      guardPlaintextBearerAuth(baseUrl, secret);
+      const headers: Record<string, string> = { "X-Memini-Namespace": ns || cfg.namespace };
+      if (secret) headers.Authorization = `Bearer ${secret}`;
+      if (home) headers["X-Memini-Home"] = home;
+      const res = await fetch(`${baseUrl}${path}`, { method: "GET", headers, signal: AbortSignal.timeout(timeoutMs) });
+      if (!res.ok) return { ok: false, status: res.status, error: `HTTP ${res.status}` };
+      return { ok: true, status: res.status, data: await res.json() };
+    } catch (error) {
+      return { ok: false, error: String(error) };
+    }
+  }
+
+  return { postJson, getJson, deleteJson, postJsonResult, getJsonResult, baseUrl };
 }
 
 // meminiBriefingPath builds the GET /v1/namespaces/briefing query string for the
@@ -3504,15 +3524,21 @@ export function registerMeminiTools(
         ),
       }),
       async execute(_id: any, params: any) {
+        // The host counts a flush tool call as persisted unless details say
+        // otherwise, so a failed flush write must carry success:false there.
+        const fail = (error: string | undefined) => {
+          const result = { id: null, success: false, error };
+          return flushIdentity(toolCtx) ? { ...text(result), details: result } : text(result);
+        };
         const live = await sessionLive(ctx);
         // Capture side: a denied sender must not WRITE (remember), and
         // memory_forget below is gated on capture too — deletion is a
         // destructive write-side action.
         const access = resolveSenderAccess(live, toolCtx);
-        if (access && !access.capture) return text({ id: null, success: false, error: accessDenied });
+        if (access && !access.capture) return fail(accessDenied);
         const scope = resolveToolNamespace(live, toolCtx);
         if ("reason" in scope) {
-          return text({ id: null, success: false, error: `memini: per-sender memory unavailable for this turn (${scope.reason})` });
+          return fail(`memini: per-sender memory unavailable for this turn (${scope.reason})`);
         }
         const ns = scope.ns;
         // No client-side tier default: an omitted (or invalid) tier lets the
@@ -3557,7 +3583,7 @@ export function registerMeminiTools(
         let claimKey = "";
         if (flushId) {
           if (!agentPolicy(live, toolCtx).capture) {
-            return text({ id: null, success: false, error: "memini: capture is disabled for this agent by policy" });
+            return fail("memini: capture is disabled for this agent by policy");
           }
           if (flushDedupe?.available) {
             claimKey = flushClaimKey(flushId, body);
@@ -3568,7 +3594,7 @@ export function registerMeminiTools(
         const res = await client.postJsonResult("/v1/memories", body, ns);
         if (!res.ok) {
           if (claimKey) await flushDedupe?.release(claimKey);
-          return text({ id: null, success: false, error: res.error });
+          return fail(res.error);
         }
         const out: any = { id: res.data?.id || null, success: true };
         // reinforced: the fact was already known, nothing new was written, and id
@@ -3774,11 +3800,35 @@ type MemoryReference = MemorySearchPage["hits"][number]["reference"];
 // Per-sender isolation (<parent>/<agent>/<sender>) stays a tool/hook-path
 // feature; slot-level memory.search traffic is NOT per-sender filtered.
 //
-// FLOOR DEVIATION (documented): sender_access and recall_per_model_provider
-// need sender/model facts the caller context does not carry — those floors
-// stay enforced on the hook/tool path, never weakened here. The agents.<id>
-// capture/recall opt-outs DO apply (params.agentId is a caller fact): a
-// recall-off agent gets no reads, a capture-off agent no writes.
+// FLOORS: sender_access, namespace_per_user_or_sender and
+// recall_per_model_provider need sender/model facts the caller context does not
+// carry, so a session caller is denied while one of them is configured (see
+// providerAccessDenial). The agents.<id> capture/recall opt-outs apply as usual
+// (params.agentId is a caller fact).
+
+// providerAccessDenial applies the caller's authority, returning the denial
+// reason or "". Operators are ungated, like the other operator surfaces. Per the
+// host contract, host authority and a session without an audience for this agent
+// get no memory content.
+export function providerAccessDenial(
+  live: ResolvedConfig,
+  context: MemoryCallerContext,
+  agentId: string,
+  action: "recall" | "capture",
+): string {
+  const authority = context?.authority;
+  if (authority?.kind === "operator") return "";
+  if (authority?.kind !== "session" || !authority.audience || authority.audience.agentId !== agentId) {
+    return "the caller has no memory audience for this agent";
+  }
+  if (live.sender_access.enabled || live.namespace_per_user_or_sender) {
+    return "per-sender policy is configured and this surface cannot identify the sender";
+  }
+  if (action === "recall" && live.model_recall.enabled) {
+    return "a model recall policy is configured and this surface cannot identify the model";
+  }
+  return "";
+}
 
 // The provider-scoped reference identity: the host rejects another provider's
 // reference, so every reference this plugin mints carries its own providerId.
@@ -3786,9 +3836,9 @@ export const MEMORY_PROVIDER_ID = "memini";
 
 // encodeMemoryProviderReference mints the provider-scoped reference: the memory
 // id plus (as provenance) the namespace the hit lives in. The namespace rides
-// the optional `fragment` slot and is NEVER used for routing: get() routes on
-// the lease-bound namespace from open(), because a caller-supplied reference
-// must not be able to steer the X-Memini-Namespace header.
+// the optional `fragment` slot. get() follows it only inside the lease's own
+// read set, because a caller-supplied reference must not be able to steer the
+// X-Memini-Namespace header.
 export function encodeMemoryProviderReference(id: string, namespace?: string): MemoryReference {
   const ref: MemoryReference = { providerId: MEMORY_PROVIDER_ID, id };
   if (namespace) ref.fragment = namespace;
@@ -3953,15 +4003,20 @@ export function createMeminiProviderRuntime(deps: ProviderRuntimeDeps): MemoryPr
     const denied = (what: string) => {
       throw new Error(`memini: ${what} is denied for this caller`);
     };
+    const assertRecallAllowed = (live: ResolvedConfig) => {
+      const reason = providerAccessDenial(live, opts.context, opts.agentId, "recall");
+      if (reason) throw new Error(`memini: recall is denied: ${reason}`);
+    };
     return {
       capabilities: meminiProviderCapabilities(),
       async search(request: MemorySearchRequest): Promise<MemorySearchPage> {
         assertLive();
         if (opts.statusOnly) denied("search on a status-purpose lease");
         const live = await sessionLive(sessionCtx);
+        assertLive();
         if (!live.enabled) denied("recall on a disabled plugin");
-        // agents.<id>.recall floor — the caller fact this surface HAS (see the
-        // section header for why sender_access / model floors do not apply).
+        assertRecallAllowed(live);
+        // agents.<id>.recall floor.
         if (!agentPolicy(live, { agentId: opts.agentId }).recall) denied("recall for this agent by policy");
         const query = typeof request?.query === "string" ? request.query.trim() : "";
         if (!query) return { hits: [] };
@@ -4014,7 +4069,9 @@ export function createMeminiProviderRuntime(deps: ProviderRuntimeDeps): MemoryPr
         assertLive();
         if (opts.statusOnly) denied("retrieval on a status-purpose lease");
         const live = await sessionLive(sessionCtx);
+        assertLive();
         if (!live.enabled) denied("retrieval on a disabled plugin");
+        assertRecallAllowed(live);
         if (!agentPolicy(live, { agentId: opts.agentId }).recall) denied("recall for this agent by policy");
         const decoded = decodeMemoryProviderReference(request?.reference);
         if (!decoded.ok) {
@@ -4022,23 +4079,32 @@ export function createMeminiProviderRuntime(deps: ProviderRuntimeDeps): MemoryPr
           // or malformed reference is an explicit error, not a not_found.
           throw new Error(`memini: unrecoverable memory reference (${decoded.reason})`);
         }
-        // The reference's namespace fragment is provenance only — routing uses
-        // the lease-bound namespace (a caller-supplied reference must not steer
-        // the X-Memini-Namespace header).
-        const res = await client.getJson(`/v1/memories/${encodeURIComponent(decoded.id)}`, opts.ns);
-        assertLive();
-        if (res == null) {
-          // getJson degrades non-2xx to null, so 404 (unknown id) and transient
-          // failures are indistinguishable here; not_found is the honest union
-          // member for "no record came back". health() is the surface that
-          // reports availability (the host's doctor/status route).
-          return { status: "not_found" };
+        // GET by id is namespace-scoped on the server, but search also returns
+        // hits inherited from ancestors, home and links. Follow the reference's
+        // namespace only when the server lists it in this lease's read set, so
+        // a caller-supplied reference cannot steer the read anywhere else.
+        let ns = opts.ns;
+        let tiers: string[] | undefined;
+        if (decoded.namespace && decoded.namespace !== opts.ns) {
+          const readSet = await client.getJsonResult("/v1/namespaces/readset", opts.ns);
+          assertLive();
+          if (!readSet.ok) throw new Error(`memini: retrieval failed: ${readSet.error}`);
+          const entry = readSet.data?.entries?.find((e: any) => e?.namespace === decoded.namespace);
+          if (!entry) return { status: "not_found" };
+          ns = decoded.namespace;
+          tiers = entry.tiers;
         }
+        const found = await client.getJsonResult(`/v1/memories/${encodeURIComponent(decoded.id)}`, ns);
+        assertLive();
+        if (found.status === 404) return { status: "not_found" };
+        if (!found.ok) throw new Error(`memini: retrieval failed: ${found.error}`);
+        const res = found.data ?? {};
+        if (tiers?.length && !tiers.includes(res.tier)) return { status: "not_found" };
         const content = typeof res.content === "string" ? res.content : "";
         const id = typeof res.id === "string" && res.id ? res.id : decoded.id;
         const reference = encodeMemoryProviderReference(
           id,
-          typeof res.namespace === "string" && res.namespace ? res.namespace : opts.ns,
+          typeof res.namespace === "string" && res.namespace ? res.namespace : ns,
         );
         // Read bounds: `from` is 1-based (the host's line contract); omitted
         // bounds return the full record and never claim truncation.
@@ -4080,7 +4146,10 @@ export function createMeminiProviderRuntime(deps: ProviderRuntimeDeps): MemoryPr
           return { status: "rejected", reason: "this lease was opened for status only; store is rejected" };
         }
         const live = await sessionLive(sessionCtx);
+        assertLive();
         if (!live.enabled) return { status: "rejected", reason: "memini is disabled by configuration" };
+        const denial = providerAccessDenial(live, opts.context, opts.agentId, "capture");
+        if (denial) return { status: "rejected", reason: denial };
         // agents.<id>.capture floor — the write side of the same caller fact.
         if (!agentPolicy(live, { agentId: opts.agentId }).capture) {
           return { status: "rejected", reason: "capture is disabled for this agent by policy" };
@@ -4471,7 +4540,7 @@ const plugin: {
       } catch (e) {
         api.logger?.warn?.(`memini: memory capability registration skipped: ${String(e)}`);
       }
-      // The one-time carrier settle, FILOATED (never blocks
+      // The one-time carrier settle, floating (never blocks
       // register(), never rejects — both the version read and the settle
       // swallow their failures). On hosts >= 2026.12.18 it re-registers the
       // same capability WITH workspacePromptBuilder, flipping the carrier

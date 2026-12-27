@@ -3567,7 +3567,7 @@ test("the published providerRuntime serves a gateway-shaped search end to end", 
   try {
     const { api, capabilities } = nativeSurfacesApi({ enabled: true, namespace_per_agent: true });
     plugin.register(api);
-    const context = { authority: { kind: "host", operation: "memory.search" }, assertCurrent() {} };
+    const context = { authority: { kind: "operator", scopes: ["operator.read"] }, assertCurrent() {} };
     const opened = await capabilities[0].providerRuntime.open({ cfg: {}, agentId: "alice", context });
     assert.ok(opened.provider);
     const page = await opened.provider.search({ query: "budget", maxResults: 2 });
