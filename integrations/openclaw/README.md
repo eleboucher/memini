@@ -721,6 +721,90 @@ Each tool resolves the same per-agent namespace as the hooks, and is registered
 a plugin dependency loaded lazily — if it can't be loaded the tools are skipped
 and the memory slot keeps working.
 
+### Native memory surfaces (`providerRuntime`, flush, `/learn`)
+
+Beyond the hooks and tools above, the plugin registers OpenClaw's newer native
+memory surfaces.
+They are ADDITIVE: the hook/tool path stays the security-enforcement layer, and
+nothing here weakens it.
+
+- **`providerRuntime`** — a provider-neutral memory runtime on the memory
+  capability. It feeds the gateway's `memory.search` v2, `memory.get` /
+  `memory.status`, doctor, the Control UI Memory overview, post-compaction
+  refresh, and Active Memory. Declared capabilities: `sources: ["memory"]`, no
+  pagination, no automatic-recall candidates, no project filtering, store
+  enabled. Search enforces `minScore` client-side, never counts as explicit use
+  (`reinforce: false`), and maps the server's `degraded` state to an honest
+  `coverage`/`warning`. A lease opened with purpose `status` is health-only
+  (doctor/CLI status); search/get/store deny on it.
+  - **Agent-level namespace (documented deviation):** the runtime's caller
+    context carries no `requesterSenderId`, so it resolves the AGENT-level
+    namespace (`namespace_per_agent` template with the caller's `agentId`) —
+    never a per-sender child namespace. Per-sender isolation
+    (`namespace_per_user_or_sender`) stays a tool/hook-path feature; slot-level
+    `memory.search` traffic is NOT per-sender filtered.
+  - **Floors:** the `agents.<id>` opt-outs apply here — a `recall: false` agent
+    gets no reads, a `capture: false` agent no writes. The `sender_access`
+    matrix and `recall_per_model_provider` floor need sender/model facts the
+    caller context does not carry, so they stay enforced on the hook/tool path.
+  - Older hosts ignore `providerRuntime` gracefully — the hooks keep working.
+- **`recallToolNames`** — `["memory_recall"]` is declared on the capability when
+  `expose_tools` is on, so Active Memory deep recall can use it; omitted when
+  `expose_tools: false` (the tool does not exist then).
+- **Pre-compaction flush (tools arm)** — `providerFlushPlanResolver` arms the
+  host's pre-compaction flush with memini's own tools: persistence via
+  `memory_remember`, lookup via `memory_recall` / `memory_list`. The host gates
+  timing on `agents.defaults.compaction.memoryFlush.enabled`; the plugin's own
+  kill switch (`enabled: false`) and `skip_without_agent` return no plan (the
+  resolver carries no agent identity, and the plugin's doctrine is no memory
+  operation without a confirmed one). The per-agent capture opt-out is enforced
+  on the flush's persistence tool call, where an agent identity exists. Retried
+  flushes are idempotent: each flush cycle carries a host-minted `flushId`, and
+  the plugin claims each `(flushId, mutation)` once through the host state
+  store's `registerIfAbsent` — a retry is answered as already-stored instead of
+  writing a duplicate (the claim is released when the write itself fails, so a
+  dead attempt never starves a retry).
+  - **`expose_tools: false` degradation (accepted):** the persistence tool does
+    not exist, so the host skips the tools-arm plan with a warning naming the
+    missing tools. The rest of the plugin is unaffected.
+- **`/learn` contribution** — `registerLearnContribution` (medium `memory`,
+  toolNames `["memory_remember"]`) joins the `/learn` "remember this" flow with
+  deterministic guidance. Only the selected memory slot owner can register a
+  memory contribution; the host ignores it when memini does not own the slot.
+- **Dual-carrier static guidance** — the fixed "Long-term memory:
+  memini …" orientation lines ride exactly ONE carrier per host generation, so
+  they never render twice. On hosts **>= 2026.12.18** the carrier is the memory
+  capability's `workspacePromptBuilder` — the host's workspace-guidance surface:
+  the canonical system-prompt memory section in both full AND minimal/subagent
+  prompt modes, plus the workspace bootstrap context, and it survives
+  recall-preparation failure. On hosts **< 2026.12.18** the legacy
+  `before_prompt_build` result's `appendSystemContext` (stable system-context
+  material) carries them. The version gate is a numeric-segment comparison of
+  `OPENCLAW_VERSION` read via a dynamic import after registration, fail-safe:
+  prerelease, garbage, empty, or import-failure hosts fall back to the legacy
+  carrier, and the carrier flips only after a successful capability
+  re-registration. The dynamic recall block is unchanged and stays on
+  `prependContext`/`appendContext` per `recall_position`. The `enabled:
+  false` kill switch is the one path that carries no guidance on either
+  carrier. Two caveats: (1) slot ownership — on hosts >= 2026.12.18
+  where another plugin owns `plugins.slots.memory`, the host strips the
+  builder from non-selected registrations (only the selected slot owner's
+  guidance renders), so a sidecar memini loses the static guidance lines;
+  hooks/tools/recall are unaffected, and claiming the slot is instructed in
+  Install above. (2) Base-mode deviation — with `namespace_per_agent: false`
+  and a server/env pin, the guidance line shows the DECLARED namespace
+  (orientation text only; security-critical recall/capture routing still uses
+  the resolved namespace on the hook path).
+
+**Host versions:** built and tested against the workspace-locked OpenClaw
+2026.12.21 (the build target); the static-guidance carrier boundary is
+2026.12.18 (`workspacePromptBuilder` on hosts at or above it,
+`appendSystemContext` below). The plugin API / minimum host floor
+(`compat.pluginApi` / `install.minHostVersion`) stays `>=2026.5.17` —
+These changes make no host-version floor change — while `peerDependencies`
+stays `>=2026.12.10`. Older hosts ignore the new fields above without breaking
+the hook/tool path.
+
 ### On Kubernetes
 
 For a containerized gateway, install the extension from ClawHub into the data
