@@ -725,18 +725,22 @@ and the memory slot keeps working.
 
 Beyond the hooks and tools above, the plugin registers OpenClaw's newer native
 memory surfaces.
-They are ADDITIVE: the hook/tool path stays the security-enforcement layer, and
-nothing here weakens it.
+They are additive: automatic recall and capture still run through the hooks.
 
 - **`providerRuntime`** — a provider-neutral memory runtime on the memory
-  capability. It feeds the gateway's `memory.search` v2, `memory.get` /
-  `memory.status`, doctor, the Control UI Memory overview, post-compaction
-  refresh, and Active Memory. Declared capabilities: `sources: ["memory"]`, no
+  capability. It serves the gateway's `memory.search` v2, `memory.get` /
+  `memory.status`, doctor, and other host features that search memory directly,
+  such as voice fast context. Active Memory's trigger recall and project recall
+  need candidates, which memini does not declare, and there is no `refresh()`;
+  Active Memory's deep recall goes through the `memory_recall` tool instead
+  (`recallToolNames` below). Declared capabilities: `sources: ["memory"]`, no
   pagination, no automatic-recall candidates, no project filtering, store
   enabled. Search enforces `minScore` client-side, never counts as explicit use
   (`reinforce: false`), and maps the server's `degraded` state to an honest
   `coverage`/`warning`. A lease opened with purpose `status` is health-only
-  (doctor/CLI status); search/get/store deny on it.
+  (doctor/CLI status); search/get/store deny on it. `get` also opens hits
+  inherited from an ancestor, `home` or a link, as long as the namespace is in
+  the caller's read set, and reports `not_found` only when the server does.
   - **Agent-level namespace (documented deviation):** the runtime's caller
     context carries no `requesterSenderId`, so it resolves the AGENT-level
     namespace (`namespace_per_agent` template with the caller's `agentId`) —
@@ -758,8 +762,10 @@ nothing here weakens it.
   `expose_tools: false` (the tool does not exist then).
 - **Pre-compaction flush (tools arm)** — `providerFlushPlanResolver` arms the
   host's pre-compaction flush with memini's own tools: persistence via
-  `memory_remember`, lookup via `memory_recall` / `memory_list`. The host gates
-  timing on `agents.defaults.compaction.memoryFlush.enabled`; the plugin's own
+  `memory_remember`, lookup via `memory_recall` / `memory_list`. The host runs it
+  as an extra silent turn on the session model, on by default; set
+  `agents.defaults.compaction.memoryFlush.enabled: false` in `openclaw.json` to
+  turn it off. The plugin's own
   kill switch (`enabled: false`) and `skip_without_agent` return no plan (the
   resolver carries no agent identity, and the plugin's doctrine is no memory
   operation without a confirmed one). The per-agent capture opt-out is enforced
@@ -768,7 +774,8 @@ nothing here weakens it.
   the plugin claims each `(flushId, mutation)` once through the host state
   store's `registerIfAbsent` — a retry is answered as already-stored instead of
   writing a duplicate (the claim is released when the write itself fails, so a
-  dead attempt never starves a retry).
+  dead attempt never starves a retry). A failed or denied write is reported to
+  the host as a failed tool call, so it does not count as a completed flush.
   - **`expose_tools: false` degradation (accepted):** the persistence tool does
     not exist, so the host skips the tools-arm plan with a warning naming the
     missing tools. The rest of the plugin is unaffected.

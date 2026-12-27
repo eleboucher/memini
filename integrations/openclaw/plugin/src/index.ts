@@ -7,10 +7,11 @@
  *   - a per-session recall toggle (/memini-recall and a Control UI toggle)
  *     that gates only automatic recall injection
  *
- * Rather than wiring the slot's `runtime`/`flushPlanResolver` (the host-driven
- * pattern the file-backed memory-core plugin uses), memini drives recall and
- * capture itself over REST (/v1/search, /v1/memories), scoped by the
- * X-Memini-Namespace header — it's an external service, not a local corpus.
+ * Automatic recall and capture are driven by the plugin itself over REST
+ * (/v1/search, /v1/memories), scoped by the X-Memini-Namespace header — memini
+ * is an external service, not a local corpus. The slot's `providerRuntime` and
+ * `providerFlushPlanResolver` additionally serve host-driven memory search and
+ * the pre-compaction flush.
  * Default endpoint http://localhost:8080.
  *
  * Namespace and behavioral settings come from the config-handshake redesign

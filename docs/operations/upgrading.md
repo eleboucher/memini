@@ -1082,6 +1082,14 @@ Per-prompt recall on Pi (`before_agent_start`), OpenClaw (`before_prompt_build`)
 
 If your server takes longer than 2 seconds to answer a search (a cross-encoder reranker, a cold model), per-prompt recall comes back empty after this update. Set `MEMINI_RECALL_BUDGET_MS` in the environment of the agent, the OpenClaw gateway or the Open WebUI server above your search latency, or to `0` to wait for the request timeout as before. On OpenClaw you can set `recall_budget_ms` in the plugin config instead, and on Open WebUI the `recall_budget_ms` Valve of the filter.
 
+### OpenClaw: the plugin saves memories before a compaction and serves host memory search
+
+When the plugin owns the memory slot, OpenClaw now runs a silent turn on the session model shortly before a compaction and asks it to save durable facts with `memory_remember`. This costs an extra model turn and can add memories. It needs `expose_tools` (on by default) and does not run with `skip_without_agent: true`. To turn it off, set `agents.defaults.compaction.memoryFlush.enabled: false` in `openclaw.json`.
+
+OpenClaw's own memory features (`memory.search` v2, `memory.get`, `memory.status`, doctor, voice fast context) can now read from memini. Operator requests get the agent's namespace. Requests made for a session are refused while `sender_access`, `namespace_per_user_or_sender` or `recall_per_model_provider` is configured, because OpenClaw does not tell the plugin which sender or model they are for. Per-prompt recall and the `memory_*` tools apply those settings as before.
+
+With `MEMINI_REQUIRE_HTTPS` on and an API key set, `/memini-status` against a remote `http://` server now returns the refusal instead of a report; it used to send the key. Use an `https://` URL.
+
 ### Codex: the session digest is written at `SessionEnd`
 
 The Codex hooks file now registers `SessionEnd` (added to Codex in July 2026; a Codex without the event ignores the entry). When a thread is torn down the plugin deletes the session's local state and writes the same final session digest it writes on Claude Code, replacing that session's `Stop` checkpoint. Codex gives the hook at most 3 seconds: the digest is queued before it is sent, so one that is cut off is delivered by the next session. Codex lists one more hook under `/hooks` to review and trust; until it is trusted nothing changes. `MEMINI_SESSION_DIGEST=0` (or the server setting) still turns the digest off.
