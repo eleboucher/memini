@@ -21,8 +21,8 @@ importers:
         specifier: ^0.28.2
         version: 0.28.2
       openclaw:
-        specifier: 2026.12.21
-        version: 2026.12.21(@aws-sdk/credential-provider-node@3.972.82)(@opentelemetry/api@1.10.0)(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1)
+        specifier: 2026.12.27
+        version: 2026.12.27(@aws-sdk/credential-provider-node@3.972.82)(@opentelemetry/api@1.10.0)(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1)
       tsx:
         specifier: ^4.23.16
         version: 4.23.16
@@ -537,8 +537,8 @@ packages:
     resolution: {integrity: sha512-juG5VWh4qAivzTAeMzvY9xs9HY5rAcr2E4I7tiSSCokRFi7XIZCAu92ZkSTsIj1OPceCifL3cpfteP3pDT9/QQ==}
     engines: {node: '>=14.0.0'}
 
-  '@openclaw/ai@2026.12.21':
-    resolution: {integrity: sha512-NDskeuwV2NEN7JUV7AAhrW7dGN4O5bRwZifHJ00JxjFwPrqFqmbZ3oAi6ZWwuLUKnQf5a8TMPn0yD6CndYthvA==}
+  '@openclaw/ai@2026.12.27':
+    resolution: {integrity: sha512-UBF7XbfXfZidlSgAXdsbqSR5LIegx3N46NELDtQS5HUwzlpzNNdRCZRE3O7eBwtxjIVzsQRaGeYfV2qdQsxTvA==}
     engines: {node: '>=22.19.0'}
     peerDependencies:
       '@opentelemetry/api': ^1.9.0
@@ -1960,8 +1960,8 @@ packages:
       zod:
         optional: true
 
-  openclaw@2026.12.21:
-    resolution: {integrity: sha512-+Yx0FFD8/CSCXBvWAU6N4GCFBD1w7L0tQYNkcWv0u7vsW2CzVFXrcsRVI7HdeLxSYA4rhm/M/apg41J0r+bCjQ==}
+  openclaw@2026.12.27:
+    resolution: {integrity: sha512-fbh/jwZeoyjOP7TE5dDjgn9h0cj2ONJJgXUu/kMecf8ZC2kLOfMm/rhBHox6FwJa5gfy7xjwVKBgW4M2KubYng==}
     engines: {node: '>=24.16.0 <25 || >=26.1.0'}
     hasBin: true
     bundledDependencies:
@@ -3028,7 +3028,7 @@ snapshots:
 
   '@mozilla/readability@0.6.0': {}
 
-  '@openclaw/ai@2026.12.21(@aws-sdk/credential-provider-node@3.972.82)(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))(@opentelemetry/api@1.10.0)(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1)(undici@8.14.1)(ws@8.23.0)':
+  '@openclaw/ai@2026.12.27(@aws-sdk/credential-provider-node@3.972.82)(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))(@opentelemetry/api@1.10.0)(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1)(undici@8.14.1)(ws@8.23.0)':
     dependencies:
       '@anthropic-ai/sdk': 0.137.0(zod@4.6.7)
       '@google/genai': 3.9.0(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))
@@ -4184,7 +4184,7 @@ snapshots:
       ws: 8.23.0
       zod: 4.6.7
 
-  openclaw@2026.12.21(@aws-sdk/credential-provider-node@3.972.82)(@opentelemetry/api@1.10.0)(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1):
+  openclaw@2026.12.27(@aws-sdk/credential-provider-node@3.972.82)(@opentelemetry/api@1.10.0)(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1):
     dependencies:
       '@agentclientprotocol/sdk': 2.1.0(@modelcontextprotocol/server@2.4.0)(zod@4.6.7)
       '@anthropic-ai/sdk': 0.137.0(zod@4.6.7)
@@ -4203,7 +4203,7 @@ snapshots:
       '@modelcontextprotocol/sdk': 1.32.2(zod@4.6.7)
       '@modelcontextprotocol/server': 2.4.0
       '@mozilla/readability': 0.6.0
-      '@openclaw/ai': 2026.12.21(@aws-sdk/credential-provider-node@3.972.82)(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))(@opentelemetry/api@1.10.0)(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1)(undici@8.14.1)(ws@8.23.0)
+      '@openclaw/ai': 2026.12.27(@aws-sdk/credential-provider-node@3.972.82)(@modelcontextprotocol/sdk@1.32.2(zod@4.6.7))(@opentelemetry/api@1.10.0)(@smithy/signature-v4@5.7.6)(google-auth-library@10.9.1)(undici@8.14.1)(ws@8.23.0)
       '@openclaw/fs-safe': 0.29.1
       '@openclaw/proc-safe': 0.7.0
       '@openclaw/proxyline': 0.4.3(undici@8.14.1)
